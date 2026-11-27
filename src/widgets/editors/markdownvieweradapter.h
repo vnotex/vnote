@@ -3,6 +3,7 @@
 
 #include "webviewadapter.h"
 
+#include <QByteArray>
 #include <QColor>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -22,6 +23,7 @@ class TypstFragmentRenderer;
 
 namespace vnotex {
 class ServiceLocator;
+struct SourcePosition;
 
 // Adapter and interface between CPP and JS.
 class MarkdownViewerAdapter : public WebViewAdapter {
@@ -71,14 +73,17 @@ public:
   void setProtectedTypstAuthorization(std::function<bool()> p_authorize);
   void revokeProtectedTypst();
 
-  // Native render token; independent of buffer and editor revisions.
-  void setRenderedHtml(QString p_generation, const QString &p_html, int p_lineNumber = -1);
+  // Native render token and the exact UTF-8 source parsed for this HTML.
+  void setRenderedHtml(QString p_generation, const QString &p_html, int p_lineNumber = -1,
+                       const QByteArray &p_source = QByteArray());
   const QString &documentGeneration() const { return m_generation; }
   bool isDocumentReady() const {
     return isReady() && !m_generation.isEmpty() && m_finishedGeneration == m_generation;
   }
 
   void scrollToPosition(const Position &p_pos);
+
+  bool navigateToSourcePosition(const SourcePosition &p_position);
 
   int getTopLineNumber() const;
 
@@ -181,6 +186,9 @@ signals:
 
   void anchorScrollRequested(const QString &p_anchor);
 
+  void sourcePositionRequested(const QString &p_generation, const QString &p_sourcepos,
+                               int p_lineNumber);
+
   void scrollRequested(bool p_up);
 
   void crossCopyRequested(quint64 p_id, quint64 p_timeStamp, const QString &p_target,
@@ -265,6 +273,7 @@ private:
   QString m_generation;
   QString m_finishedGeneration;
   QString m_pendingHtml;
+  QByteArray m_source;
   int m_pendingLineNumber = -1;
   bool m_contentRequested = false;
   bool m_htmlActionPending = false;

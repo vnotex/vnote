@@ -19,6 +19,8 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolBar>
@@ -399,6 +401,44 @@ int ViewWindow2::getScrollPosition() const { return -1; }
 ViewWindow2::ViewPositionState ViewWindow2::capturePositionState() const { return {}; }
 
 void ViewWindow2::restorePositionState(const ViewPositionState &p_state) { Q_UNUSED(p_state) }
+
+QTextCursor ViewWindow2::sourcePositionCursor(QTextDocument *p_document,
+                                              const SourcePosition &p_position) {
+  if (!p_document || !p_position.isValid()) {
+    return {};
+  }
+  const int bom = p_document->characterAt(0) == QChar(0xfeff) ? 1 : 0;
+  const int sourceLength = p_document->characterCount() - 1 - bom;
+  if (p_position.m_end > sourceLength) {
+    return {};
+  }
+  const int start = p_position.m_start + bom;
+  const int end = p_position.m_end + bom;
+  const auto splitsSurrogate = [p_document](int p_offset) {
+    return p_offset > 0 && p_document->characterAt(p_offset - 1).isHighSurrogate() &&
+           p_document->characterAt(p_offset).isLowSurrogate();
+  };
+  if (splitsSurrogate(start) || splitsSurrogate(end)) {
+    return {};
+  }
+  QTextCursor cursor(p_document);
+  cursor.setPosition(start);
+  cursor.setPosition(end, QTextCursor::KeepAnchor);
+  return cursor;
+}
+
+bool ViewWindow2::applySourcePosition(QTextEdit *p_edit, const SourcePosition &p_position) {
+  if (!p_edit) {
+    return false;
+  }
+  const auto cursor = sourcePositionCursor(p_edit->document(), p_position);
+  if (cursor.isNull()) {
+    return false;
+  }
+  p_edit->setTextCursor(cursor);
+  p_edit->ensureCursorVisible();
+  return true;
+}
 
 void ViewWindow2::syncEditorFromBufferPreservingPosition() {
   syncEditorFromBufferPreservingPosition(capturePositionState());
@@ -1805,9 +1845,9 @@ void ViewWindow2::applySnippet() { qWarning() << "applySnippet not supported in 
 void ViewWindow2::clearHighlights() {}
 
 void ViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_settings) {
-  Q_UNUSED(p_settings);
-  // Base implementation does nothing.
-  // Subclasses (MarkdownViewWindow2, TextViewWindow2) override for scroll + highlight.
+  if (p_settings.m_sourcePosition.isValid()) {
+    navigateToSourcePosition(p_settings.m_sourcePosition);
+  }
 }
 
 FileOpenSettings ViewWindow2::getLinkOpenSettings(bool p_fromContextMenu) const {

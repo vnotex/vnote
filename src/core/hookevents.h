@@ -5,6 +5,8 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include "fileopensettings.h"
+
 namespace vnotex {
 
 // Typed event struct for NodeBeforeDelete, NodeBeforeMove, NodeAfterMove.
@@ -90,6 +92,7 @@ struct FileOpenEvent {
   int lineNumber = -1;
   int cursorOffset = -1; // QTextDocument caret position from a template "@@" mark, or -1.
   QString anchor;        // Heading anchor for scroll-to-heading navigation.
+  SourcePosition sourcePosition;
   bool alwaysNewWindow = false;
   // Open in a detached view split (--detached-view CLI flag, or the notebook
   // explorer's "Open as Detached" menu entry).

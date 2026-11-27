@@ -160,7 +160,8 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
               }
               return;
             }
-            adapter()->setRenderedHtml(p_token, p_result.html, m_nativeRenderLineNumber);
+            adapter()->setRenderedHtml(p_token, p_result.html, m_nativeRenderLineNumber,
+                                       p_result.document->source());
           });
   if (auto *buffers = p_services.get<BufferService>()) {
     m_nativeLocking = getBuffer().isEncrypted() && buffers->isProtectedLocking();
@@ -538,6 +539,7 @@ void MarkdownViewWindow2::releaseProtectedView() {
     return;
   }
   m_readerLifecycleClosing = true;
+  m_pendingSourcePosition = {};
   invalidateOutlineSourceHistory();
   m_outlinePublishedRevision = -1;
   emit outlineSourceChanged();
@@ -599,6 +601,7 @@ void MarkdownViewWindow2::retireReader() {
 
 void MarkdownViewWindow2::releaseBufferResources() {
   m_rebindingBuffer = true;
+  m_pendingSourcePosition = {};
   if (auto *links = getServices().get<NoteLinkService>()) {
     links->unregisterDraftHistory(getBuffer().id(), this);
   }
@@ -1254,6 +1257,7 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
   }
 
   m_readerLifecycleClosing = true;
+  m_pendingSourcePosition = {};
   invalidateOutlineSourceHistory();
   emit outlineSourceChanged();
   m_inactiveReaderTimer->stop();
@@ -1696,9 +1700,10 @@ void MarkdownViewWindow2::connectViewerSignals() {
     requestPresentationWhenReady();
   });
 
-  // Deferred anchor scroll: drain pending anchor after rendering completes.
+  // Drain explicit navigation only after the current native document is displayed.
   connect(adapterObj, &MarkdownViewerAdapter::workFinished, this, [this, current]() {
-    if (!current() || !m_viewerReady || !adapter()->isDocumentReady() ||
+    if (!current() || !m_viewerReady || !adapter()->isDocumentReady() || m_nativeLocking ||
+        adapter()->documentGeneration() != m_nativeRenderToken ||
         !m_nativeRender->isCurrent(adapter()->documentGeneration()) ||
         !nativeRenderSourceIsCurrent()) {
       return;
@@ -1718,9 +1723,11 @@ void MarkdownViewWindow2::connectViewerSignals() {
       auto settings = std::move(m_inactiveReaderFileOpenSettings);
       m_inactiveReaderFileOpenSettings.reset();
       const bool explicitPosition =
-          settings && (!settings->m_anchor.isEmpty() || settings->m_lineNumber >= 0 ||
-                       (settings->m_searchHighlight.m_isValid &&
-                        settings->m_searchHighlight.m_currentMatchLine >= 0));
+          pendingSourcePositionIsCurrent() ||
+          (settings && (settings->m_sourcePosition.isValid() || !settings->m_anchor.isEmpty() ||
+                        settings->m_lineNumber >= 0 ||
+                        (settings->m_searchHighlight.m_isValid &&
+                         settings->m_searchHighlight.m_currentMatchLine >= 0)));
       if (settings) {
         applyFileOpenSettings(*settings);
       }
@@ -1728,6 +1735,14 @@ void MarkdownViewWindow2::connectViewerSignals() {
           m_inactiveReaderState.m_topLineNumber >= 0) {
         adapter()->scrollToPosition(
             MarkdownViewerAdapter::Position(m_inactiveReaderState.m_topLineNumber, QString()));
+      }
+    }
+    if (m_pendingSourcePosition.isValid()) {
+      const auto position = m_pendingSourcePosition;
+      const bool currentPosition = pendingSourcePositionIsCurrent();
+      m_pendingSourcePosition = {};
+      if (currentPosition) {
+        navigateToSourcePosition(position);
       }
     }
     if (!m_pendingAnchor.isEmpty() && isReadMode() && adapter()) {
@@ -2670,6 +2685,7 @@ void MarkdownViewWindow2::connectEditorSignals() {
               return;
             }
             ++m_outlineContentGeneration;
+            m_pendingSourcePosition = {};
             scheduleNoteLinkHistory();
             const auto state = m_editor->sourceEditState();
             using State = vte::VMarkdownEditor::SourceEditState;
@@ -3468,6 +3484,7 @@ void MarkdownViewWindow2::onNativeProtectedLockingChanged(bool p_locking) {
   m_nativeLocking = p_locking;
   if (p_locking) {
     invalidateOutlineSourceHistory();
+    m_pendingSourcePosition = {};
   }
   emit outlineSourceChanged();
   invalidateNativeRender();
@@ -4338,14 +4355,57 @@ void MarkdownViewWindow2::clearHighlights() {
   }
 }
 
+bool MarkdownViewWindow2::pendingSourcePositionIsCurrent() const {
+  return m_pendingSourcePosition.isValid() &&
+         m_sourcePositionBufferGeneration == getBufferGeneration() &&
+         m_sourcePositionBufferRevision == getBuffer().getRevision() &&
+         m_sourcePositionEditorGeneration == m_outlineContentGeneration;
+}
+
+bool MarkdownViewWindow2::navigateToSourcePosition(const SourcePosition &p_position) {
+  if (!p_position.isValid() || !m_sourceAvailable || m_rebindingBuffer ||
+      m_readerLifecycleClosing || m_nativeLocking || !isEnabled() || !getBuffer().isValid()) {
+    return false;
+  }
+  m_pendingAnchor.clear();
+  m_inactiveReaderFileOpenSettings.reset();
+  m_pendingSourcePosition = {};
+  if (!isReadMode()) {
+    return m_editor && applySourcePosition(m_editor->getTextEdit(), p_position);
+  }
+  if (m_viewer && m_viewerReady && !m_readerResourcesSuspended && adapter()->isDocumentReady() &&
+      adapter()->documentGeneration() == m_nativeRenderToken &&
+      m_nativeRender->isCurrent(m_nativeRenderToken) && nativeRenderSourceIsCurrent()) {
+    const bool applied = adapter()->navigateToSourcePosition(p_position);
+    if (applied) {
+      m_inactiveReaderState.m_topLineNumber = -1;
+    }
+    return applied;
+  }
+  m_pendingSourcePosition = p_position;
+  m_inactiveReaderState.m_topLineNumber = -1;
+  m_sourcePositionBufferGeneration = getBufferGeneration();
+  m_sourcePositionBufferRevision = getBuffer().getRevision();
+  m_sourcePositionEditorGeneration = m_outlineContentGeneration;
+  if (isVisible() && m_readerResourcesSuspended) {
+    resumeInactiveReader();
+  }
+  return true;
+}
+
 void MarkdownViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_settings) {
   if (!m_sourceAvailable) {
+    return;
+  }
+  if (p_settings.m_sourcePosition.isValid()) {
+    navigateToSourcePosition(p_settings.m_sourcePosition);
     return;
   }
   if (p_settings.m_lineNumber < 0 && p_settings.m_anchor.isEmpty() &&
       p_settings.m_cursorOffset < 0 && !p_settings.m_searchHighlight.m_isValid) {
     return;
   }
+  m_pendingSourcePosition = {};
 
   if ((isReadMode() && !m_viewer) || m_restoreReaderStatePending) {
     m_inactiveReaderFileOpenSettings = p_settings;
@@ -5239,6 +5299,9 @@ ViewWindow2::ViewPositionState MarkdownViewWindow2::capturePositionState() const
 }
 
 void MarkdownViewWindow2::restorePositionState(const ViewPositionState &p_state) {
+  if (pendingSourcePositionIsCurrent()) {
+    return;
+  }
   if (m_mode == ViewWindowMode::Edit && m_editor) {
     applyEditorPositionState(m_editor->getTextEdit(), p_state);
   } else if (m_mode == ViewWindowMode::Read && p_state.m_topLineNumber >= 0) {

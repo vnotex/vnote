@@ -435,7 +435,15 @@ void TextViewWindow2::applySnippet() { TextViewWindowHelper::applySnippetPrompt2
 
 void TextViewWindow2::clearHighlights() { TextViewWindowHelper::clearSearchHighlights(this); }
 
+bool TextViewWindow2::navigateToSourcePosition(const SourcePosition &p_position) {
+  return m_sourceAvailable && m_editor && applySourcePosition(m_editor->getTextEdit(), p_position);
+}
+
 void TextViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_settings) {
+  if (p_settings.m_sourcePosition.isValid()) {
+    navigateToSourcePosition(p_settings.m_sourcePosition);
+    return;
+  }
   if (p_settings.m_lineNumber >= 0 && m_editor) {
     m_editor->scrollToLine(p_settings.m_lineNumber, true);
   }

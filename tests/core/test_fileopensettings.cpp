@@ -15,6 +15,7 @@ private slots:
   void testExistingFieldsUnaffected();
   void testDefaultAnchorIsEmpty();
   void testCursorOffsetRoundTrip();
+  void testSourcePositionRoundTrip();
 };
 
 void TestFileOpenSettings::testAnchorRoundTrip() {
@@ -72,6 +73,19 @@ void TestFileOpenSettings::testCursorOffsetRoundTrip() {
     FileOpenSettings restored = FileOpenSettings::fromVariantMap(map);
     QCOMPARE(restored.m_cursorOffset, 123);
   }
+}
+
+void TestFileOpenSettings::testSourcePositionRoundTrip() {
+  FileOpenSettings settings;
+  settings.m_sourcePosition = {0, 17};
+  const auto restored = FileOpenSettings::fromVariantMap(settings.toVariantMap());
+  QCOMPARE(restored.m_sourcePosition.m_start, 0);
+  QCOMPARE(restored.m_sourcePosition.m_end, 17);
+  QVERIFY(restored.m_sourcePosition.isValid());
+  QVERIFY(!FileOpenSettings::fromVariantMap({}).m_sourcePosition.isValid());
+  QVERIFY(!FileOpenSettings::fromVariantMap(
+               {{QStringLiteral("sourcePosition"), QVariantMap{{QStringLiteral("start"), 0}}}})
+               .m_sourcePosition.isValid());
 }
 
 } // namespace tests

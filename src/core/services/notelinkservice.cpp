@@ -787,6 +787,8 @@ QVector<NoteLinkRow> NoteLinkService::links(const Buffer2 &p_buffer, bool p_inco
         row.lineNumber = occurrence.lineNumber;
         row.columnStart = occurrence.sourceStart - start;
         row.columnEnd = std::min(occurrence.sourceEnd, end) - start;
+        row.sourceStart = occurrence.sourceStart;
+        row.sourceEnd = occurrence.sourceEnd;
         row.occurrenceCount = 1;
         result.append(std::move(row));
         found = true;

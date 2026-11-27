@@ -35,6 +35,8 @@ public:
 
   void setMode(ViewWindowMode p_mode) Q_DECL_OVERRIDE;
 
+  bool navigateToSourcePosition(const SourcePosition &p_position) override;
+
   int getCursorPosition() const Q_DECL_OVERRIDE;
 
   int getScrollPosition() const Q_DECL_OVERRIDE;

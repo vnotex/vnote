@@ -94,6 +94,10 @@ new QWebChannel(qt.webChannelTransport,
             window.vxcore.scrollToAnchor(p_anchor);
         });
 
+        adapter.sourcePositionRequested.connect(function(p_generation, p_sourcepos, p_lineNumber) {
+            window.vxcore.navigateToSourcePosition(p_generation, p_sourcepos, p_lineNumber);
+        });
+
         adapter.scrollRequested.connect(function(p_up) {
             window.vxcore.scroll(p_up);
         });

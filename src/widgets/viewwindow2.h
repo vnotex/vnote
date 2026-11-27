@@ -31,6 +31,8 @@ class QToolBar;
 class QMenu;
 class QResizeEvent;
 class QShortcut;
+class QTextCursor;
+class QTextDocument;
 class QTextEdit;
 class QWheelEvent;
 
@@ -227,6 +229,11 @@ public:
   // Restore a previously captured caret + scroll position after a reload.
   // Default is a no-op; subclasses override to apply the policy.
   virtual void restorePositionState(const ViewPositionState &p_state);
+
+  // Navigate a canonical source range without changing mode or editability.
+  // True means applied or accepted for source/generation-guarded deferred navigation.
+  // Views without a source projection explicitly remain unsupported.
+  virtual bool navigateToSourcePosition(const SourcePosition &) { return false; }
 
   // Set view mode (Read/Edit). Subclasses implement mode switching and UI updates.
   // Pure virtual: must be implemented by subclasses.
@@ -623,6 +630,12 @@ protected:
   void resizeEvent(QResizeEvent *p_event) Q_DECL_OVERRIDE;
 
   // ============ Editor Integration ============
+
+  // QTextDocument normalizes line endings but retains a decoded leading BOM.
+  // Invalid ranges return a null cursor; never clamp onto a different occurrence.
+  static QTextCursor sourcePositionCursor(QTextDocument *p_document,
+                                          const SourcePosition &p_position);
+  static bool applySourcePosition(QTextEdit *p_edit, const SourcePosition &p_position);
 
   // Access the ServiceLocator to retrieve application services.
   ServiceLocator &getServices() const;

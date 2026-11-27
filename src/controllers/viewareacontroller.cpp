@@ -5202,6 +5202,7 @@ void ViewAreaController::onFileAfterOpen(const FileOpenEvent &p_event) {
   settings.m_lineNumber = p_event.lineNumber;
   settings.m_cursorOffset = p_event.cursorOffset;
   settings.m_anchor = p_event.anchor;
+  settings.m_sourcePosition = p_event.sourcePosition;
   settings.m_alwaysNewWindow = p_event.alwaysNewWindow;
   settings.m_detachedView = p_event.detachedView;
   settings.m_targetWorkspaceId = p_event.targetWorkspaceId;

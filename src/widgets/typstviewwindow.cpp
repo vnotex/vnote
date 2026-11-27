@@ -1547,6 +1547,7 @@ void TypstViewWindow::connectEditorSignals() {
   connect(source, &vte::VTextEdit::contentsChanged, this, [this] {
     const QPointer<TypstViewWindow> guard(this);
     ++m_outlineContentGeneration;
+    m_pendingSourcePosition = {};
     if (!m_applyingOutlineSourceEdit)
       invalidateOutlineSourceEdits();
     else
@@ -1621,9 +1622,15 @@ void TypstViewWindow::connectEditorSignals() {
             refreshOutline(p_headings);
             if (guard)
               reconcileOutlineSourceEdit(true);
+            if (guard)
+              applyPendingSourcePosition();
           });
   connect(m_typstEditor, &vte::VTypstEditor::compileStatusChanged, this,
-          [this](vte::VTypstEditor::CompileStatus, const QString &) {
+          [this](vte::VTypstEditor::CompileStatus p_status, const QString &) {
+            if (p_status == vte::VTypstEditor::CompileStatus::Error ||
+                p_status == vte::VTypstEditor::CompileStatus::Unavailable) {
+              m_pendingSourcePosition = {};
+            }
             reconcileOutlineSourceEdit(false);
           });
   connect(m_typstEditor, &vte::VTypstEditor::modeChanged, this,
@@ -1673,6 +1680,7 @@ void TypstViewWindow::prepareBufferReplacement() {
 }
 
 void TypstViewWindow::releaseBufferResources() {
+  m_pendingSourcePosition = {};
   const QPointer<TypstViewWindow> alive(this);
   prepareBufferReplacement();
   if (!alive) {
@@ -1701,6 +1709,7 @@ void TypstViewWindow::bindBufferResources() {
 }
 
 void TypstViewWindow::syncEditorFromBuffer() {
+  m_pendingSourcePosition = {};
   const QPointer<TypstViewWindow> insertionGuard(this);
   invalidateOutlineSourceEdits();
   if (!insertionGuard)
@@ -1761,6 +1770,7 @@ void TypstViewWindow::showSourceError(const QString &p_error) {
   }
   // Keep any previous draft and its history, but never expose it as a valid save snapshot.
   m_sourceAvailable = false;
+  m_pendingSourcePosition = {};
   if (m_typstEditor) {
     m_typstEditor->setReadOnly(true);
   }
@@ -1837,6 +1847,7 @@ bool TypstViewWindow::aboutToClose(bool p_force) {
   }
   const bool accepted = ViewWindow2::aboutToClose(p_force);
   if (accepted && guard && guard->getBufferGeneration() == generation && controller) {
+    m_pendingSourcePosition = {};
     finalizeBufferImages();
     controller->setBuffer(Buffer2{});
     syncInsertionActions();
@@ -2785,6 +2796,61 @@ void TypstViewWindow::applySnippet() {
   }
 }
 
+bool TypstViewWindow::navigateToSourcePosition(const SourcePosition &p_position) {
+  if (!m_sourceAvailable || !m_editor || !m_typstEditor || !isEnabled()) {
+    return false;
+  }
+  auto cursor = sourcePositionCursor(m_editor->getTextEdit()->document(), p_position);
+  if (cursor.isNull()) {
+    return false;
+  }
+  m_pendingSourcePosition = {};
+  if (getMode() != ViewWindowMode::Read) {
+    return applySourcePosition(m_editor->getTextEdit(), p_position);
+  }
+  const auto status = m_typstEditor->compileStatus();
+  if (status == vte::VTypstEditor::CompileStatus::Error ||
+      status == vte::VTypstEditor::CompileStatus::Unavailable) {
+    return false;
+  }
+  // Forward mapping targets the range start, without exposing an editable source
+  // panel or changing the native Read presentation/read-only policy.
+  const int start = cursor.selectionStart();
+  cursor.setPosition(cursor.selectionEnd());
+  cursor.setPosition(start, QTextCursor::KeepAnchor);
+  const QPointer<TypstViewWindow> guard(this);
+  const auto generation = getBufferGeneration();
+  m_editor->getTextEdit()->setTextCursor(cursor);
+  if (!guard || generation != getBufferGeneration() || !m_sourceAvailable) {
+    return false;
+  }
+  if (status == vte::VTypstEditor::CompileStatus::Ready) {
+    m_typstEditor->showOutputAtCursor();
+    return true;
+  }
+  m_pendingSourcePosition = p_position;
+  m_sourcePositionBufferGeneration = generation;
+  m_sourcePositionBufferRevision = getBuffer().getRevision();
+  m_sourcePositionCompilationEpoch = m_typstEditor->compilationEpoch();
+  m_sourcePositionCompilationGeneration = m_typstEditor->compilationGeneration();
+  return true;
+}
+
+void TypstViewWindow::applyPendingSourcePosition() {
+  if (!m_pendingSourcePosition.isValid() ||
+      m_typstEditor->compileStatus() != vte::VTypstEditor::CompileStatus::Ready) {
+    return;
+  }
+  const auto position = m_pendingSourcePosition;
+  m_pendingSourcePosition = {};
+  if (m_sourcePositionBufferGeneration == getBufferGeneration() &&
+      m_sourcePositionBufferRevision == getBuffer().getRevision() &&
+      m_sourcePositionCompilationEpoch == m_typstEditor->compilationEpoch() &&
+      m_sourcePositionCompilationGeneration == m_typstEditor->compilationGeneration()) {
+    navigateToSourcePosition(position);
+  }
+}
+
 void TypstViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
   const QPointer<TypstViewWindow> guard(this);
   const auto generation = getBufferGeneration();
@@ -2797,6 +2863,11 @@ void TypstViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) 
   if (!isCurrent()) {
     return;
   }
+  if (p_settings.m_sourcePosition.isValid()) {
+    navigateToSourcePosition(p_settings.m_sourcePosition);
+    return;
+  }
+  m_pendingSourcePosition = {};
   if (p_settings.m_cursorOffset >= 0 || p_settings.m_searchHighlight.m_isValid) {
     revealSource();
   }

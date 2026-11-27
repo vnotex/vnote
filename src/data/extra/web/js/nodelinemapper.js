@@ -382,6 +382,41 @@ class NodeLineMapper {
         }
     }
 
+    navigateToSourcePosition(p_sourcepos, p_lineNumber) {
+        let target = null;
+        if (p_sourcepos) {
+            for (const link of this.container.querySelectorAll('a[data-sourcepos]')) {
+                if (link.getAttribute('data-sourcepos') === p_sourcepos) {
+                    target = link;
+                    break;
+                }
+            }
+        }
+        const exactLink = target !== null;
+        if (!target && Number.isInteger(p_lineNumber) && p_lineNumber >= 0) {
+            this.fetchAllNodesWithLineNumber();
+            target = this.binarySearchNodeForLineNumber(this.nodesWithSourceLine, p_lineNumber);
+        }
+        if (!target) {
+            return false;
+        }
+        for (let parent = target.parentElement; parent && parent !== this.container;
+             parent = parent.parentElement) {
+            if (parent.tagName === 'DETAILS') {
+                parent.open = true;
+            }
+        }
+        this.scrollToNode(target, false, false);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        if (exactLink) {
+            const range = document.createRange();
+            range.selectNodeContents(target);
+            selection.addRange(range);
+        }
+        return true;
+    }
+
     scrollToAnchor(p_anchor) {
         let node = document.getElementById(p_anchor);
         if (node) {

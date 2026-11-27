@@ -276,6 +276,12 @@ private slots:
   void initialMode_data();
   void initialMode();
   void statusPlacementFollowsMode();
+  void sourcePositionRead_data();
+  void sourcePositionRead();
+  void sourcePositionEdit_data();
+  void sourcePositionEdit();
+  void sourcePositionRejectsStaleDeferred_data();
+  void sourcePositionRejectsStaleDeferred();
   void sourceLinkContextMenu_data();
   void sourceLinkContextMenu();
   void sourceLinksDiscardStaleTargets();
@@ -525,6 +531,206 @@ void TestMarkdownViewWindowLazy::showWindow(Window &p_window) {
     QTRY_VERIFY(editor && editor->getTextEdit()->hasFocus());
   }
   QCoreApplication::processEvents();
+}
+
+void TestMarkdownViewWindowLazy::sourcePositionRead_data() {
+  QTest::addColumn<QString>("link");
+  QTest::addColumn<QString>("label");
+  QTest::addColumn<QString>("ending");
+  QTest::addColumn<int>("route"); // 0: live, 1: initial, 2/3: suspended before/after show.
+  QTest::addColumn<bool>("protectedNote");
+  const auto link = QStringLiteral("[same](target.md)");
+  QTest::newRow("live-same-line-unicode")
+      << link << QStringLiteral("same") << QStringLiteral("\n") << 0 << false;
+  QTest::newRow("initial-source-only")
+      << link << QStringLiteral("same") << QStringLiteral("\n") << 1 << false;
+  QTest::newRow("reference") << QStringLiteral("[same][ref]") << QStringLiteral("same")
+                             << QStringLiteral("\n") << 0 << false;
+  QTest::newRow("multiline") << QStringLiteral("[same\nlabel](target.md)")
+                             << QStringLiteral("same label") << QStringLiteral("\n") << 0 << false;
+  QTest::newRow("bom-crlf") << link << QStringLiteral("same") << QStringLiteral("\r\n") << 0
+                            << false;
+  QTest::newRow("bom-lone-cr") << link << QStringLiteral("same") << QStringLiteral("\r") << 0
+                               << false;
+  QTest::newRow("protected-source-metadata")
+      << link << QStringLiteral("same") << QStringLiteral("\n") << 0 << true;
+  QTest::newRow("suspended-before-show")
+      << link << QStringLiteral("same") << QStringLiteral("\n") << 2 << false;
+  QTest::newRow("suspended-after-show")
+      << link << QStringLiteral("same") << QStringLiteral("\n") << 3 << false;
+}
+
+void TestMarkdownViewWindowLazy::sourcePositionRead() {
+  QFETCH(QString, link);
+  QFETCH(QString, label);
+  QFETCH(QString, ending);
+  QFETCH(int, route);
+  QFETCH(bool, protectedNote);
+  QString canonical = QStringLiteral("# Source positions\n\n");
+  canonical += QStringLiteral("A paragraph before the target.\n\n").repeated(40);
+  canonical += QString::fromUtf8("前文 😀 ") + link + QLatin1Char(' ') + link;
+  canonical += QStringLiteral("\n\n[ref]: target.md\n\n");
+  canonical += QStringLiteral("A paragraph after the target.\n\n").repeated(20);
+  QString source = canonical;
+  if (ending != QLatin1String("\n")) {
+    source.replace(QStringLiteral("\n"), ending);
+    source.prepend(QChar(0xfeff));
+  }
+  const auto buffer = protectedNote
+                          ? openProtectedNote(source.toUtf8())
+                          : openNote(QStringLiteral("source-position.md"), source.toUtf8());
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Read);
+  FileOpenSettings settings;
+  settings.m_sourcePosition = {int(canonical.lastIndexOf(link)),
+                               int(canonical.lastIndexOf(link) + link.size())};
+  if (route == 1) {
+    // The request carries no legacy line, anchor or text-search admission hint.
+    window.applyFileOpenSettings(settings);
+  }
+  showWindow(window);
+  auto *reader = window.findChild<MarkdownViewer *>();
+  QVERIFY(reader);
+  QVERIFY(waitForRenderedHeading(reader, QStringLiteral("Source positions")));
+  if (route >= 2) {
+    window.hide();
+    QVERIFY(expireHiddenReader(window));
+    QVERIFY(!window.findChild<MarkdownViewer *>());
+    FileOpenSettings older;
+    older.m_anchor = QStringLiteral("source-positions");
+    window.applyFileOpenSettings(older);
+    if (route == 2)
+      window.applyFileOpenSettings(settings);
+    window.show();
+    if (route == 3)
+      window.applyFileOpenSettings(settings);
+    reader = window.findChild<MarkdownViewer *>();
+    QVERIFY(reader);
+    QVERIFY(waitForRenderedHeading(reader, QStringLiteral("Source positions")));
+  } else if (route == 0) {
+    // Exact coordinates take precedence over every old positioning mechanism.
+    settings.m_lineNumber = 0;
+    settings.m_cursorOffset = 0;
+    settings.m_anchor = QStringLiteral("source-positions");
+    settings.m_searchHighlight.m_isValid = true;
+    settings.m_searchHighlight.m_patterns = {QStringLiteral("paragraph")};
+    settings.m_searchHighlight.m_currentMatchLine = 0;
+    window.applyFileOpenSettings(settings);
+  }
+  const QString selectedSecond =
+      QStringLiteral(
+          "(() => { const links = document.querySelectorAll('a[data-sourcepos]');"
+          " const a = links[1], s = window.getSelection();"
+          " if (!a || !s || !s.rangeCount || !a.getAttribute('data-sourcepos')) return false;"
+          " const r = a.getBoundingClientRect();"
+          " return (s.anchorNode === a || a.contains(s.anchorNode)) &&"
+          " (s.focusNode === a || a.contains(s.focusNode)) &&"
+          " s.toString().replace(/\\s+/g, ' ') === '%1' &&"
+          " r.top >= 0 && r.bottom <= innerHeight && window.scrollY > 0; })()")
+          .arg(label);
+  QVERIFY(
+      QTest::qWaitFor([&] { return evaluate(reader->page(), selectedSecond).toBool(); }, 10000));
+  // Passive line/anchor restoration must not win after the exact range is displayed.
+  QTest::qWait(700);
+  QVERIFY(evaluate(reader->page(), selectedSecond).toBool());
+  QCOMPARE(window.getMode(), ViewWindowMode::Read);
+  QVERIFY(!window.findChild<MarkdownEditor *>());
+  QVERIFY(!window.navigateToSourcePosition({int(canonical.size() + 1), int(canonical.size() + 2)}));
+  const int split = canonical.indexOf(QString::fromUtf8("😀")) + 1;
+  QVERIFY(!window.navigateToSourcePosition({split, split + 1}));
+}
+
+void TestMarkdownViewWindowLazy::sourcePositionEdit_data() {
+  QTest::addColumn<bool>("readOnly");
+  QTest::newRow("editable") << false;
+  QTest::newRow("read-only") << true;
+}
+
+void TestMarkdownViewWindowLazy::sourcePositionEdit() {
+  QFETCH(bool, readOnly);
+  const QString link = QStringLiteral("[same](target.md)");
+  const QString canonical = QString::fromUtf8("前文 😀 ") + link + QLatin1Char(' ') + link +
+                            QStringLiteral("\nlast line\n");
+  const auto buffer = openNote(QStringLiteral("source-edit.md"), canonical.toUtf8());
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  // Keep a BOM in the actual document, not merely in bytes stripped by a codec.
+  auto source = canonical;
+  source.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
+  editor->setText(QChar(0xfeff) + source);
+  editor->setReadOnly(readOnly);
+  auto *edit = editor->getTextEdit();
+  QCOMPARE(edit->document()->characterAt(0), QChar(0xfeff));
+  auto *focus = QApplication::focusWidget();
+  FileOpenSettings settings;
+  const int start = canonical.lastIndexOf(link);
+  settings.m_sourcePosition = {start, int(start + link.size())};
+  settings.m_cursorOffset = 0;
+  settings.m_lineNumber = 1;
+  settings.m_searchHighlight.m_isValid = true;
+  settings.m_searchHighlight.m_patterns = {QStringLiteral("same")};
+  window.applyFileOpenSettings(settings);
+  QCOMPARE(edit->textCursor().selectionStart(), start + 1);
+  QCOMPARE(edit->textCursor().selectionEnd(), start + 1 + link.size());
+  QCOMPARE(edit->textCursor().selectedText(), link);
+  QCOMPARE(editor->isReadOnly(), readOnly);
+  QCOMPARE(window.getMode(), ViewWindowMode::Edit);
+  QCOMPARE(QApplication::focusWidget(), focus);
+  const auto selected = edit->textCursor();
+  const int split = canonical.indexOf(QString::fromUtf8("😀")) + 1;
+  QVERIFY(!window.navigateToSourcePosition({split, split + 1}));
+  QVERIFY(!window.navigateToSourcePosition({0, split}));
+  QVERIFY(!window.navigateToSourcePosition({0, int(canonical.size() + 1)}));
+  QCOMPARE(edit->textCursor().selectionStart(), selected.selectionStart());
+  QCOMPARE(edit->textCursor().selectionEnd(), selected.selectionEnd());
+}
+
+void TestMarkdownViewWindowLazy::sourcePositionRejectsStaleDeferred_data() {
+  QTest::addColumn<bool>("replace");
+  QTest::newRow("buffer-rebind") << true;
+  QTest::newRow("source-edit") << false;
+}
+
+void TestMarkdownViewWindowLazy::sourcePositionRejectsStaleDeferred() {
+  QFETCH(bool, replace);
+  const QByteArray source("# Old\n\n[same](target.md) [same](target.md)\n");
+  const auto alpha = openNote(QStringLiteral("source-old.md"), source);
+  const auto beta = openNote(QStringLiteral("source-new.md"),
+                             "# Incoming\n\n[same](target.md) [same](target.md)\n");
+  QVERIFY(alpha.isValid() && beta.isValid());
+  Window window(m_services, alpha, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  PoolBlocker pool;
+  QVERIFY(pool.started());
+  window.setMode(ViewWindowMode::Read);
+  FileOpenSettings settings;
+  const int start = source.lastIndexOf("[same]");
+  settings.m_sourcePosition = {start, start + int(QByteArray("[same](target.md)").size())};
+  window.applyFileOpenSettings(settings);
+  if (replace) {
+    FileOpenSettings incoming;
+    incoming.m_mode = ViewWindowMode::Read;
+    QVERIFY(window.replaceBuffer(beta, incoming));
+  } else {
+    // A real source edit invalidates the pending range before a new render completes.
+    window.setMode(ViewWindowMode::Edit);
+    appendDraft(editor, QStringLiteral("\nNew source\n"));
+    window.setMode(ViewWindowMode::Read);
+  }
+  pool.unblock();
+  auto *reader = window.findChild<MarkdownViewer *>();
+  QVERIFY(reader);
+  QVERIFY(waitForRenderedHeading(reader, replace ? QStringLiteral("Incoming")
+                                                 : QStringLiteral("New source")));
+  QCOMPARE(evaluate(reader->page(), QStringLiteral("window.getSelection().toString()")).toString(),
+           QString());
+  QVERIFY(window.aboutToClose(true));
+  QVERIFY(!window.navigateToSourcePosition(settings.m_sourcePosition));
 }
 
 void TestMarkdownViewWindowLazy::sourceLinkContextMenu_data() {

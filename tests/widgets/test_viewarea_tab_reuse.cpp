@@ -1085,6 +1085,11 @@ private slots:
   void cleanup();
   void missingPreferenceAndBackgroundOpen();
   void warmReaderTabSwitching();
+  void sourcePositionEditorViews_data();
+  void sourcePositionEditorViews();
+  void sourcePositionExistingMarkdownTab();
+  void sourcePositionTypstRead_data();
+  void sourcePositionTypstRead();
   void previewHostRoutingAndGeometry();
   void previewEditingCommandTargetAndVisibility();
   void previewCloseConsent();
@@ -10135,6 +10140,150 @@ void TestViewAreaTabReuse::restoreUnlockedProtectedEditors() {
   QVERIFY(!f->current()->findChild<QPushButton *>(QStringLiteral("unlockProtectedNote")));
   QCOMPARE(failures.count(), 0);
   QVERIFY(desktop.opened.isEmpty());
+}
+
+void TestViewAreaTabReuse::sourcePositionEditorViews_data() {
+  QTest::addColumn<QString>("type");
+  QTest::addColumn<bool>("readOnly");
+  QTest::newRow("text") << QStringLiteral("Text") << false;
+  QTest::newRow("text-read-only") << QStringLiteral("Text") << true;
+  QTest::newRow("typst") << QStringLiteral("Typst") << false;
+  QTest::newRow("typst-read-only") << QStringLiteral("Typst") << true;
+}
+
+void TestViewAreaTabReuse::sourcePositionEditorViews() {
+  QFETCH(QString, type);
+  QFETCH(bool, readOnly);
+  const QString canonical = QString::fromUtf8("前文 😀 same same\nlast line\n");
+  const int start = canonical.lastIndexOf(QStringLiteral("same"));
+  auto raw = canonical;
+  raw.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
+  raw.prepend(QChar(0xfeff));
+  auto source = memorySource(QStringLiteral("Source range"), type, raw.toUtf8());
+  source.readOnly = readOnly;
+  FileOpenSettings settings;
+  settings.m_mode = ViewWindowMode::Edit;
+  settings.m_forceMode = true;
+  settings.m_sourcePosition = {start, start + 4};
+  QVERIFY(f->buffers->openMemoryBuffer(source, settings).isValid());
+  auto *window = f->current();
+  QVERIFY(window);
+  auto *typst = window->findChild<vte::VTypstEditor *>();
+  auto *text = window->findChild<TextEditor *>();
+  vte::VTextEditor *editor = typst ? typst->getTextEditor() : text;
+  QVERIFY(editor);
+  auto *edit = editor->getTextEdit();
+  QCOMPARE(edit->textCursor().selectionStart(), start);
+  QCOMPARE(edit->textCursor().selectionEnd(), start + 4);
+  QCOMPARE(edit->toPlainText(), canonical);
+  QCOMPARE(editor->isReadOnly(), readOnly);
+  const auto before = edit->toPlainText();
+  auto *focus = QApplication::focusWidget();
+  settings.m_forceMode = false;
+  settings.m_cursorOffset = 0;
+  settings.m_lineNumber = 1;
+  settings.m_searchHighlight.m_isValid = true;
+  settings.m_searchHighlight.m_patterns = {QStringLiteral("same")};
+  window->applyFileOpenSettings(settings);
+  QCOMPARE(edit->textCursor().selectionStart(), start);
+  QCOMPARE(edit->textCursor().selectionEnd(), start + 4);
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("same"));
+  QCOMPARE(window->getMode(), ViewWindowMode::Edit);
+  QCOMPARE(editor->isReadOnly(), readOnly);
+  QCOMPARE(QApplication::focusWidget(), focus);
+  const int split = canonical.indexOf(QString::fromUtf8("😀")) + 1;
+  QVERIFY(!window->navigateToSourcePosition({split, split + 1}));
+  QVERIFY(!window->navigateToSourcePosition({0, split}));
+  QVERIFY(!window->navigateToSourcePosition({0, int(canonical.size() + 1)}));
+  QCOMPARE(edit->textCursor().selectionStart(), start);
+  QCOMPARE(edit->textCursor().selectionEnd(), start + 4);
+  QCOMPARE(edit->toPlainText(), before);
+}
+
+void TestViewAreaTabReuse::sourcePositionExistingMarkdownTab() {
+  const QString link = QStringLiteral("[same](target.md)");
+  const QString source = QStringLiteral("# Source\n\n") +
+                         QStringLiteral("Before target.\n\n").repeated(35) +
+                         QString::fromUtf8("前文 😀 ") + link + QLatin1Char(' ') + link +
+                         QStringLiteral("\n\nAfter target.\n\n").repeated(20);
+  QVERIFY(f->create(QStringLiteral("source-range.md"), source.toUtf8()));
+  FileOpenSettings settings;
+  settings.m_mode = ViewWindowMode::Read;
+  settings.m_forceMode = true;
+  QVERIFY(f->buffers->openBuffer(f->node(QStringLiteral("source-range.md")), settings).isValid());
+  auto *window = f->current();
+  auto *reader = window->findChild<MarkdownViewer *>();
+  QVERIFY(reader);
+  QVERIFY(waitForCurrentRender(reader, window->findChild<MarkdownRenderController *>(),
+                               QStringLiteral("Source")));
+  const int tabs = f->tabs();
+  const int start = source.lastIndexOf(link);
+  settings.m_forceMode = false;
+  settings.m_sourcePosition = {start, int(start + link.size())};
+  QVERIFY(f->buffers->openBuffer(f->node(QStringLiteral("source-range.md")), settings).isValid());
+  QCOMPARE(f->current(), window);
+  QCOMPARE(f->tabs(), tabs);
+  QCOMPARE(window->getMode(), ViewWindowMode::Read);
+  const auto selected =
+      QStringLiteral("(() => { const a = document.querySelectorAll('a[data-sourcepos]')[1];"
+                     " const s = window.getSelection(); if (!a || !s) return false;"
+                     " const r = a.getBoundingClientRect(); return s.toString() === 'same' &&"
+                     " (s.anchorNode === a || a.contains(s.anchorNode)) &&"
+                     " r.top >= 0 && r.bottom <= innerHeight && scrollY > 0; })()");
+  QVERIFY(QTest::qWaitFor([&] { return evaluate(reader->page(), selected).toBool(); }, 10000));
+}
+
+void TestViewAreaTabReuse::sourcePositionTypstRead_data() {
+  QTest::addColumn<bool>("deferred");
+  QTest::newRow("current-output") << false;
+  QTest::newRow("initial-compilation") << true;
+}
+
+void TestViewAreaTabReuse::sourcePositionTypstRead() {
+  QFETCH(bool, deferred);
+  const QString canonical =
+      QString::fromUtf8("// 前文 😀\n") +
+      QStringLiteral("#set page(width:320pt,height:440pt,margin:20pt)\n"
+                     "First page\n#pagebreak()\nSecond page\n#pagebreak()\nThird target\n");
+  const int start = canonical.indexOf(QStringLiteral("Third target"));
+  auto raw = canonical;
+  raw.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
+  raw.prepend(QChar(0xfeff));
+  auto source =
+      memorySource(QStringLiteral("Read source position"), QStringLiteral("Typst"), raw.toUtf8());
+  source.readOnly = true;
+  FileOpenSettings settings;
+  settings.m_mode = ViewWindowMode::Read;
+  settings.m_forceMode = true;
+  if (deferred)
+    settings.m_sourcePosition = {start, start + 12};
+  QVERIFY(f->buffers->openMemoryBuffer(source, settings).isValid());
+  auto *window = f->current();
+  auto *typst = window->findChild<vte::VTypstEditor *>();
+  QVERIFY(typst);
+  auto *edit = typst->getTextEditor()->getTextEdit();
+  QCOMPARE(edit->toPlainText(), canonical);
+  QTRY_COMPARE_WITH_TIMEOUT(typst->compileStatus(), vte::VTypstEditor::CompileStatus::Ready, 15000);
+  QTRY_COMPARE_WITH_TIMEOUT(typst->pdfPageCount(), 3, 15000);
+  if (!deferred) {
+    typst->fitPdfPage();
+    typst->goToPdfPage(0);
+    QTRY_COMPARE(typst->currentPdfPage(), 0);
+    auto *focus = QApplication::focusWidget();
+    QVERIFY(window->navigateToSourcePosition({start, start + 12}));
+    QCOMPARE(QApplication::focusWidget(), focus);
+  }
+  QTRY_COMPARE_WITH_TIMEOUT(typst->currentPdfPage(), 2, 10000);
+  QCOMPARE(edit->textCursor().selectionStart(), start);
+  QCOMPARE(edit->textCursor().selectionEnd(), start + 12);
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("Third target"));
+  QCOMPARE(window->getMode(), ViewWindowMode::Read);
+  QCOMPARE(typst->mode(), vte::VTypstEditor::Mode::Read);
+  QVERIFY(typst->isReadOnly());
+  QVERIFY(!edit->isVisible());
+  const int split = canonical.indexOf(QString::fromUtf8("😀")) + 1;
+  QVERIFY(!window->navigateToSourcePosition({split, split + 1}));
+  QVERIFY(!window->navigateToSourcePosition({0, int(canonical.size() + 1)}));
 }
 
 void TestViewAreaTabReuse::nativeTextAndMindMap() {

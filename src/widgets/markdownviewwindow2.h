@@ -74,6 +74,8 @@ public:
 
   void setMode(ViewWindowMode p_mode) Q_DECL_OVERRIDE;
 
+  bool navigateToSourcePosition(const SourcePosition &p_position) override;
+
   void setVisible(bool p_visible) override;
 
   void fetchNavigationTargets(NavigationTargetsCallback p_callback) override;
@@ -191,6 +193,7 @@ private:
   void requestEditorNativeRender(int p_lineNumber = -1);
   void renderNativeDocument(const QSharedPointer<const vte::MarkdownDocument> &p_document);
   bool nativeRenderSourceIsCurrent() const;
+  bool pendingSourcePositionIsCurrent() const;
 
   void updateJobRenderContext();
 
@@ -394,6 +397,10 @@ private:
   bool m_preparingPresentation = false;
   quint64 m_presentationGeneration = 0;
   QString m_pendingAnchor;
+  SourcePosition m_pendingSourcePosition;
+  quint64 m_sourcePositionBufferGeneration = 0;
+  int m_sourcePositionBufferRevision = -1;
+  quint64 m_sourcePositionEditorGeneration = 0;
   MarkdownEditorConfig::EditViewMode m_editViewMode = MarkdownEditorConfig::EditViewMode::EditOnly;
 
   // Runtime on/off for in-place preview (toolbar toggle). Not persisted; mirrors

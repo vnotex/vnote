@@ -30,6 +30,8 @@ private slots:
   void unavailableRegisteredTargetNeverFallsBack();
   void oneOpenCheckAcrossControllersAndNoWritesOnDecline();
   void staleProposalIsRejected();
+  void backlinksRetainExactCanonicalRanges();
+  void changedSourceDoesNotNavigateToAnOldRange();
 
 private:
   QTemporaryDir m_directory;
@@ -194,6 +196,84 @@ void TestNoteLinkController::staleProposalIsRejected() {
                                   QStringLiteral("moved-again.md")));
   QVERIFY(!controller.acceptRepair(m_source, QString::fromUtf8(m_text), 1, plan));
   QCOMPARE(m_source.getContentRaw(), m_text);
+}
+
+void TestNoteLinkController::backlinksRetainExactCanonicalRanges() {
+  QVERIFY(m_buffers->closeBuffer(m_source.id()));
+  m_source = {};
+  const QString canonical =
+      QString::fromUtf8("前😀 [target](target.md#heading), [target](target.md#heading)\n"
+                        "[multi\nline](target.md#heading)\n");
+  auto raw = canonical;
+  raw.replace(QLatin1Char('\n'), QStringLiteral("\r\n"));
+  raw.prepend(QChar(0xfeff));
+  QFile source(m_notebooks->buildAbsolutePath(m_notebook, QStringLiteral("source.md")));
+  QVERIFY(source.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  const auto bytes = raw.toUtf8();
+  QCOMPARE(source.write(bytes), bytes.size());
+  source.close();
+  const auto target = m_buffers->openBuffer({m_notebook, QStringLiteral("target.md")});
+  QVERIFY(target.isValid());
+  NoteLinkController controller(m_services);
+  const auto rows = controller.links(target, true);
+  QCOMPARE(rows.size(), 3);
+  QVector<FileOpenEvent> opened;
+  const auto hook = m_hooks->addAction<FileOpenEvent>(
+      HookNames::FileAfterOpen,
+      [&](HookContext &, const FileOpenEvent &event) { opened.append(event); });
+  FileOpenSettings settings;
+  settings.m_targetWorkspaceId = QStringLiteral("source-workspace");
+  settings.m_sourcePosition = {0, 1};
+  settings.m_lineNumber = 99;
+  settings.m_anchor = QStringLiteral("unrelated");
+  settings.m_searchHighlight.m_isValid = true;
+  settings.m_searchHighlight.m_patterns = {QStringLiteral("old search")};
+  controller.activate(target, rows.at(1), true, settings);
+  QCOMPARE(opened.size(), 1);
+  QCOMPARE(opened.last().filePath, QStringLiteral("source.md"));
+  const int second = canonical.indexOf(QStringLiteral("[target]"), rows.first().sourceEnd);
+  QCOMPARE(opened.last().sourcePosition.m_start, second);
+  QCOMPARE(opened.last().sourcePosition.m_end,
+           second + QStringLiteral("[target](target.md#heading)").size());
+  QCOMPARE(opened.last().targetWorkspaceId, settings.m_targetWorkspaceId);
+  QCOMPARE(opened.last().lineNumber, -1);
+  QVERIFY(opened.last().anchor.isEmpty());
+  QVERIFY(opened.last().searchPatterns.isEmpty());
+  controller.activate(target, rows.last(), true);
+  QCOMPARE(opened.size(), 2);
+  const auto position = opened.last().sourcePosition;
+  QCOMPARE(canonical.mid(position.m_start, position.m_end - position.m_start),
+           QStringLiteral("[multi\nline](target.md#heading)"));
+  m_hooks->removeAction(hook);
+}
+
+void TestNoteLinkController::changedSourceDoesNotNavigateToAnOldRange() {
+  const auto target = m_buffers->openBuffer({m_notebook, QStringLiteral("target.md")});
+  QVERIFY(target.isValid());
+  NoteLinkController controller(m_services);
+  const auto rows = controller.links(target, true);
+  QCOMPARE(rows.size(), 1);
+  QVERIFY(m_buffers->closeBuffer(m_source.id()));
+  m_source = {};
+  QFile source(m_notebooks->buildAbsolutePath(m_notebook, QStringLiteral("source.md")));
+  QVERIFY(source.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  QVERIFY(source.write("prefix [target](target.md#heading)\n") > 0);
+  source.close();
+  QVector<FileOpenEvent> opened;
+  const auto hook = m_hooks->addAction<FileOpenEvent>(
+      HookNames::FileAfterOpen,
+      [&](HookContext &, const FileOpenEvent &event) { opened.append(event); });
+  QSignalSpy warning(&controller, &NoteLinkController::statusMessage);
+  FileOpenSettings settings;
+  settings.m_sourcePosition = {0, 5};
+  controller.activate(target, rows.first(), true, settings);
+  QCOMPARE(opened.size(), 1);
+  QCOMPARE(opened.last().filePath, QStringLiteral("source.md"));
+  QVERIFY(!opened.last().sourcePosition.isValid());
+  QCOMPARE(opened.last().lineNumber, -1);
+  QVERIFY(opened.last().searchPatterns.isEmpty());
+  QCOMPARE(warning.size(), 1);
+  m_hooks->removeAction(hook);
 }
 
 int main(int argc, char **argv) {

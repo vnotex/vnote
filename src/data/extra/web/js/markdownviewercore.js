@@ -360,6 +360,16 @@ class MarkdownViewerCore extends VXCore {
         return { href: target.href, url: target.url };
     }
 
+    navigateToSourcePosition(p_generation, p_sourcepos, p_lineNumber) {
+        if (!this.initialized || !p_generation || p_generation !== this.documentGeneration
+            || this.numOfOngoingWorkers > 0 || this.pendingData.document !== null) {
+            return false;
+        }
+        this.pendingData.lineNumber = -1;
+        this.pendingData.anchor = null;
+        return this.nodeLineMapper.navigateToSourcePosition(p_sourcepos, p_lineNumber);
+    }
+
     scrollToLine(p_lineNumber) {
         if (p_lineNumber < 0) {
             return;

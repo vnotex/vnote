@@ -138,6 +138,9 @@ QVariantMap FileOpenEvent::toVariantMap() const {
   m[QStringLiteral("lineNumber")] = lineNumber;
   m[QStringLiteral("cursorOffset")] = cursorOffset;
   m[QStringLiteral("anchor")] = anchor;
+  if (sourcePosition.isValid()) {
+    m[QStringLiteral("sourcePosition")] = sourcePosition.toVariantMap();
+  }
   m[QStringLiteral("alwaysNewWindow")] = alwaysNewWindow;
   m[QStringLiteral("detachedView")] = detachedView;
   m[QStringLiteral("targetWorkspaceId")] = targetWorkspaceId;
@@ -166,6 +169,8 @@ FileOpenEvent FileOpenEvent::fromVariantMap(const QVariantMap &p_args) {
   e.lineNumber = p_args.value(QStringLiteral("lineNumber"), -1).toInt();
   e.cursorOffset = p_args.value(QStringLiteral("cursorOffset"), -1).toInt();
   e.anchor = p_args.value(QStringLiteral("anchor")).toString();
+  e.sourcePosition =
+      SourcePosition::fromVariantMap(p_args.value(QStringLiteral("sourcePosition")).toMap());
   e.alwaysNewWindow = p_args.value(QStringLiteral("alwaysNewWindow")).toBool();
   e.detachedView = p_args.value(QStringLiteral("detachedView")).toBool();
   e.targetWorkspaceId = p_args.value(QStringLiteral("targetWorkspaceId")).toString();

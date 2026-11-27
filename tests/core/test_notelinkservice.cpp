@@ -198,6 +198,11 @@ void TestNoteLinkService::ordinarySaveRegistersExistingTargetsAndRebuildPreserve
   QCOMPARE(rows.first().context,
            QStringLiteral("[first](target.md#heading) [second](target.md#heading)"));
   QCOMPARE(rows.first().columnStart, 0);
+  QCOMPARE(rows.first().sourceStart, 0);
+  QCOMPARE(rows.first().sourceEnd, QStringLiteral("[first](target.md#heading)").size());
+  QCOMPARE(rows.last().sourceStart, m_text.indexOf(QStringLiteral("[second]")));
+  QCOMPARE(m_text.mid(rows.last().sourceStart, rows.last().sourceEnd - rows.last().sourceStart),
+           QStringLiteral("[second](target.md#heading)"));
   QCOMPARE(rows.first().targetId, m_target);
   QVERIFY(!QFileInfo::exists(
       m_notebooks->buildAbsolutePath(m_notebook, QStringLiteral("does-not-exist.md"))));

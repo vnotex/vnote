@@ -8,6 +8,24 @@
 
 namespace vnotex {
 
+// Half-open UTF-16 range in the canonical source snapshot: remove one leading
+// U+FEFF and normalize CRLF/lone CR to LF. Views translate to their own document.
+struct SourcePosition {
+  int m_start = -1;
+  int m_end = -1;
+
+  bool isValid() const { return m_start >= 0 && m_end >= m_start; }
+
+  QVariantMap toVariantMap() const {
+    return {{QStringLiteral("start"), m_start}, {QStringLiteral("end"), m_end}};
+  }
+
+  static SourcePosition fromVariantMap(const QVariantMap &p_map) {
+    return {p_map.value(QStringLiteral("start"), -1).toInt(),
+            p_map.value(QStringLiteral("end"), -1).toInt()};
+  }
+};
+
 // Search highlight context for in-page search highlighting after opening a file.
 // Plain value struct — not a QObject.
 struct SearchHighlightContext {
@@ -83,6 +101,9 @@ struct FileOpenSettings {
   // Anchor (e.g. heading slug) to scroll to after opening the file.
   QString m_anchor;
 
+  // Exact source navigation takes precedence over line, anchor, caret and search.
+  SourcePosition m_sourcePosition;
+
   // True bypasses replacing another note; false follows the new-tab preference.
   bool m_alwaysNewWindow = false;
 
@@ -124,6 +145,9 @@ struct FileOpenSettings {
         QVariant::fromValue<quint64>(m_previewSourceGeneration);
     if (!m_anchor.isEmpty()) {
       map[QStringLiteral("anchor")] = m_anchor;
+    }
+    if (m_sourcePosition.isValid()) {
+      map[QStringLiteral("sourcePosition")] = m_sourcePosition.toVariantMap();
     }
     if (m_searchHighlight.m_isValid) {
       map[QStringLiteral("searchHighlight")] = m_searchHighlight.toVariantMap();
@@ -179,6 +203,8 @@ struct FileOpenSettings {
     if (p_map.contains(QStringLiteral("anchor"))) {
       s.m_anchor = p_map.value(QStringLiteral("anchor")).toString();
     }
+    s.m_sourcePosition =
+        SourcePosition::fromVariantMap(p_map.value(QStringLiteral("sourcePosition")).toMap());
     if (p_map.contains(QStringLiteral("searchHighlight"))) {
       s.m_searchHighlight = SearchHighlightContext::fromVariantMap(
           p_map.value(QStringLiteral("searchHighlight")).toMap());

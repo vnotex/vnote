@@ -8,12 +8,14 @@
 #include <QUrl>
 
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <utility>
 
 #include "../outlineprovider.h"
 #include "graphvizhelper.h"
 #include "plantumlhelper.h"
+#include <core/fileopensettings.h>
 #include <core/logging.h>
 #include <core/servicelocator.h>
 #include <gui/utils/imageutils.h>
@@ -145,6 +147,7 @@ void MarkdownViewerAdapter::setProtectedView(bool p_protected) {
     return;
   }
   m_protectedView = p_protected;
+  m_source.clear();
   // A protection transition never carries formulas or authorization into another mode.
   revokeProtectedTypst();
 }
@@ -217,7 +220,7 @@ void MarkdownViewerAdapter::activateLink(const QString &p_generation, const QStr
 }
 
 void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString &p_html,
-                                            int p_lineNumber) {
+                                            int p_lineNumber, const QByteArray &p_source) {
   if (p_generation.isEmpty()) {
     return;
   }
@@ -229,6 +232,7 @@ void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString 
   m_generation = p_generation;
   m_finishedGeneration.clear();
   m_pendingHtml = p_html;
+  m_source = p_source;
   m_pendingLineNumber = p_lineNumber;
   m_hasPendingHtml = true;
   const auto resetGeneration = getResetGeneration();
@@ -319,6 +323,110 @@ void MarkdownViewerAdapter::scrollToPosition(const Position &p_pos) {
     // Anchor.
     scrollToAnchor(p_pos.m_anchor);
   }
+}
+
+bool MarkdownViewerAdapter::navigateToSourcePosition(const SourcePosition &p_position) {
+  if (!isDocumentReady() || !p_position.isValid() || m_source.isNull()) {
+    return false;
+  }
+
+  // Canonical offsets exclude one BOM and count each line ending once. Columns
+  // still address the original UTF-8 bytes retained with this rendered generation.
+  const auto *bytes = reinterpret_cast<const unsigned char *>(m_source.constData());
+  const auto size = m_source.size();
+  qsizetype index = size >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
+  qsizetype offset = 0;
+  qsizetype line = 1;
+  qsizetype column = index + 1;
+  qsizetype startLine = 0;
+  qsizetype startColumn = 0;
+  qsizetype endLine = 0;
+  qsizetype endColumn = 0;
+  for (;;) {
+    if (offset == p_position.m_start) {
+      startLine = line;
+      startColumn = column;
+    }
+    if (offset == p_position.m_end) {
+      break;
+    }
+    if (index == size) {
+      return false;
+    }
+
+    const auto first = bytes[index];
+    int byteCount = 1;
+    int units = 1;
+    const bool newline = first == '\r' || first == '\n';
+    if (first == '\r' && index + 1 < size && bytes[index + 1] == '\n') {
+      byteCount = 2;
+    } else if (first >= 0x80) {
+      uint scalar;
+      if (first >= 0xc2 && first <= 0xdf) {
+        byteCount = 2;
+        scalar = first & 0x1f;
+      } else if (first >= 0xe0 && first <= 0xef) {
+        byteCount = 3;
+        scalar = first & 0x0f;
+      } else if (first >= 0xf0 && first <= 0xf4) {
+        byteCount = 4;
+        scalar = first & 0x07;
+      } else {
+        return false;
+      }
+      if (size - index < byteCount) {
+        return false;
+      }
+      for (int part = 1; part < byteCount; ++part) {
+        const auto next = bytes[index + part];
+        if ((next & 0xc0) != 0x80) {
+          return false;
+        }
+        scalar = (scalar << 6) | (next & 0x3f);
+      }
+      if ((byteCount == 3 && scalar < 0x800) || (byteCount == 4 && scalar < 0x10000) ||
+          (scalar >= 0xd800 && scalar <= 0xdfff) || scalar > 0x10ffff) {
+        return false;
+      }
+      units = scalar > 0xffff ? 2 : 1;
+    }
+    if (offset + units > p_position.m_end) {
+      return false;
+    }
+    endLine = line;
+    endColumn = column + byteCount - 1;
+    index += byteCount;
+    offset += units;
+    if (newline) {
+      ++line;
+      column = 1;
+    } else {
+      column += byteCount;
+    }
+  }
+  // A skipped start is the middle of a UTF-16 surrogate pair.
+  if (startLine == 0) {
+    return false;
+  }
+  QString sourcepos;
+  if (p_position.m_start != p_position.m_end) {
+    // Four signed 64-bit coordinates and separators fit without a terminator.
+    std::array<char, 80> coordinates;
+    auto *out = coordinates.data();
+    auto *const end = coordinates.data() + coordinates.size();
+    out = std::to_chars(out, end, startLine).ptr;
+    *out++ = ':';
+    out = std::to_chars(out, end, startColumn).ptr;
+    *out++ = '-';
+    out = std::to_chars(out, end, endLine).ptr;
+    *out++ = ':';
+    out = std::to_chars(out, end, endColumn).ptr;
+    sourcepos = QString::fromLatin1(coordinates.data(), out - coordinates.data());
+  }
+  // Signal delivery may retire or delete the adapter; retain no references into it.
+  const auto generation = m_generation;
+  emit sourcePositionRequested(generation, sourcepos, static_cast<int>(startLine - 1));
+  return true;
 }
 
 int MarkdownViewerAdapter::getTopLineNumber() const { return m_topLineNumber; }
@@ -537,6 +645,7 @@ void MarkdownViewerAdapter::reset() {
   m_generation.clear();
   m_finishedGeneration.clear();
   m_pendingHtml.clear();
+  m_source.clear();
   m_pendingLineNumber = -1;
   m_hasPendingHtml = false;
   // Base reset clears pending actions even if the page was already unready.

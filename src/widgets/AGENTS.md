@@ -15,6 +15,16 @@ confirmed Refresh link metadata scope. Missing source occurrences are status row
 passages/positions. Guard synchronous refresh reentrancy; source snippet capture is observational.
 Reuse `type_link_editor.svg`; no additional shortcut/default is required.
 
+Backlink activation carries a canonical `SourcePosition` through file-open settings, not a
+search string. Its half-open UTF-16 offsets refer to source with one leading BOM removed and
+CRLF/lone CR normalized to LF. `ViewWindow2::navigateToSourcePosition()` is unsupported by
+default; Markdown, Text, TODO and Typst translate it into their own source projection without
+changing mode or read-only state. Editor navigation rejects invalid/split-surrogate ranges.
+Markdown reader navigation uses source coordinates emitted on the actual rendered link, tied
+to the current native HTML generation; never locate an occurrence by label or destination URL.
+Pending source navigation must not survive source changes or buffer replacement, or be
+overridden by saved reader scroll restoration. These are transient requests, not config fields.
+
 `MarkdownViewWindow2` hosts the batched repair dialog only for an active foreground binding.
 Reader acceptance creates the editor, revalidates the unchanged source, then changes destination
 spans in one native undo block. Track real document undo/redo states and new-command serials;

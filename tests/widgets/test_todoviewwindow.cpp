@@ -774,6 +774,8 @@ private slots:
   void taskClickTogglesDetails();
   void groupSourceNavigation_data();
   void groupSourceNavigation();
+  void sourcePositionNavigation_data();
+  void sourcePositionNavigation();
   void tasksOnlyNavigation_data();
   void tasksOnlyNavigation();
   void tasksOnlyFindAndReplace();
@@ -5322,6 +5324,87 @@ void TestTodoViewWindow::groupSourceNavigation() {
   QCOMPARE(window->getLatestContent().toUtf8(), source);
   QVERIFY(window->getSourceEditor()->isHidden());
   QVERIFY(!window->isModified());
+}
+
+void TestTodoViewWindow::sourcePositionNavigation_data() {
+  QTest::addColumn<QString>("needle");
+  QTest::addColumn<QString>("itemKey");
+  QTest::addColumn<QString>("listKey");
+  QTest::newRow("task-boundary") << QStringLiteral("- [ ] Gamma") << QStringLiteral("id:gamma")
+                                 << QStringLiteral("id:personal");
+  QTest::newRow("completed") << QStringLiteral("- [x] Done") << QStringLiteral("id:done")
+                             << QStringLiteral("id:work");
+  QTest::newRow("list-boundary") << QStringLiteral("## Personal") << QString()
+                                 << QStringLiteral("id:personal");
+  QTest::newRow("group") << QStringLiteral("# Empty") << QString() << QString();
+}
+
+void TestTodoViewWindow::sourcePositionNavigation() {
+  QFETCH(QString, needle);
+  QFETCH(QString, itemKey);
+  QFETCH(QString, listKey);
+  createArea();
+  QString canonical = QString::fromUtf8(c_source);
+  canonical.replace(QStringLiteral("## Work"), QString::fromUtf8("## 工作 😀 Work"));
+  canonical += QStringLiteral("\n# Empty\n<!-- todo-group: {\"id\":\"empty\"} -->\n");
+  auto raw = canonical;
+  raw.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
+  raw.prepend(QChar(0xfeff));
+  auto source = memorySource(QStringLiteral("Exact source planner"), raw.toUtf8());
+  source.readOnly = true;
+  FileOpenSettings settings;
+  settings.m_forceMode = true;
+  settings.m_mode = ViewWindowMode::Read;
+  QVERIFY(m_buffers->openMemoryBuffer(source, settings).isValid());
+  auto *window = current();
+  QVERIFY(window);
+  QCOMPARE(window->getSourceEditor()->toPlainText(), canonical);
+  auto *controller = window->getController();
+  QVERIFY(controller->getDocument().isValid());
+  controller->setView(TodoViewKind::MyDay);
+  controller->setSearch(QStringLiteral("missing"));
+  controller->setTagFilter(QStringLiteral("missing"));
+  controller->setCompletedExpanded(false);
+  focusTasks(window);
+  auto *focus = QApplication::focusWidget();
+  const auto before = window->getSourceEditor()->toPlainText();
+  const int start = canonical.indexOf(needle);
+  QVERIFY(start >= 0);
+  settings.m_forceMode = false;
+  settings.m_sourcePosition = {start, int(start + needle.size())};
+  settings.m_cursorOffset = 0;
+  settings.m_lineNumber = 0;
+  settings.m_searchHighlight.m_isValid = true;
+  settings.m_searchHighlight.m_currentMatchLine = 0;
+  settings.m_searchHighlight.m_patterns = {QStringLiteral("not a task filter")};
+  window->applyFileOpenSettings(settings);
+  QCOMPARE(window->getMode(), ViewWindowMode::Read);
+  QCOMPARE(QApplication::focusWidget(), focus);
+  QVERIFY(window->getSourceEditor()->isHidden());
+  QVERIFY(window->getSourceEditor()->isReadOnly());
+  if (listKey.isEmpty()) {
+    QCOMPARE(window->getTodoEditor()->selectedGroupKey(), QStringLiteral("id:empty"));
+  } else {
+    QCOMPARE(controller->getProjection().m_view, TodoViewKind::List);
+    QCOMPARE(controller->getProjection().m_listKey, listKey);
+    QVERIFY(controller->getProjection().m_search.isEmpty());
+    QVERIFY(controller->getProjection().m_tag.isEmpty());
+    QCOMPARE(controller->getSelectedItemKey(), itemKey);
+    if (itemKey == QLatin1String("id:done"))
+      QVERIFY(controller->getProjection().m_completedExpanded);
+    if (!itemKey.isEmpty())
+      QCOMPARE(control<QListView>(window, "todoTasks")->currentIndex().row(),
+               controller->getTaskModel()->rowForKey(itemKey));
+  }
+  const auto selected = controller->getSelectedItemKey();
+  const auto group = window->getTodoEditor()->selectedGroupKey();
+  const int split = canonical.indexOf(QString::fromUtf8("😀")) + 1;
+  QVERIFY(!window->navigateToSourcePosition({split, split + 1}));
+  QVERIFY(!window->navigateToSourcePosition({0, split}));
+  QVERIFY(!window->navigateToSourcePosition({0, int(canonical.size() + 1)}));
+  QCOMPARE(controller->getSelectedItemKey(), selected);
+  QCOMPARE(window->getTodoEditor()->selectedGroupKey(), group);
+  QCOMPARE(window->getSourceEditor()->toPlainText(), before);
 }
 
 void TestTodoViewWindow::tasksOnlyNavigation_data() {

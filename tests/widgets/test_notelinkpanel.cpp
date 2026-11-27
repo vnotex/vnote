@@ -64,7 +64,8 @@ private:
   QString m_notebook;
   Buffer2 m_source;
   Buffer2 m_target;
-  const QByteArray m_text = "First [target](target.md).\nSecond [target](target.md).\n";
+  const QByteArray m_text =
+      "First [target](target.md).\nSecond [target](target.md), [target](target.md).\n";
 };
 
 void TestNoteLinkPanel::init() {
@@ -179,7 +180,7 @@ void TestNoteLinkPanel::backlinksShowSourcePassagesAndNavigate() {
   QCOMPARE(model->rowCount(), 1);
   const auto source = model->index(0, 0);
   QCOMPARE(source.data().toString(), QStringLiteral("source.md"));
-  QCOMPARE(model->rowCount(source), 2);
+  QCOMPARE(model->rowCount(source), 3);
   const auto first = model->index(0, 0, source);
   QVERIFY(first.data().toString().contains(QStringLiteral("First [target](target.md).")));
   QCOMPARE(first.data(SearchResultModel::LineNumberRole).toInt(), 1);
@@ -190,11 +191,22 @@ void TestNoteLinkPanel::backlinksShowSourcePassagesAndNavigate() {
   m_panel->incomingList()->resultActivated(first);
   QVERIFY(!opened.isEmpty());
   QCOMPARE(opened.last().filePath, QStringLiteral("source.md"));
-  QCOMPARE(opened.last().lineNumber, 0);
+  QCOMPARE(opened.last().sourcePosition.m_start, 6);
+  QCOMPARE(opened.last().sourcePosition.m_end, 25);
+  QCOMPARE(opened.last().lineNumber, -1);
+  QVERIFY(opened.last().searchPatterns.isEmpty());
   const auto second = model->index(1, 0, source);
   m_panel->incomingList()->resultActivated(second);
   QCOMPARE(opened.last().filePath, QStringLiteral("source.md"));
-  QCOMPARE(opened.last().lineNumber, 1);
+  QCOMPARE(opened.last().sourcePosition.m_start, 34);
+  QCOMPARE(opened.last().sourcePosition.m_end, 53);
+  QCOMPARE(opened.last().lineNumber, -1);
+  QVERIFY(opened.last().searchPatterns.isEmpty());
+  const auto duplicate = model->index(2, 0, source);
+  m_panel->incomingList()->resultActivated(duplicate);
+  QCOMPARE(opened.last().sourcePosition.m_start, 55);
+  QCOMPARE(opened.last().sourcePosition.m_end, 74);
+  QVERIFY(opened.last().searchPatterns.isEmpty());
   m_hooks->removeAction(hook);
 }
 

@@ -17,6 +17,11 @@ binding before filesystem existence or normalized-URL fallback. A registered una
 ambiguous, or pending identity must not open another file at the old path. Normal preview,
 new-tab, anchor and detached-workspace routing remain authoritative.
 
+Backlinks revalidate the selected occurrence's complete canonical source span and pass it as
+`FileOpenSettings::m_sourcePosition`; they never populate search highlights or guess a cached
+line. Stale passages still open the source with a warning and no position request. Preserve
+the source range through typed file-open hooks and workspace routing; views own positioning.
+
 On the first foreground display of a source buffer lifetime, obtain one shared repair-check
 lease and present one batch. Keep unchanged is the default. Revalidate source/metadata, target
 locations, view generation, document revision and active writer after the modal interaction;

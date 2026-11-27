@@ -15,6 +15,7 @@
 #include <QTextBlock>
 #include <QTextDocument>
 
+#include <vtextedit/markdowndocument.h>
 #include <vtextedit/markdowneditorconfig.h>
 #include <vtextedit/markdownhighlighter.h>
 #include <vtextedit/previewdata.h>
@@ -27,6 +28,7 @@
 #include <vtextedit/vtextedit.h>
 
 #include <controllers/markdownwebjobcontroller.h>
+#include <core/fileopensettings.h>
 #include <core/servicelocator.h>
 #include <widgets/editors/graphvizhelper.h>
 #include <widgets/editors/markdownvieweradapter.h>
@@ -68,7 +70,182 @@ private slots:
   void graphCallbacksFollowDocumentLifetime_data();
   void graphCallbacksFollowDocumentLifetime();
   void contentExtractionRequiresCurrentFinishedGeneration();
+  void sourcePositionsMapCanonicalOffsets_data();
+  void sourcePositionsMapCanonicalOffsets();
+  void sourcePositionsRejectInvalidRanges_data();
+  void sourcePositionsRejectInvalidRanges();
+  void sourcePositionsRequireCurrentDocument();
 };
+
+void TestMarkdownViewerAdapterAnchor::sourcePositionsMapCanonicalOffsets_data() {
+  QTest::addColumn<QByteArray>("source");
+  QTest::addColumn<int>("start");
+  QTest::addColumn<int>("end");
+  QTest::addColumn<QString>("sourcepos");
+  QTest::addColumn<int>("line");
+  QTest::addColumn<bool>("renderedLink");
+  const auto unicode = QStringLiteral("\u00e9 \U0001f600 [x](n) [x](n)").toUtf8();
+  const auto bom = QByteArray::fromHex("efbbbf");
+  QTest::newRow("unicode-first") << unicode << 5 << 11 << QStringLiteral("1:9-1:14") << 0 << true;
+  QTest::newRow("unicode-duplicate")
+      << unicode << 12 << 18 << QStringLiteral("1:16-1:21") << 0 << true;
+  QTest::newRow("bom-first") << bom + unicode << 5 << 11 << QStringLiteral("1:12-1:17") << 0
+                             << true;
+  QTest::newRow("bom-duplicate") << bom + unicode << 12 << 18 << QStringLiteral("1:19-1:24") << 0
+                                 << true;
+  const auto endings = bom + QByteArray("[x](n)\r\n[x](n)\r[x](n)\n[x](n)");
+  QTest::newRow("crlf") << endings << 7 << 13 << QStringLiteral("2:1-2:6") << 1 << true;
+  QTest::newRow("lone-cr") << endings << 14 << 20 << QStringLiteral("3:1-3:6") << 2 << true;
+  QTest::newRow("lf") << endings << 21 << 27 << QStringLiteral("4:1-4:6") << 3 << true;
+  QTest::newRow("multiline") << QByteArray("[a\r\nb](n)") << 0 << 8 << QStringLiteral("1:1-2:5")
+                             << 0 << true;
+  QTest::newRow("reference-duplicate") << QByteArray("[same][id] [same][id]\n\n[id]: n\n") << 11
+                                       << 21 << QStringLiteral("1:12-1:21") << 0 << true;
+  QTest::newRow("wiki-duplicate") << QByteArray("[[n|x]] [[n|x]]") << 8 << 15
+                                  << QStringLiteral("1:9-1:15") << 0 << true;
+  QTest::newRow("inclusive-final-byte") << QStringLiteral("\u00e9\U0001f600").toUtf8() << 0 << 3
+                                        << QStringLiteral("1:1-1:6") << 0 << false;
+  QTest::newRow("supplementary-scalar") << QStringLiteral("\u00e9\U0001f600").toUtf8() << 1 << 3
+                                        << QStringLiteral("1:3-1:6") << 0 << false;
+  QTest::newRow("crlf-final-byte")
+      << QByteArray("a\r\n") << 0 << 2 << QStringLiteral("1:1-1:3") << 0 << false;
+  QTest::newRow("cr-final-byte") << QByteArray("a\r") << 0 << 2 << QStringLiteral("1:1-1:2") << 0
+                                 << false;
+  QTest::newRow("lf-final-byte") << QByteArray("a\n") << 0 << 2 << QStringLiteral("1:1-1:2") << 0
+                                 << false;
+  QTest::newRow("one-leading-bom")
+      << bom + bom + QByteArray("x") << 0 << 1 << QStringLiteral("1:4-1:6") << 0 << false;
+  QTest::newRow("empty-document") << QByteArray("") << 0 << 0 << QString() << 0 << false;
+  QTest::newRow("bom-only") << bom << 0 << 0 << QString() << 0 << false;
+  QTest::newRow("eof-caret") << QByteArray("a\r\n") << 2 << 2 << QString() << 1 << false;
+}
+
+void TestMarkdownViewerAdapterAnchor::sourcePositionsMapCanonicalOffsets() {
+  QFETCH(QByteArray, source);
+  QFETCH(int, start);
+  QFETCH(int, end);
+  QFETCH(QString, sourcepos);
+  QFETCH(int, line);
+  QFETCH(bool, renderedLink);
+  const auto document =
+      vte::MarkdownDocument::parse(source, vte::MarkdownDocument::viewerParseOptions(true, false));
+  QVERIFY(document);
+  const auto html = document->renderHtml({}, false, true);
+  QVERIFY(!html.isNull());
+  if (renderedLink) {
+    QVERIFY2(html.contains(QStringLiteral("data-sourcepos=\"%1\"").arg(sourcepos)),
+             qPrintable(html));
+  }
+  MarkdownViewerAdapter adapter;
+  adapter.setReady(true);
+  adapter.setRenderedHtml(QStringLiteral("source"), html, -1, document->source());
+  adapter.setWorkFinished(QStringLiteral("source"));
+  QSignalSpy requested(&adapter, &MarkdownViewerAdapter::sourcePositionRequested);
+  SourcePosition position;
+  position.m_start = start;
+  position.m_end = end;
+  QVERIFY(adapter.navigateToSourcePosition(position));
+  QCOMPARE(requested.size(), 1);
+  QCOMPARE(requested.first().at(0).toString(), QStringLiteral("source"));
+  QCOMPARE(requested.first().at(1).toString(), sourcepos);
+  QCOMPARE(requested.first().at(2).toInt(), line);
+}
+
+void TestMarkdownViewerAdapterAnchor::sourcePositionsRejectInvalidRanges_data() {
+  QTest::addColumn<QByteArray>("source");
+  QTest::addColumn<int>("start");
+  QTest::addColumn<int>("end");
+  const auto unicode = QStringLiteral("\u00e9\U0001f600 [x](n)").toUtf8();
+  QTest::newRow("missing-source") << QByteArray() << 0 << 0;
+  QTest::newRow("missing-range") << unicode << -1 << -1;
+  QTest::newRow("negative-start") << unicode << -1 << 3;
+  QTest::newRow("reversed") << unicode << 3 << 1;
+  QTest::newRow("end-outside") << unicode << 0 << 11;
+  QTest::newRow("start-outside") << unicode << 11 << 11;
+  QTest::newRow("start-surrogate-midpoint") << unicode << 2 << 3;
+  QTest::newRow("end-surrogate-midpoint") << unicode << 1 << 2;
+  QTest::newRow("caret-surrogate-midpoint") << unicode << 2 << 2;
+  QTest::newRow("empty-outside") << QByteArray("") << 0 << 1;
+  QTest::newRow("truncated-utf8") << QByteArray::fromHex("f09f98") << 0 << 1;
+  QTest::newRow("overlong-utf8") << QByteArray::fromHex("e08080") << 0 << 1;
+  QTest::newRow("non-scalar-utf8") << QByteArray::fromHex("eda080") << 0 << 1;
+}
+
+void TestMarkdownViewerAdapterAnchor::sourcePositionsRejectInvalidRanges() {
+  QFETCH(QByteArray, source);
+  QFETCH(int, start);
+  QFETCH(int, end);
+  MarkdownViewerAdapter adapter;
+  adapter.setReady(true);
+  adapter.setRenderedHtml(QStringLiteral("source"), QStringLiteral("<p>Source</p>"), -1, source);
+  adapter.setWorkFinished(QStringLiteral("source"));
+  QSignalSpy requested(&adapter, &MarkdownViewerAdapter::sourcePositionRequested);
+  SourcePosition position;
+  position.m_start = start;
+  position.m_end = end;
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  QCOMPARE(requested.size(), 0);
+}
+
+void TestMarkdownViewerAdapterAnchor::sourcePositionsRequireCurrentDocument() {
+  MarkdownViewerAdapter adapter;
+  QSignalSpy requested(&adapter, &MarkdownViewerAdapter::sourcePositionRequested);
+  SourcePosition position;
+  position.m_start = 0;
+  position.m_end = 6;
+  QByteArray source("[x](n)");
+  const auto html = QStringLiteral("<p><a href=\"n\" data-sourcepos=\"1:1-1:6\">x</a></p>");
+  adapter.setRenderedHtml(QStringLiteral("first"), html, -1, source);
+  source.fill('\n'); // Mutating the caller's bytes must not change retained source coordinates.
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  adapter.setReady(true);
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  adapter.setWorkFinished(QStringLiteral("obsolete"));
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  adapter.setWorkFinished(QStringLiteral("first"));
+  QCOMPARE(requested.size(), 0); // Failed requests are not queued.
+  QVERIFY(adapter.navigateToSourcePosition(position));
+  QCOMPARE(requested.last().at(0).toString(), QStringLiteral("first"));
+  QCOMPARE(requested.last().at(1).toString(), QStringLiteral("1:1-1:6"));
+
+  // Reusing a token cannot replace the source beneath its already published HTML.
+  adapter.setRenderedHtml(QStringLiteral("first"), QStringLiteral("<p>Other</p>"), -1,
+                          QByteArray("\nother"));
+  QVERIFY(adapter.navigateToSourcePosition(position));
+  QCOMPARE(requested.last().at(1).toString(), QStringLiteral("1:1-1:6"));
+  adapter.setRenderedHtml(QStringLiteral("second"), html, -1, QByteArray("\r\n[x](n)"));
+  adapter.setWorkFinished(QStringLiteral("first"));
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  adapter.setWorkFinished(QStringLiteral("second"));
+  position.m_start = 1;
+  position.m_end = 7;
+  QVERIFY(adapter.navigateToSourcePosition(position));
+  QCOMPARE(requested.last().at(0).toString(), QStringLiteral("second"));
+  QCOMPARE(requested.last().at(1).toString(), QStringLiteral("2:1-2:6"));
+
+  adapter.reset();
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  adapter.setReady(true);
+  adapter.setWorkFinished(QStringLiteral("second"));
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  adapter.setRenderedHtml(QStringLiteral("missing"), html);
+  adapter.setWorkFinished(QStringLiteral("missing"));
+  position.m_start = 0;
+  position.m_end = 6;
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+
+  adapter.setRenderedHtml(QStringLiteral("public"), html, -1, QByteArray("[x](n)"));
+  adapter.setWorkFinished(QStringLiteral("public"));
+  QVERIFY(adapter.navigateToSourcePosition(position));
+  adapter.setProtectedView(true);
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  adapter.setRenderedHtml(QStringLiteral("protected"), html, -1, QByteArray("[x](n)"));
+  adapter.setWorkFinished(QStringLiteral("protected"));
+  QVERIFY(adapter.navigateToSourcePosition(position));
+  adapter.setProtectedView(false);
+  QVERIFY(!adapter.navigateToSourcePosition(position));
+  QCOMPARE(requested.size(), 5);
+}
 
 void TestMarkdownViewerAdapterAnchor::htmlAfterRepeatedUnreadyReset_data() {
   QTest::addColumn<QString>("html");

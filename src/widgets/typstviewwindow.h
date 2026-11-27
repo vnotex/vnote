@@ -44,6 +44,7 @@ public:
   bool isEncodingSupported() const override { return true; }
   bool supportsBufferReplacement() const override { return true; }
   void setMode(ViewWindowMode p_mode) override;
+  bool navigateToSourcePosition(const SourcePosition &p_position) override;
   int getCursorPosition() const override;
   int getScrollPosition() const override;
   ViewPositionState capturePositionState() const override;
@@ -165,6 +166,7 @@ private:
   void syncModeFromEditor();
   void revealSource();
   void applyProjectIdentity();
+  void applyPendingSourcePosition();
   void showSourceError(const QString &p_error);
   void finalizeBufferImages();
   int getEditorMaxContentWidth() const;
@@ -226,6 +228,11 @@ private:
 
   bool m_propagateEditorToBuffer = false;
   bool m_sourceAvailable = false;
+  SourcePosition m_pendingSourcePosition;
+  quint64 m_sourcePositionBufferGeneration = 0;
+  int m_sourcePositionBufferRevision = -1;
+  quint64 m_sourcePositionCompilationEpoch = 0;
+  quint64 m_sourcePositionCompilationGeneration = 0;
 };
 } // namespace vnotex
 

@@ -78,6 +78,7 @@ FileOpenEvent fileOpenEvent(const NodeIdentifier &p_nodeId, const FileOpenSettin
   event.lineNumber = p_settings.m_lineNumber;
   event.cursorOffset = p_settings.m_cursorOffset;
   event.anchor = p_settings.m_anchor;
+  event.sourcePosition = p_settings.m_sourcePosition;
   event.alwaysNewWindow = p_settings.m_alwaysNewWindow;
   event.detachedView = p_settings.m_detachedView;
   event.targetWorkspaceId = p_settings.m_targetWorkspaceId;

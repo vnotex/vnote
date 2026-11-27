@@ -133,6 +133,11 @@ void NoteLinkController::activate(const Buffer2 &p_buffer, const NoteLinkRow &p_
   }
   auto settings = p_settings;
   if (p_incoming) {
+    settings.m_lineNumber = -1;
+    settings.m_cursorOffset = -1;
+    settings.m_anchor.clear();
+    settings.m_searchHighlight = {};
+    settings.m_sourcePosition = {};
     // Re-query the selected relationship's current source passages before a normal open.
     // Never jump to a cached line that now belongs to a different occurrence.
     const auto fresh = links->links(p_buffer, true);
@@ -140,16 +145,14 @@ void NoteLinkController::activate(const Buffer2 &p_buffer, const NoteLinkRow &p_
       if (row.sourceId == p_row.sourceId && row.url == p_row.url &&
           row.targetId == p_row.targetId && !row.needsRefresh && row.lineNumber > 0 &&
           row.lineNumber == p_row.lineNumber && row.columnStart == p_row.columnStart &&
-          row.context == p_row.context) {
-        settings.m_lineNumber = row.lineNumber - 1;
-        settings.m_searchHighlight.m_patterns = {
-            row.context.mid(row.columnStart, row.columnEnd - row.columnStart)};
-        settings.m_searchHighlight.m_currentMatchLine = settings.m_lineNumber;
-        settings.m_searchHighlight.m_isValid = true;
+          row.columnEnd == p_row.columnEnd && row.context == p_row.context &&
+          row.sourceStart >= 0 && row.sourceStart == p_row.sourceStart &&
+          row.sourceEnd == p_row.sourceEnd) {
+        settings.m_sourcePosition = {row.sourceStart, row.sourceEnd};
         break;
       }
     }
-    if (settings.m_lineNumber < 0) {
+    if (!settings.m_sourcePosition.isValid()) {
       emit statusMessage(tr("The source passage changed; refresh link metadata to reconcile it"));
     }
   } else {

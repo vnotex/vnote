@@ -28,6 +28,7 @@ public:
   TodoEditor *getTodoEditor() const { return m_todoEditor; }
 
   void setMode(ViewWindowMode p_mode) override;
+  bool navigateToSourcePosition(const SourcePosition &p_position) override;
   QString getLatestContent() const override;
   bool supportsBufferReplacement() const override { return true; }
   bool isPrintSupported() const override { return false; }
@@ -76,6 +77,7 @@ private:
   void registerSnapshotWriter();
   void requestSourceRefresh() const;
   bool ownsWidget(const QWidget *p_widget) const;
+  bool navigateToSourceOffset(int p_position);
 
   BufferService *m_buffers = nullptr;
   TodoViewWindowController *m_controller = nullptr;

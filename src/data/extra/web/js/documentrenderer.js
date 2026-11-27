@@ -220,7 +220,7 @@ class DocumentRenderer extends VxWorker {
         const attrs = new Set(['alt', 'title', 'class', 'id', 'width', 'height',
             'colspan', 'rowspan', 'align', 'start', 'reversed', 'open', 'role',
             'aria-label', 'aria-hidden', 'data-source-line', 'data-source-line-end',
-            'vx-data-anchor-icon']);
+            'data-sourcepos', 'vx-data-anchor-icon']);
         const origin = location.protocol + '//' + location.host;
         const pending = [];
         const blockedImage = (image) => {

@@ -596,12 +596,35 @@ void TodoViewWindow::restorePositionState(const ViewPositionState &p_state) {
   }
 }
 
+bool TodoViewWindow::navigateToSourcePosition(const SourcePosition &p_position) {
+  if (!m_sourceAvailable || !m_controller->getDocument().isValid()) {
+    return false;
+  }
+  const auto cursor = sourcePositionCursor(m_sourceEditor->document(), p_position);
+  if (cursor.isNull()) {
+    return false;
+  }
+  // The projection uses the editor's offsets, including a retained leading BOM.
+  const QPointer<QWidget> focus = QApplication::focusWidget();
+  const bool applied = navigateToSourceOffset(cursor.selectionStart());
+  if (focus && focus->isVisible() && focus->isEnabled()) {
+    focus->setFocus(Qt::OtherFocusReason);
+  } else if (!focus && QApplication::focusWidget()) {
+    QApplication::focusWidget()->clearFocus();
+  }
+  return applied;
+}
+
 void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
   // Replacement needs the TODO default; navigation on an existing tab must
   // retain its explicit Read/Edit choice unless the request forces a mode.
   if (p_settings.m_forceMode || m_bindingBuffer) {
     m_bindingBuffer = false;
     setMode(p_settings.m_forceMode ? p_settings.m_mode : ViewWindowMode::Edit);
+  }
+  if (p_settings.m_sourcePosition.isValid()) {
+    navigateToSourcePosition(p_settings.m_sourcePosition);
+    return;
   }
   const auto &document = m_controller->getDocument();
   if (!m_sourceAvailable || !document.isValid()) {
@@ -620,17 +643,22 @@ void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
       position = block.position();
     }
   }
-  if (position < 0) {
-    return;
+  navigateToSourceOffset(position);
+}
+
+bool TodoViewWindow::navigateToSourceOffset(int p_position) {
+  if (p_position < 0) {
+    return false;
   }
+  const auto &document = m_controller->getDocument();
   for (const auto &list : document.m_lists) {
-    if (position < list.m_range.m_start || position >= list.m_range.m_end) {
+    if (p_position < list.m_range.m_start || p_position >= list.m_range.m_end) {
       continue;
     }
     QString itemKey;
     bool completed = false;
     for (const auto &item : list.m_items) {
-      if (position >= item.m_range.m_start && position < item.m_range.m_end) {
+      if (p_position >= item.m_range.m_start && p_position < item.m_range.m_end) {
         itemKey = item.m_key;
         completed = item.m_fields.m_checked;
         break;
@@ -644,16 +672,17 @@ void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
     }
     m_controller->setSelectedItemKey(itemKey);
     m_todoEditor->focusTasks(true);
-    return;
+    return true;
   }
   for (const auto &group : document.m_groups) {
-    if (position >= group.m_range.m_start && position < group.m_range.m_end) {
+    if (p_position >= group.m_range.m_start && p_position < group.m_range.m_end) {
       const auto key = group.m_key;
       m_controller->setSelectedItemKey(QString());
       m_todoEditor->focusGroup(key);
-      return;
+      return true;
     }
   }
+  return false;
 }
 
 void TodoViewWindow::scrollUp() { m_todoEditor->scroll(true); }

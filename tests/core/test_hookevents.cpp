@@ -188,6 +188,7 @@ void TestHookEvents::testFileOpenEventRoundTrip() {
   orig.readOnly = true;
   orig.lineNumber = 55;
   orig.cursorOffset = 123;
+  orig.sourcePosition = {0, 23};
   orig.alwaysNewWindow = true;
   orig.detachedView = true;
 
@@ -204,6 +205,12 @@ void TestHookEvents::testFileOpenEventRoundTrip() {
   QCOMPARE(restored.readOnly, orig.readOnly);
   QCOMPARE(restored.lineNumber, orig.lineNumber);
   QCOMPARE(restored.cursorOffset, orig.cursorOffset);
+  QCOMPARE(restored.sourcePosition.m_start, orig.sourcePosition.m_start);
+  QCOMPARE(restored.sourcePosition.m_end, orig.sourcePosition.m_end);
+  QVERIFY(!FileOpenEvent::fromVariantMap({}).sourcePosition.isValid());
+  QVERIFY(!FileOpenEvent::fromVariantMap(
+               {{QStringLiteral("sourcePosition"), QVariantMap{{QStringLiteral("end"), 23}}}})
+               .sourcePosition.isValid());
   QCOMPARE(restored.alwaysNewWindow, orig.alwaysNewWindow);
   QCOMPARE(restored.detachedView, orig.detachedView);
 }

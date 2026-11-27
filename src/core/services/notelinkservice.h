@@ -96,6 +96,9 @@ struct NoteLinkRow {
   int lineNumber = 0;
   int columnStart = 0;
   int columnEnd = 0;
+  // Full occurrence in the canonical source snapshot, not the clipped display line.
+  int sourceStart = -1;
+  int sourceEnd = -1;
   int occurrenceCount = 0;
   bool needsRefresh = false;
 };
