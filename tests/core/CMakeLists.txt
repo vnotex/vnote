@@ -1,4 +1,13 @@
 # Core module tests
+add_qt_test(test_notelinkservice
+  SOURCES
+    test_notelinkservice.cpp
+  LINKS
+    core_services
+    vxcore
+  GUILESS
+)
+
 add_qt_test(test_tododocument
   SOURCES
     test_tododocument.cpp

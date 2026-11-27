@@ -13,6 +13,7 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
@@ -21,12 +22,15 @@
 #include <QPainter>
 #include <QPointer>
 #include <QPrinter>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStringView>
+#include <QTableWidget>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -56,6 +60,7 @@
 #include <controllers/markdownrendercontroller.h>
 #include <controllers/markdownviewwindowcontroller.h>
 #include <controllers/markdownwebjobcontroller.h>
+#include <controllers/notelinkcontroller.h>
 #include <controllers/outlinesectioneditor.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
@@ -131,6 +136,12 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
           &MarkdownViewWindow2::unloadInactiveReader);
   m_editorController = new MarkdownEditorController(p_services, this);
   m_windowController = new MarkdownViewWindowController(p_services, this);
+  m_noteLinkController = new NoteLinkController(p_services, this);
+  connect(m_noteLinkController, &NoteLinkController::statusMessage, this,
+          [this](const QString &message) { showMessage(message); });
+  connect(this, &ViewWindow2::focused, this, [this]() {
+    QTimer::singleShot(0, this, &MarkdownViewWindow2::checkNoteLinksOnForeground);
+  });
   m_imageHostController = p_services.get<ImageHostController>();
   m_webJobs = new MarkdownWebJobController(p_services, getBuffer(), this);
   m_nativeRender = new MarkdownRenderController(p_services, getBuffer(), this);
@@ -195,12 +206,183 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
 
 void MarkdownViewWindow2::showEvent(QShowEvent *p_event) {
   ViewWindow2::showEvent(p_event);
+  QTimer::singleShot(0, this, &MarkdownViewWindow2::checkNoteLinksOnForeground);
   if (!getServices()
            .get<ConfigMgr2>()
            ->getSessionConfig()
            .getHasConfirmedMarkdownEditorConcealment()) {
     QTimer::singleShot(0, this, &MarkdownViewWindow2::confirmMarkdownEditorConcealment);
   }
+}
+
+void MarkdownViewWindow2::checkNoteLinksOnForeground() {
+  auto *buffers = getServices().get<BufferService>();
+  if (!buffers || !m_sourceAvailable || m_rebindingBuffer || m_readerLifecycleClosing ||
+      m_switchingMode || m_nativeLocking || !isEnabled() || !isVisible() ||
+      !window()->isVisible() || window()->isMinimized() || !window()->isActiveWindow() ||
+      !buffers->isActiveWriter(getBuffer().id(), reinterpret_cast<quintptr>(this))) {
+    return;
+  }
+  if (QApplication::activeModalWidget()) {
+    return;
+  }
+  if (auto *stack = qobject_cast<QStackedWidget *>(parentWidget());
+      stack && stack->currentWidget() != this) {
+    return;
+  }
+  const QPointer<MarkdownViewWindow2> guard(this);
+  const auto generation = getBufferGeneration();
+  const QPointer<MarkdownEditor> editor(m_editor);
+  const int documentRevision = editor ? editor->document()->revision() : -1;
+  const auto plan = m_noteLinkController->beginOpenCheck(
+      getBuffer(), [this]() { return getLatestContent(); }, generation);
+  if (!guard || plan.isEmpty() || !plan.error.isEmpty()) {
+    return;
+  }
+
+  const QPointer<QDialog> dialog(new QDialog(window()));
+  dialog->setObjectName(QStringLiteral("noteLinkRepairDialog"));
+  dialog->setWindowTitle(tr("Update moved note links?"));
+  dialog->setWindowModality(Qt::ApplicationModal);
+  auto *layout = new QVBoxLayout(dialog);
+  auto *explanation = new QLabel(
+      tr("These registered notes have moved. Update only the Markdown destinations below? "
+         "A shared reference definition also changes every listed image use. "
+         "Changes form one undo step and are saved by your normal save policy."),
+      dialog);
+  explanation->setWordWrap(true);
+  if (getBuffer().isReadOnly()) {
+    explanation->setText(explanation->text() +
+                         tr(" This note is read-only; links cannot be updated."));
+  }
+  layout->addWidget(explanation);
+  auto *table = new QTableWidget(plan.replacements.size(), 4, dialog);
+  table->setObjectName(QStringLiteral("noteLinkRepairReplacements"));
+  table->setHorizontalHeaderLabels(
+      {tr("Current destination"), tr("New destination"), tr("Uses"), tr("Image uses")});
+  table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+  table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+  table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+  table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+  for (int index = 0; index < plan.replacements.size(); ++index) {
+    const auto &replacement = plan.replacements[index];
+    table->setItem(index, 0, new QTableWidgetItem(replacement.oldUrl));
+    table->setItem(index, 1, new QTableWidgetItem(replacement.newUrl));
+    table->setItem(index, 2, new QTableWidgetItem(QString::number(replacement.occurrenceCount)));
+    table->setItem(index, 3, new QTableWidgetItem(QString::number(replacement.imageCount)));
+  }
+  layout->addWidget(table);
+  auto *buttons = new QDialogButtonBox(dialog);
+  auto *keep = buttons->addButton(tr("Keep unchanged"), QDialogButtonBox::RejectRole);
+  auto *update = buttons->addButton(tr("Update links"), QDialogButtonBox::AcceptRole);
+  keep->setObjectName(QStringLiteral("keepNoteLinksUnchanged"));
+  update->setObjectName(QStringLiteral("updateNoteLinks"));
+  update->setAutoDefault(false);
+  update->setEnabled(!getBuffer().isReadOnly());
+  keep->setDefault(true);
+  keep->setFocus();
+  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  layout->addWidget(buttons);
+  dialog->resize(760, 350);
+  const bool accepted = dialog->exec() == QDialog::Accepted;
+  if (dialog) {
+    dialog->deleteLater();
+  }
+  if (!guard || !accepted || generation != getBufferGeneration() || m_rebindingBuffer ||
+      m_readerLifecycleClosing || !isVisible() || !isEnabled() || m_editor != editor.data() ||
+      (editor && editor->document()->revision() != documentRevision) ||
+      !buffers->isActiveWriter(getBuffer().id(), reinterpret_cast<quintptr>(this))) {
+    return;
+  }
+  QString currentText;
+  if (!tryGetLatestContent(&currentText) ||
+      !m_noteLinkController->validateRepair(getBuffer(), currentText, generation, plan)) {
+    return;
+  }
+  if (m_mode != ViewWindowMode::Edit) {
+    setMode(ViewWindowMode::Edit);
+  }
+  if (guard && generation == getBufferGeneration()) {
+    applyNoteLinkRepair(plan);
+  }
+}
+
+bool MarkdownViewWindow2::applyNoteLinkRepair(const NoteLinkRepairPlan &p_plan) {
+  auto *buffers = getServices().get<BufferService>();
+  if (!buffers || !m_editor || !outlineSourceWriterCurrent() ||
+      !buffers->isActiveWriter(getBuffer().id(), reinterpret_cast<quintptr>(this))) {
+    return false;
+  }
+  const auto text = m_editor->getText();
+  const auto generation = getBufferGeneration();
+  auto replacements = p_plan.replacements;
+  std::sort(replacements.begin(), replacements.end(),
+            [](const NoteLinkReplacement &left, const NoteLinkReplacement &right) {
+              return left.start > right.start;
+            });
+  int previous = text.size();
+  for (const auto &replacement : replacements) {
+    if (replacement.start < 0 || replacement.end <= replacement.start ||
+        replacement.end > previous ||
+        QStringView(text).mid(replacement.start, replacement.end - replacement.start) !=
+            replacement.rawBefore) {
+      showMessage(tr("The Markdown destination changed; no repair was applied"));
+      return false;
+    }
+    previous = replacement.start;
+  }
+  if (replacements.isEmpty() ||
+      !m_noteLinkController->acceptRepair(getBuffer(), text, generation, p_plan)) {
+    return false;
+  }
+  // No modal work or snapshot recapture between remembering the transition and this edit.
+  m_lastKnownRevision = getBuffer().getRevision();
+  QTextCursor cursor(m_editor->document());
+  cursor.beginEditBlock();
+  for (const auto &replacement : replacements) {
+    cursor.setPosition(replacement.start);
+    cursor.setPosition(replacement.end, QTextCursor::KeepAnchor);
+    cursor.insertText(replacement.rawAfter);
+  }
+  cursor.endEditBlock();
+  return true;
+}
+
+void MarkdownViewWindow2::registerNoteLinkHistory() {
+  auto *links = getServices().get<NoteLinkService>();
+  if (!links || !m_editor || getBuffer().isEncrypted()) {
+    return;
+  }
+  links->registerDraftHistory(getBuffer().id(), this, reinterpret_cast<quintptr>(this), [this]() {
+    const auto *document = m_editor->document();
+    return NoteLinkHistory{document->availableUndoSteps(), document->availableRedoSteps(),
+                           m_noteLinkEditSerial};
+  });
+}
+
+void MarkdownViewWindow2::scheduleNoteLinkHistory() {
+  if (m_noteLinkHistoryQueued || !m_sourceAvailable || m_rebindingBuffer || !m_editor ||
+      getBuffer().isEncrypted() || !getServices().get<NoteLinkService>()) {
+    return;
+  }
+  m_noteLinkHistoryQueued = true;
+  const auto generation = getBufferGeneration();
+  QTimer::singleShot(0, this, [this, generation]() {
+    m_noteLinkHistoryQueued = false;
+    auto *buffers = getServices().get<BufferService>();
+    auto *links = getServices().get<NoteLinkService>();
+    if (!links || !buffers || !m_editor || generation != getBufferGeneration() ||
+        !m_sourceAvailable || m_rebindingBuffer || m_readerLifecycleClosing ||
+        !buffers->isActiveWriter(getBuffer().id(), reinterpret_cast<quintptr>(this))) {
+      return;
+    }
+    const auto *document = m_editor->document();
+    links->observeDraftHistory(
+        getBuffer(), m_editor->getText(),
+        {document->availableUndoSteps(), document->availableRedoSteps(), m_noteLinkEditSerial});
+  });
 }
 
 void MarkdownViewWindow2::confirmMarkdownEditorConcealment() {
@@ -300,6 +482,9 @@ void MarkdownViewWindow2::confirmMarkdownEditorConcealment() {
 
 MarkdownViewWindow2::~MarkdownViewWindow2() {
   m_readerLifecycleClosing = true;
+  if (auto *links = getServices().get<NoteLinkService>()) {
+    links->unregisterDraftHistory(getBuffer().id(), this);
+  }
   m_inactiveReaderTimer->stop();
   invalidateNativeRender(true);
   m_nativeRender->revoke();
@@ -414,6 +599,11 @@ void MarkdownViewWindow2::retireReader() {
 
 void MarkdownViewWindow2::releaseBufferResources() {
   m_rebindingBuffer = true;
+  if (auto *links = getServices().get<NoteLinkService>()) {
+    links->unregisterDraftHistory(getBuffer().id(), this);
+  }
+  m_noteLinkEditSerial = 0;
+  m_noteLinkHistoryQueued = false;
   invalidateOutlineSourceHistory();
   m_outlinePublishedRevision = -1;
   emit outlineSourceChanged();
@@ -1595,6 +1785,12 @@ void MarkdownViewWindow2::connectViewerSignals() {
       handleOpenFileRequest(p_url.toString(), false);
     }
   });
+  connect(m_viewer, &MarkdownViewer::linkOpenRequested, this,
+          [this, current](const QString &p_link) {
+            if (current() && m_viewerReady) {
+              handleOpenFileRequest(p_link, false);
+            }
+          });
   connect(m_viewer, &MarkdownViewer::contextLinkOpenRequested, this,
           [this, current](const QString &p_link) {
             if (current() && m_viewerReady) {
@@ -2439,6 +2635,11 @@ void MarkdownViewWindow2::resumeDeferredPreviewUpdate() {
 }
 
 void MarkdownViewWindow2::connectEditorSignals() {
+  registerNoteLinkHistory();
+  connect(m_editor->document(), &QTextDocument::undoCommandAdded, this, [this]() {
+    ++m_noteLinkEditSerial;
+    scheduleNoteLinkHistory();
+  });
   connect(m_editor, &MarkdownEditor::imageViewRequested, this,
           &MarkdownViewWindow2::requestEditorImageView);
   // Focus forwarding.
@@ -2469,6 +2670,7 @@ void MarkdownViewWindow2::connectEditorSignals() {
               return;
             }
             ++m_outlineContentGeneration;
+            scheduleNoteLinkHistory();
             const auto state = m_editor->sourceEditState();
             using State = vte::VMarkdownEditor::SourceEditState;
             const bool joined = m_pendingOutlineSourceEdit && state == State::ApplyingJoined;
@@ -2554,6 +2756,11 @@ void MarkdownViewWindow2::handleOpenFileRequest(const QString &p_filePath, bool 
     return;
   }
 
+  // Binding lookup precedes all URL/path conversion and old-path existence checks.
+  if (m_noteLinkController->openRegisteredLink(getBuffer(), p_filePath,
+                                               getLinkOpenSettings(p_fromContextMenu))) {
+    return;
+  }
   // External links (http/https/ftp/mailto) are opened by the system. This is the
   // single policy sink shared by edit-mode (direct click, context-menu "Open Link")
   // and read-mode navigation, so the security prompt lives in one place.
@@ -2582,6 +2789,12 @@ void MarkdownViewWindow2::handleOpenFileRequest(const QString &p_filePath, bool 
   }
 
   auto result = splitUrlFragment(p_filePath);
+  if (url.isLocalFile()) {
+    result.path = url.toLocalFile();
+    result.fragment = url.fragment(QUrl::FullyDecoded);
+  } else if (url.isRelative()) {
+    result.path = url.path(QUrl::FullyDecoded);
+  }
   if (result.path.isEmpty()) {
     return;
   }
@@ -2670,6 +2883,8 @@ void MarkdownViewWindow2::setMode(ViewWindowMode p_mode) {
     return;
   }
   m_rebindingBuffer = false;
+  registerNoteLinkHistory();
+  QTimer::singleShot(0, this, &MarkdownViewWindow2::checkNoteLinksOnForeground);
   if (m_sourceAvailable) {
     m_nativeRender->setSuspended(false);
     updateNativeDocumentRetention();

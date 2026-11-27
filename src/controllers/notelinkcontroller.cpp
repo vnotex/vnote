@@ -1,0 +1,171 @@
+#include "notelinkcontroller.h"
+
+#include <QUrl>
+#include <core/servicelocator.h>
+#include <core/services/buffer2.h>
+#include <core/services/bufferservice.h>
+
+using namespace vnotex;
+
+NoteLinkController::NoteLinkController(ServiceLocator &p_services, QObject *p_parent)
+    : QObject(p_parent), m_services(p_services) {
+  if (auto *links = m_services.get<NoteLinkService>()) {
+    connect(links, &NoteLinkService::linksChanged, this, &NoteLinkController::linksChanged);
+    connect(links, &NoteLinkService::refreshFinished, this, &NoteLinkController::refreshFinished);
+    connect(links, &NoteLinkService::moveResumeFinished, this,
+            &NoteLinkController::moveResumeFinished);
+  }
+}
+
+QString NoteLinkController::statusText(NoteLinkStatus p_status) {
+  switch (p_status) {
+  case NoteLinkStatus::Unique:
+    return tr("Available");
+  case NoteLinkStatus::Unavailable:
+    return tr("Target unavailable (missing or closed notebook)");
+  case NoteLinkStatus::Ambiguous:
+    return tr("Ambiguous note identity");
+  case NoteLinkStatus::PendingMove:
+    return tr("Move pending — use Resume move in Links");
+  case NoteLinkStatus::RecoveryError:
+    return tr("Note identity requires recovery");
+  case NoteLinkStatus::Unsupported:
+    return tr("Link metadata is not supported for this note");
+  }
+  return {};
+}
+
+bool NoteLinkController::openRegisteredLink(const Buffer2 &p_buffer, const QString &p_destination,
+                                            const FileOpenSettings &p_settings) {
+  auto *links = m_services.get<NoteLinkService>();
+  if (!links) {
+    return false;
+  }
+  bool registered = false;
+  const auto location = links->resolveLink(p_buffer, p_destination, &registered);
+  if (!registered) {
+    return false;
+  }
+  if (location.status != NoteLinkStatus::Unique) {
+    emit statusMessage(location.error.isEmpty() ? statusText(location.status) : location.error);
+    return true;
+  }
+  auto settings = p_settings;
+  settings.m_anchor = QUrl(p_destination).fragment(QUrl::FullyDecoded);
+  if (auto *buffers = m_services.get<BufferService>()) {
+    // Re-resolve the identity at the actual open boundary, through normal protection/open hooks.
+    buffers->openBufferByNodeId(location.targetId, settings);
+  }
+  return true;
+}
+
+NoteLinkRepairPlan NoteLinkController::beginOpenCheck(const Buffer2 &p_buffer,
+                                                      const std::function<QString()> &p_snapshot,
+                                                      quint64 p_viewGeneration) {
+  auto *links = m_services.get<NoteLinkService>();
+  if (!links || !links->supports(p_buffer) || !links->claimOpenCheck(p_buffer)) {
+    return {};
+  }
+  QString text;
+  QString error;
+  if (!BufferService::fetchEditorContent(p_snapshot, &text, &error)) {
+    emit statusMessage(error);
+    return {};
+  }
+  auto plan = links->prepareRepair(p_buffer, text, p_viewGeneration);
+  if (!plan.error.isEmpty()) {
+    emit statusMessage(plan.error);
+  }
+  return plan;
+}
+
+bool NoteLinkController::validateRepair(const Buffer2 &p_buffer, const QString &p_text,
+                                        quint64 p_viewGeneration,
+                                        const NoteLinkRepairPlan &p_plan) {
+  auto *links = m_services.get<NoteLinkService>();
+  QString error;
+  if (!links || p_buffer.isReadOnly() ||
+      !links->validateRepair(p_buffer, p_text, p_viewGeneration, p_plan, &error)) {
+    emit statusMessage(error.isEmpty() ? tr("Links changed; no repair was applied") : error);
+    return false;
+  }
+  return true;
+}
+
+bool NoteLinkController::acceptRepair(const Buffer2 &p_buffer, const QString &p_text,
+                                      quint64 p_viewGeneration, const NoteLinkRepairPlan &p_plan) {
+  if (!validateRepair(p_buffer, p_text, p_viewGeneration, p_plan)) {
+    return false;
+  }
+  QString error;
+  if (!m_services.get<NoteLinkService>()->rememberRepair(p_buffer, p_plan, &error)) {
+    emit statusMessage(error);
+    return false;
+  }
+  return true;
+}
+
+QVector<NoteLinkRow> NoteLinkController::links(const Buffer2 &p_buffer, bool p_incoming) {
+  auto *links = m_services.get<NoteLinkService>();
+  if (!links) {
+    return {};
+  }
+  QString error;
+  auto rows = links->links(p_buffer, p_incoming, &error);
+  if (!error.isEmpty()) {
+    emit statusMessage(error);
+  }
+  return rows;
+}
+
+void NoteLinkController::activate(const Buffer2 &p_buffer, const NoteLinkRow &p_row,
+                                  bool p_incoming, const FileOpenSettings &p_settings) {
+  auto *links = m_services.get<NoteLinkService>();
+  auto *buffers = m_services.get<BufferService>();
+  if (!links || !buffers) {
+    return;
+  }
+  const auto identity = p_incoming ? p_row.sourceId : p_row.targetId;
+  const auto location = links->resolve(identity);
+  if (location.status != NoteLinkStatus::Unique) {
+    emit statusMessage(location.error.isEmpty() ? statusText(location.status) : location.error);
+    return;
+  }
+  auto settings = p_settings;
+  if (p_incoming) {
+    // Re-query the selected relationship's current source passages before a normal open.
+    // Never jump to a cached line that now belongs to a different occurrence.
+    const auto fresh = links->links(p_buffer, true);
+    for (const auto &row : fresh) {
+      if (row.sourceId == p_row.sourceId && row.url == p_row.url &&
+          row.targetId == p_row.targetId && !row.needsRefresh && row.lineNumber > 0 &&
+          row.lineNumber == p_row.lineNumber && row.columnStart == p_row.columnStart &&
+          row.context == p_row.context) {
+        settings.m_lineNumber = row.lineNumber - 1;
+        settings.m_searchHighlight.m_patterns = {
+            row.context.mid(row.columnStart, row.columnEnd - row.columnStart)};
+        settings.m_searchHighlight.m_currentMatchLine = settings.m_lineNumber;
+        settings.m_searchHighlight.m_isValid = true;
+        break;
+      }
+    }
+    if (settings.m_lineNumber < 0) {
+      emit statusMessage(tr("The source passage changed; refresh link metadata to reconcile it"));
+    }
+  } else {
+    settings.m_anchor = QUrl(p_row.url).fragment(QUrl::FullyDecoded);
+  }
+  buffers->openBufferByNodeId(identity, settings);
+}
+
+void NoteLinkController::refreshNotebook(const QString &p_notebookId) {
+  if (auto *links = m_services.get<NoteLinkService>(); links && !p_notebookId.isEmpty()) {
+    links->refreshNotebook(p_notebookId);
+  }
+}
+
+void NoteLinkController::resumeMove(const QString &p_transferId) {
+  if (auto *links = m_services.get<NoteLinkService>(); links && !p_transferId.isEmpty()) {
+    links->resumeMove(p_transferId);
+  }
+}

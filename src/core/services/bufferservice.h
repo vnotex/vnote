@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -24,6 +25,7 @@ class BufferSaveQueue;
 class NotebookIoGate;
 class SyncWorkQueueManager;
 struct SearchFileResult;
+class NoteLinkService;
 class NoteOperationService;
 struct NoteOperationRequest;
 struct NoteOperationResult;
@@ -94,6 +96,7 @@ public:
 
   // Inject the shared GUI-owned maintenance coordinator before protected opens.
   void setSyncWorkQueueManager(SyncWorkQueueManager *p_queues);
+  void setNoteLinkService(NoteLinkService *p_service);
 
   // Map an EditorConfig auto-save policy value and apply it.
   // @p_configPolicy: 0=None, 1=AutoSave, 2=BackupFile (matches EditorConfig::AutoSavePolicy).
@@ -248,6 +251,13 @@ public:
   // saveBuffer and reloadBuffer emit bufferModifiedChanged after the operation.
   BufferSnapshotResult saveSnapshot(const QString &p_bufferId, const QByteArray &p_data,
                                     const BufferSnapshotContext &p_context) override;
+  bool supportsPreparedSnapshots(const QString &p_bufferId) const override;
+  bool captureSnapshotBindings(const QString &p_bufferId, const QByteArray *p_bytes,
+                               const QString *p_text, BufferSnapshotContext &p_context,
+                               QString *p_error) override;
+  PreparedBufferSnapshot prepareSnapshot(const QString &p_bufferId, const QByteArray &p_data,
+                                         const QString *p_text,
+                                         const BufferSnapshotContext &p_context) override;
   bool saveBuffer(const QString &p_bufferId) override;
   bool saveBuffer(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr);
   bool reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr);
@@ -566,6 +576,7 @@ private:
   HookManager *m_hookMgr = nullptr;
   NotebookIoGate *m_ioGate = nullptr;
   SyncWorkQueueManager *m_syncWorkQueues = nullptr;
+  QPointer<NoteLinkService> m_noteLinkService;
   // Owned gate used only by the convenience ctor (test/legacy). Nullptr when
   // a shared gate is supplied externally.
   NotebookIoGate *m_ownedIoGate = nullptr;

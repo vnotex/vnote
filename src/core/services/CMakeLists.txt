@@ -13,6 +13,7 @@ set(SERVICES_SOURCES
   searchcoreservice.cpp
   searchservice.cpp
   notebookcoreservice.cpp
+  notelinkservice.cpp
   noteoperationservice.cpp
   nodetransferservice.cpp
   notebookiogate.cpp
@@ -79,6 +80,7 @@ set(SERVICES_HEADERS
   searchcoreservice.h
   searchservice.h
   notebookcoreservice.h
+  notelinkservice.h
   noteoperationservice.h
   nodetransferservice.h
   notebookiogate.h

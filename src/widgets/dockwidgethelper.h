@@ -33,6 +33,7 @@ public:
     ConsoleDock,
     LocationListDock,
     ToolsDock,
+    NoteLinkDock,
     MaxDock
   };
   Q_ENUM(DockType)

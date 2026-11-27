@@ -42,6 +42,7 @@
 
 #include "constants.h"
 #include "docksizememory.h"
+#include "notelinkpanel.h"
 #include "notificationbutton2.h"
 #include "notificationtoast.h"
 #include "systemtrayhelper.h"
@@ -1076,10 +1077,16 @@ void MainWindow2::setupDocks() {
   setupSearchPanel();
 
   setupLocationList();
+  m_noteLinkPanel = new NoteLinkPanel(m_serviceLocator, this);
+  m_noteLinkPanel->setNotebookId(m_notebookExplorer->currentNotebookId());
+  connect(m_notebookExplorer, &NotebookExplorer2::currentNotebookChanged, m_noteLinkPanel,
+          &NoteLinkPanel::setNotebookId);
 
   m_dockWidgetHelper.setupDocks();
   connect(m_dockWidgetHelper.getDock(DockWidgetHelper::TagDock), &QDockWidget::visibilityChanged,
           m_tagExplorer, &TagExplorer2::setPanelVisible);
+  connect(m_dockWidgetHelper.getDock(DockWidgetHelper::NoteLinkDock),
+          &QDockWidget::visibilityChanged, m_noteLinkPanel, &NoteLinkPanel::setPanelVisible);
   m_dockWidgetHelper.postSetup();
   m_commentDockSize =
       new DockSizeMemory(this, m_dockWidgetHelper.getDock(DockWidgetHelper::CommentDock));
@@ -1189,23 +1196,26 @@ void MainWindow2::setupDocks() {
           });
 
   // Wire current-window changes to the outline viewer.
-  connect(m_viewArea->getController(), &ViewAreaController::currentViewWindowChanged, this,
-          [this]() {
-            QPointer<ViewWindow2> win = m_viewArea->getCurrentViewWindow();
-            m_outlineViewer->setOutlineProvider(win ? win->getOutlineProvider() : nullptr);
-            m_commentPanel->setCommentProvider(win ? win->getCommentProvider() : nullptr);
-            updateCommentDockVisibility();
-            updateToolsDock();
+  connect(
+      m_viewArea->getController(), &ViewAreaController::currentViewWindowChanged, this, [this]() {
+        QPointer<ViewWindow2> win = m_viewArea->getCurrentViewWindow();
+        m_outlineViewer->setOutlineProvider(win ? win->getOutlineProvider() : nullptr);
+        m_commentPanel->setCommentProvider(win ? win->getCommentProvider() : nullptr);
+        m_noteLinkPanel->setBuffer(win ? win->getBuffer() : Buffer2());
+        updateCommentDockVisibility();
+        updateToolsDock();
 
-            // Keep the OS window title in sync with the current note, and follow renames
-            // of the currently-active window. Drop the previous window's connection first.
-            disconnect(m_currentWindowNameConn);
-            if (win) {
-              m_currentWindowNameConn =
-                  connect(win, &ViewWindow2::nameChanged, this, [this]() { updateWindowTitle(); });
-            }
+        // Keep the OS window title in sync with the current note, and follow renames
+        // of the currently-active window. Drop the previous window's connection first.
+        disconnect(m_currentWindowNameConn);
+        if (win) {
+          m_currentWindowNameConn = connect(win, &ViewWindow2::nameChanged, this, [this, win]() {
             updateWindowTitle();
+            m_noteLinkPanel->setBuffer(win ? win->getBuffer() : Buffer2());
           });
+        }
+        updateWindowTitle();
+      });
 
   // Wire notebook changes to TagExplorer2.
   connect(m_notebookExplorer, &NotebookExplorer2::currentNotebookChanged, m_tagExplorer,
@@ -1312,6 +1322,8 @@ QWidget *MainWindow2::getDockWidget(DockWidgetHelper::DockType p_dockType) const
     return m_searchPanel;
   case DockWidgetHelper::DockType::LocationListDock:
     return m_locationList;
+  case DockWidgetHelper::DockType::NoteLinkDock:
+    return m_noteLinkPanel;
   default:
     return nullptr;
   }

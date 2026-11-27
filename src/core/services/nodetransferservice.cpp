@@ -446,6 +446,22 @@ NodeTransferCoreResult NodeTransferService::importEncryptedBundle(
 }
 
 NodeTransferItemResult
+NodeTransferService::resumePendingMove(const QString &p_notebookId, const QString &p_nodeId,
+                                       int p_gateTimeoutMs,
+                                       const std::function<bool()> &p_isCancelled) {
+  NodeTransferItemResult result;
+  QJsonObject token;
+  result.m_error = m_notebookService->pendingNodeTransfer(p_notebookId, p_nodeId, token);
+  if (result.m_error != VXCORE_OK || token.isEmpty()) {
+    if (result.m_error == VXCORE_OK)
+      result.m_error = VXCORE_ERR_NOT_FOUND;
+    result.m_errorMessage = tr("No valid pending move was found for this note.");
+    return result;
+  }
+  return finalizeTransferredMove(token, p_gateTimeoutMs, p_isCancelled);
+}
+
+NodeTransferItemResult
 NodeTransferService::finalizeTransferredMove(const QJsonObject &p_resumeToken, int p_gateTimeoutMs,
                                              const std::function<bool()> &p_isCancelled) {
   NodeTransferSourceItem source;
@@ -454,11 +470,12 @@ NodeTransferService::finalizeTransferredMove(const QJsonObject &p_resumeToken, i
   source.m_isFolder = p_resumeToken.value(QStringLiteral("isFolder")).toBool();
   NodeTransferItemResult result;
   result.m_source = source;
+  result.m_resumeToken = p_resumeToken;
   const QString sourceNotebook = p_resumeToken.value(QStringLiteral("sourceNotebookId")).toString();
   const QString destinationNotebook =
       p_resumeToken.value(QStringLiteral("destinationNotebookId")).toString();
   if (sourceNotebook.isEmpty() || destinationNotebook.isEmpty() ||
-      source.m_relativePath.isEmpty()) {
+      sourceNotebook == destinationNotebook || source.m_relativePath.isEmpty()) {
     result.m_error = VXCORE_ERR_INVALID_PARAM;
     result.m_errorMessage = tr("The move resume token is invalid.");
     return result;
@@ -532,6 +549,9 @@ NodeTransferService::finalizeTransferredMove(const QJsonObject &p_resumeToken, i
   }
   lease.release();
   NodeTransferItemResult itemResult = fromCoreResult(source, coreResult);
+  if (coreResult.m_error != VXCORE_OK && itemResult.m_resumeToken.isEmpty()) {
+    itemResult.m_resumeToken = p_resumeToken;
+  }
   if (coreResult.m_error == VXCORE_ERR_CANCELLED) {
     itemResult.m_status = NodeTransferItemResult::Status::Cancelled;
   }

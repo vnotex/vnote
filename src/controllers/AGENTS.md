@@ -8,6 +8,27 @@ See [MVC Rules](../../AGENTS.md#mvc-rules-must-follow) — Key rule for controll
 
 See [MVC Example](../AGENTS.md#mvc-example-notebook-node-operations) for the Controller → View → Model flow.
 
+## Note links
+
+`NoteLinkController` mediates the Links panel, registered navigation, and lazy repair; it never
+owns widgets or writes `vx.json` directly. Preserve the original parser-resolved destination
+through editor click/context/keyboard routes and the reader's raw `href`. Consult the source
+binding before filesystem existence or normalized-URL fallback. A registered unavailable,
+ambiguous, or pending identity must not open another file at the old path. Normal preview,
+new-tab, anchor and detached-workspace routing remain authoritative.
+
+On the first foreground display of a source buffer lifetime, obtain one shared repair-check
+lease and present one batch. Keep unchanged is the default. Revalidate source/metadata, target
+locations, view generation, document revision and active writer after the modal interaction;
+do not silently replace the proposal with newly calculated destinations. Acceptance applies one
+undoable destination edit through the view and its ordinary save policy. Decline/cancel and
+read-only sources do not mutate the source. Native undo/redo must restore binding identity even
+after a repair was saved; do not prime metadata through a separate UI path.
+
+Refresh link metadata requires explicit consent and delegates the metadata-only operation.
+Resume move delegates durable recovery through `NodeTransferService`; it never recreates the
+destination or implicitly opens a closed source notebook.
+
 ## First-run notebook
 
 `FirstRunController` creates or reopens the default notebook only on a version change with zero

@@ -23,6 +23,7 @@
 #include <exception>
 #include <limits>
 #include <new>
+#include <type_traits>
 #include <utility>
 
 #include <core/fileopensettings.h>
@@ -31,6 +32,7 @@
 #include <core/services/buffersavequeue.h>
 #include <core/services/hookmanager.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/noteoperationservice.h>
 #include <core/services/searchservice.h>
 #include <core/services/syncworkqueuemanager.h>
@@ -600,6 +602,16 @@ bool BufferService::shutdown(int p_timeoutMs) {
 }
 
 QObject *BufferService::asQObject() { return this; }
+
+void BufferService::setNoteLinkService(NoteLinkService *p_service) {
+  m_noteLinkService = p_service;
+}
+
+bool BufferService::supportsPreparedSnapshots(const QString &p_bufferId) const {
+  return m_noteLinkService && QThread::currentThread() == thread() &&
+         m_noteLinkService->supports(
+             const_cast<BufferService *>(this)->getBufferHandle(p_bufferId));
+}
 
 bool BufferService::isContentReplacementActive(const QString &p_bufferId) const {
   return m_replacementReservations.contains(p_bufferId) ||
@@ -1931,6 +1943,8 @@ void BufferService::discardBufferState(const QString &p_bufferId) {
     QMutexLocker lock(&m_snapshotProvenance->mutex);
     m_snapshotProvenance->buffers.remove(p_bufferId);
   }
+  if (m_noteLinkService)
+    m_noteLinkService->forgetBuffer(p_bufferId);
   const auto tokens = m_snapshotProvenance->writers.keys();
   for (auto token : tokens) {
     if (m_snapshotProvenance->writers.value(token).bufferId == p_bufferId)
@@ -2793,6 +2807,110 @@ void BufferService::publishSnapshot(const QString &p_bufferId,
   fact.durable = p_saved;
 }
 
+bool BufferService::captureSnapshotBindings(const QString &p_bufferId, const QByteArray *p_bytes,
+                                            const QString *p_text, BufferSnapshotContext &p_context,
+                                            QString *p_error) {
+  if (!m_noteLinkService || QThread::currentThread() != thread()) {
+    if (p_error)
+      *p_error = tr("The note link service is unavailable.");
+    return false;
+  }
+  const auto text = p_text ? *p_text : decodeContent(p_bufferId, *p_bytes);
+  p_context.noteLinkBindings = m_noteLinkService->draftBindings(getBufferHandle(p_bufferId), text,
+                                                                p_error, p_text != nullptr);
+  p_context.noteLinkBindingsCaptured = !p_context.noteLinkBindings.isEmpty();
+  return p_context.noteLinkBindingsCaptured;
+}
+
+PreparedBufferSnapshot BufferService::prepareSnapshot(const QString &p_bufferId,
+                                                      const QByteArray &p_data,
+                                                      const QString *p_text,
+                                                      const BufferSnapshotContext &p_context) {
+  PreparedBufferSnapshot operation;
+  if (QThread::currentThread() != thread() || !m_noteLinkService || isBufferReadOnly(p_bufferId)) {
+    operation.failure.error = tr("The note is not available for a prepared save.");
+    operation.failure.errorCode = VXCORE_ERR_INVALID_STATE;
+    return operation;
+  }
+  const int before = BufferCoreService::getRevision(p_bufferId);
+  operation.failure.coreRevision = before;
+  if (!admitSnapshot(p_bufferId, p_context, before)) {
+    operation.failure.error = tr("The editor snapshot is stale. Reload before saving.");
+    operation.failure.errorCode = VXCORE_ERR_FILE_CHANGED_OUTSIDE;
+    return operation;
+  }
+  const auto buffer = getBufferHandle(p_bufferId);
+  const auto text = p_text ? *p_text : decodeContent(p_bufferId, p_data);
+  QString error;
+  if (!p_context.noteLinkBindingsCaptured) {
+    operation.failure.error = tr("The queued snapshot has no captured link identities.");
+    operation.failure.errorCode = VXCORE_ERR_INVALID_STATE;
+    return operation;
+  }
+  const auto &draft = p_context.noteLinkBindings;
+  const auto expected = m_noteLinkService->persistedBindings(buffer, &error);
+  if (!error.isEmpty()) {
+    operation.failure.error = error;
+    operation.failure.errorCode = VXCORE_ERR_FILE_CHANGED_OUTSIDE;
+    return operation;
+  }
+  VxCoreError prepareError = VXCORE_OK;
+  auto *handle = BufferCoreService::prepareNoteLinkSave(p_bufferId, p_data, text.toUtf8(), draft,
+                                                        expected, &prepareError);
+  if (!handle) {
+    operation.failure.errorCode = prepareError;
+    operation.failure.error = QString::fromUtf8(vxcore_error_message(prepareError));
+    return operation;
+  }
+  const std::shared_ptr<std::remove_pointer_t<VxCoreBufferSaveHandle>> owner(
+      handle, vxcore_buffer_save_free);
+  operation.execute = [owner]() {
+    BufferSnapshotResult result;
+    const auto error = vxcore_buffer_execute_save(owner.get());
+    bool installed = false;
+    bool bodyDurable = false;
+    bool metadataDurable = false;
+    const auto status =
+        vxcore_buffer_save_status(owner.get(), &installed, &bodyDurable, &metadataDurable);
+    result.installed = installed;
+    result.saved = error == VXCORE_OK && status == VXCORE_OK && bodyDurable && metadataDurable;
+    result.errorCode = error != VXCORE_OK ? error : status;
+    if (!result.saved)
+      result.error =
+          QString::fromUtf8(vxcore_error_message(static_cast<VxCoreError>(result.errorCode)));
+    return result;
+  };
+  operation.complete = [this, owner, p_bufferId, p_context, before](BufferSnapshotResult result) {
+    const auto current = snapshotPublication(p_bufferId);
+    if (!current.live || current.bufferEpoch != p_context.bufferEpoch) {
+      result.saved = false;
+      result.errorCode = VXCORE_ERR_INVALID_STATE;
+      result.error = tr("The buffer binding was retired before save completion.");
+      return result;
+    }
+    const auto error = BufferCoreService::completePreparedSave(p_bufferId, owner.get());
+    bool installed = false;
+    bool bodyDurable = false;
+    bool metadataDurable = false;
+    const auto status =
+        vxcore_buffer_save_status(owner.get(), &installed, &bodyDurable, &metadataDurable);
+    result.installed = installed;
+    result.saved = error == VXCORE_OK && status == VXCORE_OK && bodyDurable && metadataDurable;
+    result.errorCode = error != VXCORE_OK ? error : status;
+    result.error =
+        result.saved
+            ? QString()
+            : QString::fromUtf8(vxcore_error_message(static_cast<VxCoreError>(result.errorCode)));
+    result.coreRevision = BufferCoreService::getRevision(p_bufferId);
+    if (result.installed)
+      publishSnapshot(p_bufferId, p_context, before, result.coreRevision, result.saved);
+    if (result.saved && m_noteLinkService)
+      m_noteLinkService->didSave(getBufferHandle(p_bufferId));
+    return result;
+  };
+  return operation;
+}
+
 BufferSnapshotResult BufferService::saveSnapshot(const QString &p_bufferId,
                                                  const QByteArray &p_data,
                                                  const BufferSnapshotContext &p_context) {
@@ -3206,7 +3324,10 @@ bool BufferService::saveOrdinaryBuffer(const QString &p_bufferId, VxCoreError *p
       QMutexLocker lock(&m_snapshotProvenance->mutex);
       notebookId = m_snapshotProvenance->buffers.value(p_bufferId).notebookId;
     }
-    if (pending.busy || activeToken != 0) {
+    // Tracked Markdown editors may have an active writer without the optional
+    // snapshot descriptor. Their manual save still needs the draft's link history.
+    if (pending.busy || activeToken != 0 ||
+        (activeKey != 0 && supportsPreparedSnapshots(p_bufferId))) {
       QString text;
       if (!captureWriterSnapshot(p_bufferId, &text, &requested))
         return false;
@@ -3442,8 +3563,11 @@ bool BufferService::reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error) 
       return false;
     }
     ok = BufferCoreService::reloadBuffer(p_bufferId, p_error);
-    if (ok)
+    if (ok) {
+      if (m_noteLinkService)
+        m_noteLinkService->didReload(p_bufferId);
       invalidatePublication(p_bufferId);
+    }
   }
 
   if (ok) {

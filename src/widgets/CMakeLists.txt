@@ -3,6 +3,7 @@ target_sources(vnote PRIVATE
     attachmentpopup2.cpp attachmentpopup2.h
     biaction.cpp biaction.h
     buttonpopup.cpp buttonpopup.h
+    notelinkpanel.cpp notelinkpanel.h
     combobox.cpp combobox.h
     dashboard/calendarsticker.cpp dashboard/calendarsticker.h
     dashboard/activitysticker.cpp dashboard/activitysticker.h

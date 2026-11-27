@@ -819,10 +819,52 @@ calls the explorer's apply method. Successful Cut entries are removed individual
 remain, and `CopiedSourceRetained` retains its resume token so retry calls finalization only and can
 never import a duplicate. The existing same-notebook path and drag/drop route remain separate.
 
-vxcore owns storage facts: bundled-notebook validation, private snapshots, fresh IDs, assets/link and
+vxcore owns storage facts: bundled-notebook validation, private snapshots, Move-preserved/Copy-fresh IDs, assets/link and
 tag fidelity, atomic conflict naming/publication, source-removal journaling, recovery, and mutation
 events. VNote must not reproduce those mechanisms; vxcore must not know about buffers, comments,
 clipboard state, sync scheduling, hooks, progress dialogs, or policy defaults.
+
+`NodeTransferService::resumePendingMove()` retrieves the durable transaction description rather
+than requiring a surviving clipboard. Preserved-ID pending moves cannot resolve to an arbitrary
+twin; finalization requires positive source-removal receipts and never creates another destination.
+
+## Note link tracking and lazy repair
+
+`NoteLinkService` owns Qt-side relationship queries and transient draft/undo provenance;
+`NotebookCoreService` wraps the owning typed core results. `FileRecord.metadata.links` in
+`vx.json` is the only persisted relationship truth. Track ordinary Markdown sources and existing
+indexed targets in open bundled notebooks, including configured Markdown suffixes. Do not use
+the deprecated numeric `FileType::m_type`/`isMarkdown()` helper; use the registry's type name.
+Protected bodies, raw notebooks, external files, images and unlinked textual mentions are not
+new plaintext graph sources. Existing unresolved UUID bindings survive deletion/unavailability.
+
+Capture the full URL-to-UUID map at queue admission, alongside the exact text snapshot, not from
+a newer editor state when the job starts or finishes. Editor history is selected through the
+active writer/history provider even when its optional snapshot token is zero. Raw byte callers
+without an editor retain the raw path. Manual saves of tracked Markdown capture an active editor
+without requiring that optional token. Accepted repair transitions and their inverses must survive
+save/autosave so undo cannot resolve an old URL against a different file at its previous path.
+
+Prepared ordinary saves are selected/prepared on the owning thread after the predecessor's
+completion, executed on a worker under `NotebookIoGate`, then completed on the owner before the
+next per-buffer job. No worker waits for the GUI while holding the gate. Shutdown drains admitted
+queue continuations without pumping user input. Only actual `snapshotFinished` receipts establish
+body/config durability; coalesced `saveFinished` settlement is not a write. Backup-only saves do not
+publish bindings. Completion advances the service's authoritative baseline without erasing undo
+history; explicit reload/retirement resets the appropriate draft state.
+
+Propagate `VXCORE_ERR_NOTE_LINK_RECOVERY_REQUIRED` distinctly from generic invalid state. A
+validated committed journal may remain as deferred housekeeping and must not poison later saves;
+opening retains it, while authorized save execution attempts safe cleanup. Prepared/foreign-file
+conflicts preserve their journal for guarded recovery rather than guessing or overwriting data.
+
+Opening/declining repair writes neither text nor metadata. Explicit Refresh link metadata uses
+prepared worker/owner phases and skips dirty/busy sources. Do not relay every buffer publication
+as a graph mutation: observational snippet reads can open/close private buffers and otherwise
+cause recursive panel rebuilding. Invalidate on actual metadata/durable changes and notebook
+availability. Batch target resolution per operation and reuse the query's source identities;
+do not rescan all notebooks for every occurrence.
+
 
 ---
 

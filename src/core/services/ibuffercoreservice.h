@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QString>
 #include <exception>
+#include <functional>
 
 namespace vnotex {
 
@@ -14,6 +15,8 @@ struct BufferSnapshotContext {
   quint64 bufferEpoch = 0;
   int expectedBaseRevision = 0;
   quint64 editorRevision = 0;
+  QByteArray noteLinkBindings;
+  bool noteLinkBindingsCaptured = false;
 };
 
 struct BufferSnapshotResult {
@@ -22,6 +25,14 @@ struct BufferSnapshotResult {
   int coreRevision = 0;
   QString error;
   int errorCode = 0; // Optional backend status; zero means no specific error supplied.
+};
+
+// Selected on the owner thread, executed under the notebook gate on a worker,
+// completed back on the owner before the next snapshot for this buffer starts.
+struct PreparedBufferSnapshot {
+  std::function<BufferSnapshotResult()> execute;
+  std::function<BufferSnapshotResult(BufferSnapshotResult)> complete;
+  BufferSnapshotResult failure;
 };
 
 // Minimal abstract interface for the slice of BufferCoreService that
@@ -61,6 +72,20 @@ public:
     } catch (...) {
       result.error = QStringLiteral("Snapshot persistence failed");
     }
+    return result;
+  }
+
+  virtual bool supportsPreparedSnapshots(const QString &) const { return false; }
+  virtual bool captureSnapshotBindings(const QString &, const QByteArray *, const QString *,
+                                       BufferSnapshotContext &, QString *p_error) {
+    if (p_error)
+      *p_error = QStringLiteral("Prepared snapshots are unsupported.");
+    return false;
+  }
+  virtual PreparedBufferSnapshot prepareSnapshot(const QString &, const QByteArray &,
+                                                 const QString *, const BufferSnapshotContext &) {
+    PreparedBufferSnapshot result;
+    result.failure.error = QStringLiteral("Prepared snapshots are unsupported.");
     return result;
   }
 

@@ -157,6 +157,25 @@ bool BufferCoreService::saveBuffer(const QString &p_bufferId, VxCoreError *p_err
   return true;
 }
 
+VxCoreBufferSaveHandle
+BufferCoreService::prepareNoteLinkSave(const QString &p_bufferId, const QByteArray &p_bytes,
+                                       const QByteArray &p_utf8, const QByteArray &p_draftBindings,
+                                       const QByteArray &p_expectedBindings, VxCoreError *p_error) {
+  VxCoreBufferSaveHandle handle = nullptr;
+  const auto error = vxcore_buffer_prepare_note_link_save(
+      m_context, p_bufferId.toUtf8().constData(), p_bytes.constData(),
+      static_cast<size_t>(p_bytes.size()), p_utf8.constData(), static_cast<size_t>(p_utf8.size()),
+      p_draftBindings.constData(), p_expectedBindings.constData(), &handle);
+  if (p_error)
+    *p_error = error;
+  return handle;
+}
+
+VxCoreError BufferCoreService::completePreparedSave(const QString &p_bufferId,
+                                                    VxCoreBufferSaveHandle p_handle) {
+  return vxcore_buffer_complete_save(m_context, p_bufferId.toUtf8().constData(), p_handle);
+}
+
 bool BufferCoreService::reloadBuffer(const QString &p_bufferId, VxCoreError *p_error) {
   if (p_error) {
     *p_error = VXCORE_ERR_NOT_INITIALIZED;

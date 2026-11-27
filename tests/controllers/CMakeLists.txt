@@ -1,6 +1,14 @@
 find_package(Qt6 REQUIRED COMPONENTS WebEngineWidgets)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
+add_qt_test(test_notelinkcontroller
+  SOURCES
+    test_notelinkcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/notelinkcontroller.cpp
+  LINKS core_services vxcore
+  GUILESS
+)
+
 add_qt_test(test_todoviewwindowcontroller
   SOURCES
     test_todoviewwindowcontroller.cpp

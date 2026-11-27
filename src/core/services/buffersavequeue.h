@@ -160,6 +160,9 @@ private:
   };
 
   bool enqueueOrdinary(SaveJob p_job);
+  void startPrepared(const QString &p_key);
+  void finishPrepared(const QString &p_key, const SaveJob &p_job, BufferSnapshotResult p_result);
+  void postOwnerWork(std::function<void()> p_work);
   void emitSnapshotFinishedQueued(const SaveJob &p_job, const BufferSnapshotResult &p_result);
 
   // Composite key "notebookId::bufferId" — pin buffer-level serialisation
@@ -196,6 +199,7 @@ private:
 
   int m_inFlightCount = 0;
   bool m_stopping = false;
+  int m_ownerWorkPending = 0;
 };
 
 } // namespace vnotex

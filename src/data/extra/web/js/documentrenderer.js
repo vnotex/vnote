@@ -180,7 +180,7 @@ class DocumentRenderer extends VxWorker {
                     try { anchor = decodeURIComponent(anchor); } catch (_) {}
                     this.vxcore.scrollToAnchor(anchor);
                 } else {
-                    window.vxMarkdownAdapter.activateLink(p_generation, link.href);
+                    window.vxMarkdownAdapter.activateLink(p_generation, href);
                 }
             }, true);
         }

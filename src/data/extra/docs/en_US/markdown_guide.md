@@ -81,6 +81,41 @@ The first number determines where the list starts. Markdown numbers the followin
 
 * Reference-style image links are also supported, including editor previews when image previews are enabled. For example, use `![Image Alt Text][image]` with a separate definition line `[image]: /url/to/image.png`.
 
+### Note Links and Backlinks
+
+Use ordinary Markdown links to existing notes, including reference-style links:
+
+```md
+[Design](../Design/Overview.md#details)
+
+[Related note][design]
+[design]: ../Design/Overview.md#details "Optional title"
+```
+
+Open **Windows List → Links** from the viewing menu in the main toolbar. **Outgoing** shows
+the current note's registered destinations; **Backlinks** shows referring notes and their source
+passages. Double-click a result to navigate. Saving an ordinary Markdown note in a bundled
+notebook registers links to existing indexed notes in open bundled notebooks. For older notes,
+**Refresh link metadata** asks permission to scan the selected notebook and update metadata only.
+It does not change note bodies or create missing targets.
+
+The source note's `vx.json` record stores URL–UUID bindings; the database only indexes them.
+Renaming or moving a target, including between notebooks, preserves its UUID and does not eagerly
+rewrite referring notes. When you open a referrer, VNote offers **Update links** or **Keep unchanged**.
+An accepted update changes only destinations in one undo step and follows your normal save/autosave
+policy. Labels, headings/fragments, reference syntax and link titles are preserved. Undo/redo after
+saving retains the intended UUID.
+
+Inside VNote, registered links follow UUIDs even before their old URLs are repaired. Other Markdown
+readers use the stored paths, so those paths may remain broken or point elsewhere until you save a
+repair. Deleting a target does not bind its references to a different note later created at the same
+path. Closed notebooks, ambiguous identities and unfinished moves are reported instead of guessed.
+An unfinished move can be resumed from its durable transaction; the source notebook may need to be
+opened first.
+
+Raw/external files and protected-source bodies are not indexed into plaintext link metadata.
+Ordinary sources can reference protected targets, which keep their usual unlock restrictions.
+
 ### Blockquotes
 ```md
 As VNote suggests:

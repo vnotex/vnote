@@ -80,6 +80,13 @@ public:
   bool saveBuffer(const QString &p_bufferId) override;
   bool saveBuffer(const QString &p_bufferId, VxCoreError *p_error);
 
+  VxCoreBufferSaveHandle prepareNoteLinkSave(const QString &p_bufferId, const QByteArray &p_bytes,
+                                             const QByteArray &p_utf8,
+                                             const QByteArray &p_draftBindings,
+                                             const QByteArray &p_expectedBindings,
+                                             VxCoreError *p_error);
+  VxCoreError completePreparedSave(const QString &p_bufferId, VxCoreBufferSaveHandle p_handle);
+
   // Reload buffer content from disk.
   bool reloadBuffer(const QString &p_bufferId, VxCoreError *p_error = nullptr);
 

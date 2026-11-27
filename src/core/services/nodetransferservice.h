@@ -99,6 +99,11 @@ public:
                                                  int p_gateTimeoutMs = 250,
                                                  const std::function<bool()> &p_isCancelled = {});
 
+  // Reconstructs the request from authoritative journals, not clipboard state.
+  NodeTransferItemResult resumePendingMove(const QString &p_notebookId, const QString &p_nodeId,
+                                           int p_gateTimeoutMs = 250,
+                                           const std::function<bool()> &p_isCancelled = {});
+
   void testSetBeforeFinalizeGateCallback(std::function<void()> p_callback) {
     m_testBeforeFinalizeGateCallback = std::move(p_callback);
   }

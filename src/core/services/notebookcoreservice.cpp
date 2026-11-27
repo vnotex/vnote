@@ -22,6 +22,7 @@
 #include <core/hooknames.h>
 #include <core/services/hookmanager.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/noteoperationservice.h>
 #include <core/services/synclog.h>
 #include <vxcore/notebook_json_keys.h>
@@ -2634,4 +2635,206 @@ QString NotebookCoreService::contextErrorMessage(VxCoreError p_error) const {
     return QString::fromUtf8(message);
   }
   return QString::fromUtf8(vxcore_error_message(p_error));
+}
+
+namespace {
+QString noteLinkText(VxCoreUtf8View p_text) {
+  return p_text.size ? QString::fromUtf8(p_text.data, static_cast<qsizetype>(p_text.size))
+                     : QString();
+}
+
+NoteLinkLocation noteLinkLocation(const VxCoreNoteLinkLocationView &p_view) {
+  NoteLinkLocation result;
+  result.targetId = noteLinkText(p_view.target_id);
+  result.node = {noteLinkText(p_view.notebook_id), noteLinkText(p_view.path)};
+  result.pendingTransferId = noteLinkText(p_view.pending_transfer_id);
+  switch (p_view.status) {
+  case VXCORE_NOTE_LINK_UNIQUE:
+    result.status = p_view.is_folder ? NoteLinkStatus::Unsupported : NoteLinkStatus::Unique;
+    break;
+  case VXCORE_NOTE_LINK_UNAVAILABLE:
+    result.status = NoteLinkStatus::Unavailable;
+    break;
+  case VXCORE_NOTE_LINK_AMBIGUOUS:
+    result.status = NoteLinkStatus::Ambiguous;
+    break;
+  case VXCORE_NOTE_LINK_PENDING_MOVE:
+    result.status = NoteLinkStatus::PendingMove;
+    break;
+  case VXCORE_NOTE_LINK_RECOVERY_ERROR:
+    result.status = NoteLinkStatus::RecoveryError;
+    break;
+  }
+  return result;
+}
+} // namespace
+
+QVector<NoteLinkBinding> NotebookCoreService::noteLinkBindings(const NodeIdentifier &p_source,
+                                                               const QString &p_sourceId,
+                                                               QString *p_error) const {
+  if (p_error)
+    p_error->clear();
+  VxCoreNoteLinkBindings *raw = nullptr;
+  const auto error = vxcore_note_links_get_bindings(
+      m_context, p_source.notebookId.toUtf8().constData(),
+      p_source.relativePath.toUtf8().constData(), p_sourceId.toUtf8().constData(), &raw);
+  const std::unique_ptr<VxCoreNoteLinkBindings, decltype(&vxcore_note_link_bindings_free)> owner(
+      raw, vxcore_note_link_bindings_free);
+  if (error != VXCORE_OK) {
+    if (p_error)
+      *p_error = QString::fromUtf8(vxcore_error_message(error));
+    return {};
+  }
+  QVector<NoteLinkBinding> result;
+  const auto *view = vxcore_note_link_bindings_view(raw);
+  result.reserve(static_cast<qsizetype>(view->count));
+  for (size_t i = 0; i < view->count; ++i)
+    result.append({noteLinkText(view->bindings[i].url), noteLinkText(view->bindings[i].target_id)});
+  return result;
+}
+
+NoteLinkLocation NotebookCoreService::resolveNoteLink(const QString &p_targetId) const {
+  VxCoreNoteLinkLocation *raw = nullptr;
+  const auto error = vxcore_note_links_resolve(m_context, p_targetId.toUtf8().constData(), &raw);
+  const std::unique_ptr<VxCoreNoteLinkLocation, decltype(&vxcore_note_link_location_free)> owner(
+      raw, vxcore_note_link_location_free);
+  if (error != VXCORE_OK) {
+    NoteLinkLocation result;
+    result.targetId = p_targetId;
+    result.status = error == VXCORE_ERR_UNSUPPORTED ? NoteLinkStatus::Unsupported
+                                                    : NoteLinkStatus::RecoveryError;
+    result.error = QString::fromUtf8(vxcore_error_message(error));
+    return result;
+  }
+  return noteLinkLocation(*vxcore_note_link_location_view(raw));
+}
+
+QVector<NoteLinkRow> NotebookCoreService::queryNoteLinks(const QString &p_nodeId, bool p_incoming,
+                                                         QString *p_error) const {
+  if (p_error)
+    p_error->clear();
+  VxCoreNoteLinkQueryResult *raw = nullptr;
+  const auto error =
+      vxcore_note_links_query(m_context, p_nodeId.toUtf8().constData(), p_incoming, &raw);
+  const std::unique_ptr<VxCoreNoteLinkQueryResult, decltype(&vxcore_note_link_query_result_free)>
+      owner(raw, vxcore_note_link_query_result_free);
+  if (error != VXCORE_OK) {
+    if (p_error)
+      *p_error = QString::fromUtf8(vxcore_error_message(error));
+    return {};
+  }
+  QVector<NoteLinkRow> result;
+  const auto *view = vxcore_note_link_query_result_view(raw);
+  result.reserve(static_cast<qsizetype>(view->count));
+  for (size_t i = 0; i < view->count; ++i) {
+    const auto &edge = view->edges[i];
+    NoteLinkRow row;
+    row.sourceId = noteLinkText(edge.source_id);
+    row.source = {noteLinkText(edge.source_notebook_id), noteLinkText(edge.source_path)};
+    row.url = noteLinkText(edge.url);
+    row.target = noteLinkLocation(edge.target);
+    row.targetId = row.target.targetId;
+    result.append(std::move(row));
+  }
+  return result;
+}
+
+PreparedNoteLinkRefresh::~PreparedNoteLinkRefresh() { vxcore_note_links_free_refresh(m_handle); }
+
+VxCoreError PreparedNoteLinkRefresh::execute() {
+  return vxcore_note_links_execute_refresh(m_handle);
+}
+
+std::unique_ptr<PreparedNoteLinkRefresh> NotebookCoreService::prepareNoteLinkRefresh(
+    const QString &p_notebookId, const QStringList &p_deferredSourceIds, QString *p_error) const {
+  if (p_error)
+    p_error->clear();
+  QVector<QByteArray> ids;
+  ids.reserve(p_deferredSourceIds.size());
+  for (const auto &id : p_deferredSourceIds)
+    ids.append(id.toUtf8());
+  QVector<const char *> pointers;
+  pointers.reserve(ids.size());
+  for (const auto &id : ids)
+    pointers.append(id.constData());
+  auto operation = std::make_unique<PreparedNoteLinkRefresh>();
+  operation->m_context = m_context;
+  const auto error = vxcore_note_links_prepare_refresh(
+      m_context, p_notebookId.toUtf8().constData(), pointers.constData(),
+      static_cast<size_t>(pointers.size()), &operation->m_handle);
+  if (error != VXCORE_OK) {
+    if (p_error)
+      *p_error = QString::fromUtf8(vxcore_error_message(error));
+    return {};
+  }
+  return operation;
+}
+
+NoteLinkRefreshSummary
+NotebookCoreService::completeNoteLinkRefresh(PreparedNoteLinkRefresh &p_operation) const {
+  NoteLinkRefreshSummary summary;
+  if (p_operation.m_context != m_context) {
+    summary.error = VXCORE_ERR_INVALID_STATE;
+    return summary;
+  }
+  VxCoreNoteLinkRefreshResult *raw = nullptr;
+  summary.error = vxcore_note_links_complete_refresh(m_context, p_operation.m_handle, &raw);
+  const std::unique_ptr<VxCoreNoteLinkRefreshResult,
+                        decltype(&vxcore_note_link_refresh_result_free)>
+      owner(raw, vxcore_note_link_refresh_result_free);
+  if (const auto *view = vxcore_note_link_refresh_result_view(raw)) {
+    summary.scanned = static_cast<qsizetype>(view->count);
+    for (size_t i = 0; i < view->count; ++i) {
+      const auto &entry = view->entries[i];
+      summary.changed += entry.changed != 0;
+      summary.deferred += entry.deferred != 0;
+      summary.unavailable += static_cast<qsizetype>(entry.unavailable_count);
+      if (summary.error == VXCORE_OK && entry.error != VXCORE_OK)
+        summary.error = entry.error;
+    }
+  }
+  return summary;
+}
+
+VxCoreError NotebookCoreService::pendingNodeTransfer(const QString &p_notebookId,
+                                                     const QString &p_nodeId,
+                                                     QJsonObject &p_outResumeToken) const {
+  p_outResumeToken = {};
+  char *raw = nullptr;
+  const auto error = vxcore_node_transfer_get_pending(m_context, p_notebookId.toUtf8().constData(),
+                                                      p_nodeId.toUtf8().constData(), &raw);
+  const std::unique_ptr<char, decltype(&vxcore_string_free)> owner(raw, vxcore_string_free);
+  if (error != VXCORE_OK)
+    return error;
+  QJsonParseError parseError;
+  const auto document = QJsonDocument::fromJson(QByteArray(raw), &parseError);
+  if (parseError.error != QJsonParseError::NoError || !document.isObject())
+    return VXCORE_ERR_INVALID_STATE;
+  p_outResumeToken = document.object();
+  return VXCORE_OK;
+}
+
+QVector<NoteLinkBinding> NotebookCoreService::bindNoteLinkSnapshot(
+    const NodeIdentifier &p_source, const QString &p_sourceId, const QByteArray &p_utf8,
+    const QByteArray &p_knownBindings, QString *p_error) const {
+  if (p_error)
+    p_error->clear();
+  VxCoreNoteLinkBindings *raw = nullptr;
+  const auto error = vxcore_note_links_bind_snapshot(
+      m_context, p_source.notebookId.toUtf8().constData(),
+      p_source.relativePath.toUtf8().constData(), p_sourceId.toUtf8().constData(),
+      p_utf8.constData(), static_cast<size_t>(p_utf8.size()), p_knownBindings.constData(), &raw);
+  const std::unique_ptr<VxCoreNoteLinkBindings, decltype(&vxcore_note_link_bindings_free)> owner(
+      raw, vxcore_note_link_bindings_free);
+  if (error != VXCORE_OK) {
+    if (p_error)
+      *p_error = QString::fromUtf8(vxcore_error_message(error));
+    return {};
+  }
+  QVector<NoteLinkBinding> result;
+  const auto *view = vxcore_note_link_bindings_view(raw);
+  result.reserve(static_cast<qsizetype>(view->count));
+  for (size_t i = 0; i < view->count; ++i)
+    result.append({noteLinkText(view->bindings[i].url), noteLinkText(view->bindings[i].target_id)});
+  return result;
 }

@@ -46,6 +46,8 @@ class ImageHostController;
 class EditorStatusBarBinder;
 class LegacyImageMigrationBar;
 class PresentationToolBarEffect;
+class NoteLinkController;
+struct NoteLinkRepairPlan;
 
 // Concrete ViewWindow2 subclass for Markdown files.
 // Supports dual-mode (Edit/Read) with lazy-initialized editor and viewer,
@@ -306,6 +308,10 @@ private:
 
   void handleOpenFileRequest(const QString &p_filePath, bool p_fromContextMenu = false);
   void handleAnchorJump(const QString &p_anchor);
+  void checkNoteLinksOnForeground();
+  bool applyNoteLinkRepair(const NoteLinkRepairPlan &p_plan);
+  void registerNoteLinkHistory();
+  void scheduleNoteLinkHistory();
 
   void handleImageHostChanged(const QString &p_providerName);
   void updateImageHostMenu();
@@ -317,6 +323,9 @@ private:
   // Controllers (owned via QObject parent).
   MarkdownEditorController *m_editorController = nullptr;
   MarkdownViewWindowController *m_windowController = nullptr;
+  NoteLinkController *m_noteLinkController = nullptr;
+  quint64 m_noteLinkEditSerial = 0;
+  bool m_noteLinkHistoryQueued = false;
   MarkdownWebJobController *m_webJobs = nullptr;
   MarkdownRenderController *m_nativeRender = nullptr;
   MarkdownWebJobHost *m_webJobHost = nullptr;

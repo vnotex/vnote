@@ -39,6 +39,7 @@
 #include <core/services/nodetransferservice.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/notificationservice.h>
 #include <core/services/searchcoreservice.h>
 #include <core/services/searchservice.h>
@@ -443,6 +444,9 @@ int main(int argc, char *argv[]) {
     NodeTransferService nodeTransferService(&notebookService, &bufferService, &commentService,
                                             &syncWorkQueueManager, &notebookIoGate, &hookManager);
     serviceLocator.registerService<NodeTransferService>(&nodeTransferService);
+    NoteLinkService noteLinkService(serviceLocator);
+    serviceLocator.registerService<NoteLinkService>(&noteLinkService);
+    bufferService.setNoteLinkService(&noteLinkService);
 
     // comments.json is written with a plain QSaveFile, so vxcore emits no
     // file event for it. Feed the fact into the ordinary auto-sync debounce or

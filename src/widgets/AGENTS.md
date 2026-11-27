@@ -6,6 +6,23 @@ Widgets are UI components that receive `ServiceLocator&` via constructor injecti
 
 Many existing files here carry a `2` suffix (e.g., `MainWindow2`, `NotebookExplorer2`). This is a historical artifact of the now-complete migration off the legacy singleton architecture — the pre-migration counterparts have been removed, and the suffix is simply the retained name for those existing classes (renaming them would be needless churn). **New code does NOT get a suffix unless the name genuinely conflicts with an existing type.** Since the migration is finished, a brand-new widget with no `1`/legacy counterpart should use the plain name (e.g. `EncodingButton`, not `EncodingButton2`). Never introduce a `3` suffix. See [Widget Construction Pattern](#widget-construction-pattern) below for the constructor-injection pattern all widgets follow.
 
+## Links panel and source repair
+
+The viewing menu's **Windows List → Links** action opens `NoteLinkDock`. `NoteLinkPanel` uses
+separate `LocationList2` models for Outgoing and Backlinks; never replace the live Search model.
+The active note supplies context, while the selected notebook determines the explicitly
+confirmed Refresh link metadata scope. Missing source occurrences are status rows, not invented
+passages/positions. Guard synchronous refresh reentrancy; source snippet capture is observational.
+Reuse `type_link_editor.svg`; no additional shortcut/default is required.
+
+`MarkdownViewWindow2` hosts the batched repair dialog only for an active foreground binding.
+Reader acceptance creates the editor, revalidates the unchanged source, then changes destination
+spans in one native undo block. Track real document undo/redo states and new-command serials;
+queue admission must obtain the current active history provider without requiring an optional
+snapshot-writer token. Preserve labels, link titles and reference definitions. Shared-definition
+image effects are disclosed in the confirmation. Keep unchanged/closing the dialog writes neither
+the Markdown nor the source's `vx.json` bindings.
+
 ## Toolbar Buttons With a Popup Menu
 
 Put the menu on the **QAction**, and let the toolbar create the button:

@@ -51,6 +51,9 @@ signals:
 
   void exportRequested();
 
+  // Validated raw href, never the browser-resolved absolute URL.
+  void linkOpenRequested(const QString &p_link);
+
   void contextLinkOpenRequested(const QString &p_link);
 
 protected:

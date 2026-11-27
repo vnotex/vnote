@@ -18,7 +18,9 @@
 
 #include "buffersavequeue.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QLoggingCategory>
@@ -131,6 +133,17 @@ bool BufferSaveQueue::enqueueOrdinary(SaveJob p_job) {
     emitSnapshotFinishedQueued(p_job, result);
     return false;
   }
+  if (m_coreService.supportsPreparedSnapshots(p_job.bufferId)) {
+    QString error;
+    if (!m_coreService.captureSnapshotBindings(
+            p_job.bufferId, p_job.raw ? &p_job.rawContent : nullptr,
+            p_job.raw ? nullptr : &p_job.content, p_job.context, &error)) {
+      BufferSnapshotResult result;
+      result.error = error;
+      emitSnapshotFinishedQueued(p_job, result);
+      return false;
+    }
+  }
   const QString key = compositeKey(p_job.notebookId, p_job.bufferId);
   SaveJob superseded;
   bool hasSuperseded = false;
@@ -170,9 +183,115 @@ bool BufferSaveQueue::enqueueOrdinary(SaveJob p_job) {
     emitFinishedQueued(superseded.bufferId, superseded.revision, true, QString());
   QMetaObject::invokeMethod(
       this, [this, id = p_job.bufferId]() { emit ordinaryStateChanged(id); }, Qt::QueuedConnection);
-  if (needLaunch)
-    QThreadPool::globalInstance()->start([this, key]() { runWorker(key); });
+  if (needLaunch) {
+    if (m_coreService.supportsPreparedSnapshots(p_job.bufferId))
+      postOwnerWork([this, key]() { startPrepared(key); });
+    else
+      QThreadPool::globalInstance()->start([this, key]() { runWorker(key); });
+  }
   return true;
+}
+
+void BufferSaveQueue::postOwnerWork(std::function<void()> p_work) {
+  {
+    QMutexLocker lock(&m_mutex);
+    ++m_ownerWorkPending;
+  }
+  QMetaObject::invokeMethod(
+      this,
+      [this, work = std::move(p_work)]() mutable {
+        {
+          QMutexLocker lock(&m_mutex);
+          --m_ownerWorkPending;
+        }
+        work();
+      },
+      Qt::QueuedConnection);
+  QMutexLocker lock(&m_mutex);
+  // Shutdown may need to deliver this object's queued owner phases itself.
+  m_drained.wakeAll();
+}
+
+void BufferSaveQueue::startPrepared(const QString &p_key) {
+  SaveJob job;
+  {
+    QMutexLocker lock(&m_mutex);
+    auto pending = m_pending.find(p_key);
+    if (pending == m_pending.end()) {
+      m_running.remove(p_key);
+      m_runningSnapshots.remove(p_key);
+      m_runningBufferIds.remove(p_key);
+      --m_inFlightCount;
+      m_drained.wakeAll();
+      return;
+    }
+    job = std::move(pending.value());
+    m_pending.erase(pending);
+    m_runningSnapshots.insert(p_key, job.context);
+  }
+
+  PreparedBufferSnapshot prepared;
+  try {
+    const auto bytes = job.raw ? job.rawContent : encodeWith(job.encoding, job.content);
+    prepared = m_coreService.prepareSnapshot(job.bufferId, bytes, job.raw ? nullptr : &job.content,
+                                             job.context);
+  } catch (const std::exception &error) {
+    prepared.failure.error = QString::fromUtf8(error.what());
+  } catch (...) {
+    prepared.failure.error = QStringLiteral("Preparing the save failed.");
+  }
+  if (!prepared.execute) {
+    finishPrepared(p_key, job, prepared.failure);
+    return;
+  }
+  QThreadPool::globalInstance()->start(
+      [this, key = p_key, job = std::move(job), prepared = std::move(prepared)]() mutable {
+        BufferSnapshotResult result;
+        try {
+          NotebookIoGate::ScopedLock gate(m_gate, job.notebookId);
+          result = prepared.execute();
+        } catch (const std::exception &error) {
+          result.error = QString::fromUtf8(error.what());
+        } catch (...) {
+          result.error = QStringLiteral("Saving the note failed.");
+        }
+        // Never wait for the GUI while holding the notebook gate.
+        postOwnerWork([this, key, job = std::move(job), prepared = std::move(prepared),
+                       result = std::move(result)]() mutable {
+          if (prepared.complete) {
+            try {
+              result = prepared.complete(std::move(result));
+            } catch (const std::exception &error) {
+              result.saved = false;
+              result.error = QString::fromUtf8(error.what());
+            } catch (...) {
+              result.saved = false;
+              result.error = QStringLiteral("Completing the note save failed.");
+            }
+          }
+          finishPrepared(key, job, std::move(result));
+        });
+      });
+}
+
+void BufferSaveQueue::finishPrepared(const QString &p_key, const SaveJob &p_job,
+                                     BufferSnapshotResult p_result) {
+  bool next = false;
+  {
+    QMutexLocker lock(&m_mutex);
+    m_runningSnapshots.remove(p_key);
+    next = m_pending.contains(p_key);
+    if (!next) {
+      m_running.remove(p_key);
+      m_runningBufferIds.remove(p_key);
+      --m_inFlightCount;
+      m_drained.wakeAll();
+    }
+  }
+  if (next)
+    postOwnerWork([this, key = p_key]() { startPrepared(key); });
+  emitSnapshotFinishedQueued(p_job, p_result);
+  emitFinishedQueued(p_job.bufferId, p_job.revision, p_result.saved, p_result.error);
 }
 
 bool BufferSaveQueue::enqueueReplacement(const QString &p_notebookId, const QString &p_bufferId,
@@ -591,15 +710,27 @@ bool BufferSaveQueue::isBusy(const QString &p_notebookId, const QString &p_buffe
 
 bool BufferSaveQueue::shutdown(int p_timeoutMs) {
   QDeadlineTimer deadline(p_timeoutMs);
+  const bool ownerThread = QThread::currentThread() == thread();
   {
     QMutexLocker locker(&m_mutex);
     m_stopping = true;
-    // Keep accepted jobs: each must report its actual persistence outcome.
-    while (m_inFlightCount > 0) {
-      if (!m_drained.wait(&m_mutex, deadline) && m_inFlightCount > 0) {
-        return false;
+    while (m_inFlightCount > 0 || m_ownerWorkPending > 0) {
+      if (ownerThread) {
+        locker.unlock();
+        // Drain only admitted queue continuations, not user input or unrelated UI events.
+        // This also works from aboutToQuit, where another nested event loop may not run.
+        QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+        locker.relock();
+        if (m_inFlightCount == 0 && m_ownerWorkPending == 0)
+          break;
+        if (m_ownerWorkPending > 0)
+          continue;
       }
+      if (!m_drained.wait(&m_mutex, deadline) && m_inFlightCount > 0)
+        return false;
     }
   }
+  if (ownerThread)
+    QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
   return drainProtected(static_cast<int>(deadline.remainingTime()));
 }

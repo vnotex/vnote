@@ -81,6 +81,7 @@
 #include <core/services/memorybuffersource.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <core/services/templateservice.h>
 #include <core/services/workspacecoreservice.h>
@@ -831,6 +832,7 @@ struct Fixture {
   std::unique_ptr<SyncWorkQueueManager> queues;
   std::unique_ptr<NotebookCoreService> notebooks;
   std::unique_ptr<BufferService> buffers;
+  std::unique_ptr<NoteLinkService> links;
   std::unique_ptr<WorkspaceCoreService> workspaces;
   std::unique_ptr<FileTypeCoreService> fileTypes;
   std::unique_ptr<CommentService> comments;
@@ -973,6 +975,9 @@ struct Fixture {
     templates.reset();
     theme.reset();
     if (buffers)
+      buffers->setNoteLinkService(nullptr);
+    links.reset();
+    if (buffers)
       buffers->cancelProtectedLocking();
     buffers.reset();
     notebooks.reset();
@@ -1107,6 +1112,7 @@ private slots:
   void previewHomeOnlyMainRetainsHome();
   void previewUnavailableDestination();
   void previewCreationReentrancy();
+  void previewMarkdownActivationOrigins_data();
   void previewMarkdownActivationOrigins();
   void markdownReaderContextMenus();
   void previewReaderNavigationAndNativeHost();
@@ -5495,8 +5501,28 @@ void TestViewAreaTabReuse::warmReaderTabSwitching() {
   }
 }
 
+void TestViewAreaTabReuse::previewMarkdownActivationOrigins_data() {
+  QTest::addColumn<bool>("registered");
+  QTest::addColumn<bool>("reference");
+  QTest::newRow("ordinary-inline") << false << false;
+  QTest::newRow("registered-moved-inline") << true << false;
+  QTest::newRow("registered-moved-reference") << true << true;
+}
+
 void TestViewAreaTabReuse::previewMarkdownActivationOrigins() {
-  const QByteArray sourceBytes("# Source A\n\nSelect this text, not the link.\n\n[B](b.md#beta)\n");
+  QFETCH(bool, registered);
+  QFETCH(bool, reference);
+  if (registered) {
+    f->links = std::make_unique<NoteLinkService>(f->services);
+    f->services.registerService(f->links.get());
+    f->buffers->setNoteLinkService(f->links.get());
+  }
+  const QByteArray sourceBytes =
+      reference
+          ? QByteArray(
+                "# Source A\n\nSelect this text, not the link.\n\n[B][dest]\n\n[dest]: b.md#beta\n")
+          : QByteArray("# Source A\n\nSelect this text, not the link.\n\n[B](b.md#beta)\n");
+  QString targetPath = QStringLiteral("b.md");
   QByteArray targetBytes("# Before the destination\n\n");
   for (int line = 0; line < 35; ++line)
     targetBytes += "Before beta paragraph.\n\n";
@@ -5505,6 +5531,18 @@ void TestViewAreaTabReuse::previewMarkdownActivationOrigins() {
     targetBytes += "After beta paragraph.\n\n";
   QVERIFY(f->create(QStringLiteral("a.md"), sourceBytes));
   QVERIFY(f->create(QStringLiteral("b.md"), targetBytes));
+  if (registered) {
+    const auto targetId =
+        f->notebooks->getFileInfo(f->notebook, targetPath).value(QStringLiteral("id")).toString();
+    QVERIFY(!targetId.isEmpty());
+    const QJsonObject metadata{
+        {QStringLiteral("links"),
+         QJsonArray{QJsonObject{{QStringLiteral("url"), QStringLiteral("b.md#beta")},
+                                {QStringLiteral("targetId"), targetId}}}}};
+    QVERIFY(f->notebooks->updateFileMetadata(
+        f->notebook, QStringLiteral("a.md"),
+        QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact))));
+  }
   const auto a = f->open(QStringLiteral("a.md"));
   QVERIFY(a.isValid());
   auto *source = f->current();
@@ -5516,6 +5554,12 @@ void TestViewAreaTabReuse::previewMarkdownActivationOrigins() {
   auto *edit = editor->getTextEdit();
   QVERIFY(waitForRender(reader, QStringLiteral("Source A")));
   QTRY_COMPARE(editor->getNavigationTargets().size(), 1);
+  if (registered) {
+    QVERIFY(f->notebooks->renameFile(f->notebook, targetPath, QStringLiteral("moved.md")));
+    QVERIFY(f->create(targetPath, "# Replacement at the old path\n"));
+    targetPath = QStringLiteral("moved.md");
+    QCOMPARE(readBytes(f->absolute(QStringLiteral("a.md"))), sourceBytes);
+  }
   f->reuse();
   const auto viewportSize = edit->viewport()->size();
   const auto readerSize = reader->size();
@@ -5553,7 +5597,7 @@ void TestViewAreaTabReuse::previewMarkdownActivationOrigins() {
     QTRY_VERIFY(!f->area->previewWorkspaceForWindow(sourceId).isEmpty());
     const auto preview = f->area->previewWorkspaceForWindow(sourceId);
     auto *target = f->current();
-    QCOMPARE(target->getNodeId(), f->node(QStringLiteral("b.md")));
+    QCOMPARE(target->getNodeId(), f->node(targetPath));
     QCOMPARE(f->order(preview), QStringList({target->getBuffer().id()}));
     QCOMPARE(source->getViewWindowId(), sourceId);
     QCOMPARE(source->getMode(), ViewWindowMode::Edit);
@@ -5587,7 +5631,7 @@ void TestViewAreaTabReuse::previewMarkdownActivationOrigins() {
 
   QVERIFY(activateLinkHint(f->area.get(), edit->viewport()));
   QTRY_VERIFY(!f->area->previewWorkspaceForWindow(sourceId).isEmpty());
-  QCOMPARE(f->current()->getNodeId(), f->node(QStringLiteral("b.md")));
+  QCOMPARE(f->current()->getNodeId(), f->node(targetPath));
   QVERIFY(f->controller()->closeAllPreviewWorkspaces());
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 
@@ -5608,10 +5652,16 @@ void TestViewAreaTabReuse::previewMarkdownActivationOrigins() {
       }
       QVERIFY(surface->rect().contains(point));
       f->reuse();
+      if (reading && enabled) {
+        QVERIFY(activateLinkHint(f->area.get(), reader));
+        QTRY_COMPARE(f->current()->getNodeId(), f->node(targetPath));
+        QVERIFY(f->controller()->closeAllPreviewWorkspaces());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+      }
       QVERIFY(activateNativeHost(surface));
       QVERIFY(openContextLinkAt(surface, point));
       QTRY_VERIFY(f->current() != source);
-      QCOMPARE(f->current()->getNodeId(), f->node(QStringLiteral("b.md")));
+      QCOMPARE(f->current()->getNodeId(), f->node(targetPath));
       QCOMPARE(f->workspace(), main);
       QCOMPARE(f->order(main), QStringList({a.id(), f->current()->getBuffer().id()}));
       QVERIFY(f->area->previewWorkspaceForWindow(sourceId).isEmpty());
@@ -5629,7 +5679,7 @@ void TestViewAreaTabReuse::previewMarkdownActivationOrigins() {
         QVERIFY(activateNativeHost(surface));
         QVERIFY(clickNativeSurface(surface, point, reading ? Qt::NoModifier : Qt::ControlModifier));
         QTRY_VERIFY(f->current() != source);
-        QCOMPARE(f->current()->getNodeId(), f->node(QStringLiteral("b.md")));
+        QCOMPARE(f->current()->getNodeId(), f->node(targetPath));
         QCOMPARE(f->workspace(), main);
         QVERIFY(f->area->previewWorkspaceForWindow(sourceId).isEmpty());
         QVERIFY(f->controller()->closeViewWindow(f->current()->getViewWindowId(), false));

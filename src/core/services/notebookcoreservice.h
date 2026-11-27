@@ -9,6 +9,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <memory>
 #include <string>
 
 #include <core/nodeidentifier.h>
@@ -21,6 +22,31 @@
 
 namespace vnotex {
 
+struct NoteLinkBinding;
+struct NoteLinkLocation;
+struct NoteLinkRow;
+
+struct NoteLinkRefreshSummary {
+  VxCoreError error = VXCORE_OK;
+  qsizetype scanned = 0;
+  qsizetype changed = 0;
+  qsizetype deferred = 0;
+  qsizetype unavailable = 0;
+};
+
+class PreparedNoteLinkRefresh {
+public:
+  PreparedNoteLinkRefresh() = default;
+  ~PreparedNoteLinkRefresh();
+  PreparedNoteLinkRefresh(const PreparedNoteLinkRefresh &) = delete;
+  PreparedNoteLinkRefresh &operator=(const PreparedNoteLinkRefresh &) = delete;
+  VxCoreError execute();
+
+private:
+  friend class NotebookCoreService;
+  VxCoreContextHandle m_context = nullptr;
+  VxCoreNoteLinkRefreshHandle m_handle = nullptr;
+};
 // Qt wrapper for notebook types matching VxCoreNotebookType.
 enum class NotebookType { Bundled = VXCORE_NOTEBOOK_BUNDLED, Raw = VXCORE_NOTEBOOK_RAW };
 
@@ -558,6 +584,23 @@ public:
   QJsonObject getFileMetadata(const QString &p_notebookId, const QString &p_filePath) const;
   bool updateFileMetadata(const QString &p_notebookId, const QString &p_filePath,
                           const QString &p_metadataJson);
+
+  QVector<NoteLinkBinding> noteLinkBindings(const NodeIdentifier &p_source,
+                                            const QString &p_sourceId,
+                                            QString *p_error = nullptr) const;
+  QVector<NoteLinkBinding> bindNoteLinkSnapshot(const NodeIdentifier &p_source,
+                                                const QString &p_sourceId, const QByteArray &p_utf8,
+                                                const QByteArray &p_knownBindings,
+                                                QString *p_error = nullptr) const;
+  NoteLinkLocation resolveNoteLink(const QString &p_targetId) const;
+  QVector<NoteLinkRow> queryNoteLinks(const QString &p_nodeId, bool p_incoming,
+                                      QString *p_error = nullptr) const;
+  std::unique_ptr<PreparedNoteLinkRefresh>
+  prepareNoteLinkRefresh(const QString &p_notebookId, const QStringList &p_deferredSourceIds,
+                         QString *p_error = nullptr) const;
+  NoteLinkRefreshSummary completeNoteLinkRefresh(PreparedNoteLinkRefresh &p_operation) const;
+  VxCoreError pendingNodeTransfer(const QString &p_notebookId, const QString &p_nodeId,
+                                  QJsonObject &p_outResumeToken) const;
   // Rename a file. Fires NodeBeforeRename hook (cancellable) before rename,
   // and NodeAfterRename hook after success. Returns false if cancelled or failed.
   bool renameFile(const QString &p_notebookId, const QString &p_filePath, const QString &p_newName);

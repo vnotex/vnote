@@ -301,11 +301,9 @@ void MarkdownViewer::activateNavigationTarget(quint64 p_snapshot, int p_index) {
               MarkdownViewerAdapter::Position(-1, QUrl(href).fragment(QUrl::FullyDecoded)));
         } else if (viewer->m_protectedView && QUrl(href).isRelative()) {
           viewer->adapter()->activateLink(viewer->adapter()->documentGeneration(), href);
-        } else if (!viewer->m_protectedView && url.isLocalFile()) {
-          emit viewer->localFileOpenRequested(url);
         } else if (!viewer->m_protectedView || url.scheme() == QStringLiteral("http") ||
                    url.scheme() == QStringLiteral("https")) {
-          emit viewer->externalLinkRequested(url);
+          emit viewer->linkOpenRequested(href);
         }
       });
 }
@@ -367,17 +365,7 @@ void MarkdownViewer::contextMenuEvent(QContextMenuEvent *p_event) {
             if (href.isEmpty() || url.isEmpty() || !url.isValid()) {
               return;
             }
-            QString link;
-            if (viewer->m_protectedView || href.startsWith(QLatin1Char('#'))) {
-              link = href;
-            } else if (url.isLocalFile()) {
-              link = url.toLocalFile();
-              if (!url.fragment().isEmpty()) {
-                link += QLatin1Char('#') + url.fragment();
-              }
-            } else {
-              link = url.toString();
-            }
+            const auto link = href;
             connect(guardedAction.data(), &QAction::triggered, viewer.data(),
                     [viewer, current, link]() {
                       if (current()) {

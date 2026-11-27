@@ -2474,7 +2474,7 @@ bool MarkdownEditor::prependLinkMenu(QMenu *p_menu, QAction *p_before, int p_cur
   {
     auto act = new QAction(tr("Copy Link"), p_menu);
     connect(act, &QAction::triggered, p_menu,
-            [linkUrl]() { ClipboardUtils::setLinkToClipboard(linkUrl); });
+            [this, linkUrl]() { ClipboardUtils::setLinkToClipboard(resolveLinkUrl(linkUrl)); });
     p_menu->insertAction(p_before, act);
   }
 
@@ -2529,7 +2529,7 @@ bool MarkdownEditor::prependHeaderMenu(QMenu *p_menu, QAction *p_before, int p_c
 QString MarkdownEditor::resolveLinkUrlAt(int p_cursorPos) const {
   for (const auto &link : getHighlighter()->getLinks()) {
     if (link.m_region.contains(p_cursorPos)) {
-      return resolveLinkUrl(link.m_destination);
+      return link.m_destination;
     }
   }
 
@@ -2537,33 +2537,16 @@ QString MarkdownEditor::resolveLinkUrlAt(int p_cursorPos) const {
 }
 
 QString MarkdownEditor::resolveLinkUrl(const QString &p_linkText) const {
-  if (p_linkText.isEmpty()) {
-    return QString();
-  }
-  if (m_protectedBuffer) {
-    // Logical resources and user-activated note/web links are resolved by the
-    // owning view, not by probing a native path during a context-menu query.
+  if (p_linkText.isEmpty() || m_protectedBuffer || p_linkText.startsWith(QLatin1Char('#'))) {
     return p_linkText;
   }
-
-  QString linkUrl;
-  if (p_linkText.startsWith(QLatin1Char('#'))) {
-    linkUrl = p_linkText;
-  } else {
-    auto fragResult = vnotex::splitUrlFragment(p_linkText);
-    const QUrl url(fragResult.path);
-    if (getBasePath().isEmpty() && url.isRelative() && QDir::isRelativePath(fragResult.path)) {
-      return QString();
-    }
-    QString resolvedPath = vte::MarkdownUtils::linkUrlToPath(getBasePath(), fragResult.path);
-    if (!fragResult.fragment.isEmpty()) {
-      linkUrl = resolvedPath + QLatin1Char('#') + fragResult.fragment;
-    } else {
-      linkUrl = resolvedPath;
-    }
+  const auto fragment = vnotex::splitUrlFragment(p_linkText);
+  const QUrl url(fragment.path);
+  if (getBasePath().isEmpty() && url.isRelative() && QDir::isRelativePath(fragment.path)) {
+    return {};
   }
-
-  return linkUrl;
+  const auto path = vte::MarkdownUtils::linkUrlToPath(getBasePath(), fragment.path);
+  return fragment.fragment.isEmpty() ? path : path + QLatin1Char('#') + fragment.fragment;
 }
 
 QRect MarkdownEditor::visibleLinkRect(const QTextBlock &p_block, int p_start, int p_end) const {
@@ -2611,52 +2594,43 @@ QVector<NavigationTarget> MarkdownEditor::getNavigationTargets() {
 
   const QPointer<MarkdownEditor> self(this);
   const auto sequence = document()->revision();
-  const QRegularExpression expression(vte::MarkdownUtils::c_linkRegExp);
-  const auto last = vte::TextEditUtils::lastVisibleBlock(m_textEdit);
-  for (auto block = vte::TextEditUtils::firstVisibleBlock(m_textEdit);
-       block.isValid() && last.isValid() && block.blockNumber() <= last.blockNumber();
-       block = block.next()) {
-    if (!block.isVisible()) {
+  for (const auto &link : getHighlighter()->getLinks()) {
+    const int start = link.m_region.m_startPos;
+    const int end = link.m_region.m_endPos;
+    const auto url = link.m_destination;
+    const auto block = document()->findBlock(start);
+    const auto rect =
+        visibleLinkRect(block, start - block.position(),
+                        qMin(end, block.position() + block.length() - 1) - block.position());
+    if (url.isEmpty() || rect.isEmpty()) {
       continue;
     }
-    auto matches = expression.globalMatch(block.text());
-    while (matches.hasNext()) {
-      const auto match = matches.next();
-      const auto url = resolveLinkUrl(match.captured(2));
-      const auto rect = visibleLinkRect(block, match.capturedStart(), match.capturedEnd());
-      if (url.isEmpty() || rect.isEmpty()) {
-        continue;
+    auto valid = [self, sequence, start, end, url, rect]() {
+      if (!self || !self->isVisible() || !self->m_textEdit->viewport()->isVisible() ||
+          self->document()->revision() != sequence ||
+          (self->m_protectedBuffer && self->m_protectedResourcesRevoked)) {
+        return false;
       }
-      const int start = block.position() + match.capturedStart();
-      const int end = block.position() + match.capturedEnd();
-      auto valid = [self, sequence, start, end, url, rect]() {
-        if (!self || !self->isVisible() || !self->m_textEdit->viewport()->isVisible() ||
-            self->document()->revision() != sequence ||
-            (self->m_protectedBuffer && self->m_protectedResourcesRevoked)) {
-          return false;
+      for (const auto &current : self->getHighlighter()->getLinks()) {
+        if (current.m_region.m_startPos == start && current.m_region.m_endPos == end &&
+            current.m_destination == url) {
+          const auto block = self->document()->findBlock(start);
+          return self->visibleLinkRect(block, start - block.position(),
+                                       qMin(end, block.position() + block.length() - 1) -
+                                           block.position()) == rect;
         }
-        const auto currentBlock = self->document()->findBlock(start);
-        if (!currentBlock.isValid()) {
-          return false;
-        }
-        const int offset = start - currentBlock.position();
-        const auto currentMatch =
-            QRegularExpression(vte::MarkdownUtils::c_linkRegExp).match(currentBlock.text(), offset);
-        return currentMatch.hasMatch() && currentMatch.capturedStart() == offset &&
-               currentBlock.position() + currentMatch.capturedEnd() == end &&
-               self->resolveLinkUrl(currentMatch.captured(2)) == url &&
-               self->visibleLinkRect(currentBlock, offset, end - currentBlock.position()) == rect;
-      };
-      targets.append({viewport, rect, [self, url, valid]() {
-                        if (!valid()) {
-                          return;
-                        }
-                        self->m_textEdit->setFocus(Qt::ShortcutFocusReason);
-                        if (valid()) {
-                          self->openLink(url, false);
-                        }
-                      }});
-    }
+      }
+      return false;
+    };
+    targets.append({viewport, rect, [self, url, valid]() {
+                      if (!valid()) {
+                        return;
+                      }
+                      self->m_textEdit->setFocus(Qt::ShortcutFocusReason);
+                      if (valid()) {
+                        self->openLink(url, false);
+                      }
+                    }});
   }
 
   for (const auto &location : getVisiblePreviewWidgetLocations()) {

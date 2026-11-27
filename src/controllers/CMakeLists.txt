@@ -31,6 +31,7 @@ target_sources(vnote PRIVATE
     markdownwebjobcontroller.cpp markdownwebjobcontroller.h
     markdownrendercontroller.cpp markdownrendercontroller.h
     markdownviewwindowcontroller.cpp markdownviewwindowcontroller.h
+    notelinkcontroller.cpp notelinkcontroller.h
     outlinecontroller.cpp outlinecontroller.h
     outlinesectioneditor.cpp outlinesectioneditor.h
     attachmentcontroller.cpp attachmentcontroller.h

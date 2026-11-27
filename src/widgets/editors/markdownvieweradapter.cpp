@@ -211,13 +211,6 @@ void MarkdownViewerAdapter::activateLink(const QString &p_generation, const QStr
         !p_url.startsWith(QLatin1Char('\\'))) {
       emit linkRequested(p_url);
     }
-  } else if (url.isLocalFile()) {
-    auto path = url.toLocalFile();
-    const auto fragment = url.fragment();
-    if (!fragment.isEmpty()) {
-      path += QLatin1Char('#') + fragment;
-    }
-    emit linkRequested(path);
   } else {
     emit linkRequested(p_url);
   }

@@ -150,8 +150,8 @@ void SearchResultDelegate::paintLineResult(QPainter *p_painter,
   contentRect.setLeft(contentRect.left() + spacing.m_left);
   contentRect.setRight(contentRect.right() - spacing.m_right);
 
-  // Draw line number prefix in gray
-  QString linePrefix = QStringLiteral("%1: ").arg(lineNumber);
+  // Location/status rows have no source position; do not paint a sentinel as a line number.
+  const QString linePrefix = lineNumber > 0 ? QStringLiteral("%1: ").arg(lineNumber) : QString();
   int prefixWidth = fm.horizontalAdvance(linePrefix);
 
   QColor dimColor = Qt::gray;
@@ -169,7 +169,7 @@ void SearchResultDelegate::paintLineResult(QPainter *p_painter,
 
   // Draw line text with match highlighting
   QRect lineRect = contentRect;
-  lineRect.setLeft(prefixRect.right());
+  lineRect.setLeft(contentRect.left() + prefixWidth);
 
   // Build the list of highlight ranges, clamped to the (possibly truncated)
   // line text and sorted by start column. vxcore emits one segment per match

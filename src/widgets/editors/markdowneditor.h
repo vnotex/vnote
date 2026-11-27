@@ -185,9 +185,9 @@ signals:
   // Caller connects to status bar or equivalent.
   void statusMessageRequested(const QString &p_message);
 
-  // Emitted when the editor wants to open a file/URL.
-  // Caller connects to file-open handling.
-  void openFileRequested(const QString &p_filePath, bool p_fromContextMenu);
+  // Parser-cleaned Markdown destination, before resource/path resolution.
+  // Shared by click, context-menu and keyboard activation.
+  void openFileRequested(const QString &p_destination, bool p_fromContextMenu);
 
   // Web-loadable URL; protected images have already passed the resource validator.
   void imageViewRequested(const QString &p_url);

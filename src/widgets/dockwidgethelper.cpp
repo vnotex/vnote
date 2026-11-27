@@ -72,6 +72,8 @@ QString DockWidgetHelper::iconFileName(DockType p_dockType) {
     return "location_list_dock.svg";
   case DockType::ConsoleDock:
     return "console_dock.svg";
+  case DockType::NoteLinkDock:
+    return "type_link_editor.svg";
   default:
     return QString();
   }
@@ -150,6 +152,9 @@ void DockWidgetHelper::setupDocks() {
   setupDock(DockType::LocationListDock, tr("Location List"),
             QStringLiteral("LocationListDock.vnotex"), Qt::BottomDockWidgetArea,
             Qt::AllDockWidgetAreas, false);
+
+  setupDock(DockType::NoteLinkDock, tr("Links"), QStringLiteral("NoteLinkDock.vnotex"),
+            Qt::BottomDockWidgetArea, Qt::AllDockWidgetAreas, false);
 
   setupShortcuts();
 

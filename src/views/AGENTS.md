@@ -22,6 +22,9 @@ See [MVC Rules](../../AGENTS.md#mvc-rules-must-follow) — Key rule for views: *
 | `NodeIconHelper` | Helper for node icon resolution |
 | `INodeExplorer` | Interface for node explorers |
 
+`SearchResultDelegate` also renders link-location/status rows. A nonpositive `LineNumberRole`
+means no source position: omit the numeric prefix rather than painting `-1` or inventing a line.
+
 ## Node file-type icons
 
 `NotebookNodeDelegate` and `FileNodeDelegate` each own a `NodeIconHelper`. It snapshots

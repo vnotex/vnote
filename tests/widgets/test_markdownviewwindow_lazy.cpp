@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
@@ -21,11 +22,13 @@
 #include <QPdfSelection>
 #include <QPointer>
 #include <QPrinter>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QSplitter>
 #include <QTabWidget>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -53,12 +56,15 @@
 #include <core/mainconfig.h>
 #include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
+#include <core/services/buffersavequeue.h>
 #include <core/services/bufferservice.h>
 #include <core/services/configcoreservice.h>
+#include <core/services/filetypecoreservice.h>
 #include <core/services/hookmanager.h>
 #include <core/services/htmltemplateservice.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <core/sessionconfig.h>
 #include <core/theme.h>
@@ -273,6 +279,8 @@ private slots:
   void sourceLinkContextMenu_data();
   void sourceLinkContextMenu();
   void sourceLinksDiscardStaleTargets();
+  void noteLinkOpeningReview_data();
+  void noteLinkOpeningReview();
   void assistanceBeforeReader();
   void endpointChangeReplaysCachedMath();
   void firstReaderUsesCurrentDraft_data();
@@ -328,6 +336,8 @@ private:
   std::unique_ptr<SyncWorkQueueManager> m_queues;
   std::unique_ptr<NotebookCoreService> m_notebooks;
   std::unique_ptr<BufferService> m_buffers;
+  std::unique_ptr<NoteLinkService> m_links;
+  std::unique_ptr<FileTypeCoreService> m_linkFileTypes;
   std::unique_ptr<ThemeService> m_theme;
   std::unique_ptr<HtmlTemplateService> m_templates;
   std::unique_ptr<WebEngineProfileService> m_profiles;
@@ -425,6 +435,13 @@ void TestMarkdownViewWindowLazy::cleanup() {
     m_notebooks->closeNotebook(m_notebookId);
     m_notebooks->lockAllEncryption();
   }
+  if (m_buffers) {
+    m_buffers->setNoteLinkService(nullptr);
+  }
+  m_links.reset();
+  m_services.registerService<NoteLinkService>(nullptr);
+  m_linkFileTypes.reset();
+  m_services.registerService<FileTypeCoreService>(nullptr);
   m_buffers.reset();
   m_notebooks.reset();
   m_queues.reset();
@@ -460,24 +477,39 @@ Buffer2 TestMarkdownViewWindowLazy::openNote(const QString &p_name, const QByteA
 
 Buffer2 TestMarkdownViewWindowLazy::openProtectedNote(const QByteArray &p_source) {
   QString noteId;
+  QString stage = QStringLiteral("prepare notebook encryption");
   const auto result =
       QtConcurrent::run([&]() {
         auto setup = m_notebooks->prepareNotebookEncryption(
             m_notebookId, QString(), QByteArrayLiteral("lazy-window-protected-password"));
         if (!setup.isValid())
           return setup.m_error;
+        stage = QStringLiteral("acquire notebook maintenance");
         auto maintenance = m_queues->tryAcquireMaintenance({m_notebookId});
         if (!maintenance.isValid())
           return VXCORE_ERR_INVALID_STATE;
         NotebookIoGate::ScopedLock lock(*m_gate, m_notebookId);
+        stage = QStringLiteral("commit notebook encryption");
         const auto error = m_notebooks->commitNotebookEncryption(setup);
-        return error == VXCORE_OK
-                   ? m_notebooks->createEncryptedNote(m_notebookId, QString(),
-                                                      QStringLiteral("private.md"),
-                                                      QStringLiteral("markdown"), p_source, &noteId)
-                   : error;
+        if (error != VXCORE_OK)
+          return error;
+        stage = QStringLiteral("create encrypted note");
+        return m_notebooks->createEncryptedNote(m_notebookId, QString(),
+                                                QStringLiteral("private.md"),
+                                                QStringLiteral("markdown"), p_source, &noteId);
       }).result();
-  return result == VXCORE_OK ? m_buffers->openBufferByNodeId(noteId) : Buffer2();
+  if (result != VXCORE_OK) {
+    qWarning().noquote() << "Protected fixture failed at" << stage << "with" << result
+                         << QString::fromUtf8(vxcore_error_message(result))
+                         << "notebook root length:"
+                         << m_notebooks->buildAbsolutePath(m_notebookId, {}).size();
+    return {};
+  }
+  auto buffer = m_buffers->openBufferByNodeId(noteId);
+  if (!buffer.isValid()) {
+    qWarning() << "Protected fixture could not open the created note identity" << noteId;
+  }
+  return buffer;
 }
 
 void TestMarkdownViewWindowLazy::showWindow(Window &p_window) {
@@ -527,6 +559,12 @@ void TestMarkdownViewWindowLazy::sourceLinkContextMenu_data() {
       << url + QLatin1Char('.') << int(url.size()) << true << QString();
   QTest::newRow("after-link") << url + QStringLiteral(" text") << int(url.size() + 2) << true
                               << QString();
+  QTest::newRow("relative-escaped-destination")
+      << QStringLiteral("[note](Notes/Some%20note.md?a=1&amp;b=2#heading)") << 3 << true
+      << QStringLiteral("Notes/Some%20note.md?a=1&b=2#heading");
+  QTest::newRow("relative-reference-destination")
+      << QStringLiteral("[note][n]\n\n[n]: Notes/Some%20note.md#heading\n") << 3 << true
+      << QStringLiteral("Notes/Some%20note.md#heading");
 }
 
 void TestMarkdownViewWindowLazy::sourceLinkContextMenu() {
@@ -595,12 +633,30 @@ void TestMarkdownViewWindowLazy::sourceLinkContextMenu() {
     QCOMPARE(hasCopy, !target.isEmpty());
   };
   useMenu(QStringLiteral("Copy Link"));
-  QCOMPARE(QApplication::clipboard()->text(), target.isEmpty() ? sentinel : target);
+  // Clipboard URI text keeps its established encoded spelling; activation uses the raw parser key.
+  const auto copied = QString::fromUtf8(QUrl(target).toEncoded());
+  QCOMPARE(QApplication::clipboard()->text(), target.isEmpty() ? sentinel : copied);
   if (!target.isEmpty()) {
     useMenu(QStringLiteral("Open Link"));
     QCOMPARE(opened.size(), 1);
     QCOMPARE(opened.first().at(0).toString(), target);
     QCOMPARE(opened.first().at(1).toBool(), true);
+    bool hinted = false;
+    for (const auto &navigation : editor->getNavigationTargets()) {
+      if (navigation.m_rect.contains(point)) {
+        navigation.m_activate();
+        hinted = true;
+        break;
+      }
+    }
+    QVERIFY(hinted);
+    QCOMPARE(opened.size(), 2);
+    QCOMPARE(opened.last().at(0).toString(), target);
+    QCOMPARE(opened.last().at(1).toBool(), false);
+    QTest::mouseClick(textEdit->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+    QCOMPARE(opened.size(), 3);
+    QCOMPARE(opened.last().at(0).toString(), target);
+    QCOMPARE(opened.last().at(1).toBool(), false);
   }
   QCOMPARE(editor->getText(), original);
   QVERIFY(!window.isModified());
@@ -2617,6 +2673,169 @@ void TestMarkdownViewWindowLazy::printAfterReaderRestoration() {
   const auto text = evaluate(viewer->page(), QStringLiteral("document.body.innerText")).toString();
   QVERIFY(text.contains(QStringLiteral("Restored printable heading")));
   QVERIFY(text.contains(QStringLiteral("Fresh body")));
+}
+
+void TestMarkdownViewWindowLazy::noteLinkOpeningReview_data() {
+  QTest::addColumn<int>("decision");
+  QTest::addColumn<bool>("reading");
+  QTest::newRow("decline-editor") << 0 << false;
+  QTest::newRow("decline-reader") << 0 << true;
+  QTest::newRow("accept-editor-save-undo-redo") << 1 << false;
+  QTest::newRow("accept-reader-save-undo-redo") << 1 << true;
+  QTest::newRow("source-changed-during-review") << 2 << false;
+  QTest::newRow("target-changed-during-review") << 3 << false;
+  QTest::newRow("read-only") << 4 << false;
+}
+
+void TestMarkdownViewWindowLazy::noteLinkOpeningReview() {
+  QFETCH(int, decision);
+  QFETCH(bool, reading);
+  m_buffers->setAutoSavePolicy(AutoSavePolicy::None);
+  markdownConfig().setInplacePreviewSources(MarkdownEditorConfig::NoInplacePreview);
+  m_linkFileTypes = std::make_unique<FileTypeCoreService>(m_context, QStringLiteral("en_US"));
+  m_services.registerService(m_linkFileTypes.get());
+  m_links = std::make_unique<NoteLinkService>(m_services);
+  m_services.registerService(m_links.get());
+  m_buffers->setNoteLinkService(m_links.get());
+  const auto targetId = m_notebooks->createFile(m_notebookId, {}, QStringLiteral("target.md"));
+  QVERIFY(!targetId.isEmpty());
+  const auto original =
+      QString::fromUtf8("\xF0\x9F\x98\x80 [Target][r] and [Again][r].\n![Image][r]\n\n[r]: "
+                        "target.md#section \"Title\"\n");
+  auto buffer = openNote(QStringLiteral("repair.md"), original.toUtf8());
+  QVERIFY(buffer.isValid());
+  const QJsonObject metadata{
+      {QStringLiteral("links"),
+       QJsonArray{QJsonObject{{QStringLiteral("url"), QStringLiteral("target.md#section")},
+                              {QStringLiteral("targetId"), targetId}}}}};
+  QVERIFY(m_notebooks->updateFileMetadata(
+      m_notebookId, QStringLiteral("repair.md"),
+      QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact))));
+  QVERIFY(m_notebooks->renameFile(m_notebookId, QStringLiteral("target.md"),
+                                  QStringLiteral("moved.md")));
+  const auto before = m_notebooks->getFileMetadata(m_notebookId, QStringLiteral("repair.md"));
+  if (decision == 4) {
+    QVERIFY(m_buffers->closeBuffer(buffer.id()));
+    FileOpenSettings settings;
+    settings.m_readOnly = true;
+    buffer = m_buffers->openBuffer({m_notebookId, QStringLiteral("repair.md")}, settings);
+    QVERIFY(buffer.isReadOnly());
+  }
+  Window window(m_services, buffer, nullptr, reading ? ViewWindowMode::Read : ViewWindowMode::Edit);
+  int prompts = 0;
+  bool defaultKeep = false;
+  bool sharedImageDisclosed = false;
+  bool updateEnabled = false;
+  QTimer driver;
+  driver.setInterval(10);
+  connect(&driver, &QTimer::timeout, &window, [&]() {
+    auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+    if (!dialog || dialog->objectName() != QStringLiteral("noteLinkRepairDialog")) {
+      return;
+    }
+    ++prompts;
+    auto *keep = dialog->findChild<QPushButton *>(QStringLiteral("keepNoteLinksUnchanged"));
+    auto *update = dialog->findChild<QPushButton *>(QStringLiteral("updateNoteLinks"));
+    auto *table = dialog->findChild<QTableWidget *>(QStringLiteral("noteLinkRepairReplacements"));
+    defaultKeep = keep && keep->isDefault();
+    updateEnabled = update && update->isEnabled();
+    sharedImageDisclosed = table && table->rowCount() == 1 && table->item(0, 3) &&
+                           table->item(0, 3)->text() == QStringLiteral("1");
+    if (decision == 2) {
+      auto *editor = window.findChild<MarkdownEditor *>();
+      QTextCursor cursor(editor->document());
+      cursor.movePosition(QTextCursor::End);
+      cursor.insertText(QStringLiteral("Changed during review\n"));
+    } else if (decision == 3) {
+      m_notebooks->renameFile(m_notebookId, QStringLiteral("moved.md"), QStringLiteral("again.md"));
+    }
+    if (decision != 0 && decision != 4 && update) {
+      update->click();
+    } else if (keep) {
+      keep->click();
+    } else {
+      dialog->reject();
+    }
+  });
+  driver.start();
+  showWindow(window);
+  QTRY_COMPARE(prompts, 1);
+  QVERIFY(defaultKeep && sharedImageDisclosed);
+  QCOMPARE(updateEnabled, decision != 4);
+  QCOMPARE(m_notebooks->getFileMetadata(m_notebookId, QStringLiteral("repair.md")), before);
+  QFile source(m_notebooks->buildAbsolutePath(m_notebookId, QStringLiteral("repair.md")));
+  QVERIFY(source.open(QIODevice::ReadOnly));
+  QCOMPARE(source.readAll(), original.toUtf8());
+  source.close();
+  if (decision == 1) {
+    const auto repaired = QString(original).replace(QStringLiteral("target.md#section"),
+                                                    QStringLiteral("moved.md#section"));
+    QCOMPARE(window.getMode(), ViewWindowMode::Edit);
+    auto *editor = window.findChild<MarkdownEditor *>();
+    QVERIFY(editor);
+    QCOMPARE(editor->getText(), repaired);
+    QVERIFY(editor->document()->isUndoAvailable());
+    const QJsonArray oldBindings{
+        QJsonObject{{QStringLiteral("url"), QStringLiteral("target.md#section")},
+                    {QStringLiteral("targetId"), targetId}}};
+    const QJsonArray newBindings{
+        QJsonObject{{QStringLiteral("url"), QStringLiteral("moved.md#section")},
+                    {QStringLiteral("targetId"), targetId}}};
+    auto *queue = m_buffers->asQObject()->findChild<BufferSaveQueue *>();
+    QVERIFY(queue);
+    QSignalSpy receipts(queue, &BufferSaveQueue::snapshotFinished);
+    const auto repairedRevision = m_buffers->currentRevision(buffer.id());
+    QVERIFY(m_buffers->isDirty(buffer.id()));
+    m_buffers->setAutoSavePolicy(AutoSavePolicy::AutoSave);
+    QVERIFY(m_buffers->syncNow(buffer.id()));
+    QTRY_VERIFY(!receipts.isEmpty());
+    QVERIFY2(receipts.last().at(5).toBool() && receipts.last().at(6).toBool(),
+             qPrintable(receipts.last().at(7).toString()));
+    QTRY_COMPARE(m_buffers->lastSavedRevision(buffer.id()), repairedRevision);
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
+    QCOMPARE(editor->getText(), repaired);
+    auto committed = m_notebooks->getFileMetadata(m_notebookId, QStringLiteral("repair.md"));
+    QCOMPARE(committed.value(QStringLiteral("links")).toArray(), newBindings);
+    receipts.clear();
+    editor->document()->undo();
+    QCOMPARE(editor->getText(), original);
+    QTRY_VERIFY(m_buffers->currentRevision(buffer.id()) > repairedRevision);
+    QVERIFY(m_buffers->isDirty(buffer.id()));
+    const auto undoRevision = m_buffers->currentRevision(buffer.id());
+    QVERIFY(m_buffers->syncNow(buffer.id()));
+    QTRY_VERIFY(!receipts.isEmpty());
+    QVERIFY2(receipts.last().at(5).toBool() && receipts.last().at(6).toBool(),
+             qPrintable(receipts.last().at(7).toString()));
+    QTRY_COMPARE(m_buffers->lastSavedRevision(buffer.id()), undoRevision);
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
+    QCOMPARE(editor->getText(), original);
+    committed = m_notebooks->getFileMetadata(m_notebookId, QStringLiteral("repair.md"));
+    QCOMPARE(committed.value(QStringLiteral("links")).toArray(), oldBindings);
+    receipts.clear();
+    editor->document()->redo();
+    QCOMPARE(editor->getText(), repaired);
+    QTRY_VERIFY(m_buffers->currentRevision(buffer.id()) > undoRevision);
+    QVERIFY(m_buffers->isDirty(buffer.id()));
+    const auto redoRevision = m_buffers->currentRevision(buffer.id());
+    QVERIFY(m_buffers->syncNow(buffer.id()));
+    QTRY_VERIFY(!receipts.isEmpty());
+    QVERIFY2(receipts.last().at(5).toBool() && receipts.last().at(6).toBool(),
+             qPrintable(receipts.last().at(7).toString()));
+    QTRY_COMPARE(m_buffers->lastSavedRevision(buffer.id()), redoRevision);
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
+    QCOMPARE(editor->getText(), repaired);
+    committed = m_notebooks->getFileMetadata(m_notebookId, QStringLiteral("repair.md"));
+    QCOMPARE(committed.value(QStringLiteral("links")).toArray(), newBindings);
+  } else {
+    QCOMPARE(window.getLatestContent(),
+             decision == 2 ? original + QStringLiteral("Changed during review\n") : original);
+  }
+  // A separately hosted view shares the buffer-lifetime lease, even after a decline.
+  Window detached(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(detached);
+  QCoreApplication::processEvents();
+  QCOMPARE(prompts, 1);
+  driver.stop();
 }
 
 } // namespace tests
