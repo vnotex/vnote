@@ -621,13 +621,13 @@ void TestWebViewService::rendererFailureSettlesAndRecovers() {
   QTRY_COMPARE_WITH_TIMEOUT(evaluate(fixture.page, QStringLiteral("window.startedId")).toString(),
                             id, 20000);
   QSignalSpy terminated(&fixture.page, &QWebEnginePage::renderProcessTerminated);
-  // Chromium's built-in crash URL actually terminates the renderer. Do not
-  // replace this with manually emitting the native lifecycle signal.
-  fixture.page.load(QUrl(QStringLiteral("chrome://crash")));
+  // Force a real abrupt renderer exit without platform-specific null-fault/crash handling.
+  // Do not replace this with manually emitting the native lifecycle signal.
+  fixture.page.load(QUrl(QStringLiteral("chrome://kill")));
   QTRY_VERIFY_WITH_TIMEOUT(!terminated.isEmpty(), 20000);
   QTRY_COMPARE_WITH_TIMEOUT(failed.results.size(), 2, 10000);
   for (const auto &result : failed.results) {
-    // Some Qt versions begin navigation before the crash (Cancelled); others
+    // Some Qt versions begin navigation before process death (Cancelled); others
     // report process death directly (Error). Neither may publish stale success.
     QVERIFY(result.status != WebViewJobResult::Status::Success);
     QVERIFY(!result.error.isEmpty());

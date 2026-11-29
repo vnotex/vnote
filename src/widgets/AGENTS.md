@@ -98,6 +98,9 @@ action as well (Insert Table opens both the grid and dialog). Do not disconnect 
 action: explicit dialog requests and keyboard shortcuts must still work. Regression
 clicks must deliver the release inside `QToolButton::showMenu()`'s nested loop;
 `showMenu()` alone does not exercise a pressed button.
+Tests of Linux's native menu must deliver opening button presses/releases through the
+top-level `QWindow` so Qt routes them to the active popup; direct QWidget delivery bypasses
+that routing and can falsely trigger the button's default action.
 
 An overflow submenu must release its ancestor popup grabs after Qt's opening stack
 unwinds, then reopen at the same anchor without changing QObject ownership. Accept
@@ -987,8 +990,11 @@ and leaving the viewport restore the inherited cursor, including after scrolling
 exposes only visible rows. Insert/remove notifications keep active/separator persistent indexes;
 removed completed indexes stay invalid. A separate drag generation rejects MIME captured before a
 toggle without invalidating the surviving indexes. No document or configuration migration is needed.
-Custom task painting retains the theme's active list selection foreground/background pair when
-focus leaves the window, like Lists; Native's inactive alternate-base can backfill to black.
+Custom task painting retains the theme's active list selection fill when focus leaves
+the window; Native's inactive alternate-base can backfill to black. Keep the theme's
+foreground when its WCAG contrast against the opaque fill is at least 4.5; otherwise
+use the higher-contrast black/white foreground. Cache this pair on theme changes and
+share it between active and inactive rows.
 Secondary text uses the existing muted palette token, not the OS `HighlightedText` color.
 Like the sidebar, task hover uses a translucent foreground tint and keyboard focus has an inset
 outline. The Completed header retains native style painting. No fixed background color is added.

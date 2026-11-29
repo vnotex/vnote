@@ -27,6 +27,8 @@ public:
   TaskDelegate(ServiceLocator &p_services, QObject *p_parent)
       : TreeChildCountDelegate(p_parent), m_theme(p_services.get<ThemeService>()) {
     Q_ASSERT(m_theme);
+    refreshSelectedColors();
+    connect(m_theme, &ThemeService::themeChanged, this, [this]() { refreshSelectedColors(); });
   }
 
   void setShowLocation(bool p_show) {
@@ -87,7 +89,8 @@ public:
                         : QStringLiteral("widgets#qlistview#fg"));
     const QColor textColor = group == QPalette::Disabled
                                  ? option.palette.color(group, QPalette::Text)
-                                 : QColor(m_theme->paletteColor(foreground));
+                             : selected && !section ? m_selectedForeground
+                                                    : QColor(m_theme->paletteColor(foreground));
     p_painter->setPen(textColor);
     p_painter->setFont(option.font);
     if (section) {
@@ -130,8 +133,7 @@ public:
       auto background = textColor;
       if (selected) {
         // Keep the active pair like Lists; Native's inactive alternate-base can be transparent.
-        background = QColor(
-            m_theme->paletteColor(QStringLiteral("widgets#qlistview#item#selected#active#bg")));
+        background = m_selectedBackground;
       } else {
         background.setAlpha(18);
       }
@@ -236,7 +238,37 @@ public:
   }
 
 private:
+  void refreshSelectedColors() {
+    m_selectedForeground =
+        QColor(m_theme->paletteColor(QStringLiteral("widgets#qlistview#item#selected#active#fg")));
+    m_selectedBackground =
+        QColor(m_theme->paletteColor(QStringLiteral("widgets#qlistview#item#selected#active#bg")));
+    // Translucent fills depend on the viewport; bundled selection fills are opaque.
+    if (m_selectedBackground.alpha() != 255) {
+      return;
+    }
+    const auto luminance = [](const QColor &p_color) {
+      const auto linear = [](double p_value) {
+        return p_value <= 0.04045 ? p_value / 12.92 : std::pow((p_value + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * linear(p_color.redF()) + 0.7152 * linear(p_color.greenF()) +
+             0.0722 * linear(p_color.blueF());
+    };
+    const double background = luminance(m_selectedBackground);
+    const double foreground = luminance(m_selectedForeground);
+    const double contrast =
+        (qMax(foreground, background) + 0.05) / (qMin(foreground, background) + 0.05);
+    // Native HighlightedText/Highlight is not necessarily readable (notably Fusion).
+    if (contrast < 4.5) {
+      const double blackContrast = (background + 0.05) / 0.05;
+      const double whiteContrast = 1.05 / (background + 0.05);
+      m_selectedForeground = blackContrast >= whiteContrast ? Qt::black : Qt::white;
+    }
+  }
+
   ThemeService *m_theme;
+  QColor m_selectedForeground;
+  QColor m_selectedBackground;
   bool m_showLocation = true;
 };
 } // namespace

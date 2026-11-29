@@ -271,6 +271,11 @@ modal helper as well. Neither may be replaced with a No-button click.
 platform plugin, not `offscreen`, so hidden views have native graphics contexts.
 Keep deployed-app WebEngine overrides cleared and non-macOS environments unchanged.
 
+Renderer-death recovery uses Chromium's `chrome://kill` URL to terminate the real
+child process without platform-dependent null-fault handling. Keep the native
+termination signal, active/queued failure, failed-state rejection and reload-recovery
+assertions; never synthesize the signal or extend the existing deadlines.
+
 Native Markdown render waits observe the adapter's completed document generation and
 actual DOM, not the independent web-job handshake. JavaScript observations pump events;
 use one `QTest::qWaitFor` and recheck the generation after observation, rather than a

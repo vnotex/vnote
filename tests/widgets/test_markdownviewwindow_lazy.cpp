@@ -1589,6 +1589,11 @@ void TestMarkdownViewWindowLazy::tableInsertionRoutes() {
     return;
   }
 
+  auto *buttonWindow = button->window()->windowHandle();
+  QVERIFY(buttonWindow);
+  const auto buttonPosition =
+      buttonWindow->mapFromGlobal(button->mapToGlobal(button->rect().center()));
+
   bool finished = false;
   bool passed = false;
   QTimer watchdog;
@@ -1602,8 +1607,10 @@ void TestMarkdownViewWindowLazy::tableInsertionRoutes() {
       finished = true;
     });
     QVERIFY(popup->isVisible());
-    // The opening press is still inside QToolButton::showMenu().
-    QTest::mouseRelease(button, Qt::LeftButton);
+    // The opening press is still inside QToolButton::showMenu(). Use window-system
+    // routing: a direct QWidget release bypasses the native popup's mouse grab.
+    QTest::mouseRelease(buttonWindow, Qt::LeftButton, Qt::NoModifier, buttonPosition);
+    QVERIFY(popup->isVisible());
     QCOMPARE(dialogs, 0);
     QVERIFY(!QApplication::activeModalWidget());
     QCOMPARE(editor->getText(), original);
@@ -1627,7 +1634,7 @@ void TestMarkdownViewWindowLazy::tableInsertionRoutes() {
   });
   watchdog.start(5000);
   drive.start(0);
-  QTest::mousePress(button, Qt::LeftButton);
+  QTest::mousePress(buttonWindow, Qt::LeftButton, Qt::NoModifier, buttonPosition);
   drive.stop();
   watchdog.stop();
   QVERIFY(finished);

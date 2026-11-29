@@ -247,34 +247,58 @@ bool openTask(TodoViewWindow *p_window, const QString &p_key) {
   });
 }
 
-bool selectedTitleReadable(QListView *p_view, const QModelIndex &p_index) {
+double colorLuminance(const QColor &p_color) {
+  const auto linear = [](double p_value) {
+    return p_value <= 0.04045 ? p_value / 12.92 : std::pow((p_value + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * linear(p_color.redF()) + 0.7152 * linear(p_color.greenF()) +
+         0.0722 * linear(p_color.blueF());
+}
+
+double colorContrast(const QColor &p_first, const QColor &p_second) {
+  const auto first = colorLuminance(p_first);
+  const auto second = colorLuminance(p_second);
+  return (qMax(first, second) + 0.05) / (qMin(first, second) + 0.05);
+}
+
+struct SelectedTitleSample {
+  QColor foreground;
+  QColor background;
+  double contrast = 1;
+
+  QString description() const {
+    return QStringLiteral("Selected title foreground=%1 background=%2 contrast=%3")
+        .arg(foreground.name(), background.name())
+        .arg(contrast);
+  }
+};
+
+SelectedTitleSample selectedTitleSample(QListView *p_view, const QModelIndex &p_index) {
+  SelectedTitleSample sample;
   const auto image = p_view->viewport()->grab().toImage();
   const auto row = p_view->visualRect(p_index);
   if (image.isNull() || !row.isValid())
-    return false;
+    return sample;
   const qreal scale = image.devicePixelRatio();
-  const auto luminance = [](const QColor &p_color) {
-    const auto linear = [](double p_value) {
-      return p_value <= 0.04045 ? p_value / 12.92 : std::pow((p_value + 0.055) / 1.055, 2.4);
-    };
-    return 0.2126 * linear(p_color.redF()) + 0.7152 * linear(p_color.greenF()) +
-           0.0722 * linear(p_color.blueF());
-  };
-  const auto background = luminance(
-      image.pixelColor(qRound((row.right() - 2) * scale), qRound(row.center().y() * scale)));
+  sample.background =
+      image.pixelColor(qRound((row.right() - 2) * scale), qRound(row.center().y() * scale));
+  const auto background = colorLuminance(sample.background);
   const QRect title(qRound((row.left() + 40) * scale), qRound((row.top() + 4) * scale),
                     qRound(qMax(1, row.width() - 96) * scale),
                     qRound(qMin(row.height() / 2 - 4, p_view->fontMetrics().height() + 4) * scale));
   const auto pixels = title.intersected(image.rect());
-  double contrast = 1;
   for (int y = pixels.top(); y <= pixels.bottom(); ++y) {
     for (int x = pixels.left(); x <= pixels.right(); ++x) {
-      const auto value = luminance(image.pixelColor(x, y));
-      contrast =
-          qMax(contrast, (qMax(value, background) + 0.05) / (qMin(value, background) + 0.05));
+      const auto color = image.pixelColor(x, y);
+      const auto value = colorLuminance(color);
+      const auto contrast = (qMax(value, background) + 0.05) / (qMin(value, background) + 0.05);
+      if (contrast > sample.contrast) {
+        sample.contrast = contrast;
+        sample.foreground = color;
+      }
     }
   }
-  return contrast >= 4.5;
+  return sample;
 }
 
 enum class TaskControl { Check, Star, MyDay };
@@ -713,6 +737,7 @@ private slots:
   void myDayActionsBeforeTimer();
   void nativeTypingSharesSourceUndo();
   void completionCheckmarkContrast();
+  void selectedTaskTitleContrast();
   void immediateNotesDatesAndSteps();
   void inlineStepTypingAndActions();
   void dueDateMenuAndPicker();
@@ -1514,6 +1539,89 @@ void TestTodoViewWindow::completionCheckmarkContrast() {
     QVERIFY(!window->getController()->getDocument().findItem(key)->m_fields.m_checked);
     QCOMPARE(window->getLatestContent(), source);
     checked->setPalette(originalPalette);
+  }
+}
+
+void TestTodoViewWindow::selectedTaskTitleContrast() {
+  auto palette =
+      QJsonDocument::fromJson(
+          readBytes(QStringLiteral(VNOTE_SRC_DIR "/data/extra/themes/pure/palette.json")))
+          .object();
+  QVERIFY(!palette.isEmpty());
+  auto metadata = palette.value(QStringLiteral("metadata")).toObject();
+  metadata.insert(QStringLiteral("backfill-system-palette"), false);
+  palette.insert(QStringLiteral("metadata"), metadata);
+  const auto themeRoot = m_directory->filePath(QStringLiteral("selection-theme"));
+  const auto themeFolder = themeRoot + QStringLiteral("/themes/contrast");
+  QVERIFY(QDir().mkpath(themeFolder));
+  const auto writeSelectionColors = [&](const QColor &p_foreground, const QColor &p_background) {
+    auto base = palette.value(QStringLiteral("base")).toObject();
+    auto content = base.value(QStringLiteral("content")).toObject();
+    auto selected = content.value(QStringLiteral("selected")).toObject();
+    selected.insert(QStringLiteral("active"),
+                    QJsonObject{{QStringLiteral("fg"), p_foreground.name()},
+                                {QStringLiteral("bg"), p_background.name()}});
+    content.insert(QStringLiteral("selected"), selected);
+    base.insert(QStringLiteral("content"), content);
+    palette.insert(QStringLiteral("base"), base);
+    return writeBytes(themeFolder + QStringLiteral("/palette.json"),
+                      QJsonDocument(palette).toJson());
+  };
+  struct SelectionColors {
+    QColor foreground;
+    QColor background;
+    QColor expected;
+  };
+  const SelectionColors colors[] = {
+      {Qt::white, QColor(48, 140, 198), Qt::black},
+      {QColor(51, 51, 51), QColor(34, 34, 34), Qt::white},
+      {QColor(34, 34, 34), QColor(238, 238, 238), QColor(34, 34, 34)},
+      {QColor(238, 238, 238), QColor(51, 51, 51), QColor(238, 238, 238)}};
+  QVERIFY(writeSelectionColors(colors[0].foreground, colors[0].background));
+  ThemeServiceConfig config;
+  config.themeName = QStringLiteral("contrast");
+  config.appDataPath = themeRoot;
+  ThemeService theme(config);
+  ServiceLocator services;
+  services.registerService(&theme);
+  TodoTaskModel model(services);
+  model.setSnapshot(TodoDocument::parse(QString::fromUtf8(c_source)), TodoProjection(), true, 1);
+  TodoTaskView tasks(services);
+  tasks.setModel(&model);
+  // Large glyph interiors let us check the exact ink as well as its raster contrast.
+  auto font = tasks.font();
+  font.setPixelSize(24);
+  tasks.setFont(font);
+  tasks.resize(600, 180);
+  tasks.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&tasks));
+  QVERIFY(activate(&tasks));
+  const auto index = model.index(model.rowForKey(QStringLiteral("id:alpha")));
+  QVERIFY(index.isValid());
+  tasks.setCurrentIndex(index);
+  tasks.scrollTo(index);
+  for (const auto &pair : colors) {
+    // The first pair exercises construction; subsequent pairs exercise cache refresh.
+    if (&pair != &colors[0]) {
+      QVERIFY(writeSelectionColors(pair.foreground, pair.background));
+      theme.refreshCurrentTheme();
+    }
+    QCOMPARE(
+        QColor(theme.paletteColor(QStringLiteral("widgets#qlistview#item#selected#active#fg"))),
+        pair.foreground);
+    QCOMPARE(
+        QColor(theme.paletteColor(QStringLiteral("widgets#qlistview#item#selected#active#bg"))),
+        pair.background);
+    if (pair.foreground != pair.expected) {
+      QVERIFY(colorContrast(pair.foreground, pair.background) < 4.5);
+    } else {
+      QVERIFY(colorContrast(pair.foreground, pair.background) >= 4.5);
+    }
+    SelectedTitleSample sample;
+    QTRY_VERIFY2((sample = selectedTitleSample(&tasks, index)).contrast >= 4.5,
+                 qPrintable(sample.description()));
+    QCOMPARE(sample.background, pair.background);
+    QCOMPARE(sample.foreground, pair.expected);
   }
 }
 
@@ -5040,9 +5148,14 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   auto *taskPane = control<QWidget>(window, "todoTaskPane");
   QVERIFY(taskPane);
   auto *model = window->getController()->getTaskModel();
+  SelectedTitleSample selectedTitle;
+  const auto titleReadable = [&]() {
+    selectedTitle =
+        selectedTitleSample(tasks, model->index(model->rowForKey(QStringLiteral("id:alpha"))));
+    return selectedTitle.contrast >= 4.5;
+  };
   QVERIFY(openTask(window, QStringLiteral("id:alpha")));
-  QTRY_VERIFY(
-      selectedTitleReadable(tasks, model->index(model->rowForKey(QStringLiteral("id:alpha")))));
+  QTRY_VERIFY2(titleReadable(), qPrintable(selectedTitle.description()));
   QTRY_VERIFY(control<QWidget>(window, "todoDetails")->isVisible());
   QVERIFY(tasks->isVisible());
   auto *detailsScroll = control<QScrollArea>(window, "todoDetailsScroll");
@@ -5132,19 +5245,18 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   QCOMPARE(splitter->widget(0), sidebar);
   window->getTodoEditor()->focusTasks();
   QVERIFY(sidebar->isVisible());
-  QTRY_VERIFY(
-      selectedTitleReadable(tasks, model->index(model->rowForKey(QStringLiteral("id:alpha")))));
+  QTRY_VERIFY2(titleReadable(), qPrintable(selectedTitle.description()));
   // Native's inactive alternate-base can be transparent black; selection must stay readable.
   m_theme->switchTheme(QStringLiteral("native"));
   QVERIFY(activate(tasks));
+  QTRY_VERIFY2(titleReadable(), qPrintable(selectedTitle.description()));
   {
     QLineEdit otherWindow;
     otherWindow.resize(200, 40);
     otherWindow.show();
     QVERIFY(activate(&otherWindow));
     QTRY_VERIFY(!m_area->isActiveWindow());
-    QTRY_VERIFY(
-        selectedTitleReadable(tasks, model->index(model->rowForKey(QStringLiteral("id:alpha")))));
+    QTRY_VERIFY2(titleReadable(), qPrintable(selectedTitle.description()));
   }
   QVERIFY(activate(tasks));
   m_theme->switchTheme(QStringLiteral("pure"));

@@ -57,6 +57,9 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Resolve workspace paths
+        run: echo "CI_WORKSPACE=$(dirname "$GITHUB_WORKSPACE")" >> "$GITHUB_ENV"
+
       - name: Init Submodules
         run: |
           auth_header="$(git config --local --get http.https://github.com/.extraheader)"
@@ -67,11 +70,11 @@ jobs:
         run: |
           wget --no-verbose https://github.com/Kitware/CMake/releases/download/v${CMAKE_VER}/cmake-${CMAKE_VER}-linux-${{ matrix.tool_arch }}.sh
           chmod +x cmake-${CMAKE_VER}-linux-${{ matrix.tool_arch }}.sh
-          mkdir ${{github.workspace}}/../cmake
-          sudo ./cmake-${CMAKE_VER}-linux-${{ matrix.tool_arch }}.sh --skip-license --prefix=${{github.workspace}}/../cmake
+          mkdir ${{env.CI_WORKSPACE}}/cmake
+          sudo ./cmake-${CMAKE_VER}-linux-${{ matrix.tool_arch }}.sh --skip-license --prefix=${{env.CI_WORKSPACE}}/cmake
           sudo rm -f /usr/local/bin/cmake /usr/local/bin/cpack
-          sudo ln -s ${{github.workspace}}/../cmake/bin/cmake /usr/local/bin/cmake
-          sudo ln -s ${{github.workspace}}/../cmake/bin/cpack /usr/local/bin/cpack
+          sudo ln -s ${{env.CI_WORKSPACE}}/cmake/bin/cmake /usr/local/bin/cmake
+          sudo ln -s ${{env.CI_WORKSPACE}}/cmake/bin/cpack /usr/local/bin/cpack
 
       - name: Install linuxdeploy
         uses: miurahr/install-linuxdeploy-action@v1
@@ -84,7 +87,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libfcitx5-qt-dev fcitx-libs-dev extra-cmake-modules libxkbcommon-dev
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tree
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y fuse libxcb-cursor-dev xvfb xauth
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libssl-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libssl-dev zlib1g-dev
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libsecret-1-dev
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libgl1-mesa-dri libnss3
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ${{ matrix.minizip_package }}
@@ -100,7 +103,7 @@ jobs:
         id: cache-qt
         uses: actions/cache@v4
         with:
-          path: ${{github.workspace}}/../Qt
+          path: ${{env.CI_WORKSPACE}}/Qt
           # The Qt tree also contains OpenSSL compiled on the runner.
           key: ${{ runner.os }}-${{ matrix.os }}-${{ matrix.arch }}-QtCache-6.10.3-aqt3.3.0
 
@@ -127,8 +130,8 @@ jobs:
       - name: Compile OpenSSLV3
         run: |
           # Qt publishes these architecture-independent sources only under linux_x64.
-          python3 -m aqt install-tool linux desktop tools_opensslv3_src --outputdir "${{github.workspace}}/../Qt"
-          cd "${{github.workspace}}/../Qt/Tools/OpenSSLv3/src"
+          python3 -m aqt install-tool linux desktop tools_opensslv3_src --outputdir "${{env.CI_WORKSPACE}}/Qt"
+          cd "${{env.CI_WORKSPACE}}/Qt/Tools/OpenSSLv3/src"
           # Match the deployment template on both native architectures.
           ./Configure --prefix=/usr/local --libdir=lib64
           make -j2
@@ -136,7 +139,7 @@ jobs:
 
       - name: Create Build Dir
         run: mkdir build
-        working-directory: ${{github.workspace}}/..
+        working-directory: ${{env.CI_WORKSPACE}}
 
       - name: Cache Typst compiler dependencies
         uses: actions/cache@v4
@@ -144,7 +147,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            ${{github.workspace}}/../build/typst-cargo
+            ${{env.CI_WORKSPACE}}/build/typst-cargo
           key: ${{runner.os}}-${{ matrix.os }}-${{ matrix.arch }}-typst-Rust-1.99.0-${{hashFiles('libs/vtextedit/tools/typst-backend/Cargo.lock')}}
 
       - name: Install pinned Typst build tools
@@ -177,7 +180,7 @@ jobs:
           cmake -DENABLE_QT5=OFF -DENABLE_QT6=ON ..
           make -j2
           sudo make install
-        working-directory: ${{github.workspace}}/../build
+        working-directory: ${{env.CI_WORKSPACE}}/build
 
       # A "Compile qt6ct" step used to live here. It was removed because:
       #   * the upstream it cloned (trialuser02/qt6ct) is archived and includes
@@ -198,7 +201,7 @@ jobs:
           qmake -v
           cmake --version
           cmake -DVNOTE_BUILD_TESTS=${VNOTE_TESTS} ${GITHUB_WORKSPACE}
-        working-directory: ${{github.workspace}}/../build
+        working-directory: ${{env.CI_WORKSPACE}}/build
 
       - name: Start restricted SSH debug session
         id: debug_session
@@ -233,7 +236,7 @@ jobs:
           # Remove the libqsqlmimer.so as libmimerapi.so is not deployed with Qt6
           rm -f "${QT_ROOT_DIR}/plugins/sqldrivers/libqsqlmimer.so"
           cmake --build . --target pack
-        working-directory: ${{github.workspace}}/../build
+        working-directory: ${{env.CI_WORKSPACE}}/build
 
       - name: Install Test Dependencies
         if: env.VNOTE_TESTS == 'ON'
@@ -259,7 +262,7 @@ jobs:
           export LANG=C.UTF-8
           # libVTextEdit.so lives next to the parent build's vnote binary;
           # add it to LD_LIBRARY_PATH so Qt-side test exes resolve it at load.
-          export LD_LIBRARY_PATH="${{github.workspace}}/../build/libs/vtextedit/src:${LD_LIBRARY_PATH:-}"
+          export LD_LIBRARY_PATH="${{env.CI_WORKSPACE}}/build/libs/vtextedit/src:${LD_LIBRARY_PATH:-}"
           # test_pdfviewercore_js is guarded on TARGET Qt6::Qml. If qtdeclarative
           # is missing from the Qt install, CMake silently skips the target and
           # the ONLY gate covering the PDF outline JS contract disappears from an
@@ -274,7 +277,7 @@ jobs:
           bash "${GITHUB_WORKSPACE}/.github/scripts/run-linux-tests.sh" --output-on-failure || test_status=1
           QT_QPA_PLATFORM=xcb bash "${GITHUB_WORKSPACE}/.github/scripts/run-linux-tests.sh" --test-dir libs/vtextedit -R '^test_typsteditor$' --output-on-failure --no-tests=error || test_status=1
           exit "$test_status"
-        working-directory: ${{github.workspace}}/../build
+        working-directory: ${{env.CI_WORKSPACE}}/build
 
       - name: Preserve original test reports
         if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
@@ -282,9 +285,9 @@ jobs:
         with:
           name: test-report-linux-${{ matrix.arch }}
           path: |
-            ${{github.workspace}}/../build/Testing/Temporary/Last*.log
-            ${{github.workspace}}/../build/libs/vtextedit/Testing/Temporary/Last*.log
-            ${{github.workspace}}/../build/tests/widgets/test_typstviewwindow_*.xml
+            ${{env.CI_WORKSPACE}}/build/Testing/Temporary/Last*.log
+            ${{env.CI_WORKSPACE}}/build/libs/vtextedit/Testing/Temporary/Last*.log
+            ${{env.CI_WORKSPACE}}/build/tests/widgets/test_typstviewwindow_*.xml
           if-no-files-found: warn
 
       - name: Re-run failed tests with extra-verbose output (debug aid)
@@ -296,14 +299,14 @@ jobs:
           export QT_QPA_PLATFORM=offscreen
           export LC_ALL=C.UTF-8
           export LANG=C.UTF-8
-          export LD_LIBRARY_PATH="${{github.workspace}}/../build/libs/vtextedit/src:${LD_LIBRARY_PATH:-}"
+          export LD_LIBRARY_PATH="${{env.CI_WORKSPACE}}/build/libs/vtextedit/src:${LD_LIBRARY_PATH:-}"
           if [ -s Testing/Temporary/LastTestsFailed.log ]; then
             bash "${GITHUB_WORKSPACE}/.github/scripts/run-linux-tests.sh" --rerun-failed --extra-verbose || true
           fi
           if [ -s libs/vtextedit/Testing/Temporary/LastTestsFailed.log ]; then
             QT_QPA_PLATFORM=xcb bash "${GITHUB_WORKSPACE}/.github/scripts/run-linux-tests.sh" --test-dir libs/vtextedit --rerun-failed --extra-verbose --no-tests=error || true
           fi
-        working-directory: ${{github.workspace}}/../build
+        working-directory: ${{env.CI_WORKSPACE}}/build
 
       - name: Fix Package
         run: |
@@ -330,16 +333,16 @@ jobs:
           mv VNote*.AppImage ../
           popd
           mv VNote*.AppImage VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage
-        working-directory: ${{github.workspace}}/../build
+        working-directory: ${{env.CI_WORKSPACE}}/build
 
       - name: Verify packaged Typst runtime
-        working-directory: ${{github.workspace}}/../build
+        working-directory: ${{env.CI_WORKSPACE}}/build
         run: |
           # Inspect the final, repacked AppImage rather than the Cargo output or
           # the pre-fix linuxdeploy staging directory.
           mkdir "$RUNNER_TEMP/typst-package"
           cd "$RUNNER_TEMP/typst-package"
-          "${{github.workspace}}/../build/VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage" --appimage-extract
+          "${{env.CI_WORKSPACE}}/build/VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage" --appimage-extract
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -353,7 +356,7 @@ jobs:
           executable = appdir / 'usr/bin/vnote'
           # Install-owned notices retain the configured GNUInstallDirs layout.
           cache = {}
-          for line in Path('${{github.workspace}}/../build/CMakeCache.txt').read_text().splitlines():
+          for line in Path('${{env.CI_WORKSPACE}}/build/CMakeCache.txt').read_text().splitlines():
               if '=' in line and ':' in line.split('=', 1)[0]:
                   key, value = line.split('=', 1)
                   cache[key.split(':', 1)[0]] = value
@@ -423,12 +426,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage
-          path: ${{github.workspace}}/../build/VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage
+          path: ${{env.CI_WORKSPACE}}/build/VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage
 
       - name: Update Continuous Build Release
         if: github.ref == 'refs/heads/master'
         shell: bash
-        working-directory: ${{github.workspace}}/../build
+        working-directory: ${{env.CI_WORKSPACE}}/build
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # gh release commands run from build/ (not a git checkout), so gh's
@@ -464,7 +467,7 @@ jobs:
         uses: ncipollo/release-action@v1.11.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          artifacts: ${{github.workspace}}/../build/VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage
+          artifacts: ${{env.CI_WORKSPACE}}/build/VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage
           commit: master
           tag: v${{env.VNOTE_VER}}
           allowUpdates: true
