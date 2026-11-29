@@ -114,6 +114,7 @@ function makeSignal() {
 window.__adapter = {
   htmlUpdated: makeSignal(), editLineNumberUpdated: makeSignal(),
   anchorScrollRequested: makeSignal(), scrollRequested: makeSignal(),
+  sourcePositionRequested: makeSignal(),
   crossCopyRequested: makeSignal(),
   findTextRequested: makeSignal(), contentRequested: makeSignal(),
   graphRenderDataReady: makeSignal(), taskListToggleRejected: makeSignal(),
@@ -2780,7 +2781,7 @@ function signal() {
   return {connect(callback) { callbacks.push(callback); }, emit(...args) { callbacks.forEach(callback => callback(...args)); }};
 }
 for (const name of ['htmlUpdated', 'editLineNumberUpdated', 'anchorScrollRequested',
-  'scrollRequested', 'crossCopyRequested', 'findTextRequested', 'contentRequested',
+  'sourcePositionRequested', 'scrollRequested', 'crossCopyRequested', 'findTextRequested', 'contentRequested',
   'graphRenderDataReady', 'taskListToggleRejected', 'presentationModeRequested']) {
   vxMarkdownAdapter[name] = signal();
 }

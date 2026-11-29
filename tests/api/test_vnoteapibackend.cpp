@@ -459,6 +459,9 @@ private slots:
     const auto empty = fixture.execute(fixture.command(ApiCommandKind::ReadContent, id));
     QCOMPARE(empty.error.status, 0);
     QCOMPARE(empty.data.value("text").toString(), QString());
+    QCOMPARE(empty.data.value("id").toString(), id);
+    QVERIFY(!empty.data.value("contentVersion").toString().isEmpty());
+    QCOMPARE(empty.data.value("contentVersion"), created.data.value("contentVersion"));
     auto replace = fixture.command(ApiCommandKind::ReplaceContent, id);
     replace.expectedVersion = empty.data.value("contentVersion").toString();
     replace.text = QStringLiteral("one\n");
@@ -466,7 +469,20 @@ private slots:
     QCOMPARE(replaced.error.status, 0);
     QVERIFY(replaced.committed && replaced.saved);
     QVERIFY(!replaced.data.value("contentVersion").toString().isEmpty());
-    QCOMPARE(fixture.execute(replace).error.status, 412);
+    QCOMPARE(replaced.data.value("id").toString(), id);
+    QVERIFY(replaced.data.value("contentVersion") != empty.data.value("contentVersion"));
+    const auto stale = fixture.execute(replace);
+    QCOMPARE(stale.error.status, 412);
+    QCOMPARE(stale.error.code, QStringLiteral("precondition_failed"));
+    QVERIFY(!stale.committed && !stale.saved);
+    const auto retained = fixture.execute(fixture.command(ApiCommandKind::ReadContent, id));
+    QCOMPARE(retained.error.status, 0);
+    QCOMPARE(retained.data.value("id").toString(), id);
+    QCOMPARE(retained.data.value("text").toString(), QStringLiteral("one\n"));
+    QCOMPARE(retained.data.value("contentVersion"), replaced.data.value("contentVersion"));
+    QCOMPARE(readFile(fixture.notebooks->buildAbsolutePath(fixture.notebookId,
+                                                           QStringLiteral("new.md"))),
+             QByteArrayLiteral("one\n"));
     auto append = fixture.command(ApiCommandKind::AppendContent, id);
     append.expectedVersion = replaced.data.value("contentVersion").toString();
     append.text = QStringLiteral("two");

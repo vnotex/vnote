@@ -248,6 +248,11 @@ can stall queued work. Tests also need an unlocked default keychain; macOS CI cr
 a disposable one after compilation, immediately before CTest, so the unlock lease covers
 execution rather than the cold build. It restores the previous default after testing.
 
+Auto-save sync tests exercise the real `SyncService` queue and verify both lifecycle
+pairing and saved bytes in the remote repository. Metadata event counts are not a
+fixed sync-round contract. Direct `EventBridge` tests compare native lifecycle events
+one-for-one; do not replace the production auto route with a synchronous trigger shim.
+
 For asynchronous modal-error tests, wait for controller completion with `QSignalSpy::wait`.
 Keep the dismissal timer active until completion and restrict it to the tested dialog's
 message box. Do not stop on the first click or infer dialog readiness from
@@ -282,6 +287,8 @@ use one `QTest::qWaitFor` and recheck the generation after observation, rather t
 `QTRY` predicate that can become false again during its post-success evaluation.
 If the next assertion requires native currentness, use `waitForCurrentRender`, not the
 DOM-only `waitForRender`; protected/public handoffs retain all token and stale-work checks.
+Viewer-channel fixtures must expose the adapter's required signals, including
+`sourcePositionRequested`; incomplete test adapters must not drive optional production wiring.
 
 Typst context-menu fixtures select Paste by Qt's `edit-paste` action ID and retire
 resources after action admission, not from a timer that can fire during Cocoa's menu
