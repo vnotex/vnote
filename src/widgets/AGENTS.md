@@ -385,6 +385,11 @@ main or detached window. Rebinding a preview must not promote the source/tab sta
 focus from the remaining preview. `test_viewarea_tab_reuse` covers warm reader switching and
 preview promotion/rollback with native geometry, hit testing and keyboard ownership.
 
+Preview splits omit both **Open Windows** and **Menu**, regardless of tab count. Their
+editor toolbar and overlay header actions remain available. Ordinary splits retain their
+auto-hiding window-list/menu buttons; detached splits retain their pin/attach controls.
+`test_viewarea_tab_reuse::previewHostRoutingAndGeometry` covers single- and multi-tab previews.
+
 #### Link preview dismissal
 
 `LinkPreviewOverlay` requests the existing cancellable workspace close on a primary click in

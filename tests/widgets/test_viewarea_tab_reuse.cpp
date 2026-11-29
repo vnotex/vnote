@@ -7013,6 +7013,7 @@ void TestViewAreaTabReuse::previewHostRoutingAndGeometry() {
   QPointer<ViewWindow2> source(f->current());
   const auto main = f->workspace();
   const auto sourceSize = source->size();
+  QCOMPARE(f->area->getCurrentViewSplit()->cornerWidget()->findChildren<QToolButton *>().size(), 2);
   auto settings = source->getLinkOpenSettings();
   settings.m_mode = ViewWindowMode::Edit;
   const auto b = f->buffers->openBuffer(f->node(QStringLiteral("b.txt")), settings);
@@ -7035,6 +7036,7 @@ void TestViewAreaTabReuse::previewHostRoutingAndGeometry() {
   QCOMPARE(f->area->getCurrentViewSplit(), split);
   QCOMPARE(f->current()->getBuffer().id(), b.id());
   QVERIFY(!split->tabBar()->isVisible());
+  QVERIFY(split->cornerWidget()->findChildren<QToolButton *>().isEmpty());
   QVERIFY(source->rect().contains(overlay->geometry()));
   auto nested = f->current()->getLinkOpenSettings();
   nested.m_mode = ViewWindowMode::Edit;
@@ -7043,6 +7045,7 @@ void TestViewAreaTabReuse::previewHostRoutingAndGeometry() {
   QCOMPARE(f->order(preview), QStringList({b.id(), c.id()}));
   QCOMPARE(source->findChildren<LinkPreviewOverlay *>().size(), 1);
   QVERIFY(split->tabBar()->isVisible());
+  QVERIFY(split->cornerWidget()->findChildren<QToolButton *>().isEmpty());
   f->buffers->openBuffer(b.nodeId(), f->current()->getLinkOpenSettings());
   QCOMPARE(f->order(preview), QStringList({b.id(), c.id()}));
   QCOMPARE(f->current()->getBuffer().id(), b.id());

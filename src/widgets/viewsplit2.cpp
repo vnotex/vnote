@@ -333,7 +333,7 @@ void ViewSplit2::setupCornerWidget() {
   }
 
   // Window list button.
-  {
+  if (!m_isPreview) {
     m_windowListButton = new QToolButton(this);
     m_windowListButton->setPopupMode(QToolButton::InstantPopup);
     m_windowListButton->setProperty(PropertyDefs::c_actionToolButton, true);
@@ -352,7 +352,7 @@ void ViewSplit2::setupCornerWidget() {
     layout->addWidget(m_windowListButton);
   }
 
-  // Preview tabs retain their window list, but have no workspace/split menu.
+  // Menu button.
   if (!m_isPreview) {
     m_menuButton = new QToolButton(this);
     m_menuButton->setPopupMode(QToolButton::InstantPopup);
