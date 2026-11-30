@@ -36,6 +36,7 @@
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/commentservice.h>
+#include <core/services/notebookcoreservice.h>
 #include <core/widgetconfig.h>
 
 #include <gui/services/themeservice.h>
@@ -64,6 +65,7 @@
 #include "wordcountpanel.h"
 #include "wordcountpopup2.h"
 
+#include <vxcore/notebook_json_keys.h>
 using namespace vnotex;
 
 QString ViewWindow2::s_attachmentFullIconFile;
@@ -240,8 +242,8 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     return false;
   }
 
-  const auto closeMindMaps = m_closeOutlineMindMapPreviews;
-  if ((closeMindMaps && !closeMindMaps()) || !validTransition()) {
+  const auto closeGenerated = m_closeGeneratedPreviews;
+  if ((closeGenerated && !closeGenerated()) || !validTransition()) {
     return false;
   }
   // Copy before invoking: successful close may clear the installed callback.
@@ -274,8 +276,10 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     return false;
   }
   if (!validTransition() || (comments && !comments->isFlushCheckpointCurrent(checkpoint))) {
-    buffers->registerActiveWriter(oldId, reinterpret_cast<quintptr>(this),
-                                  [this]() { return getLatestContent(); });
+    if (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly()) {
+      buffers->registerActiveWriter(oldId, reinterpret_cast<quintptr>(this),
+                                    [this]() { return getLatestContent(); });
+    }
     return false;
   }
 
@@ -330,8 +334,10 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     m_saveAction->setToolTip(m_buffer.isReadOnly() ? tr("Read-only \u2014 cannot edit")
                                                    : m_saveAction->text());
   }
-  buffers->registerActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this),
-                                [this]() { return getLatestContent(); });
+  if (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly()) {
+    buffers->registerActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this),
+                                  [this]() { return getLatestContent(); });
+  }
   return true;
 }
 
@@ -534,8 +540,8 @@ bool ViewWindow2::aboutToClose(bool p_force) {
   }
   QPointer<ViewWindow2> guard(this);
   const QString closingId = m_buffer.id();
-  const auto closeMindMaps = m_closeOutlineMindMapPreviews;
-  if ((closeMindMaps && !closeMindMaps()) || !guard || m_buffer.id() != closingId) {
+  const auto closeGenerated = m_closeGeneratedPreviews;
+  if ((closeGenerated && !closeGenerated()) || !guard || m_buffer.id() != closingId) {
     return false;
   }
   const auto closePreview = m_closeLinkPreview;
@@ -793,7 +799,20 @@ void ViewWindow2::addLeftCommonToolBarActions(QToolBar *p_toolBar) {
 
 void ViewWindow2::addRightCommonToolBarActions(QToolBar *p_toolBar, bool p_addFindAndReplace) {
   ViewWindowToolBarHelper2::addSpacer(p_toolBar);
+  const int viewActionsStart = p_toolBar->actions().size();
   addAdditionalRightToolBarActions(p_toolBar);
+  auto *graph = addGraphToolBarAction(p_toolBar);
+  const auto actions = p_toolBar->actions();
+  QAction *before = actions.value(viewActionsStart);
+  for (auto *action : actions) {
+    if (action->objectName() == QLatin1String("outlineMindMapAction")) {
+      before = action;
+      break;
+    }
+  }
+  if (before && before != graph) {
+    p_toolBar->insertAction(before, graph);
+  }
   if (p_addFindAndReplace) {
     addAction(p_toolBar, ViewWindowToolBarHelper2::FindAndReplace);
   }
@@ -818,6 +837,38 @@ void ViewWindow2::addRightCommonToolBarActions(QToolBar *p_toolBar, bool p_addFi
     connect(m_printAction, &QAction::triggered, this, &ViewWindow2::handlePrint);
   }
   addAdditionalMenuActions(menu);
+}
+
+QAction *ViewWindow2::addGraphToolBarAction(QToolBar *p_toolBar) {
+  auto *action = addAction(p_toolBar, ViewWindowToolBarHelper2::Graph);
+  const auto eligible = [this] {
+    const auto *buffers = m_services.get<BufferService>();
+    const auto *notebooks = m_services.get<NotebookCoreService>();
+    return m_buffer.isValid() && m_buffer.isFileBacked() && buffers && notebooks &&
+           !m_bufferReplacementInProgress && !m_noteConversionFrozen &&
+           !m_contentReplacementFrozen && !buffers->isProtectedLocking() &&
+           buffers->isNotebookBundled(m_buffer.nodeId().notebookId) &&
+           !notebooks->getFileInfo(m_buffer.nodeId().notebookId, m_buffer.nodeId().relativePath)
+                .value(QLatin1String(vxcore::kJsonKeyId))
+                .toString()
+                .isEmpty();
+  };
+  const auto refresh = [this, action, eligible] {
+    action->setVisible(m_buffer.isFileBacked());
+    const bool available = eligible();
+    action->setEnabled(available);
+    action->setToolTip(available ? tr("View links graph")
+                                 : tr("Links graph requires an indexed note in an open notebook"));
+  };
+  connect(this, &ViewWindow2::statusChanged, action, refresh);
+  connect(this, &ViewWindow2::nameChanged, action, refresh);
+  connect(action, &QAction::triggered, this, [this, eligible] {
+    if (eligible()) {
+      emit graphRequested();
+    }
+  });
+  refresh();
+  return action;
 }
 
 void ViewWindow2::addAdditionalRightToolBarActions(QToolBar *p_toolBar) { Q_UNUSED(p_toolBar) }
@@ -1247,7 +1298,7 @@ void ViewWindow2::onFocusGained() {
   if (m_buffer.isEncrypted() && bufferService && bufferService->isProtectedLocking())
     return;
   // Register as active writer for this buffer.
-  if (bufferService) {
+  if (bufferService && (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly())) {
     bufferService->registerActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this),
                                         [this]() { return getLatestContent(); });
   }

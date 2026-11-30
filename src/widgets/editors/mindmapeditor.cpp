@@ -233,6 +233,26 @@ QPlainTextEdit *MindMapEditor::createNoteEditor(QWidget *p_parent) {
 }
 void MindMapEditor::setViewWindow(ViewWindow2 *p_viewWindow) { m_viewWindow = p_viewWindow; }
 
+void MindMapEditor::onNodeClicked(const QString &p_nodeId) {
+  if (m_viewWindow && m_viewWindow->isOutlineMindMapPreview()) {
+    if (m_contentLoaded && canUseBuffer()) {
+      emit headingNavigationRequested(p_nodeId);
+    }
+    return;
+  }
+  m3::qt::MindMapEditor::onNodeClicked(p_nodeId);
+}
+
+void MindMapEditor::onNodeDoubleClicked(const QString &p_nodeId) {
+  if (m_viewWindow && m_viewWindow->isOutlineMindMapPreview()) {
+    if (m_contentLoaded && canUseBuffer()) {
+      emit headingNavigationRequested(p_nodeId);
+    }
+    return;
+  }
+  m3::qt::MindMapEditor::onNodeDoubleClicked(p_nodeId);
+}
+
 void MindMapEditor::onEditNote(const QString &p_nodeId) {
   const QString nodeId(p_nodeId);
   if (!m_viewWindow || !canEdit() || m_buffer.getBuffer().isEmpty()) {

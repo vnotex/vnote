@@ -65,6 +65,9 @@ public:
     // Per-window permission for automatic section numbering in every mode.
     AllowAutoSectionNumber,
 
+    // Read-only links graph in this note's preview window.
+    Graph,
+
     // Snapshot of the current outline in a source-bound preview.
     MindMap,
 

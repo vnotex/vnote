@@ -17,6 +17,9 @@ ImageViewWindow::ImageViewWindow(ServiceLocator &p_services, const Buffer2 &p_bu
   m_viewer = new ImageViewer(p_services, this);
   setCentralWidget(m_viewer);
   setFocusProxy(m_viewer);
+  auto *toolBar = createToolBar(this);
+  addGraphToolBarAction(toolBar);
+  addToolBar(toolBar);
   handleThemeChanged();
   syncEditorFromBuffer();
 }

@@ -136,6 +136,13 @@ QAction *ViewWindowToolBarHelper2::addAction(QToolBar *p_tb, Action p_action,
   case Action::TypeTable:
     return addFormattingAction(p_tb, p_action, p_services, p_shortcutWidget);
 
+  case Action::Graph:
+    act = p_tb->addAction(generateIcon(p_services, QStringLiteral("graph_star_editor.svg")),
+                          QObject::tr("Graph"));
+    act->setObjectName(QStringLiteral("graphViewAction"));
+    act->setProperty("iconName", QStringLiteral("graph_star_editor.svg"));
+    break;
+
   case Action::MindMap:
     act = p_tb->addAction(generateIcon(p_services, QStringLiteral("brain_editor.svg")),
                           QObject::tr("Mind Map"));

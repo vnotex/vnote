@@ -3,6 +3,7 @@
 #include <QDebug>
 #include <QtGlobal>
 
+#include <widgets/graphviewwindow.h>
 #include <widgets/imageviewwindow.h>
 #include <widgets/markdownviewwindow2.h>
 #include <widgets/mindmapviewwindow2.h>
@@ -63,6 +64,17 @@ void ViewWindowFactory::registerBuiltInCreators() {
                      ViewWindowMode) -> ViewWindow2 * {
                     return new MindMapViewWindow2(p_services, p_buffer, p_parent);
                   });
+  registerCreator(
+      "GraphView",
+      [](ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent,
+         ViewWindowMode) -> ViewWindow2 * {
+        if (!p_buffer.isMemoryBacked() || !p_buffer.isReadOnly() || p_buffer.canSave() ||
+            p_buffer.canReload() ||
+            !p_buffer.nodeId().relativePath.startsWith(QLatin1String("vx://note-links-graph/"))) {
+          return nullptr;
+        }
+        return new GraphViewWindow(p_services, p_buffer, p_parent);
+      });
   registerCreator(
       "Widget", [](ServiceLocator &, const Buffer2 &, QWidget *, ViewWindowMode) -> ViewWindow2 * {
         // Widget windows are created via ViewArea2::openWidgetContent(),

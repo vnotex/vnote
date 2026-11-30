@@ -1,5 +1,6 @@
 #include "notelinkcontroller.h"
 
+#include <QPointer>
 #include <QUrl>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
@@ -26,7 +27,7 @@ QString NoteLinkController::statusText(NoteLinkStatus p_status) {
   case NoteLinkStatus::Ambiguous:
     return tr("Ambiguous note identity");
   case NoteLinkStatus::PendingMove:
-    return tr("Move pending — use Resume move in Links");
+    return tr("Move pending — use Resume move in Graph");
   case NoteLinkStatus::RecoveryError:
     return tr("Note identity requires recovery");
   case NoteLinkStatus::Unsupported:
@@ -105,24 +106,37 @@ bool NoteLinkController::acceptRepair(const Buffer2 &p_buffer, const QString &p_
   return true;
 }
 
-QVector<NoteLinkRow> NoteLinkController::links(const Buffer2 &p_buffer, bool p_incoming) {
+QVector<NoteLinkRow> NoteLinkController::links(const QString &p_rootId, bool p_incoming) {
   auto *links = m_services.get<NoteLinkService>();
   if (!links) {
+    emit statusMessage(tr("The note link service is unavailable."));
     return {};
   }
   QString error;
-  auto rows = links->links(p_buffer, p_incoming, &error);
+  const QPointer<NoteLinkController> guard(this);
+  auto rows = links->links(p_rootId, p_incoming, &error);
+  if (!guard)
+    return {};
   if (!error.isEmpty()) {
     emit statusMessage(error);
   }
   return rows;
 }
 
-void NoteLinkController::activate(const Buffer2 &p_buffer, const NoteLinkRow &p_row,
+void NoteLinkController::activate(const QString &p_rootId, const NoteLinkRow &p_row,
                                   bool p_incoming, const FileOpenSettings &p_settings) {
   auto *links = m_services.get<NoteLinkService>();
   auto *buffers = m_services.get<BufferService>();
   if (!links || !buffers) {
+    return;
+  }
+  if (p_rootId.isEmpty() || (p_incoming ? p_row.targetId : p_row.sourceId) != p_rootId) {
+    emit statusMessage(tr("The selected relationship no longer belongs to this graph."));
+    return;
+  }
+  const auto root = links->resolve(p_rootId);
+  if (root.status != NoteLinkStatus::Unique) {
+    emit statusMessage(root.error.isEmpty() ? statusText(root.status) : root.error);
     return;
   }
   const auto identity = p_incoming ? p_row.sourceId : p_row.targetId;
@@ -140,7 +154,10 @@ void NoteLinkController::activate(const Buffer2 &p_buffer, const NoteLinkRow &p_
     settings.m_sourcePosition = {};
     // Re-query the selected relationship's current source passages before a normal open.
     // Never jump to a cached line that now belongs to a different occurrence.
-    const auto fresh = links->links(p_buffer, true);
+    const QPointer<NoteLinkController> guard(this);
+    const auto fresh = links->links(p_rootId, true);
+    if (!guard)
+      return;
     for (const auto &row : fresh) {
       if (row.sourceId == p_row.sourceId && row.url == p_row.url &&
           row.targetId == p_row.targetId && !row.needsRefresh && row.lineNumber > 0 &&
@@ -154,6 +171,8 @@ void NoteLinkController::activate(const Buffer2 &p_buffer, const NoteLinkRow &p_
     }
     if (!settings.m_sourcePosition.isValid()) {
       emit statusMessage(tr("The source passage changed; refresh link metadata to reconcile it"));
+      if (!guard)
+        return;
     }
   } else {
     settings.m_anchor = QUrl(p_row.url).fragment(QUrl::FullyDecoded);

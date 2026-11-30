@@ -359,6 +359,7 @@ public slots:
   void reinterpretWithEncoding(const QString &p_codecName);
 
 signals:
+  void graphRequested();
   void outlineMindMapRequested();
   void outlineMindMapNodeRequested(const QString &p_nodeId);
 
@@ -548,6 +549,9 @@ protected:
   // Readable Width and Print (when supported) live inside Menu.
   // PDF places Find beside Outline instead of in the default slot.
   void addRightCommonToolBarActions(QToolBar *p_toolBar, bool p_addFindAndReplace = true);
+
+  // File viewers without the common toolbar use the same graph launcher.
+  QAction *addGraphToolBarAction(QToolBar *p_toolBar);
 
   // Add subclass-specific controls before Find And Replace (Markdown: Outline).
   virtual void addAdditionalRightToolBarActions(QToolBar *p_toolBar);
@@ -780,7 +784,7 @@ private:
   quint64 m_bufferGeneration = 0;
   // Installed only while this source owns a preview; normal close remains cancellable.
   std::function<bool()> m_closeLinkPreview;
-  std::function<bool()> m_closeOutlineMindMapPreviews;
+  std::function<bool()> m_closeGeneratedPreviews;
   std::function<bool()> m_outlineSourceRetirementBlocked;
   bool m_isOutlineMindMapPreview = false;
   bool m_isProtectedOutlineMindMapPreview = false;

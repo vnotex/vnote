@@ -44,9 +44,12 @@ signals:
   void contentsChanged();
   void insertionAvailabilityChanged();
   void statusMessageRequested(const QString &p_message);
+  void headingNavigationRequested(const QString &p_nodeId);
 
 protected:
   QPlainTextEdit *createNoteEditor(QWidget *p_parent) override;
+  void onNodeClicked(const QString &p_nodeId) override;
+  void onNodeDoubleClicked(const QString &p_nodeId) override;
   // Edit Note targets the captured node in this source's preview. Only explicit
   // Save applies a note-only undo step; stale/conflicting saves retain the draft.
   // The separate properties-panel Note field keeps createNoteEditor's policy.

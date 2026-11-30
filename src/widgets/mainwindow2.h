@@ -42,7 +42,6 @@ class TagExplorer2;
 class SnippetPanel2;
 class SearchPanel2;
 class LocationList2;
-class NoteLinkPanel;
 class ViewArea2;
 class ViewWindow2;
 class ExportDialog2;
@@ -373,7 +372,6 @@ private:
 
   // LocationList2 dock widget.
   LocationList2 *m_locationList = nullptr;
-  NoteLinkPanel *m_noteLinkPanel = nullptr;
 
   // ViewArea2 central widget.
   ViewArea2 *m_viewArea = nullptr;

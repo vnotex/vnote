@@ -6,14 +6,66 @@ Widgets are UI components that receive `ServiceLocator&` via constructor injecti
 
 Many existing files here carry a `2` suffix (e.g., `MainWindow2`, `NotebookExplorer2`). This is a historical artifact of the now-complete migration off the legacy singleton architecture — the pre-migration counterparts have been removed, and the suffix is simply the retained name for those existing classes (renaming them would be needless churn). **New code does NOT get a suffix unless the name genuinely conflicts with an existing type.** Since the migration is finished, a brand-new widget with no `1`/legacy counterpart should use the plain name (e.g. `EncodingButton`, not `EncodingButton2`). Never introduce a `3` suffix. See [Widget Construction Pattern](#widget-construction-pattern) below for the constructor-injection pattern all widgets follow.
 
-## Links panel and source repair
+## Note graph and source repair
 
-The viewing menu's **Windows List → Links** action opens `NoteLinkDock`. `NoteLinkPanel` uses
-separate `LocationList2` models for Outgoing and Backlinks; never replace the live Search model.
-The active note supplies context, while the selected notebook determines the explicitly
-confirmed Refresh link metadata scope. Missing source occurrences are status rows, not invented
-passages/positions. Guard synchronous refresh reentrancy; source snippet capture is observational.
-Reuse `type_link_editor.svg`; no additional shortcut/default is required.
+Every file-backed viewer exposes **Graph** (`graph_star_editor.svg`, Lucide graph-star),
+immediately before **Mind Map** where present. Image, TODO and locked-note placeholders use
+the same shared launcher. Unindexed external/raw files cannot open a graph; memory views do
+not show the launcher. `GraphViewWindow` replaces the former Links dock and is a source-bound
+preview, never an ordinary tab or a persisted document. Its memory buffer is read-only and
+has no loader, saver or active writer. Closing/replacing the source retires its preview.
+
+`GraphViewEditor` uses native balanced placement with hierarchy strokes disabled. There is one
+unlabeled arrow per ordered note pair, regardless of reference count; reciprocal directions
+remain separate. Topics show only note filenames, while UUIDs identify same-named notes.
+The m3 incident-link policy highlights a singular selected note's incoming arrows with
+`base#info#fg`, outgoing arrows with `base#success#fg`, and self-links with `base#warning#fg`.
+Colors follow theme changes; group, link and empty selections clear the incident feedback.
+This is native view state, not occurrence query direction, JSON, history or exported styling.
+Selecting an untraversed note adds its immediate incoming/outgoing neighbors in place. There is
+no recursive traversal: new neighbors remain hollow (`○`), and a successfully queried note
+is filled (`●`), even if it has no links. These palette-aware native icon markers are generated
+view state, not filename prefixes or saved note data. Existing revealed nodes remain in the map.
+One precise double-click-interval timer defers reflow; double-click/Enter still opens notes.
+Selection changes, hiding, disabling and projection replacement cancel stale requests; restoring
+selection after a projection does not trigger a retry. Keyboard and Find selection can expand too.
+Selecting a node never shows a reference popup; the graph does not override `createNodeWidget()`.
+Selecting an arrow shows its LinkWidget with every reference for that direction in an interactive
+tooltip bubble anchored outside scene content, listing `Line N: reference text`, without
+duplicate direction, endpoints or a standalone URL. Only actionable stale/target warnings add
+lines. The bubble reserves at least three reference rows and grows for wrapped text, staying
+at normal UI size during zoom and pan without enlarging nodes or rearranging the graph.
+It flips/clamps within the viewport and temporarily hides when its anchor is offscreen.
+There is no fixed bottom panel. Passive popup appearance never focuses. List single-click only
+selects an occurrence; double-click/Enter opens it. Node, group and empty selection retire the
+link bubble and clear occurrence/recovery state. Same-link refresh retains a surviving selected
+row and scroll position; aggregate edge IDs are never treated as occurrence IDs.
+Node double-click/Enter opens the note itself, without choosing a reference, anchor or passage.
+The central topic focuses its source window; related notes use fresh UUID resolution and ordinary
+open policy, never the graph's preview/read-only settings. Exact occurrence navigation belongs
+to LinkWidget rows. Stale/unavailable relationships remain statuses, not invented passages or
+destinations. Source snippet reads must not reenter rebuilding.
+Only `createLinkWidget()` supplies graph popup content. Its UI/geometry never enters map JSON,
+history, scene bounds or exports. Library-level NodeWidget support remains unchanged.
+Popup scroll surfaces and the locations list viewport are themed explicitly across the canvas stylesheet boundary.
+
+The graph toolbar retains **Refresh Link Metadata** and **Resume Note Move**. Refresh explicitly
+confirms the currently selected explorer notebook, independent of the pinned root note.
+The dialog uses OK/Cancel with Cancel as default; selection and service state are revalidated afterward.
+Resume requires one selected pending relationship and its durable transfer ID. Locked-note
+graphs read visible metadata only, never decrypt or inspect protected bodies. No settings or
+shortcut migration is needed: graph state and its keyboard bindings are runtime-only.
+Refresh completion uses the shared `NotificationToast` via `NotificationRouter`, once per attempt,
+not an inline result banner per graph window. Other local graph messages keep their existing surfaces.
+
+The graph uses the standard ViewWindow toolbar factory: themed icon-only Refresh and Resume
+actions on the left, then Find And Replace, the shared `ZoomToolBar`, and Menu on the right.
+Readable Width lives in Menu. Fit modes and percentages live in the zoom combo; native camera
+changes update it without persisting a graph zoom preference. Labels remain available as
+tooltips/overflow entries. Read-only status stays on the tab. Find searches note topics with
+case, next/previous and incremental options; replacement, whole-word and regex are
+disabled. Match feedback uses the shared status widget; unopened/failed projections are not searched.
+There is no instructional summary label above the graph; empty graphs retain the central note.
 
 Backlink activation carries a canonical `SourcePosition` through file-open settings, not a
 search string. Its half-open UTF-16 offsets refer to source with one leading BOM removed and
@@ -452,6 +504,10 @@ Markdown, PDF and Typst expose **Mind Map** (Lucide Brain, `brain_editor.svg`) i
 before **Outline**. The clicked
 window's published `OutlineProvider` supplies a native map, without saving,
 reparsing or changing source mode. Each activation captures a fresh source-bound projection.
+The native editor exposes overridable single-click, double-click and keyboard-activation hooks.
+The ordinary VNote adapter forwards single/double clicks to heading navigation for these previews;
+regular map double-click and F2 editing remain native. Graph binds the separate read-only-safe
+`activateNode` command to Return/Enter; ordinary and source-outline editing shortcuts are unchanged.
 When the first real outline heading is the only H1, its literal
 name becomes the central topic without a duplicate heading node; its children become root
 branches. Otherwise the document name remains central. This uses outline order, not the

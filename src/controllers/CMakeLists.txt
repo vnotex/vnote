@@ -32,6 +32,7 @@ target_sources(vnote PRIVATE
     markdownrendercontroller.cpp markdownrendercontroller.h
     markdownviewwindowcontroller.cpp markdownviewwindowcontroller.h
     notelinkcontroller.cpp notelinkcontroller.h
+    graphviewwindowcontroller.cpp graphviewwindowcontroller.h
     outlinecontroller.cpp outlinecontroller.h
     outlinesectioneditor.cpp outlinesectioneditor.h
     attachmentcontroller.cpp attachmentcontroller.h

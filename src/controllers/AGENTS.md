@@ -10,8 +10,10 @@ See [MVC Example](../AGENTS.md#mvc-example-notebook-node-operations) for the Con
 
 ## Note links
 
-`NoteLinkController` mediates the Links panel, registered navigation, and lazy repair; it never
-owns widgets or writes `vx.json` directly. Preserve the original parser-resolved destination
+`NoteLinkController` mediates graph navigation, registered navigation, and lazy repair; it never
+owns widgets or writes `vx.json` directly. The graph window stays pinned to its original UUID;
+queries and occurrence actions use that root or the actual selected/traversed endpoint UUID.
+Preserve the original parser-resolved destination
 through editor click/context/keyboard routes and the reader's raw `href`. Consult the source
 binding before filesystem existence or normalized-URL fallback. A registered unavailable,
 ambiguous, or pending identity must not open another file at the old path. Normal preview,
@@ -33,6 +35,25 @@ after a repair was saved; do not prime metadata through a separate UI path.
 Refresh link metadata requires explicit consent and delegates the metadata-only operation.
 Resume move delegates durable recovery through `NodeTransferService`; it never recreates the
 destination or implicitly opens a closed source notebook.
+
+`GraphViewWindowController` owns the read-only projection and occurrence selection. The view
+owns confirmation dialogs; the service owns metadata/recovery work. `ViewAreaController` admits
+only its registered GraphView memory requests, bound to the clicked source window/generation.
+Both per-buffer and whole-workspace promotion gates reject graphs. The MainWindow explicitly
+propagates the explorer's selected notebook into graph refresh policy, including later changes.
+Source retirement closes its previews; generated buffers never enter session/reopen history.
+Root activation focuses the captured source through its current host. Related node activation
+requires published graph membership and fresh `Unique` resolution of both root and target, then
+opens the resolved UUID with default `FileOpenSettings`, without an occurrence range or anchor.
+Exact reference navigation belongs to LinkWidget rows. Neither path inherits the preview-aware
+workspace or graph read-only settings. Keep query-populated pending-move provenance intact.
+Selection adds one note's direct incoming/outgoing neighborhood, never BFS or recursive discovery.
+Successful cached memberships mark a note traversed; new or failed notes remain untraversed.
+Keep first-reveal node/layout identity while replacing stale edges on data refresh. Canonical row
+facts are shared across neighborhoods; retain a row's prior incoming/outgoing context only while
+that endpoint still owns it. Deep occurrence navigation and Resume freshly validate the pinned
+root in addition to using the row's actual query endpoint. Root errors suspend the displayed
+graph without erasing retained exploration; neighbor failures use local message feedback only.
 
 ## First-run notebook
 
@@ -383,6 +404,12 @@ UUID (including conflict-renamed files); the router posts one keyless, interrupt
 success for a complete batch, warning for partial success, error for total failure. Cancelled
 imports emit nothing. Do not replace this with a modal message box that takes focus away
 from the imported item.
+
+`NoteLinkService::refreshFinished` is routed centrally to one keyless, interrupting notification
+per refresh attempt: success/Short or error/Long, with the original summary as visible text.
+Closing a toast leaves its service message active, so do not deduplicate later attempts into it.
+Graph controllers update action state on completion but do not also show the refresh result in
+their banners; multiple graph windows must not multiply notifications.
 
 **Incident retirement is not optional.** Because the toast is raised only by
 `messageAdded`, a repeat failure within a live incident is silent by design. Every boundary

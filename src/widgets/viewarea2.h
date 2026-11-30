@@ -253,6 +253,7 @@ private:
   ID loneHomeWindowId() const;
 
   void wireOutlineMindMapSignals(ViewWindow2 *p_window);
+  void wireGraphSignals(ViewWindow2 *p_window);
   void updateScreenVisibility();
 
   ServiceLocator &m_services;

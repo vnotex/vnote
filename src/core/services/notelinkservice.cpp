@@ -725,18 +725,25 @@ void NoteLinkService::forgetBuffer(const QString &p_bufferId) {
   m_historyProviders.remove(p_bufferId);
 }
 
-QVector<NoteLinkRow> NoteLinkService::links(const Buffer2 &p_buffer, bool p_incoming,
+QVector<NoteLinkRow> NoteLinkService::links(const QString &p_rootId, bool p_incoming,
                                             QString *p_error) const {
   if (p_error)
     p_error->clear();
   auto *notebooks = m_services.get<NotebookCoreService>();
   auto *buffers = m_services.get<BufferService>();
-  if (!p_buffer.isValid() || !notebooks || !buffers)
+  if (!notebooks || !buffers || p_rootId.isEmpty()) {
+    if (p_error)
+      *p_error = tr("The note identity or notebook services are unavailable.");
     return {};
-  const auto id = sourceId(notebooks, p_buffer, p_error);
-  if (id.isEmpty())
+  }
+  const auto root = resolve(p_rootId);
+  if (root.status != NoteLinkStatus::Unique) {
+    if (p_error)
+      *p_error = root.error.isEmpty() ? tr("The graph note identity is unavailable or ambiguous.")
+                                      : root.error;
     return {};
-  auto edges = notebooks->queryNoteLinks(id, p_incoming, p_error);
+  }
+  auto edges = notebooks->queryNoteLinks(p_rootId, p_incoming, p_error);
   struct SourceSnapshot {
     QString text;
     QVector<NoteLinkOccurrence> occurrences;

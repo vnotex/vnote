@@ -1,6 +1,7 @@
 #include "notificationrouter.h"
 
 #include <QDebug>
+#include <utility>
 
 #include <core/configmgr2.h>
 #include <core/hookcontext.h>
@@ -9,6 +10,7 @@
 #include <core/services/bufferservice.h>
 #include <core/services/hookmanager.h>
 #include <core/services/imagehostservice.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/notificationservice.h>
 #include <core/services/syncservice.h>
 
@@ -24,6 +26,7 @@ const QString c_categoryImageHost = QStringLiteral("imagehost");
 const QString c_categoryViewArea = QStringLiteral("viewarea");
 const QString c_categoryConfig = QStringLiteral("config");
 const QString c_categoryImport = QStringLiteral("import");
+const QString c_categoryNoteLink = QStringLiteral("notelink");
 
 QString bufferAutoSaveKey(const QString &p_bufferId) {
   return QStringLiteral("buffer.autosave.%1").arg(p_bufferId);
@@ -85,6 +88,27 @@ void NotificationRouter::connectServiceSources() {
                     << ") -- buffer failures will not reach the user";
       }
     }
+  }
+
+  if (auto *links = m_services.get<NoteLinkService>()) {
+    connect(links, &NoteLinkService::refreshFinished, this,
+            [this](const QString &, bool p_success, const QString &p_text) {
+              auto *notifications = m_services.get<NotificationService>();
+              if (!notifications)
+                return;
+              NotificationMessage msg;
+              msg.m_category = c_categoryNoteLink;
+              msg.m_attention = NotificationMessage::Attention::Interrupt;
+              msg.m_severity = p_success ? NotificationMessage::Severity::Success
+                                         : NotificationMessage::Severity::Error;
+              msg.m_duration = p_success ? NotificationMessage::Duration::Short
+                                         : NotificationMessage::Duration::Long;
+              msg.m_title =
+                  p_success ? tr("Link metadata refreshed") : tr("Link metadata refresh failed");
+              msg.m_text = p_text;
+              // Each completed attempt must appear, even if an earlier toast was only hidden.
+              notifications->notify(std::move(msg));
+            });
   }
 
   if (auto *imageSvc = m_services.get<ImageHostService>()) {

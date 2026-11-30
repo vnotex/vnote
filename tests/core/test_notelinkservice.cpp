@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QUuid>
 
@@ -37,6 +38,8 @@ private slots:
   void coalescedSnapshotKeepsOnlyItsOwnBindings();
   void invalidExternalMetadataBlocksSeededDraftNavigation();
   void newlyTypedUrlDoesNotResurrectAnUndoneIdentity();
+  void identityQueryDistinguishesEmptyAndUnavailable();
+  void protectedSourcesNeverCaptureAWriter();
 
 private:
   QString create(const QString &p_name);
@@ -175,6 +178,58 @@ QByteArray TestNoteLinkService::sourceBytes() const {
   return source.readAll();
 }
 
+void TestNoteLinkService::identityQueryDistinguishesEmptyAndUnavailable() {
+  QString error;
+  QVERIFY(m_links->links(m_target, false, &error).isEmpty());
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QVERIFY(m_links->links(QString(), false, &error).isEmpty());
+  QVERIFY(!error.isEmpty());
+  QVERIFY(
+      m_links->links(QUuid::createUuid().toString(QUuid::WithoutBraces), true, &error).isEmpty());
+  QVERIFY(!error.isEmpty());
+  edit(m_text, {1, 0, 1});
+  QVERIFY(save());
+  const auto rootId = m_notebooks->getFileInfo(m_notebook, QStringLiteral("source.md"))
+                          .value(QStringLiteral("id"))
+                          .toString();
+  const auto before = storedLinks();
+  const auto bytes = sourceBytes();
+  const auto rows = m_links->links(rootId, false, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(rows.size(), 1);
+  QCOMPARE(rows.first().sourceId, rootId);
+  QCOMPARE(rows.first().targetId, m_target);
+  QCOMPARE(storedLinks(), before);
+  QCOMPARE(sourceBytes(), bytes);
+}
+
+void TestNoteLinkService::protectedSourcesNeverCaptureAWriter() {
+  edit(m_text, {1, 0, 1});
+  QVERIFY(save());
+  auto metadata = m_notebooks->getFileMetadata(m_notebook, QStringLiteral("source.md"));
+  metadata.insert(QStringLiteral("encrypted"), true);
+  QVERIFY(m_notebooks->updateFileMetadata(
+      m_notebook, QStringLiteral("source.md"),
+      QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact))));
+  int captures = 0;
+  m_buffers->registerActiveWriter(m_source.id(), 1, [&]() {
+    ++captures;
+    return QStringLiteral("private body must not be read");
+  });
+  const auto restore = qScopeGuard(
+      [&]() { m_buffers->registerActiveWriter(m_source.id(), 1, [this]() { return m_text; }); });
+  QString error;
+  const auto rows = m_links->links(m_target, true, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(captures, 0);
+  for (const auto &row : rows) {
+    QVERIFY(row.context.isEmpty());
+    QVERIFY(row.needsRefresh);
+    QCOMPARE(row.sourceStart, -1);
+  }
+  QCOMPARE(m_notebooks->getFileMetadata(m_notebook, QStringLiteral("source.md")), metadata);
+}
+
 void TestNoteLinkService::ordinarySaveRegistersExistingTargetsAndRebuildPreservesThem() {
   edit(QStringLiteral("[first](target.md#heading) [second](target.md#heading)\n"
                       "[missing](does-not-exist.md) [web](https://example.test/)\n"
@@ -192,7 +247,10 @@ void TestNoteLinkService::ordinarySaveRegistersExistingTargetsAndRebuildPreserve
   QCOMPARE(vxcore_notebook_rebuild_cache(m_context, m_notebook.toUtf8().constData()), VXCORE_OK);
   QCOMPARE(storedLinks(), expected);
   QString error;
-  const auto rows = m_links->links(m_source, false, &error);
+  const auto rootId = m_notebooks->getFileInfo(m_notebook, QStringLiteral("source.md"))
+                          .value(QStringLiteral("id"))
+                          .toString();
+  const auto rows = m_links->links(rootId, false, &error);
   QVERIFY2(error.isEmpty(), qPrintable(error));
   QCOMPARE(rows.size(), 2);
   QCOMPARE(rows.first().context,

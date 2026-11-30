@@ -1740,7 +1740,7 @@ foreach(_view_window_test
     test_viewsplit2_reload_menu
     test_view_window2_readonly_toolbar
     test_view_window2_readonly_save_warning
-    test_notelinkpanel
+    test_graphviewwindow
     test_tagexplorer2)
   set(_view_window_test_args)
   if(_view_window_test STREQUAL "test_todoviewwindow")

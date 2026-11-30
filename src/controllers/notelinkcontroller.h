@@ -28,8 +28,8 @@ public:
   bool acceptRepair(const Buffer2 &p_buffer, const QString &p_text, quint64 p_viewGeneration,
                     const NoteLinkRepairPlan &p_plan);
 
-  QVector<NoteLinkRow> links(const Buffer2 &p_buffer, bool p_incoming);
-  void activate(const Buffer2 &p_buffer, const NoteLinkRow &p_row, bool p_incoming,
+  QVector<NoteLinkRow> links(const QString &p_rootId, bool p_incoming);
+  void activate(const QString &p_rootId, const NoteLinkRow &p_row, bool p_incoming,
                 const FileOpenSettings &p_settings = FileOpenSettings());
   void refreshNotebook(const QString &p_notebookId);
   void resumeMove(const QString &p_transferId);

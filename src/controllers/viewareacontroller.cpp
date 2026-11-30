@@ -895,7 +895,7 @@ bool ViewAreaController::lockAllProtectedNotes(QString *p_error) {
       }
     }
     for (const ID sourceId : sourceIds) {
-      if (!closeOutlineMindMapPreviews(sourceId) || !guard) {
+      if (!closeGeneratedPreviews(sourceId) || !guard) {
         return false;
       }
     }
@@ -1779,7 +1779,7 @@ bool ViewAreaController::activateOutlineMindMapNode(const Buffer2 &p_buffer,
                                         headingIndex, target.m_outlineFingerprint);
 }
 
-bool ViewAreaController::closeOutlineMindMapPreviews(ID p_sourceId) {
+bool ViewAreaController::closeGeneratedPreviews(ID p_sourceId) {
   const QPointer<ViewAreaController> guard(this);
   QStringList keys;
   for (auto entry = m_outlineMindMapPreviews.cbegin(); entry != m_outlineMindMapPreviews.cend();
@@ -1811,6 +1811,34 @@ bool ViewAreaController::closeOutlineMindMapPreviews(ID p_sourceId) {
       return false;
     }
   }
+  keys.clear();
+  for (auto entry = m_graphPreviews.cbegin(); entry != m_graphPreviews.cend(); ++entry) {
+    if (entry->m_sourceWindowId == p_sourceId) {
+      if (entry->m_admitting) {
+        return false;
+      }
+      if (!entry->m_closing) {
+        keys.append(entry.key());
+      }
+    }
+  }
+  for (const auto &key : keys) {
+    if (!m_graphPreviews.contains(key)) {
+      continue;
+    }
+    const auto entry = m_graphPreviews.value(key);
+    if (!closeViewWindow(entry.m_windowId, false) || !guard) {
+      return false;
+    }
+    if (m_graphPreviews.contains(key)) {
+      m_graphPreviews[key].m_closing = true;
+    }
+  }
+  for (const auto &entry : m_graphPreviews) {
+    if (entry.m_sourceWindowId == p_sourceId && (entry.m_admitting || !entry.m_closing)) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -1828,8 +1856,160 @@ bool ViewAreaController::getOutlineMindMapHasSectionNumber(const Buffer2 &p_buff
   return entry != m_outlineMindMapPreviews.constEnd() && entry->m_hasSectionNumber;
 }
 
-bool ViewAreaController::isOutlineMindMapRequestCurrent(const Buffer2 &p_buffer,
-                                                        const FileOpenSettings &p_settings) const {
+void ViewAreaController::setGraphRefreshNotebookId(const QString &p_notebookId) {
+  if (m_graphRefreshNotebookId != p_notebookId) {
+    m_graphRefreshNotebookId = p_notebookId;
+    emit graphRefreshNotebookChanged(p_notebookId);
+  }
+}
+
+bool ViewAreaController::isGraphSourceCurrent(const GraphPreview &p_preview) const {
+  auto *buffers = m_services.get<BufferService>();
+  const auto source = buffers ? buffers->getBufferHandle(p_preview.m_sourceBufferId) : Buffer2();
+  return source.isValid() && source.isFileBacked() && !source.getBuffer().isEmpty() && m_view &&
+         !m_transitioningWindows.contains(p_preview.m_sourceWindowId) &&
+         m_view->isPreviewSourceCurrent(p_preview.m_sourceWindowId, p_preview.m_sourceGeneration);
+}
+
+bool ViewAreaController::getGraphPreviewSource(const Buffer2 &p_buffer, ID &p_sourceId,
+                                               quint64 &p_sourceGeneration) const {
+  const auto entry = m_graphPreviews.constFind(p_buffer.nodeId().relativePath);
+  if (entry == m_graphPreviews.cend() || entry->m_bufferId != p_buffer.id() ||
+      !isGraphSourceCurrent(*entry)) {
+    return false;
+  }
+  p_sourceId = entry->m_sourceWindowId;
+  p_sourceGeneration = entry->m_sourceGeneration;
+  return true;
+}
+
+bool ViewAreaController::openGraphViewPreview(const Buffer2 &p_sourceBuffer, ID p_sourceId,
+                                              quint64 p_sourceGeneration, QString *p_error) {
+  if (p_error) {
+    p_error->clear();
+  }
+  const auto fail = [p_error](const QString &p_message) {
+    if (p_error) {
+      *p_error = p_message;
+    }
+    return false;
+  };
+  auto *buffers = m_services.get<BufferService>();
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  auto *workspaces = m_services.get<WorkspaceCoreService>();
+  auto *factory = m_services.get<ViewWindowFactory>();
+  GraphPreview provenance;
+  provenance.m_sourceBufferId = p_sourceBuffer.id();
+  provenance.m_sourceWindowId = p_sourceId;
+  provenance.m_sourceGeneration = p_sourceGeneration;
+  if (!buffers || !notebooks || !workspaces || !factory ||
+      !factory->hasCreator(QStringLiteral("GraphView")) || !isGraphSourceCurrent(provenance) ||
+      !buffers->isNotebookBundled(p_sourceBuffer.nodeId().notebookId)) {
+    return fail(tr("Unable to open the links graph"));
+  }
+  const auto rootId =
+      notebooks
+          ->getFileInfo(p_sourceBuffer.nodeId().notebookId, p_sourceBuffer.nodeId().relativePath)
+          .value(QLatin1String(vxcore::kJsonKeyId))
+          .toString();
+  if (rootId.isEmpty()) {
+    return fail(tr("Links graph requires an indexed note in an open notebook"));
+  }
+  const QString address = QStringLiteral("vx://note-links-graph/%1/%2/%3")
+                              .arg(rootId)
+                              .arg(p_sourceId)
+                              .arg(p_sourceGeneration);
+  FileOpenSettings settings;
+  settings.m_previewSourceWindowId = p_sourceId;
+  settings.m_previewSourceGeneration = p_sourceGeneration;
+  settings.m_mode = ViewWindowMode::Read;
+  settings.m_forceMode = true;
+  settings.m_readOnly = true;
+  settings.m_alwaysNewWindow = true;
+  const QPointer<ViewAreaController> guard(this);
+  if (m_graphPreviews.contains(address)) {
+    const auto entry = m_graphPreviews.value(address);
+    if (entry.m_admitting || !isGraphSourceCurrent(entry)) {
+      return fail(tr("The links graph is not ready"));
+    }
+    const auto buffer = buffers->getBufferHandle(entry.m_bufferId);
+    openBuffer(buffer, settings);
+    return guard && isGeneratedPreviewRequestCurrent(buffer, settings) &&
+           m_view->findWindowIdByBufferId(entry.m_workspaceId, buffer.id()) == entry.m_windowId;
+  }
+  MemoryBufferSource source;
+  source.address = address;
+  source.displayName = tr("Graph: %1").arg(p_sourceBuffer.displayName());
+  source.editorType = QStringLiteral("GraphView");
+  source.content =
+      QJsonDocument(QJsonObject{{QStringLiteral("rootId"), rootId}}).toJson(QJsonDocument::Compact);
+  source.readOnly = true;
+  m_graphPreviews.insert(address, provenance);
+  bool admitted = false;
+  const auto finish = qScopeGuard([guard, address, &admitted] {
+    if (!guard || !guard->m_graphPreviews.contains(address)) {
+      return;
+    }
+    guard->m_graphPreviews[address].m_admitting = false;
+    if (!admitted) {
+      const auto entry = guard->m_graphPreviews.take(address);
+      if (entry.m_windowId != InvalidViewWindowId) {
+        guard->rejectPreviewWindow(entry.m_windowId, entry.m_bufferId, entry.m_workspaceId);
+      }
+      if (guard) {
+        guard->closeUnownedOpenBuffer(entry.m_bufferId);
+      }
+      if (guard) {
+        guard->removeEmptyPreviewWorkspace(entry.m_workspaceId);
+      }
+    }
+    if (guard) {
+      emit guard->windowsChanged();
+    }
+  });
+  emit windowsChanged();
+  if (!guard || !isGraphSourceCurrent(provenance)) {
+    return fail(tr("Unable to open the links graph"));
+  }
+  VxCoreError error = VXCORE_OK;
+  const auto buffer = buffers->openMemoryBuffer(std::move(source), settings, &error);
+  if (!guard) {
+    return fail(tr("Unable to open the links graph"));
+  }
+  if (m_graphPreviews.contains(address) && m_graphPreviews.value(address).m_bufferId.isEmpty()) {
+    m_graphPreviews[address].m_bufferId = buffer.id();
+  }
+  const auto entry = m_graphPreviews.value(address);
+  admitted = buffer.isValid() && !buffer.getBuffer().isEmpty() && entry.m_windowId != 0 &&
+             isGeneratedPreviewRequestCurrent(buffer, settings) &&
+             isPreviewRequestCurrent(settings, entry.m_workspaceId) &&
+             m_view->findWindowIdByBufferId(entry.m_workspaceId, buffer.id()) == entry.m_windowId &&
+             workspaces->getWorkspace(entry.m_workspaceId)
+                 .value(QStringLiteral("bufferIds"))
+                 .toArray()
+                 .contains(buffer.id());
+  return admitted || fail(error == VXCORE_OK ? tr("Unable to open the links graph")
+                                             : QString::fromUtf8(vxcore_error_message(error)));
+}
+
+bool ViewAreaController::isGeneratedPreviewRequestCurrent(
+    const Buffer2 &p_buffer, const FileOpenSettings &p_settings) const {
+  if (p_buffer.editorType().compare(QLatin1String("GraphView"), Qt::CaseInsensitive) == 0 ||
+      p_buffer.nodeId().relativePath.startsWith(QLatin1String("vx://note-links-graph/"))) {
+    const auto graph = m_graphPreviews.constFind(p_buffer.nodeId().relativePath);
+    return graph != m_graphPreviews.cend() && !graph->m_closing &&
+           graph->m_bufferId == p_buffer.id() &&
+           p_settings.m_previewSourceWindowId == graph->m_sourceWindowId &&
+           p_settings.m_previewSourceGeneration == graph->m_sourceGeneration &&
+           !p_settings.m_detachedView &&
+           (p_settings.m_targetWorkspaceId.isEmpty() ||
+            p_settings.m_targetWorkspaceId == graph->m_workspaceId) &&
+           p_settings.m_mode == ViewWindowMode::Read && p_settings.m_forceMode &&
+           p_settings.m_readOnly && p_settings.m_alwaysNewWindow && p_buffer.isMemoryBacked() &&
+           p_buffer.isReadOnly() && !p_buffer.canSave() && !p_buffer.canReload() &&
+           p_buffer.editorType().compare(QLatin1String("GraphView"), Qt::CaseInsensitive) == 0 &&
+           isGraphSourceCurrent(*graph);
+  }
   const auto entry = m_outlineMindMapPreviews.constFind(p_buffer.nodeId().relativePath);
   if (entry == m_outlineMindMapPreviews.constEnd()) {
     return !p_buffer.nodeId().relativePath.startsWith(QLatin1String("vx://outline-mind-map/"));
@@ -1976,7 +2156,7 @@ bool ViewAreaController::openOutlineMindMapPreview(const Buffer2 &p_sourceBuffer
   }
   const auto entry = m_outlineMindMapPreviews.value(address);
   admitted = buffer.isValid() && !buffer.getBuffer().isEmpty() && entry.m_windowId != 0 &&
-             isOutlineMindMapRequestCurrent(buffer, settings) &&
+             isGeneratedPreviewRequestCurrent(buffer, settings) &&
              isPreviewRequestCurrent(settings, entry.m_workspaceId) &&
              m_view->findWindowIdByBufferId(entry.m_workspaceId, buffer.id()) == entry.m_windowId &&
              workspaces->getWorkspace(entry.m_workspaceId)
@@ -1993,6 +2173,15 @@ bool ViewAreaController::openOutlineMindMapPreview(const Buffer2 &p_sourceBuffer
 void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSettings &p_settings) {
   const QPointer<ViewAreaController> guard(this);
   const QString outlineAddress = p_buffer.nodeId().relativePath;
+  if (m_graphPreviews.contains(outlineAddress)) {
+    auto &entry = m_graphPreviews[outlineAddress];
+    if (!p_settings.m_targetWorkspaceId.isEmpty() || p_settings.m_detachedView ||
+        (!entry.m_bufferId.isEmpty() && entry.m_bufferId != p_buffer.id())) {
+      closeUnownedOpenBuffer(p_buffer.id());
+      return;
+    }
+    entry.m_bufferId = p_buffer.id();
+  }
   if (m_outlineMindMapPreviews.contains(outlineAddress)) {
     auto &entry = m_outlineMindMapPreviews[outlineAddress];
     if (!p_settings.m_targetWorkspaceId.isEmpty() || p_settings.m_detachedView ||
@@ -2002,7 +2191,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     }
     entry.m_bufferId = p_buffer.id();
   }
-  if (!isOutlineMindMapRequestCurrent(p_buffer, p_settings)) {
+  if (!isGeneratedPreviewRequestCurrent(p_buffer, p_settings)) {
     closeUnownedOpenBuffer(p_buffer.id());
     return;
   }
@@ -2077,7 +2266,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     return;
   }
   if (openVetoed || !p_buffer.isValid() || p_buffer.getBuffer().isEmpty() ||
-      !isOutlineMindMapRequestCurrent(p_buffer, p_settings)) {
+      !isGeneratedPreviewRequestCurrent(p_buffer, p_settings)) {
     closeUnownedOpenBuffer(p_buffer.id());
     return;
   }
@@ -2140,6 +2329,9 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     if (m_outlineMindMapPreviews.contains(outlineAddress)) {
       m_outlineMindMapPreviews[outlineAddress].m_workspaceId = targetWs;
     }
+    if (m_graphPreviews.contains(outlineAddress)) {
+      m_graphPreviews[outlineAddress].m_workspaceId = targetWs;
+    }
     settings.m_targetWorkspaceId = targetWs;
   } else if (settings.m_detachedView) {
     targetWs = ensureCliDetachedWorkspace();
@@ -2185,14 +2377,14 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     }
   });
   if (preview && (!(isPreviewRequestCurrent(settings, targetWs) &&
-                    isOutlineMindMapRequestCurrent(p_buffer, settings)) ||
+                    isGeneratedPreviewRequestCurrent(p_buffer, settings)) ||
                   !p_buffer.isValid() || p_buffer.getBuffer().isEmpty())) {
     closeUnownedOpenBuffer(p_buffer.id());
     return;
   }
   const auto activateExistingWindow = [&](ID p_windowId) {
     if (preview && !(isPreviewRequestCurrent(settings, targetWs) &&
-                     isOutlineMindMapRequestCurrent(p_buffer, settings))) {
+                     isGeneratedPreviewRequestCurrent(p_buffer, settings))) {
       closeUnownedOpenBuffer(p_buffer.id());
       return;
     }
@@ -2207,13 +2399,13 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
       }
       if (!guard || !m_view ||
           (preview && !(isPreviewRequestCurrent(settings, targetWs) &&
-                        isOutlineMindMapRequestCurrent(p_buffer, settings)))) {
+                        isGeneratedPreviewRequestCurrent(p_buffer, settings)))) {
         return;
       }
       m_view->setCurrentBuffer(targetWs, p_buffer.id(), true);
       if (!guard || !m_view ||
           (preview && !(isPreviewRequestCurrent(settings, targetWs) &&
-                        isOutlineMindMapRequestCurrent(p_buffer, settings)))) {
+                        isGeneratedPreviewRequestCurrent(p_buffer, settings)))) {
         return;
       }
       if (!preview && m_shouldPropagateToCore && wsSvc) {
@@ -2225,7 +2417,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     }
     if (guard && m_view && m_view->findWindowIdByBufferId(targetWs, p_buffer.id()) == p_windowId &&
         (!preview || (isPreviewRequestCurrent(settings, targetWs) &&
-                      isOutlineMindMapRequestCurrent(p_buffer, settings)))) {
+                      isGeneratedPreviewRequestCurrent(p_buffer, settings)))) {
       m_view->applyFileOpenSettings(p_windowId, settings);
     }
   };
@@ -2241,7 +2433,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     }
     if (!m_view || m_view->findWindowIdByBufferId(targetWs, p_buffer.id()) != existingWindowId ||
         (preview && !(isPreviewRequestCurrent(settings, targetWs) &&
-                      isOutlineMindMapRequestCurrent(p_buffer, settings)))) {
+                      isGeneratedPreviewRequestCurrent(p_buffer, settings)))) {
       closeUnownedOpenBuffer(p_buffer.id());
       return;
     }
@@ -2267,7 +2459,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
   }
   const auto openNewWindow = [&]() {
     if (preview && !(isPreviewRequestCurrent(settings, targetWs) &&
-                     isOutlineMindMapRequestCurrent(p_buffer, settings))) {
+                     isGeneratedPreviewRequestCurrent(p_buffer, settings))) {
       closeUnownedOpenBuffer(incomingId);
       return;
     }
@@ -2825,6 +3017,9 @@ void ViewAreaController::onViewWindowOpened(ID p_windowId, const Buffer2 &p_buff
   if (m_outlineMindMapPreviews.contains(address)) {
     m_outlineMindMapPreviews[address].m_windowId = p_windowId;
   }
+  if (m_graphPreviews.contains(address)) {
+    m_graphPreviews[address].m_windowId = p_windowId;
+  }
   // The view supplies the actual owner: construction or hooks may change the
   // current workspace, but cannot retarget this buffer's registration.
   if (p_buffer.isEncrypted()) {
@@ -2852,7 +3047,7 @@ void ViewAreaController::onViewWindowOpened(ID p_windowId, const Buffer2 &p_buff
     const QString bufferId = p_buffer.id();
     const auto admissionCurrent = [&]() {
       return m_view && isPreviewRequestCurrent(p_settings, registerWs) &&
-             isOutlineMindMapRequestCurrent(p_buffer, p_settings) && p_buffer.isValid() &&
+             isGeneratedPreviewRequestCurrent(p_buffer, p_settings) && p_buffer.isValid() &&
              !p_buffer.getBuffer().isEmpty() &&
              m_view->findWindowIdByBufferId(registerWs, bufferId) == p_windowId;
     };
@@ -2992,6 +3187,18 @@ void ViewAreaController::onViewWindowClosed(ID p_windowId, const QString &p_buff
         ++entry;
       } else {
         entry = m_outlineMindMapPreviews.erase(entry);
+      }
+    } else {
+      ++entry;
+    }
+  }
+  for (auto entry = m_graphPreviews.begin(); entry != m_graphPreviews.end();) {
+    if (entry->m_windowId == p_windowId && entry->m_bufferId == p_bufferId) {
+      if (entry->m_admitting) {
+        entry->m_windowId = InvalidViewWindowId;
+        ++entry;
+      } else {
+        entry = m_graphPreviews.erase(entry);
       }
     } else {
       ++entry;
@@ -3286,11 +3493,20 @@ bool ViewAreaController::closePreviewWorkspace(const QString &p_workspaceId) {
 }
 
 bool ViewAreaController::canPromotePreviewBuffer(const Buffer2 &p_buffer) const {
-  return p_buffer.isValid() && !p_buffer.nodeId().relativePath.startsWith(
-                                   MindMapViewWindowController::c_noteAddressPrefix);
+  return p_buffer.isValid() &&
+         p_buffer.editorType().compare(QLatin1String("GraphView"), Qt::CaseInsensitive) != 0 &&
+         !p_buffer.nodeId().relativePath.startsWith(QLatin1String("vx://note-links-graph/")) &&
+         !p_buffer.nodeId().relativePath.startsWith(
+             MindMapViewWindowController::c_noteAddressPrefix);
 }
 
 bool ViewAreaController::canPromotePreviewWorkspace(const QString &p_workspaceId) const {
+  for (const auto &entry : m_graphPreviews) {
+    if (entry.m_workspaceId == p_workspaceId ||
+        (m_view && m_view->previewWorkspaceForWindow(entry.m_sourceWindowId) == p_workspaceId)) {
+      return false;
+    }
+  }
   for (const auto &entry : m_outlineMindMapPreviews) {
     if (entry.m_workspaceId == p_workspaceId ||
         (m_view && m_view->previewWorkspaceForWindow(entry.m_sourceWindowId) == p_workspaceId)) {

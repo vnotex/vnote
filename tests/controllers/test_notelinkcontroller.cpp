@@ -2,6 +2,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
@@ -32,6 +33,7 @@ private slots:
   void staleProposalIsRejected();
   void backlinksRetainExactCanonicalRanges();
   void changedSourceDoesNotNavigateToAnOldRange();
+  void identityActivationRejectsUnrelatedRoots();
 
 private:
   QTemporaryDir m_directory;
@@ -215,7 +217,7 @@ void TestNoteLinkController::backlinksRetainExactCanonicalRanges() {
   const auto target = m_buffers->openBuffer({m_notebook, QStringLiteral("target.md")});
   QVERIFY(target.isValid());
   NoteLinkController controller(m_services);
-  const auto rows = controller.links(target, true);
+  const auto rows = controller.links(m_target, true);
   QCOMPARE(rows.size(), 3);
   QVector<FileOpenEvent> opened;
   const auto hook = m_hooks->addAction<FileOpenEvent>(
@@ -228,7 +230,7 @@ void TestNoteLinkController::backlinksRetainExactCanonicalRanges() {
   settings.m_anchor = QStringLiteral("unrelated");
   settings.m_searchHighlight.m_isValid = true;
   settings.m_searchHighlight.m_patterns = {QStringLiteral("old search")};
-  controller.activate(target, rows.at(1), true, settings);
+  controller.activate(m_target, rows.at(1), true, settings);
   QCOMPARE(opened.size(), 1);
   QCOMPARE(opened.last().filePath, QStringLiteral("source.md"));
   const int second = canonical.indexOf(QStringLiteral("[target]"), rows.first().sourceEnd);
@@ -239,7 +241,7 @@ void TestNoteLinkController::backlinksRetainExactCanonicalRanges() {
   QCOMPARE(opened.last().lineNumber, -1);
   QVERIFY(opened.last().anchor.isEmpty());
   QVERIFY(opened.last().searchPatterns.isEmpty());
-  controller.activate(target, rows.last(), true);
+  controller.activate(m_target, rows.last(), true);
   QCOMPARE(opened.size(), 2);
   const auto position = opened.last().sourcePosition;
   QCOMPARE(canonical.mid(position.m_start, position.m_end - position.m_start),
@@ -251,7 +253,7 @@ void TestNoteLinkController::changedSourceDoesNotNavigateToAnOldRange() {
   const auto target = m_buffers->openBuffer({m_notebook, QStringLiteral("target.md")});
   QVERIFY(target.isValid());
   NoteLinkController controller(m_services);
-  const auto rows = controller.links(target, true);
+  const auto rows = controller.links(m_target, true);
   QCOMPARE(rows.size(), 1);
   QVERIFY(m_buffers->closeBuffer(m_source.id()));
   m_source = {};
@@ -266,7 +268,7 @@ void TestNoteLinkController::changedSourceDoesNotNavigateToAnOldRange() {
   QSignalSpy warning(&controller, &NoteLinkController::statusMessage);
   FileOpenSettings settings;
   settings.m_sourcePosition = {0, 5};
-  controller.activate(target, rows.first(), true, settings);
+  controller.activate(m_target, rows.first(), true, settings);
   QCOMPARE(opened.size(), 1);
   QCOMPARE(opened.last().filePath, QStringLiteral("source.md"));
   QVERIFY(!opened.last().sourcePosition.isValid());
@@ -274,6 +276,22 @@ void TestNoteLinkController::changedSourceDoesNotNavigateToAnOldRange() {
   QVERIFY(opened.last().searchPatterns.isEmpty());
   QCOMPARE(warning.size(), 1);
   m_hooks->removeAction(hook);
+}
+
+void TestNoteLinkController::identityActivationRejectsUnrelatedRoots() {
+  NoteLinkController controller(m_services);
+  const auto rows = controller.links(m_target, true);
+  QCOMPARE(rows.size(), 1);
+  int opened = 0;
+  const auto hook = m_hooks->addAction<FileOpenEvent>(
+      HookNames::FileAfterOpen, [&](HookContext &, const FileOpenEvent &) { ++opened; });
+  const auto remove = qScopeGuard([&]() { m_hooks->removeAction(hook); });
+  QSignalSpy warnings(&controller, &NoteLinkController::statusMessage);
+  controller.activate(rows.first().sourceId, rows.first(), true);
+  QCOMPARE(opened, 0);
+  QCOMPARE(warnings.size(), 1);
+  controller.activate(m_target, rows.first(), true);
+  QCOMPARE(opened, 1);
 }
 
 int main(int argc, char **argv) {

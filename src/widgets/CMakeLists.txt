@@ -3,7 +3,7 @@ target_sources(vnote PRIVATE
     attachmentpopup2.cpp attachmentpopup2.h
     biaction.cpp biaction.h
     buttonpopup.cpp buttonpopup.h
-    notelinkpanel.cpp notelinkpanel.h
+    graphviewwindow.cpp graphviewwindow.h
     combobox.cpp combobox.h
     dashboard/calendarsticker.cpp dashboard/calendarsticker.h
     dashboard/activitysticker.cpp dashboard/activitysticker.h
@@ -79,6 +79,7 @@ target_sources(vnote PRIVATE
     editors/markdownvieweradapter.cpp editors/markdownvieweradapter.h
     editors/markdownwebjobhost.cpp editors/markdownwebjobhost.h
     editors/mindmapeditor.cpp editors/mindmapeditor.h
+    editors/graphvieweditor.cpp editors/graphvieweditor.h
     editors/pdfviewer.cpp editors/pdfviewer.h
     editors/pdfvieweradapter.cpp editors/pdfvieweradapter.h
     editors/plantumlhelper.cpp editors/plantumlhelper.h

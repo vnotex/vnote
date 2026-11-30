@@ -120,6 +120,13 @@ public:
   // a different viewer before attempting to close the captured outgoing tab.
   void openBuffer(const Buffer2 &p_buffer, const FileOpenSettings &p_settings = FileOpenSettings());
 
+  bool openGraphViewPreview(const Buffer2 &p_sourceBuffer, ID p_sourceId,
+                            quint64 p_sourceGeneration, QString *p_error = nullptr);
+  bool getGraphPreviewSource(const Buffer2 &p_buffer, ID &p_sourceId,
+                             quint64 &p_sourceGeneration) const;
+  void setGraphRefreshNotebookId(const QString &p_notebookId);
+  const QString &getGraphRefreshNotebookId() const { return m_graphRefreshNotebookId; }
+
   // Capture the source mode with its outline; only writable Edit sources allow preview edits.
   // A negative/unavailable current heading keeps the central node selected.
   bool openOutlineMindMapPreview(const Buffer2 &p_sourceBuffer, const Outline &p_outline,
@@ -138,7 +145,7 @@ public:
   void finishOutlineMindMapEdit(const Buffer2 &p_preview);
   bool isOutlineMindMapEditBusy(const Buffer2 &p_preview) const;
   bool isOutlineMindMapSourceBusy(ID p_sourceId) const;
-  bool closeOutlineMindMapPreviews(ID p_sourceId);
+  bool closeGeneratedPreviews(ID p_sourceId);
   bool isOutlineMindMapPreview(const Buffer2 &p_buffer) const;
   bool isProtectedOutlineMindMapPreview(const Buffer2 &p_buffer) const;
   bool getOutlineMindMapHasSectionNumber(const Buffer2 &p_buffer) const;
@@ -369,6 +376,7 @@ public:
   void requestQuickNote();
 
 signals:
+  void graphRefreshNotebookChanged(const QString &p_notebookId);
   void protectedLockFailed(const QString &p_error);
   // Native topic acceptance waits for this accepted command's source publication.
   void outlineMindMapEditPendingChanged(ID p_windowId, bool p_pending);
@@ -465,10 +473,24 @@ private:
   void resumeOutlineMindMapReconciliation();
   bool isOutlineMindMapSourceCurrent(const OutlineMindMapPreview &p_preview,
                                      bool p_requireVisible = true) const;
-  bool isOutlineMindMapRequestCurrent(const Buffer2 &p_buffer,
-                                      const FileOpenSettings &p_settings) const;
+  bool isGeneratedPreviewRequestCurrent(const Buffer2 &p_buffer,
+                                        const FileOpenSettings &p_settings) const;
   // Provenance only: never retain the source outline or serialized plaintext.
   QHash<QString, OutlineMindMapPreview> m_outlineMindMapPreviews;
+
+  struct GraphPreview {
+    QString m_sourceBufferId;
+    ID m_sourceWindowId = InvalidViewWindowId;
+    quint64 m_sourceGeneration = 0;
+    QString m_bufferId;
+    QString m_workspaceId;
+    ID m_windowId = InvalidViewWindowId;
+    bool m_admitting = true;
+    bool m_closing = false;
+  };
+  QHash<QString, GraphPreview> m_graphPreviews;
+  QString m_graphRefreshNotebookId;
+  bool isGraphSourceCurrent(const GraphPreview &p_preview) const;
 
   // Core membership remains authoritative until protected destruction completes.
   void removeEmptyPreviewWorkspace(const QString &p_workspaceId);

@@ -534,6 +534,8 @@ private slots:
   void autosaveKeepsInlineEditor_data();
   void autosaveKeepsInlineEditor();
   void readOnlyStillNavigates();
+  void nodeGesturesKeepAuthoring_data();
+  void nodeGesturesKeepAuthoring();
   void zoomStateTracksCanvasWithoutEditing();
   void zoomToolbarPreservesFractionalInputAndDiscardsDrafts();
   void retargetRefreshesRelativeImagesWithoutReloading();
@@ -1298,6 +1300,72 @@ void TestMindMapEditor::readOnlyStillNavigates() {
   QCOMPARE(buffer.getContentRaw(), original);
   QCOMPARE(readFile(buffer.resolvedPath()), original);
   QVERIFY(dirty.isEmpty());
+}
+
+void TestMindMapEditor::nodeGesturesKeepAuthoring_data() {
+  QTest::addColumn<bool>("readOnly");
+  QTest::newRow("writable") << false;
+  QTest::newRow("read-only") << true;
+}
+
+void TestMindMapEditor::nodeGesturesKeepAuthoring() {
+  QFETCH(bool, readOnly);
+  auto buffer = openNote(QStringLiteral("gestures.emind"), fixture(), readOnly);
+  QVERIFY(buffer.isValid());
+  MindMapEditor editor(*m_services, buffer);
+  QVERIFY(editor.loadContent(buffer.getContentRaw()));
+  editor.setSectionNumbering(false, QStringLiteral("1.1."));
+  auto *view = showEditor(editor);
+  QVERIFY(view);
+  QSignalSpy navigation(&editor, &MindMapEditor::headingNavigationRequested);
+  QSignalSpy clicked(&editor, &m3::qt::MindMapEditor::nodeClicked);
+  const auto original = editor.toJson();
+  QVERIFY(editor.selectNode(QStringLiteral("a")));
+  QVERIFY(editor.focusNode(QStringLiteral("r")));
+  QTest::keyClick(view->viewport(), Qt::Key_Right);
+  QCOMPARE(editor.selectedNodeId(), QStringLiteral("a"));
+  QVERIFY(clicked.isEmpty() && navigation.isEmpty());
+  auto *activate = editor.commandAction(QStringLiteral("activateNode"));
+  QVERIFY(activate && activate->shortcuts().isEmpty());
+  const auto point = topicPoint(view, QStringLiteral("Child"));
+  QVERIFY(view->viewport()->rect().contains(point));
+  QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+  QCOMPARE(clicked.size(), 1);
+  QTest::mouseDClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+  QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+  QCOMPARE(clicked.size(), 1);
+  QVERIFY(navigation.isEmpty());
+  auto *input = view->findChild<QPlainTextEdit *>(QStringLiteral("topicEditor"));
+  if (readOnly) {
+    QVERIFY(!input || !input->isVisible());
+    QTest::keyClick(view->viewport(), Qt::Key_Return);
+    QTest::keyClick(view->viewport(), Qt::Key_F2);
+    QCOMPARE(editor.toJson(), original);
+  } else {
+    QVERIFY(input && input->isVisible() && input->hasFocus());
+    input->setPlainText(QStringLiteral("Double edits topic"));
+    QTest::keyClick(input, Qt::Key_Return);
+    QCOMPARE(node(editor, QStringLiteral("a")).value(QStringLiteral("topic")).toString(),
+             QStringLiteral("Double edits topic"));
+    input = beginDraft(editor);
+    QVERIFY(input);
+    QTest::keyClick(input, Qt::Key_Escape);
+    QTest::keyClick(view->viewport(), Qt::Key_Return);
+    QVERIFY(editor.selectedNodeId() != QStringLiteral("a"));
+    QCOMPARE(node(editor, QStringLiteral("r")).value(QStringLiteral("children")).toArray().size(),
+             2);
+    input = nullptr;
+    for (auto *candidate : view->findChildren<QPlainTextEdit *>(QStringLiteral("topicEditor"))) {
+      if (candidate->isVisible()) {
+        input = candidate;
+        break;
+      }
+    }
+    QVERIFY(input);
+    QTest::keyClick(input, Qt::Key_Escape);
+  }
+  QVERIFY(navigation.isEmpty());
+  QCOMPARE(readFile(buffer.resolvedPath()), fixture());
 }
 
 void TestMindMapEditor::retargetRefreshesRelativeImagesWithoutReloading() {

@@ -29,6 +29,7 @@
 #include <QLineEdit>
 #include <QLineF>
 #include <QListView>
+#include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
@@ -117,6 +118,7 @@
 #include <widgets/editors/texteditor.h>
 #include <widgets/editreaddiscardaction.h>
 #include <widgets/encodingbutton.h>
+#include <widgets/graphviewwindow.h>
 #include <widgets/imageviewer.h>
 #include <widgets/linkpreviewoverlay.h>
 #include <widgets/outlineprovider.h>
@@ -543,6 +545,16 @@ QToolButton *outlineMindMapButton(ViewWindow2 *p_window) {
   for (auto *bar : p_window->findChildren<QToolBar *>()) {
     for (auto *action : bar->actions()) {
       if (action->objectName() == QLatin1String("outlineMindMapAction"))
+        return qobject_cast<QToolButton *>(bar->widgetForAction(action));
+    }
+  }
+  return nullptr;
+}
+
+QToolButton *graphButton(ViewWindow2 *p_window) {
+  for (auto *bar : p_window->findChildren<QToolBar *>()) {
+    for (auto *action : bar->actions()) {
+      if (action->objectName() == QLatin1String("graphViewAction"))
         return qobject_cast<QToolButton *>(bar->widgetForAction(action));
     }
   }
@@ -1132,6 +1144,13 @@ private slots:
   void previewMindMapNoteClose();
   void previewMindMapNoteOwnership_data();
   void previewMindMapNoteOwnership();
+  void graphToolbars();
+  void graphPreviewSourceIdentity_data();
+  void graphPreviewSourceIdentity();
+  void graphPreviewNestedSourceClose();
+  void graphPreviewPromotionAndRelatedNavigation();
+  void graphPreviewAdmissionFailure_data();
+  void graphPreviewAdmissionFailure();
   void outlineMindMapPreview_data();
   void markdownOutlineSourceEditing();
   void markdownOutlineSourceGuards();
@@ -3857,6 +3876,537 @@ void TestViewAreaTabReuse::outlineMindMapNavigationImportedTypst() {
   QVERIFY(imported->isAncestorOf(QApplication::focusWidget()));
 }
 
+void TestViewAreaTabReuse::graphToolbars() {
+  const QList<QPair<QString, QByteArray>> files{
+      {QStringLiteral("graph.txt"), "Text source\n"},
+      {QStringLiteral("graph.md"), "# Markdown source\n"},
+      {QStringLiteral("graph.mmm"), mindMapBytes(QStringLiteral("Mind map source"))},
+      {QStringLiteral("graph.png"), imageBytes(Qt::red)},
+      {QStringLiteral("graph.todo"), QByteArray()},
+      {QStringLiteral("graph.typ"), "= Typst source\n"},
+      {QStringLiteral("graph.pdf"), pdfBytes(QStringLiteral("PDF source"))}};
+  for (const auto &file : files) {
+    QVERIFY2(f->create(file.first, file.second), qPrintable(file.first));
+    const auto buffer = f->open(file.first, true);
+    QVERIFY(buffer.isValid());
+    auto *window = f->current();
+    QCOMPARE(window->getBuffer().id(), buffer.id());
+    auto *button = graphButton(window);
+    QVERIFY2(button, qPrintable(file.first));
+    auto *action = button->defaultAction();
+    QVERIFY(action && action->isVisible() && action->isEnabled());
+    QCOMPARE(action->property("iconName").toString(), QStringLiteral("graph_star_editor.svg"));
+    QVERIFY(!action->icon().isNull());
+    for (auto *bar : window->findChildren<QToolBar *>()) {
+      const auto actions = bar->actions();
+      for (int i = 0; i < actions.size(); ++i) {
+        if (actions[i]->objectName() == QLatin1String("outlineMindMapAction")) {
+          QVERIFY(i > 0);
+          QCOMPARE(actions[i - 1], action);
+        }
+      }
+    }
+    QCOMPARE(readBytes(f->absolute(file.first)), file.second);
+  }
+
+  const auto memory = f->buffers->openMemoryBuffer(
+      memorySource(QStringLiteral("graph-memory.txt"), QStringLiteral("Text"), "Memory"));
+  QVERIFY(memory.isValid());
+  auto *memoryButton = graphButton(f->current());
+  QVERIFY(!memoryButton || !memoryButton->defaultAction()->isVisible());
+
+  const auto externalPath = directory->filePath(QStringLiteral("untracked.txt"));
+  QVERIFY(writeBytes(externalPath, "Untracked external file\n"));
+  const auto external = f->buffers->openBuffer({QString(), externalPath});
+  QVERIFY(external.isValid());
+  auto *externalButton = graphButton(f->current());
+  QVERIFY(externalButton && externalButton->defaultAction()->isVisible());
+  QVERIFY(!externalButton->isEnabled());
+  QVERIFY(!externalButton->toolTip().isEmpty());
+
+  const auto rawRoot = directory->filePath(QStringLiteral("raw-graph"));
+  const auto rawNotebook = f->notebooks->createNotebook(
+      rawRoot, QStringLiteral("{\"name\":\"Raw graph eligibility\"}"), NotebookType::Raw);
+  QVERIFY(!rawNotebook.isEmpty());
+  QVERIFY(writeBytes(rawRoot + QStringLiteral("/raw.txt"), "Untracked raw note\n"));
+  const auto raw = f->buffers->openBuffer({rawNotebook, QStringLiteral("raw.txt")});
+  QVERIFY(raw.isValid());
+  auto *rawButton = graphButton(f->current());
+  QVERIFY(rawButton && rawButton->defaultAction()->isVisible());
+  QVERIFY(!rawButton->isEnabled());
+  QVERIFY(!rawButton->toolTip().isEmpty());
+}
+
+void TestViewAreaTabReuse::graphPreviewSourceIdentity_data() {
+  QTest::addColumn<bool>("detached");
+  QTest::newRow("split-source-rebind") << false;
+  QTest::newRow("detached-source-close") << true;
+}
+
+void TestViewAreaTabReuse::graphPreviewSourceIdentity() {
+  QFETCH(bool, detached);
+  f->links = std::make_unique<NoteLinkService>(f->services);
+  f->services.registerService(f->links.get());
+  QVERIFY(f->factory->hasCreator(QStringLiteral("GraphView")));
+  const QByteArray bytes("Source graph identity\n");
+  QVERIFY(f->create(QStringLiteral("graph-source.txt"), bytes));
+  QVERIFY(f->create(QStringLiteral("graph-other.txt"), "Other window\n"));
+  const auto buffer = f->open(QStringLiteral("graph-source.txt"));
+  QVERIFY(buffer.isValid());
+  QPointer<ViewWindow2> source(f->current());
+  const auto sourceId = source->getViewWindowId();
+  const auto generation = source->getLinkOpenSettings().m_previewSourceGeneration;
+  const auto main = f->workspace();
+  const auto rootId = f->notebooks->getFileInfo(f->notebook, QStringLiteral("graph-source.txt"))
+                          .value(QStringLiteral("id"))
+                          .toString();
+  QVERIFY(!rootId.isEmpty());
+  if (detached) {
+    QVERIFY(f->controller()->detachViewWindow(main, sourceId, buffer.id()));
+  } else {
+    f->controller()->splitViewSplit(main, Direction::Right, true);
+    QVERIFY(f->current() != source);
+    QCOMPARE(f->current()->getBuffer().id(), buffer.id());
+  }
+  FileOpenSettings otherSettings;
+  otherSettings.m_mode = ViewWindowMode::Edit;
+  otherSettings.m_alwaysNewWindow = true;
+  otherSettings.m_targetWorkspaceId = detached ? main : f->workspace();
+  const auto other =
+      f->buffers->openBuffer(f->node(QStringLiteral("graph-other.txt")), otherSettings);
+  QVERIFY(other.isValid());
+  QVERIFY(f->current() != source);
+  // Splitting reparents the original pane into a newly queued layout. Admit
+  // only after that pane is exposed, without making it the current source.
+  QTRY_VERIFY(source->isVisible());
+  QTRY_VERIFY(f->area->isPreviewSourceCurrent(sourceId, generation));
+  QVERIFY(f->current() != source);
+  QCOMPARE(f->current()->getBuffer().id(), other.id());
+  const auto initialBuffers = f->buffers->listBuffers().size();
+  const auto sourceWindows = f->area->findWindowIdsByNode(buffer.nodeId(), false);
+  auto *button = graphButton(source);
+  QVERIFY(button && button->isEnabled());
+  QSignalSpy requests(source, &ViewWindow2::graphRequested);
+  // Trigger the clicked window's real QAction while a different source is current.
+  button->defaultAction()->trigger();
+  QCOMPARE(requests.size(), 1);
+  QTRY_VERIFY(qobject_cast<GraphViewWindow *>(f->current()));
+  QPointer<GraphViewWindow> graph(qobject_cast<GraphViewWindow *>(f->current()));
+  const auto snapshot = graph->getBuffer();
+  const auto preview = f->area->previewWorkspaceForWindow(sourceId);
+  QVERIFY(!preview.isEmpty() && preview != main);
+  QCOMPARE(f->order(preview), QStringList{snapshot.id()});
+  QCOMPARE(snapshot.editorType(), QStringLiteral("graphview"));
+  QVERIFY(snapshot.nodeId().relativePath.startsWith(QLatin1String("vx://note-links-graph/")));
+  QCOMPARE(QJsonDocument::fromJson(snapshot.getContentRaw())
+               .object()
+               .value(QStringLiteral("rootId"))
+               .toString(),
+           rootId);
+  QVERIFY(snapshot.isMemoryBacked() && snapshot.isReadOnly());
+  QVERIFY(!snapshot.canSave() && !snapshot.canReload());
+  QVERIFY(snapshot.resolvedPath().isEmpty() && snapshot.getResourceBasePath().isEmpty());
+  QVERIFY(!graph->save() && !graph->reload());
+  graph->setMode(ViewWindowMode::Edit);
+  QCOMPARE(graph->getMode(), ViewWindowMode::Read);
+  QVERIFY(!graph->isModified() && !snapshot.isModified());
+  QCOMPARE(f->buffers->listBuffers().size(), initialBuffers + 1);
+  QString error;
+  QVERIFY2(f->controller()->openGraphViewPreview(buffer, sourceId, generation, &error),
+           qPrintable(error));
+  QCOMPARE(f->current(), graph.data());
+  QCOMPARE(f->order(preview), QStringList{snapshot.id()});
+  QCOMPARE(f->buffers->listBuffers().size(), initialBuffers + 1);
+
+  auto *map = graph->findChild<m3::qt::MindMapEditor *>();
+  QVERIFY(map && map->isReadOnly());
+  // The native editor initially contains its own default root. Wait for the
+  // asynchronous UUID-bound projection, not merely a one-node document.
+  QTRY_COMPARE(
+      QJsonDocument::fromJson(map->toJson()).object().value(QStringLiteral("rootId")).toString(),
+      rootId);
+  QCOMPARE(map->outline().size(), 1);
+  QVERIFY(map->selectNode(rootId));
+  auto *activate = map->commandAction(QStringLiteral("activateNode"));
+  QVERIFY(activate && activate->isEnabled());
+  auto *canvas = map->findChild<QGraphicsView *>();
+  QVERIFY(canvas);
+  map->setFocus();
+  QTRY_COMPARE(QApplication::focusWidget(), static_cast<QWidget *>(canvas));
+  QSignalSpy sourceRequests(graph, &GraphViewWindow::sourceNoteRequested);
+  QTest::keyClick(canvas->viewport(), detached ? Qt::Key_Enter : Qt::Key_Return);
+  QCOMPARE(sourceRequests.size(), 1);
+  QWidget *sourceContent = source.data();
+  while (sourceContent->focusProxy())
+    sourceContent = sourceContent->focusProxy();
+  QTRY_COMPARE(QApplication::focusWidget(), sourceContent);
+  if (detached) {
+    // Detached focus must not change the main area's ordinary open destination.
+    QTRY_COMPARE(QApplication::activeWindow(), source->window());
+    QCOMPARE(f->current()->getBuffer().id(), other.id());
+  } else {
+    QCOMPARE(f->current(), source.data());
+  }
+  QCOMPARE(f->area->findWindowIdsByNode(buffer.nodeId(), false), sourceWindows);
+  QCOMPARE(f->buffers->listBuffers().size(), initialBuffers + 1);
+  QCOMPARE(source->getBuffer().id(), buffer.id());
+  QCOMPARE(readBytes(f->absolute(QStringLiteral("graph-source.txt"))), bytes);
+
+  if (detached) {
+    QVERIFY(f->controller()->closeViewWindow(sourceId, true));
+  } else {
+    FileOpenSettings settings;
+    settings.m_mode = ViewWindowMode::Edit;
+    QVERIFY(source->replaceBuffer(other, settings));
+    QCOMPARE(source->getViewWindowId(), sourceId);
+    QVERIFY(source->getLinkOpenSettings().m_previewSourceGeneration != generation);
+  }
+  QTRY_VERIFY(graph.isNull());
+  QTRY_VERIFY(!f->buffers->getBufferHandle(snapshot.id()).isValid());
+  QVERIFY(f->area->previewWorkspaceForWindow(sourceId).isEmpty());
+  QVERIFY(f->workspaces->getWorkspace(preview).isEmpty());
+  QVERIFY(!f->controller()->openGraphViewPreview(buffer, sourceId, generation, &error));
+}
+
+void TestViewAreaTabReuse::graphPreviewNestedSourceClose() {
+  f->links = std::make_unique<NoteLinkService>(f->services);
+  f->services.registerService(f->links.get());
+  for (const auto *name : {"graph-outer.txt", "graph-nested.txt", "graph-survivor.txt"})
+    QVERIFY(f->create(QString::fromLatin1(name), QByteArray(name)));
+  const auto outerBuffer = f->open(QStringLiteral("graph-outer.txt"));
+  QVERIFY(outerBuffer.isValid());
+  QPointer<ViewWindow2> outer(f->current());
+  const auto main = f->workspace();
+  const auto mainOrder = f->order(main);
+  const auto survivor = f->preview(outer, f->node(QStringLiteral("graph-survivor.txt")));
+  QVERIFY(survivor.isValid());
+  const auto buffer = f->preview(outer, f->node(QStringLiteral("graph-nested.txt")));
+  QVERIFY(buffer.isValid());
+  QPointer<ViewWindow2> source(f->current());
+  const auto sourceId = source->getViewWindowId();
+  const auto generation = source->getLinkOpenSettings().m_previewSourceGeneration;
+  const auto preview = f->area->previewWorkspaceForWindow(outer->getViewWindowId());
+  QVERIFY(!preview.isEmpty());
+  QCOMPARE(f->workspace(), preview);
+  QString error;
+  QVERIFY2(f->controller()->openGraphViewPreview(buffer, sourceId, generation, &error),
+           qPrintable(error));
+  QPointer<GraphViewWindow> graph(qobject_cast<GraphViewWindow *>(f->current()));
+  QVERIFY(graph);
+  const auto graphBuffer = graph->getBuffer();
+  // Nested generated previews are siblings, not owners of another preview host.
+  QCOMPARE(f->workspace(), preview);
+  QCOMPARE(f->order(preview), QStringList({survivor.id(), buffer.id(), graphBuffer.id()}));
+  QVERIFY(f->controller()->closeViewWindow(sourceId, true));
+  QTRY_VERIFY(source.isNull());
+  QTRY_VERIFY(graph.isNull());
+  QTRY_VERIFY(!f->buffers->getBufferHandle(graphBuffer.id()).isValid());
+  QVERIFY(!f->buffers->getBufferHandle(buffer.id()).isValid());
+  QVERIFY(f->buffers->getBufferHandle(survivor.id()).isValid());
+  QCOMPARE(f->order(preview), QStringList{survivor.id()});
+  QCOMPARE(f->area->previewWorkspaceForWindow(outer->getViewWindowId()), preview);
+  QCOMPARE(f->order(main), mainOrder);
+  QVERIFY(outer && outer->getBuffer().id() == outerBuffer.id());
+}
+
+void TestViewAreaTabReuse::graphPreviewPromotionAndRelatedNavigation() {
+  const int doubleClickInterval = QApplication::doubleClickInterval();
+  QApplication::setDoubleClickInterval(100);
+  const auto restoreInterval =
+      qScopeGuard([&]() { QApplication::setDoubleClickInterval(doubleClickInterval); });
+  f->config->getCoreConfig().setAlwaysOpenNotesInNewTabs(true);
+  f->links = std::make_unique<NoteLinkService>(f->services);
+  f->services.registerService(f->links.get());
+  QVERIFY(f->create(QStringLiteral("graph-related.txt"), "Related note\n"));
+  const auto targetId = f->notebooks->getFileInfo(f->notebook, QStringLiteral("graph-related.txt"))
+                            .value(QStringLiteral("id"))
+                            .toString();
+  QVERIFY(!targetId.isEmpty());
+  const QByteArray bytes(
+      "# Source\n\n[Related](graph-related.txt)\n[Related again](graph-related.txt)\n");
+  QVERIFY(f->create(QStringLiteral("graph-links.md"), bytes));
+  const QJsonObject metadata{
+      {QStringLiteral("links"),
+       QJsonArray{QJsonObject{{QStringLiteral("url"), QStringLiteral("graph-related.txt")},
+                              {QStringLiteral("targetId"), targetId}}}}};
+  QVERIFY(f->notebooks->updateFileMetadata(
+      f->notebook, QStringLiteral("graph-links.md"),
+      QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact))));
+  const QByteArray incomingText("[Related](graph-related.txt)\n");
+  QVERIFY(f->create(QStringLiteral("graph-incoming.md"), incomingText));
+  QVERIFY(f->notebooks->updateFileMetadata(
+      f->notebook, QStringLiteral("graph-incoming.md"),
+      QString::fromUtf8(QJsonDocument(metadata).toJson(QJsonDocument::Compact))));
+  const auto incomingId =
+      f->notebooks->getFileInfo(f->notebook, QStringLiteral("graph-incoming.md"))
+          .value(QStringLiteral("id"))
+          .toString();
+  QVERIFY(!incomingId.isEmpty());
+  const auto buffer = f->open(QStringLiteral("graph-links.md"));
+  QVERIFY(buffer.isValid());
+  const auto bindingsBefore = f->links->persistedBindings(buffer);
+  QVERIFY(!bindingsBefore.isEmpty());
+  auto *source = f->current();
+  const auto main = f->workspace();
+  const auto mainOrder = f->order(main);
+  const auto intent = source->getLinkOpenSettings();
+  QString error;
+  QVERIFY2(f->controller()->openGraphViewPreview(buffer, source->getViewWindowId(),
+                                                 intent.m_previewSourceGeneration, &error),
+           qPrintable(error));
+  QPointer<GraphViewWindow> graph(qobject_cast<GraphViewWindow *>(f->current()));
+  QVERIFY(graph);
+  const auto snapshot = graph->getBuffer();
+  const auto preview = f->workspace();
+  QVERIFY(!f->controller()->canPromotePreviewBuffer(snapshot));
+  QVERIFY(!f->controller()->canPromotePreviewWorkspace(preview));
+  QVERIFY(!f->controller()->openPreviewInNewTabs(preview, main));
+  FileOpenSettings escape;
+  escape.m_targetWorkspaceId = main;
+  f->controller()->openBuffer(snapshot, escape);
+  escape.m_targetWorkspaceId.clear();
+  escape.m_detachedView = true;
+  f->controller()->openBuffer(snapshot, escape);
+  QCOMPARE(f->order(main), mainOrder);
+  QCOMPARE(f->order(preview), QStringList{snapshot.id()});
+
+  auto *map = graph->findChild<m3::qt::MindMapEditor *>();
+  QVERIFY(map);
+  QTRY_COMPARE(map->outline().size(), 2);
+  const auto projection = QJsonDocument::fromJson(map->toJson()).object();
+  const auto root = projection.value(QStringLiteral("rootId")).toString();
+  const auto edges = projection.value(QStringLiteral("crossLinks")).toArray();
+  QCOMPARE(edges.size(), 1);
+  const auto edge = edges.first().toObject();
+  QCOMPARE(edge.value(QStringLiteral("source")).toString(), root);
+  QCOMPARE(edge.value(QStringLiteral("target")).toString(), targetId);
+  const auto edgeId = edge.value(QStringLiteral("id")).toString();
+  QVERIFY(!edgeId.isEmpty() && map->selectLink(edgeId));
+  QCOMPARE(f->order(main), mainOrder);
+  QCOMPARE(f->order(preview), QStringList{snapshot.id()});
+  int opens = 0;
+  const auto hook = f->hooks->addAction<FileOpenEvent>(
+      HookNames::FileBeforeOpen, [&](HookContext &, const FileOpenEvent &event) {
+        if (event.filePath != QLatin1String("graph-related.txt"))
+          return;
+        ++opens;
+        QCOMPARE(event.previewSourceWindowId, quint64(0));
+        QCOMPARE(event.previewSourceGeneration, quint64(0));
+        QVERIFY(event.targetWorkspaceId.isEmpty());
+        QVERIFY(!event.readOnly && !event.forceMode && !event.detachedView);
+      });
+  const auto removeHook = qScopeGuard([&] { f->hooks->removeAction(hook); });
+  auto *canvas = map->findChild<QGraphicsView *>();
+  QVERIFY(canvas);
+  const auto selectedItems = canvas->scene()->selectedItems();
+  QCOMPARE(selectedItems.size(), 1);
+  auto *edgeItem = selectedItems.first();
+  map->clearSelection();
+  QVERIFY(!map->nodeWidget() && !map->linkWidget());
+  const auto edgePoint = [&]() {
+    const auto bounds = canvas->mapFromScene(edgeItem->sceneBoundingRect())
+                            .boundingRect()
+                            .intersected(canvas->viewport()->rect());
+    for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+      for (int x = bounds.center().x() - 2; x <= bounds.center().x() + 2; ++x) {
+        if (canvas->itemAt(QPoint(x, y)) == edgeItem)
+          return QPoint(x, y);
+      }
+    }
+    return QPoint(-1, -1);
+  };
+  QTRY_VERIFY(canvas->viewport()->rect().contains(edgePoint()));
+  auto *graphHost = graph->window();
+  QVERIFY(graphHost->windowHandle());
+  QTest::mouseClick(graphHost->windowHandle(), Qt::LeftButton, Qt::NoModifier,
+                    canvas->viewport()->mapTo(graphHost, edgePoint()));
+  QCOMPARE(opens, 0);
+  QCOMPARE(map->selectedLinkId(), edgeId);
+  QTRY_VERIFY(map->linkWidget());
+  QVERIFY(!map->nodeWidget());
+  const QPointer<QListWidget> locations(qobject_cast<QListWidget *>(map->linkWidget()));
+  QVERIFY(locations);
+  QCOMPARE(locations->count(), 2);
+  QTRY_VERIFY(locations->isVisible());
+  QVERIFY(canvas->viewport()->isAncestorOf(locations));
+  QCOMPARE(QApplication::focusWidget(), static_cast<QWidget *>(canvas));
+  const auto locationCenter = [&]() {
+    return locations->viewport()->mapTo(canvas->viewport(),
+                                        locations->visualItemRect(locations->item(0)).center());
+  };
+  QTRY_VERIFY(canvas->viewport()->rect().contains(locationCenter()));
+  auto *host = locations->window();
+  QVERIFY(host->windowHandle());
+  const QPoint clickPoint = canvas->viewport()->mapTo(host, locationCenter());
+  // Native-window hit testing reaches the ordinary QWidget bubble, not the scene underneath.
+  QTest::mouseClick(host->windowHandle(), Qt::LeftButton, Qt::NoModifier, clickPoint);
+  QCOMPARE(opens, 0);
+  QCOMPARE(map->selectedLinkId(), edgeId);
+  QTest::keyClick(host->windowHandle(), Qt::Key_Return);
+  QCOMPARE(opens, 1);
+  QCOMPARE(f->current()->getNodeId(), f->node(QStringLiteral("graph-related.txt")));
+  QCOMPARE(f->workspace(), main);
+  QVERIFY(!f->current()->getBuffer().isReadOnly());
+  QCOMPARE(f->order(preview), QStringList{snapshot.id()});
+  QCOMPARE(readBytes(f->absolute(QStringLiteral("graph-links.md"))), bytes);
+  QCOMPARE(f->links->persistedBindings(buffer), bindingsBefore);
+  f->controller()->focusWindow(main, buffer.id());
+  QVERIFY2(f->controller()->openGraphViewPreview(buffer, source->getViewWindowId(),
+                                                 intent.m_previewSourceGeneration, &error),
+           qPrintable(error));
+  QCOMPARE(f->current(), graph.data());
+  QVERIFY(map->selectNode(targetId));
+  QTRY_COMPARE(map->outline().size(), 3); // Selecting B reveals its incoming C, not a new preview.
+  QCOMPARE(f->current(), graph.data());
+  QCOMPARE(QJsonDocument::fromJson(map->nodeJson(targetId))
+               .object()
+               .value(QStringLiteral("icons"))
+               .toArray()
+               .first()
+               .toString(),
+           QStringLiteral("\u25cf"));
+  QCOMPARE(QJsonDocument::fromJson(map->nodeJson(incomingId))
+               .object()
+               .value(QStringLiteral("icons"))
+               .toArray()
+               .first()
+               .toString(),
+           QStringLiteral("\u25cb"));
+  canvas->setFocus();
+  QTest::keyClick(host->windowHandle(), Qt::Key_Return);
+  QCOMPARE(opens, 2); // A related node opens directly even with multiple reference occurrences.
+  QVERIFY(!map->nodeWidget() && !map->linkWidget());
+  QCOMPARE(f->current()->getNodeId(), f->node(QStringLiteral("graph-related.txt")));
+  QCOMPARE(f->workspace(), main);
+  QVERIFY(!f->current()->getBuffer().isReadOnly());
+  QCOMPARE(f->order(preview), QStringList{snapshot.id()});
+  f->hooks->removeAction(hook);
+  f->controller()->focusWindow(main, buffer.id());
+  QVERIFY2(f->controller()->openGraphViewPreview(buffer, source->getViewWindowId(),
+                                                 intent.m_previewSourceGeneration, &error),
+           qPrintable(error));
+  QString incomingEdge;
+  for (const auto &value : QJsonDocument::fromJson(map->toJson())
+                               .object()
+                               .value(QStringLiteral("crossLinks"))
+                               .toArray()) {
+    const auto link = value.toObject();
+    if (link.value(QStringLiteral("source")).toString() == incomingId &&
+        link.value(QStringLiteral("target")).toString() == targetId)
+      incomingEdge = link.value(QStringLiteral("id")).toString();
+  }
+  QVERIFY(!incomingEdge.isEmpty() && map->selectLink(incomingEdge));
+  QTRY_VERIFY(map->linkWidget());
+  auto *deepLocations = qobject_cast<QListWidget *>(map->linkWidget());
+  QVERIFY(deepLocations && deepLocations->count() == 1);
+  int incomingOpens = 0;
+  const auto incomingHook = f->hooks->addAction<FileOpenEvent>(
+      HookNames::FileBeforeOpen, [&](HookContext &, const FileOpenEvent &event) {
+        if (event.filePath != QLatin1String("graph-incoming.md"))
+          return;
+        ++incomingOpens;
+        QCOMPARE(event.sourcePosition.m_start, 0);
+        QCOMPARE(event.sourcePosition.m_end, incomingText.indexOf('\n'));
+        QVERIFY(!event.readOnly && !event.forceMode && event.targetWorkspaceId.isEmpty());
+        QCOMPARE(event.previewSourceWindowId, ID(0));
+      });
+  const auto removeIncomingHook = qScopeGuard([&]() { f->hooks->removeAction(incomingHook); });
+  QTest::keyClick(deepLocations, Qt::Key_Return);
+  QCOMPARE(incomingOpens, 1);
+  QCOMPARE(f->current()->getNodeId(), f->node(QStringLiteral("graph-incoming.md")));
+  QCOMPARE(f->workspace(), main);
+  QCOMPARE(f->order(preview), QStringList{snapshot.id()});
+
+  // A mixed host must reject promotion atomically, not move the ordinary tab first.
+  f->controller()->focusWindow(main, buffer.id());
+  const auto ordinary = f->preview(source, f->node(QStringLiteral("graph-related.txt")));
+  QVERIFY(ordinary.isValid());
+  const auto before = f->order(main);
+  const auto mixed = f->order(preview);
+  QCOMPARE(mixed.size(), 2);
+  QVERIFY(!f->controller()->canPromotePreviewWorkspace(preview));
+  QVERIFY(!f->controller()->openPreviewInNewTabs(preview, main));
+  QCOMPARE(f->order(main), before);
+  QCOMPARE(f->order(preview), mixed);
+}
+
+void TestViewAreaTabReuse::graphPreviewAdmissionFailure_data() {
+  QTest::addColumn<QString>("failure");
+  QTest::newRow("cancel-before-window") << QStringLiteral("cancel");
+  QTest::newRow("rebind-source-rejected-before-window") << QStringLiteral("rebind");
+  QTest::newRow("retarget-file-after-open") << QStringLiteral("retarget");
+}
+
+void TestViewAreaTabReuse::graphPreviewAdmissionFailure() {
+  QFETCH(QString, failure);
+  f->links = std::make_unique<NoteLinkService>(f->services);
+  f->services.registerService(f->links.get());
+  QVERIFY(f->create(QStringLiteral("graph-admission.txt"), "Admission source\n"));
+  QVERIFY(f->create(QStringLiteral("graph-replacement.txt"), "Replacement source\n"));
+  const auto replacement = f->open(QStringLiteral("graph-replacement.txt"), true);
+  const auto buffer = f->open(QStringLiteral("graph-admission.txt"), true);
+  QVERIFY(buffer.isValid() && replacement.isValid());
+  auto *source = f->current();
+  const auto sourceId = source->getViewWindowId();
+  const auto generation = source->getLinkOpenSettings().m_previewSourceGeneration;
+  const auto main = f->workspace();
+  const auto initialBuffers = f->buffers->listBuffers().size();
+  const auto initialWorkspaces = f->workspaces->listWorkspaces().size();
+  QString rejectedId;
+  const auto hook = f->hooks->addAction<ViewWindowOpenEvent>(
+      HookNames::ViewWindowBeforeOpen, [&](HookContext &ctx, const ViewWindowOpenEvent &event) {
+        if (failure == QLatin1String("retarget"))
+          return;
+        const auto incoming = f->buffers->getBufferHandle(event.bufferId);
+        if (incoming.editorType() != QLatin1String("graphview"))
+          return;
+        rejectedId = incoming.id();
+        QVERIFY(!f->controller()->canPromotePreviewBuffer(incoming));
+        if (failure == QLatin1String("rebind")) {
+          FileOpenSettings settings;
+          settings.m_mode = ViewWindowMode::Edit;
+          QVERIFY(!source->replaceBuffer(replacement, settings));
+          QCOMPARE(source->getBuffer().id(), buffer.id());
+          QCOMPARE(source->getLinkOpenSettings().m_previewSourceGeneration, generation);
+          ctx.cancel();
+        } else {
+          ctx.cancel();
+        }
+      });
+  const auto removeHook = qScopeGuard([&] { f->hooks->removeAction(hook); });
+  const auto fileHook = f->hooks->addAction<FileOpenEvent>(
+      HookNames::FileAfterOpen,
+      [&](HookContext &ctx, const FileOpenEvent &event) {
+        if (failure != QLatin1String("retarget") ||
+            !event.filePath.startsWith(QLatin1String("vx://note-links-graph/")))
+          return;
+        // A plugin may consume FileAfterOpen and dispatch different settings.
+        // Pending provenance must reject this ordinary-tab route before creation.
+        ctx.stopPropagation();
+        rejectedId = event.bufferId;
+        FileOpenSettings settings;
+        settings.m_targetWorkspaceId = main;
+        settings.m_mode = ViewWindowMode::Read;
+        settings.m_readOnly = true;
+        settings.m_forceMode = true;
+        settings.m_alwaysNewWindow = true;
+        f->controller()->openBuffer(f->buffers->getBufferHandle(event.bufferId), settings);
+        QVERIFY(!f->order(main).contains(event.bufferId));
+      },
+      -10);
+  const auto removeFileHook = qScopeGuard([&] { f->hooks->removeAction(fileHook); });
+  QString error;
+  QVERIFY(!f->controller()->openGraphViewPreview(buffer, sourceId, generation, &error));
+  QVERIFY(!error.isEmpty() && !rejectedId.isEmpty());
+  QTRY_VERIFY(!f->buffers->getBufferHandle(rejectedId).isValid());
+  QVERIFY(f->area->previewWorkspaceForWindow(sourceId).isEmpty());
+  QCOMPARE(f->workspaces->listWorkspaces().size(), initialWorkspaces);
+  QCOMPARE(f->buffers->listBuffers().size(),
+           initialBuffers - (f->buffers->getBufferHandle(buffer.id()).isValid() ? 0 : 1));
+  QVERIFY(!f->order(main).contains(rejectedId));
+  QVERIFY(f->area->findChildren<GraphViewWindow *>().isEmpty());
+}
+
 void TestViewAreaTabReuse::outlineMindMapPreview_data() {
   QTest::addColumn<QString>("type");
   QTest::addColumn<bool>("reading");
@@ -4066,6 +4616,35 @@ void TestViewAreaTabReuse::outlineMindMapPreview() {
     QCOMPARE(map->toJson(), json);
     QVERIFY(mutations.isEmpty() && !map->hasPendingEdit());
     QVERIFY(!map->isModified() && !generated->isModified() && !snapshot.isModified());
+  }
+  // The generic native hooks navigate headings in either permission mode;
+  // double-click must not fall back to inline topic editing.
+  QSignalSpy headingRequests(map, &MindMapEditor::headingNavigationRequested);
+  QSignalSpy forwardedRequests(generated, &ViewWindow2::outlineMindMapNodeRequested);
+  QVERIFY(clickOutlineMapNode(map, alphaId));
+  QTRY_COMPARE(headingRequests.size(), 1);
+  QCOMPARE(headingRequests.last().first().toString(), alphaId);
+  QCOMPARE(forwardedRequests.size(), 1);
+  auto *canvas = map->findChild<QGraphicsView *>();
+  QVERIFY(canvas && map->selectNode(alphaId));
+  const auto selected = canvas->scene()->selectedItems();
+  QCOMPARE(selected.size(), 1);
+  const auto point = canvas->mapFromScene(selected.first()->sceneBoundingRect().center());
+  QTest::mouseDClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+  QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+  QTRY_COMPARE(headingRequests.size(), 2);
+  QCOMPARE(headingRequests.last().first().toString(), alphaId);
+  QCOMPARE(forwardedRequests.size(), 2);
+  QVERIFY(!map->hasPendingEdit());
+  if (!previewReadOnly) {
+    canvas->setFocus();
+    QTRY_VERIFY(canvas->hasFocus());
+    QTest::keyClick(canvas->viewport(), Qt::Key_F2);
+    auto *draft = canvas->findChild<QPlainTextEdit *>(QStringLiteral("topicEditor"));
+    QVERIFY(draft && draft->isVisible());
+    QCOMPARE(headingRequests.size(), 2);
+    QTest::keyClick(draft, Qt::Key_Escape);
+    QVERIFY(!map->hasPendingEdit());
   }
   QCOMPARE(f->order(main), mainOrder);
   QCOMPARE(f->order(preview), QStringList({snapshot.id()}));
@@ -10943,6 +11522,11 @@ void TestViewAreaTabReuse::restoreOrderedWorkspacesAndLockedNote() {
   QVERIFY(locked->findChild<QPushButton *>(QStringLiteral("unlockProtectedNote")));
   QVERIFY(!locked->findChild<MarkdownEditor *>());
   QVERIFY(!locked->findChild<MarkdownViewer *>());
+  auto *lockedGraph = graphButton(locked);
+  QVERIFY(lockedGraph && lockedGraph->defaultAction()->isVisible());
+  QVERIFY(lockedGraph->isEnabled());
+  QCOMPARE(lockedGraph->defaultAction()->property("iconName").toString(),
+           QStringLiteral("graph_star_editor.svg"));
   // Authenticate explicitly, then the normal open path replaces only the locked placeholder.
   QByteArray password("reuse-test-password");
   QCOMPARE(f->controller()->unlockNoteEncryption(notebook, secret.nodeId().relativePath, password),

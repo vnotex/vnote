@@ -43,6 +43,7 @@ public:
   void zoom(bool) override {}
 
   using ViewWindow2::addAction;
+  using ViewWindow2::addGraphToolBarAction;
 
   // Test seam: flip dirty state and trigger the Save action's refresh lambda.
   void setDirty(bool p_dirty) {
@@ -69,6 +70,7 @@ private slots:
   void testSaveActionEnabledForWritableBuffer();
   void testInsertActionDisabledForReadOnlyBufferInEditMode();
   void testInsertActionEnabledForWritableBufferInEditMode();
+  void testGraphActionEnabledForReadOnlyNote();
 
 private:
   vnotex::Buffer2 openBuffer(const QString &p_relativePath);
@@ -294,6 +296,31 @@ void TestViewWindow2ReadOnlyToolbar::testInsertActionEnabledForWritableBufferInE
   view.switchMode(vnotex::ViewWindowMode::Read);
   QVERIFY(!insertAction->isVisible());
   QVERIFY(!insertAction->isEnabled());
+}
+
+void TestViewWindow2ReadOnlyToolbar::testGraphActionEnabledForReadOnlyNote() {
+  const QString path = QStringLiteral("ro_graph.md");
+  const auto id = m_notebookService->createFile(m_notebookId, QString(), path);
+  QVERIFY(!id.isEmpty());
+  setNotebookReadOnly(true);
+  const auto buffer = openBuffer(path);
+  QVERIFY(buffer.isValid() && buffer.isReadOnly());
+  const auto before = buffer.getContentRaw();
+  TestViewWindow2 view(m_services, buffer);
+  QToolBar toolbar(&view);
+  auto *graph = view.addGraphToolBarAction(&toolbar);
+  QVERIFY(graph && graph->isVisible() && graph->isEnabled());
+  QCOMPARE(graph->objectName(), QStringLiteral("graphViewAction"));
+  QCOMPARE(graph->property("iconName").toString(), QStringLiteral("graph_star_editor.svg"));
+  QSignalSpy requests(&view, &ViewWindow2::graphRequested);
+  graph->trigger();
+  QCOMPARE(requests.size(), 1);
+  view.switchMode(ViewWindowMode::Edit);
+  QVERIFY(graph->isVisible() && graph->isEnabled());
+  graph->trigger();
+  QCOMPARE(requests.size(), 2);
+  QCOMPARE(buffer.getContentRaw(), before);
+  QVERIFY(!buffer.isModified());
 }
 
 } // namespace tests

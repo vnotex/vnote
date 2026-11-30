@@ -838,6 +838,19 @@ the deprecated numeric `FileType::m_type`/`isMarkdown()` helper; use the registr
 Protected bodies, raw notebooks, external files, images and unlinked textual mentions are not
 new plaintext graph sources. Existing unresolved UUID bindings survive deletion/unavailability.
 
+Graph query/navigation entry points take a stable query UUID, not a source buffer. The generated
+read-only `GraphViewWindow` remains pinned to its original root, but explicitly selected notes
+may query their own one-hop neighborhoods. It never registers a writer or indexes metadata while
+displaying links. Unavailable/ambiguous pinned roots report errors rather than a valid
+empty graph; protected source bodies are never read. Keep each canonical occurrence and the
+query-populated pending-transfer mapping: explicit Resume move needs that durable transaction.
+The graph groups references by ordered endpoint UUIDs and stores each group's snapshots in
+native cross-link `style.vnoteOccurrences`; native links reject arbitrary top-level fields.
+This opaque array invalidates unchanged-topology displays when snippet/status data changes.
+Expanded-row activation and Resume derive the owning query UUID from the row's direction, not
+from the window root; deep actions also freshly validate that original root. Preserve cached
+neighborhood memberships and current canonical row facts without automatically traversing leaves.
+
 Capture the full URL-to-UUID map at queue admission, alongside the exact text snapshot, not from
 a newer editor state when the job starts or finishes. Editor history is selected through the
 active writer/history provider even when its optional snapshot token is zero. Raw byte callers
@@ -861,7 +874,7 @@ conflicts preserve their journal for guarded recovery rather than guessing or ov
 Opening/declining repair writes neither text nor metadata. Explicit Refresh link metadata uses
 prepared worker/owner phases and skips dirty/busy sources. Do not relay every buffer publication
 as a graph mutation: observational snippet reads can open/close private buffers and otherwise
-cause recursive panel rebuilding. Invalidate on actual metadata/durable changes and notebook
+cause recursive graph rebuilding. Invalidate on actual metadata/durable changes and notebook
 availability. Batch target resolution per operation and reuse the query's source identities;
 do not rescan all notebooks for every occurrence.
 

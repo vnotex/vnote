@@ -144,7 +144,8 @@ public:
   void didReload(const QString &p_bufferId);
   void forgetBuffer(const QString &p_bufferId);
 
-  QVector<NoteLinkRow> links(const Buffer2 &p_buffer, bool p_incoming,
+  // Stable root identity; observational only, including canonical source snippets.
+  QVector<NoteLinkRow> links(const QString &p_rootId, bool p_incoming,
                              QString *p_error = nullptr) const;
   void refreshNotebook(const QString &p_notebookId);
   void resumeMove(const QString &p_transferId);

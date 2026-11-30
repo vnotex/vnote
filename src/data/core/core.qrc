@@ -16,6 +16,8 @@
         <file>icons/view_mode_editor.svg</file>
         <file>icons/layout_dashboard_editor.svg</file>
         <file>icons/brain_editor.svg</file>
+        <file>icons/graph_star_editor.svg</file>
+        <file>icons/circle_fading_play.svg</file>
         <file>icons/expand.svg</file>
         <file>icons/theme_switcher.svg</file>
         <file>icons/palette.svg</file>

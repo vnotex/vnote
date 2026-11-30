@@ -40,6 +40,7 @@
 
 #include "buttonpopup.h"
 #include "detachedwindow.h"
+#include "graphviewwindow.h"
 #include "linkpreviewoverlay.h"
 #include "mindmapviewwindow2.h"
 #include "outlineprovider.h"
@@ -75,6 +76,9 @@ public:
       getServices().get<BufferService>()->openBuffer(getNodeId(), settings);
     });
     setCentralWidget(body);
+    auto *toolBar = createToolBar(this);
+    addGraphToolBarAction(toolBar);
+    addToolBar(toolBar);
   }
   QString getLatestContent() const override { return QString(); }
   QIcon getIcon() const override { return QIcon(QStringLiteral(":/core/icons/lock.svg")); }
@@ -82,7 +86,7 @@ public:
   void setMode(ViewWindowMode p_mode) override { m_mode = m_settings.m_mode = p_mode; }
 
 protected:
-  // No text document, undo stack, writer or preview exists in a locked tab.
+  // The locked body has no document or writer; graph previews use metadata only.
   void syncEditorFromBuffer() override {}
   void setModified(bool) override {}
   void scrollUp() override {}
@@ -1306,9 +1310,8 @@ bool ViewArea2::closePreviewsForSources(const QVector<ID> &p_sourceIds) {
   const QPointer<ViewArea2> guard(this);
   for (const ID sourceId : p_sourceIds) {
     const QPointer<ViewWindow2> source(windowForId(sourceId));
-    const auto closeMindMaps =
-        source ? source->m_closeOutlineMindMapPreviews : std::function<bool()>();
-    if ((closeMindMaps && !closeMindMaps()) || !guard) {
+    const auto closeGenerated = source ? source->m_closeGeneratedPreviews : std::function<bool()>();
+    if ((closeGenerated && !closeGenerated()) || !guard) {
       return false;
     }
     const auto closePreview = source ? source->m_closeLinkPreview : std::function<bool()>();
@@ -1385,6 +1388,7 @@ bool ViewArea2::eventFilter(QObject *p_object, QEvent *p_event) {
 void ViewArea2::registerViewWindow(ID p_windowId, ViewWindow2 *p_window) {
   m_windows[p_windowId] = p_window;
   p_window->setViewWindowId(p_windowId);
+  wireGraphSignals(p_window);
   connect(p_window, &QObject::destroyed, this, [this, p_windowId](QObject *p_object) {
     // Hidden owners may delete directly; an old view must not erase its replacement.
     const auto entry = m_windows.constFind(p_windowId);
@@ -1627,6 +1631,47 @@ void ViewArea2::maximizeViewSplit(const QString &p_workspaceId) {
 
 void ViewArea2::distributeViewSplits() { distributeViewSplitWidgets(); }
 
+void ViewArea2::wireGraphSignals(ViewWindow2 *p_window) {
+  const QPointer<ViewArea2> self(this);
+  const QPointer<ViewWindow2> window(p_window);
+  connect(p_window, &ViewWindow2::graphRequested, this, [self, window] {
+    if (!self || !window) {
+      return;
+    }
+    const ID id = window->getViewWindowId();
+    const auto generation = window->getBufferGeneration();
+    const Buffer2 source = window->getBuffer();
+    QString error;
+    if (!self->m_controller->openGraphViewPreview(source, id, generation, &error) && self &&
+        window && self->isPreviewSourceCurrent(id, generation)) {
+      window->showMessage(error);
+    }
+  });
+  auto *graph = qobject_cast<GraphViewWindow *>(p_window);
+  if (!graph) {
+    return;
+  }
+  graph->setRefreshNotebookId(m_controller->getGraphRefreshNotebookId());
+  connect(m_controller, &ViewAreaController::graphRefreshNotebookChanged, graph,
+          &GraphViewWindow::setRefreshNotebookId);
+  connect(graph, &GraphViewWindow::sourceNoteRequested, this, [self, window] {
+    ID sourceId = 0;
+    quint64 generation = 0;
+    if (!self || !window ||
+        !self->m_controller->getGraphPreviewSource(window->getBuffer(), sourceId, generation) ||
+        !self->isPreviewSourceCurrent(sourceId, generation)) {
+      return;
+    }
+    const auto *source = self->windowForId(sourceId);
+    const auto *owner = self->owningSplitForWindow(sourceId);
+    if (source && owner) {
+      const QString workspaceId = owner->getWorkspaceId();
+      const QString bufferId = source->getBuffer().id();
+      self->setCurrentBuffer(workspaceId, bufferId, true);
+    }
+  });
+}
+
 void ViewArea2::wireOutlineMindMapSignals(ViewWindow2 *p_window) {
   p_window->m_isOutlineMindMapPreview =
       m_controller->isOutlineMindMapPreview(p_window->getBuffer());
@@ -1644,10 +1689,10 @@ void ViewArea2::wireOutlineMindMapSignals(ViewWindow2 *p_window) {
            (self->m_controller->isOutlineMindMapEditBusy(window->getBuffer()) ||
             self->m_controller->isOutlineMindMapSourceBusy(window->getViewWindowId()));
   };
-  p_window->m_closeOutlineMindMapPreviews = [self, window] {
+  p_window->m_closeGeneratedPreviews = [self, window] {
     return !self || !window ||
            (!self->m_controller->isOutlineMindMapEditBusy(window->getBuffer()) &&
-            self->m_controller->closeOutlineMindMapPreviews(window->getViewWindowId()));
+            self->m_controller->closeGeneratedPreviews(window->getViewWindowId()));
   };
   const auto reconcileSource = [self, window] {
     if (!self || !window || self->windowForId(window->getViewWindowId()) != window) {
@@ -1750,6 +1795,15 @@ void ViewArea2::wireOutlineMindMapSignals(ViewWindow2 *p_window) {
 
 void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
                            const QString &p_workspaceId, const FileOpenSettings &p_settings) {
+  if (p_fileType.compare(QLatin1String("GraphView"), Qt::CaseInsensitive) == 0) {
+    ID sourceId = 0;
+    quint64 generation = 0;
+    if (!m_controller->getGraphPreviewSource(p_buffer, sourceId, generation) ||
+        p_settings.m_previewSourceWindowId != sourceId ||
+        p_settings.m_previewSourceGeneration != generation) {
+      return;
+    }
+  }
   const bool locked = p_buffer.isEncrypted() && p_buffer.editorType().isEmpty();
   auto *factory = m_services.get<ViewWindowFactory>();
   if (!locked && (!factory || !factory->hasCreator(p_fileType))) {
@@ -2754,7 +2808,7 @@ void ViewArea2::setCurrentBuffer(const QString &p_workspaceId, const QString &p_
           << "ViewArea2::setCurrentBuffer: after setCurrentViewWindow, currentWidget:"
           << split->currentWidget();
       if (p_focus) {
-        if (detached) {
+        if (detached || split->isPreview()) {
           auto *host = split->window();
           if (host->isMinimized()) {
             host->showNormal();
