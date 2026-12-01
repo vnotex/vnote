@@ -134,6 +134,8 @@ public:
   const TodoGroup *defaultGroup() const;
   const TodoGroup *groupForList(const TodoList &p_list) const;
   const TodoList *findList(const QString &p_key) const;
+  // Default task storage is identified by metadata, never by its display title.
+  const TodoList *defaultTaskList() const;
   const TodoItem *findItem(const QString &p_key, const TodoList **p_list = nullptr) const;
   QString text(const TodoSourceRange &p_range) const;
   int lineAt(int p_position) const;

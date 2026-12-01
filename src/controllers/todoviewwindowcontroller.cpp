@@ -523,7 +523,7 @@ void TodoViewWindowController::refreshFromSource() {
   }
   m_revision = m_document->revision();
   if (!m_initialized) {
-    m_projection.m_view = document.m_lists.isEmpty() ? TodoViewKind::All : TodoViewKind::List;
+    m_projection.m_view = document.m_lists.isEmpty() ? TodoViewKind::Tasks : TodoViewKind::List;
     listKey = document.m_lists.isEmpty() ? QString() : document.m_lists.first().m_key;
     m_initialized = true;
   }
@@ -538,11 +538,17 @@ void TodoViewWindowController::publishSnapshot(TodoDocument p_document, const QS
   m_projection.m_listKey = p_listKey;
   if (m_projection.m_view == TodoViewKind::List && !m_snapshot.findList(p_listKey)) {
     if (m_snapshot.m_lists.isEmpty()) {
-      m_projection.m_view = TodoViewKind::All;
+      m_projection.m_view = TodoViewKind::Tasks;
       m_projection.m_listKey.clear();
     } else {
       m_projection.m_listKey = m_snapshot.m_lists.first().m_key;
     }
+  }
+  const auto *defaultList = m_snapshot.defaultTaskList();
+  if (m_projection.m_view == TodoViewKind::List && defaultList &&
+      m_projection.m_listKey == defaultList->m_key) {
+    m_projection.m_view = TodoViewKind::Tasks;
+    m_projection.m_listKey.clear();
   }
   if (!m_snapshot.findGroup(m_projection.m_groupKey)) {
     const auto *list = m_snapshot.findList(m_projection.m_listKey);
@@ -603,11 +609,17 @@ void TodoViewWindowController::setSelectedItemKey(const QString &p_key) {
 }
 
 void TodoViewWindowController::setView(TodoViewKind p_view, const QString &p_listKey) {
-  const QString listKey = p_view == TodoViewKind::List ? p_listKey : QString();
-  const auto *list = p_view == TodoViewKind::List ? m_snapshot.findList(p_listKey) : nullptr;
+  const auto *defaultList = m_snapshot.defaultTaskList();
+  const auto *list = p_view == TodoViewKind::Tasks  ? defaultList
+                     : p_view == TodoViewKind::List ? m_snapshot.findList(p_listKey)
+                                                    : nullptr;
   if (p_view == TodoViewKind::List && !list) {
     return;
   }
+  if (list && list == defaultList) {
+    p_view = TodoViewKind::Tasks;
+  }
+  const QString listKey = p_view == TodoViewKind::List ? p_listKey : QString();
   const auto *group = list ? m_snapshot.groupForList(*list) : nullptr;
   const bool sameView = m_projection.m_view == p_view && m_projection.m_listKey == listKey;
   const bool groupChanged = group && m_projection.m_groupKey != group->m_key;
@@ -1332,25 +1344,6 @@ bool TodoViewWindowController::moveList(const QString &p_listId, const QString &
   return moved;
 }
 
-const TodoList *TodoViewWindowController::getDefaultTaskList() const {
-  for (const auto &list : m_snapshot.m_lists) {
-    if (list.m_properties.value(QStringLiteral("default")).toBool()) {
-      return &list;
-    }
-  }
-  const auto *group = m_snapshot.defaultGroup();
-  if (group) {
-    const auto title = tr("Tasks");
-    for (const auto &list : m_snapshot.m_lists) {
-      if ((list.m_title == QLatin1String("Tasks") || list.m_title == title) &&
-          m_snapshot.groupForList(list) == group) {
-        return &list;
-      }
-    }
-  }
-  return nullptr;
-}
-
 bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFields &p_fields) {
   if (!admit()) {
     return false;
@@ -1358,7 +1351,8 @@ bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFi
   if (p_fields.m_title.trimmed().isEmpty() || !singleLine(p_fields.m_title)) {
     return reject(tr("A new task needs a nonempty, single-line title."));
   }
-  const auto *list = p_listId.isEmpty() ? getDefaultTaskList() : m_snapshot.findList(p_listId);
+  const auto *list =
+      p_listId.isEmpty() ? m_snapshot.defaultTaskList() : m_snapshot.findList(p_listId);
   if (!p_listId.isEmpty() && !list) {
     return reject(tr("Choose an existing destination list."));
   }
@@ -1368,20 +1362,7 @@ bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFi
   QString block = taskBlock(p_fields, id);
   int position;
   if (list) {
-    if (p_listId.isEmpty() && !list->m_properties.value(QStringLiteral("default")).toBool()) {
-      ensureGroupIdentity(change, *m_snapshot.groupForList(*list));
-      auto properties = list->m_properties;
-      if (list->m_id.isEmpty()) {
-        const auto listId = newId();
-        properties.insert(QStringLiteral("id"), listId);
-        change.m_keys.insert(list->m_key, runtimeKey(listId));
-      }
-      properties.insert(QStringLiteral("default"), true);
-      appendMetadata(change, QStringLiteral("todo-list"), properties, list->m_metadataRange,
-                     list->m_metadataInsertion);
-    } else {
-      ensureListOwners(change, *list);
-    }
+    ensureListOwners(change, *list);
     position = list->m_taskInsertion;
   } else {
     ensureDefaultGroup(change, &position);

@@ -117,9 +117,13 @@ private slots:
   void initialCleanAndNoOps();
   void emptyQuickAddAtomic();
   void defaultTaskCreationAndReuse();
-  void defaultTaskLegacyAdoption();
+  void defaultTaskNamedListRemainsIndependent();
   void defaultTaskMarkerLifecycle();
   void defaultTaskMarkerPrecedence();
+  void defaultTasksProjection();
+  void defaultTasksReordering();
+  void defaultTaskHiddenGroupExpansion();
+  void defaultTaskOnlyRootDropBoundary();
   void defaultGroupMaterialization();
   void defaultCreationAtSameEof();
   void groupCommandsPreserveOwnedData();
@@ -542,7 +546,7 @@ void TestTodoViewWindowController::listIconAdmission() {
 
 void TestTodoViewWindowController::emptyQuickAddAtomic() {
   QVERIFY(load({}));
-  QCOMPARE(m_controller->getProjection().m_view, TodoViewKind::All);
+  QCOMPARE(m_controller->getProjection().m_view, TodoViewKind::Tasks);
   QCOMPARE(m_controller->getTaskModel()->rowCount(), 0);
   QVERIFY(!m_document->isModified());
   TodoTaskFields fields;
@@ -594,7 +598,7 @@ void TestTodoViewWindowController::emptyQuickAddAtomic() {
 void TestTodoViewWindowController::defaultTaskCreationAndReuse() {
   const auto source = projectionSource();
   QVERIFY(load(source));
-  QVERIFY(!m_controller->getDefaultTaskList());
+  QVERIFY(!m_controller->getDocument().defaultTaskList());
   QCOMPARE(m_document->toPlainText(), source);
   QVERIFY(!m_document->isUndoAvailable());
   TodoTaskFields fields;
@@ -603,7 +607,7 @@ void TestTodoViewWindowController::defaultTaskCreationAndReuse() {
   QCOMPARE(m_document->toPlainText(), source);
   QVERIFY(!m_document->isUndoAvailable());
   QVERIFY(m_controller->addTask({}, fields));
-  const auto *destination = m_controller->getDefaultTaskList();
+  const auto *destination = m_controller->getDocument().defaultTaskList();
   QVERIFY(destination);
   const auto destinationKey = destination->m_key;
   QCOMPARE(destination->m_title, QStringLiteral("Tasks"));
@@ -615,59 +619,65 @@ void TestTodoViewWindowController::defaultTaskCreationAndReuse() {
   const auto created = m_document->toPlainText();
   m_document->undo();
   QCOMPARE(m_document->toPlainText(), source);
-  QVERIFY(!m_controller->getDefaultTaskList());
+  QVERIFY(!m_controller->getDocument().defaultTaskList());
   QVERIFY(!m_document->isUndoAvailable());
   m_document->redo();
   QCOMPARE(m_document->toPlainText(), created);
   QVERIFY(load(created));
-  QCOMPARE(m_controller->getDefaultTaskList()->m_key, destinationKey);
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_key, destinationKey);
   fields.m_title = QStringLiteral("Second default task");
   QVERIFY(m_controller->addTask({}, fields));
   QCOMPARE(m_controller->getDocument().m_lists.size(), 3);
-  QCOMPARE(m_controller->getDefaultTaskList()->m_key, destinationKey);
-  QCOMPARE(m_controller->getDefaultTaskList()->m_items.last().m_fields.m_title, fields.m_title);
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_key, destinationKey);
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_items.last().m_fields.m_title,
+           fields.m_title);
   QVERIFY(m_controller->addTask(key("home"), fields));
   QCOMPARE(list("home").m_items.last().m_fields.m_title, fields.m_title);
-  QCOMPARE(m_controller->getDefaultTaskList()->m_items.size(), 2);
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_items.size(), 2);
 }
 
-void TestTodoViewWindowController::defaultTaskLegacyAdoption() {
+void TestTodoViewWindowController::defaultTaskNamedListRemainsIndependent() {
   for (const auto &metadata :
        {QString(), QStringLiteral("<!-- todo-list: {\"extra\":{\"x\":7}} -->\n"),
         QStringLiteral("<!-- todo-list: {\"id\":\"legacy\",\"default\":false,"
                        "\"extra\":{\"x\":7}} -->\n")}) {
-    const auto source = QStringLiteral("## Tasks\n") + metadata;
+    const auto source =
+        QStringLiteral("## Tasks\n") + metadata + QStringLiteral("\n- [ ] User task\n");
     QVERIFY(load(source));
-    const auto *legacy = m_controller->getDefaultTaskList();
-    QVERIFY(legacy);
-    const auto extra = legacy->m_properties.value(QStringLiteral("extra"));
-    const auto oldId = legacy->m_id;
-    QCOMPARE(m_document->toPlainText(), source);
+    QVERIFY(!m_controller->getDocument().defaultTaskList());
+    const auto original = m_controller->getDocument().m_lists.first();
+    m_controller->setView(TodoViewKind::Tasks);
+    QCOMPARE(m_controller->getTaskModel()->rowCount(), 0);
+    QVERIFY(!m_controller->getTaskModel()->isReorderingEnabled());
+    QCOMPARE(
+        m_controller->getListModel()->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 0);
     QVERIFY(!m_document->isUndoAvailable());
     TodoTaskFields fields;
-    fields.m_title = QStringLiteral("Adopted task");
+    fields.m_title = QStringLiteral("Default task");
     QVERIFY(m_controller->addTask({}, fields));
-    const auto *adopted = m_controller->getDefaultTaskList();
-    QVERIFY(adopted);
-    QVERIFY(!adopted->m_id.isEmpty());
-    if (!oldId.isEmpty()) {
-      QCOMPARE(adopted->m_id, oldId);
-    }
-    QVERIFY(adopted->m_properties.value(QStringLiteral("default")).toBool());
-    QCOMPARE(adopted->m_properties.value(QStringLiteral("extra")), extra);
-    QCOMPARE(itemTitles(*adopted), QStringList({fields.m_title}));
-    QCOMPARE(m_controller->getDocument().m_lists.size(), 1);
-    const auto adoptedKey = adopted->m_key;
+    const auto *created = m_controller->getDocument().defaultTaskList();
+    QVERIFY(created);
+    QVERIFY(!created->m_id.isEmpty());
+    QVERIFY(created->m_properties.value(QStringLiteral("default")).toBool());
+    QCOMPARE(itemTitles(*created), QStringList({fields.m_title}));
+    QCOMPARE(m_controller->getDocument().m_lists.size(), 2);
+    const auto &ordinary = m_controller->getDocument().m_lists.first();
+    QCOMPARE(ordinary.m_properties, original.m_properties);
+    QCOMPARE(itemTitles(ordinary), QStringList({QStringLiteral("User task")}));
+    QVERIFY(ordinary.m_key != created->m_key);
+    auto *sidebar = m_controller->getListModel();
+    QCOMPARE(sidebar->rowForKey(created->m_key), 3);
+    QVERIFY(sidebar->listAt(sidebar->rowForKey(ordinary.m_key)));
+    const auto createdKey = created->m_key;
     const auto result = m_document->toPlainText();
     m_document->undo();
     QCOMPARE(m_document->toPlainText(), source);
     QVERIFY(!m_document->isUndoAvailable());
+    QVERIFY(!m_controller->getDocument().defaultTaskList());
     m_document->redo();
     QCOMPARE(m_document->toPlainText(), result);
     QVERIFY(load(result));
-    QCOMPARE(m_controller->getDefaultTaskList()->m_key, adoptedKey);
-    QCOMPARE(m_controller->getDefaultTaskList()->m_properties.value(QStringLiteral("extra")),
-             extra);
+    QCOMPARE(m_controller->getDocument().defaultTaskList()->m_key, createdKey);
   }
 }
 
@@ -679,9 +689,11 @@ void TestTodoViewWindowController::defaultTaskMarkerLifecycle() {
   QVERIFY(load(source));
   QVERIFY(m_controller->renameList(key("tasks"), QStringLiteral("Inbox")));
   QVERIFY(m_controller->moveList(key("tasks"), key("g"), {}));
-  QCOMPARE(m_controller->getDefaultTaskList()->m_key, key("tasks"));
-  QCOMPARE(m_controller->getDefaultTaskList()->m_title, QStringLiteral("Inbox"));
-  QCOMPARE(m_controller->getDocument().groupForList(*m_controller->getDefaultTaskList())->m_key,
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_key, key("tasks"));
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_title, QStringLiteral("Inbox"));
+  QCOMPARE(m_controller->getDocument()
+               .groupForList(*m_controller->getDocument().defaultTaskList())
+               ->m_key,
            key("g"));
   QString copyKey;
   QVERIFY(m_controller->duplicateList(key("tasks"), &copyKey));
@@ -690,7 +702,7 @@ void TestTodoViewWindowController::defaultTaskMarkerLifecycle() {
   QVERIFY(!copy->m_properties.contains(QStringLiteral("default")));
   QCOMPARE(copy->m_properties.value(QStringLiteral("extra")).toInt(), 17);
   QVERIFY(load(m_document->toPlainText()));
-  QCOMPARE(m_controller->getDefaultTaskList()->m_key, key("tasks"));
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_key, key("tasks"));
   TodoTaskFields fields;
   fields.m_title = QStringLiteral("Still in Inbox");
   QVERIFY(m_controller->addTask({}, fields));
@@ -709,7 +721,10 @@ void TestTodoViewWindowController::defaultTaskMarkerPrecedence() {
                      "## First\n<!-- todo-list: {\"id\":\"first\",\"default\":true} -->\n\n"
                      "## Second\n<!-- todo-list: {\"id\":\"second\",\"default\":true} -->\n");
   QVERIFY(load(source));
-  QCOMPARE(m_controller->getDefaultTaskList()->m_key, key("first"));
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_key, key("first"));
+  QCOMPARE(m_controller->getListModel()->rowForKey(key("first")), 3);
+  QVERIFY(
+      m_controller->getListModel()->listAt(m_controller->getListModel()->rowForKey(key("second"))));
   QCOMPARE(m_document->toPlainText(), source);
   QVERIFY(!m_document->isUndoAvailable());
   TodoTaskFields fields;
@@ -718,23 +733,252 @@ void TestTodoViewWindowController::defaultTaskMarkerPrecedence() {
   QCOMPARE(itemTitles(list("first")), QStringList({fields.m_title}));
   QVERIFY(list("second").m_items.isEmpty());
   QVERIFY(m_controller->removeList(key("first")));
-  QCOMPARE(m_controller->getDefaultTaskList()->m_key, key("second"));
+  QCOMPARE(m_controller->getDocument().defaultTaskList()->m_key, key("second"));
+  QCOMPARE(m_controller->getListModel()->rowForKey(key("second")), 3);
   QVERIFY(m_controller->removeList(key("second")));
-  QCOMPARE(m_controller->getDefaultTaskList()->m_key, key("fallback"));
-  QVERIFY(m_controller->removeList(key("fallback")));
-  QVERIFY(!m_controller->getDefaultTaskList());
+  QVERIFY(!m_controller->getDocument().defaultTaskList());
+  QVERIFY(m_controller->getDocument().findList(key("fallback")));
+  m_controller->setView(TodoViewKind::Tasks);
+  QCOMPARE(m_controller->getTaskModel()->rowCount(), 0);
   QVERIFY(m_controller->addTask({}, fields));
-  QVERIFY(m_controller->getDefaultTaskList());
-  QVERIFY(m_controller->getDefaultTaskList()->m_key != key("false"));
-  QVERIFY(m_controller->getDefaultTaskList()->m_key != key("string"));
-  QVERIFY(m_controller->getDefaultTaskList()->m_key != key("number"));
+  QVERIFY(m_controller->getDocument().defaultTaskList());
+  QVERIFY(m_controller->getDocument().defaultTaskList()->m_key != key("fallback"));
+  QVERIFY(m_controller->getDocument().defaultTaskList()->m_key != key("false"));
+  QVERIFY(m_controller->getDocument().defaultTaskList()->m_key != key("string"));
+  QVERIFY(m_controller->getDocument().defaultTaskList()->m_key != key("number"));
 
   QVERIFY(load(header() + QStringLiteral("# Other\n\n## Tasks\n")));
-  QVERIFY(!m_controller->getDefaultTaskList());
+  QVERIFY(!m_controller->getDocument().defaultTaskList());
   QVERIFY(m_controller->addTask({}, fields));
   QCOMPARE(m_controller->getDocument().m_lists.size(), 2);
-  QCOMPARE(m_controller->getDocument().groupForList(*m_controller->getDefaultTaskList()),
+  QCOMPARE(m_controller->getDocument().groupForList(*m_controller->getDocument().defaultTaskList()),
            m_controller->getDocument().defaultGroup());
+}
+
+void TestTodoViewWindowController::defaultTasksReordering() {
+  for (bool identified : {false, true}) {
+    const auto source =
+        groupedHeader() +
+        QStringLiteral("## Ordinary\n<!-- todo-list: {\"id\":\"ordinary\"} -->\n\n"
+                       "- [ ] Other task\n  <!-- todo-item: {\"id\":\"other\"} -->\n\n"
+                       "# Custom\n<!-- todo-group: {\"id\":\"custom\"} -->\n\n"
+                       "## Backing\n<!-- todo-list: {") +
+        (identified ? QStringLiteral("\"id\":\"tasks\",") : QString()) +
+        QStringLiteral("\"default\":true} -->\n\n"
+                       "- [ ] First task\n  <!-- todo-item: {\"id\":\"a\"} -->\n\n"
+                       "- [x] Done task\n  <!-- todo-item: {\"id\":\"c\"} -->\n\n"
+                       "- [ ] Second task\n  <!-- todo-item: {\"id\":\"b\"} -->\n");
+    QVERIFY(load(source));
+    m_controller->setView(TodoViewKind::Tasks);
+    m_controller->setSelectedItemKey(key("b"));
+    auto *model = m_controller->getTaskModel();
+    QVERIFY(model->isReorderingEnabled());
+    const auto originalListKey = m_controller->getDocument().defaultTaskList()->m_key;
+    const auto originalOther = m_controller->getDocument().text(list("ordinary").m_range);
+    QSignalSpy moves(model, &TodoTaskModel::moveRequested);
+    std::unique_ptr<QMimeData> mime(model->mimeData({model->index(model->rowForKey(key("b")))}));
+    QVERIFY(mime);
+    QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, 0, 0, {}));
+    QCOMPARE(moves.count(), 1);
+    QCOMPARE(moves.first().at(0).toString(), key("b"));
+    QCOMPARE(moves.first().at(1).toString(), originalListKey);
+    QCOMPARE(moves.first().at(2).toString(), key("a"));
+    QCOMPARE(itemTitles(*m_controller->getDocument().defaultTaskList()),
+             QStringList({QStringLiteral("Second task"), QStringLiteral("First task"),
+                          QStringLiteral("Done task")}));
+    QCOMPARE(visibleKeys(model), QStringList({key("b"), key("a")}));
+    QCOMPARE(m_controller->getSelectedItemKey(), key("b"));
+    QCOMPARE(m_controller->getProjection().m_view, TodoViewKind::Tasks);
+    QVERIFY(m_controller->getProjection().m_listKey.isEmpty());
+    QCOMPARE(item("b").m_listKey, m_controller->getDocument().defaultTaskList()->m_key);
+    QCOMPARE(m_controller->getDocument().text(list("ordinary").m_range), originalOther);
+    QVERIFY(!model->canDropMimeData(mime.get(), Qt::MoveAction, 0, 0, {}));
+    const auto reordered = m_document->toPlainText();
+    m_document->undo();
+    QCOMPARE(m_document->toPlainText(), source);
+    QVERIFY(!m_document->isUndoAvailable());
+    m_document->redo();
+    QCOMPARE(m_document->toPlainText(), reordered);
+    m_document->undo();
+
+    m_controller->setSortOrder(TodoSortOrder::Title);
+    QVERIFY(!model->isReorderingEnabled());
+    QVERIFY(!model->mimeData({model->index(0)}));
+    m_controller->setSortOrder(TodoSortOrder::Manual);
+    QVERIFY(model->isReorderingEnabled());
+    m_controller->setSearch(QStringLiteral("task"));
+    QVERIFY(!model->isReorderingEnabled());
+    QVERIFY(!model->mimeData({model->index(0)}));
+    m_controller->setSearch({});
+    m_controller->setTagFilter(QStringLiteral("shared"));
+    QVERIFY(!model->isReorderingEnabled());
+    m_controller->setTagFilter({});
+    QVERIFY(model->isReorderingEnabled());
+    TodoTaskModel dated(*m_services);
+    auto projection = m_controller->getProjection();
+    projection.m_dueDate = QDate(2026, 11, 12);
+    dated.setSnapshot(m_controller->getDocument(), projection, true,
+                      m_controller->getSnapshotRevision());
+    QVERIFY(!dated.isReorderingEnabled());
+    m_controller->setEditable(false);
+    QVERIFY(!model->isReorderingEnabled());
+    QVERIFY(!model->mimeData({model->index(0)}));
+    QCOMPARE(m_document->toPlainText(), source);
+    QVERIFY(!m_document->isUndoAvailable());
+
+    QVERIFY(load(source, true));
+    m_controller->setView(TodoViewKind::Tasks);
+    QVERIFY(!m_controller->getTaskModel()->isReorderingEnabled());
+    QVERIFY(!m_controller->getTaskModel()->mimeData({m_controller->getTaskModel()->index(0)}));
+  }
+}
+
+void TestTodoViewWindowController::defaultTasksProjection() {
+  const auto source = groupedHeader() + QStringLiteral(R"TODO(## Inbox
+<!-- todo-list: {"id":"tasks","default":true} -->
+
+- [ ] Default active
+  <!-- todo-item: {"id":"a","important":true,"myDay":"2026-11-12","due":"2026-11-12","tags":["shared"]} -->
+
+- [x] Default completed
+  <!-- todo-item: {"id":"b"} -->
+
+## Other
+<!-- todo-list: {"id":"other"} -->
+
+- [ ] Other active
+  <!-- todo-item: {"id":"c","important":true,"myDay":"2026-11-12","due":"2026-11-12","tags":["shared"]} -->
+
+- [x] Other completed
+  <!-- todo-item: {"id":"d"} -->
+)TODO");
+  QVERIFY(load(source));
+  auto *tasks = m_controller->getTaskModel();
+  auto *sidebar = m_controller->getListModel();
+  QCOMPARE(m_controller->getProjection().m_view, TodoViewKind::Tasks);
+  QVERIFY(m_controller->getProjection().m_listKey.isEmpty());
+  QCOMPARE(visibleKeys(tasks), QStringList({key("a")}));
+  QCOMPARE(tasks->getActiveCount(), 1);
+  QCOMPARE(tasks->getCompletedCount(), 1);
+  QCOMPARE(tasks->rowCount(), 2);
+  m_controller->setCompletedExpanded(true);
+  QCOMPARE(visibleKeys(tasks), QStringList({key("a"), key("b")}));
+  QCOMPARE(sidebar->rowCount(), 5);
+  QCOMPARE(sidebar->rowForView(TodoViewKind::Tasks), 3);
+  QCOMPARE(sidebar->rowForView(TodoViewKind::All), -1);
+  QCOMPARE(sidebar->rowForView(TodoViewKind::List, key("tasks")), 3);
+  QCOMPARE(sidebar->rowForKey(key("tasks")), 3);
+  QCOMPARE(sidebar->index(3).data(TodoListModel::TitleRole).toString(), QStringLiteral("Tasks"));
+  QCOMPARE(sidebar->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 1);
+  QVERIFY(sidebar->index(3).data(TodoListModel::IdRole).toString().isEmpty());
+  QVERIFY(!sidebar->listAt(3));
+  QVERIFY(!sidebar->groupAt(3));
+  QVERIFY(!(sidebar->flags(sidebar->index(3)) & (Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled)));
+  QVERIFY(!sidebar->mimeData({sidebar->index(3)}));
+  std::unique_ptr<QMimeData> mime(sidebar->mimeData({sidebar->index(4)}));
+  QVERIFY(mime);
+  QVERIFY(!sidebar->dropMimeData(mime.get(), Qt::MoveAction, -1, 0, sidebar->index(3)));
+  QVERIFY(tasks->isReorderingEnabled());
+  m_controller->setView(TodoViewKind::List, key("other"));
+  m_controller->setView(TodoViewKind::List, key("tasks"));
+  QCOMPARE(m_controller->getProjection().m_view, TodoViewKind::Tasks);
+  QVERIFY(m_controller->getProjection().m_listKey.isEmpty());
+  QCOMPARE(visibleKeys(tasks), QStringList({key("a"), key("b")}));
+  m_controller->setSearch(QStringLiteral("active"));
+  QCOMPARE(visibleKeys(tasks), QStringList({key("a"), key("c")}));
+  QCOMPARE(sidebar->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 1);
+  m_controller->setSearch(QStringLiteral("Other"));
+  QCOMPARE(visibleKeys(tasks), QStringList({key("c"), key("d")}));
+  QCOMPARE(sidebar->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 0);
+  m_controller->setSearch({});
+  m_controller->setTagFilter(QStringLiteral("shared"));
+  QCOMPARE(visibleKeys(tasks), QStringList({key("a"), key("c")}));
+  m_controller->setTagFilter({});
+  TodoTaskModel dated(*m_services);
+  auto dateProjection = m_controller->getProjection();
+  dateProjection.m_dueDate = QDate(2026, 11, 12);
+  dated.setSnapshot(m_controller->getDocument(), dateProjection, false,
+                    m_controller->getSnapshotRevision());
+  QCOMPARE(visibleKeys(&dated), QStringList({key("a"), key("c")}));
+  for (const auto view : {TodoViewKind::MyDay, TodoViewKind::Important, TodoViewKind::Planned}) {
+    m_controller->setView(view);
+    QCOMPARE(visibleKeys(tasks), QStringList({key("a"), key("c")}));
+    QCOMPARE(
+        sidebar->index(sidebar->rowForView(view)).data(TodoListModel::IncompleteCountRole).toInt(),
+        2);
+  }
+  m_controller->setView(TodoViewKind::All);
+  QCOMPARE(visibleKeys(tasks), QStringList({key("a"), key("c"), key("b"), key("d")}));
+  QCOMPARE(m_document->toPlainText(), source);
+  QVERIFY(!m_document->isModified());
+  QVERIFY(!m_document->isUndoAvailable());
+}
+
+void TestTodoViewWindowController::defaultTaskHiddenGroupExpansion() {
+  const auto source =
+      header() +
+      QStringLiteral(
+          "# Custom\n<!-- todo-group: {\"id\":\"g\"} -->\n\n"
+          "## First\n<!-- todo-list: {\"id\":\"first\"} -->\n\n- [ ] First task\n\n"
+          "## Backing\n<!-- todo-list: {\"id\":\"tasks\",\"default\":true} -->\n\n"
+          "- [ ] Hidden task\n\n"
+          "## Last\n<!-- todo-list: {\"id\":\"last\"} -->\n\n- [ ] Last task\n\n"
+          "# Next\n<!-- todo-group: {\"id\":\"next\"} -->\n\n"
+          "## Next list\n<!-- todo-list: {\"id\":\"next-list\"} -->\n\n"
+          "# Default\n<!-- todo-group: {\"id\":\"defaultgroup\",\"default\":true} -->\n\n"
+          "## Root\n<!-- todo-list: {\"id\":\"root\"} -->\n");
+  QVERIFY(load(source));
+  auto *model = m_controller->getListModel();
+  QAbstractItemModelTester tester(model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+  const auto group = model->index(model->rowForGroup(key("g")));
+  QCOMPARE(group.data(TodoListModel::ListCountRole).toInt(), 2);
+  QCOMPARE(group.data(TodoListModel::IncompleteCountRole).toInt(), 2);
+  QCOMPARE(model->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 1);
+  QVERIFY(group.data(Qt::AccessibleTextRole)
+              .toString()
+              .contains(QStringLiteral("2 lists, 2 incomplete")));
+  QSignalSpy changed(model, &QAbstractItemModel::dataChanged);
+  m_controller->setGroupExpanded(key("g"), false);
+  QCOMPARE(changed.count(), 1);
+  QCOMPARE(changed.first().at(0).value<QModelIndex>().row(), group.row());
+  QCOMPARE(changed.first().at(1).value<QModelIndex>().row(), model->rowForKey(key("last")));
+  for (const auto &id : {key("first"), key("last")}) {
+    QVERIFY(!model->index(model->rowForKey(id)).data(TodoListModel::ExpandedRole).toBool());
+  }
+  QVERIFY(model->index(model->rowForGroup(key("next"))).data(TodoListModel::ExpandedRole).toBool());
+  QVERIFY(model->index(model->rowForKey(key("root"))).data(TodoListModel::ExpandedRole).toBool());
+  m_controller->setGroupExpanded(key("g"), true);
+  std::unique_ptr<QMimeData> mime(model->mimeData({model->index(model->rowForKey(key("first")))}));
+  QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowForKey(key("last")), 0, {}));
+  QCOMPARE(m_document->toPlainText(), source);
+  QVERIFY(!m_document->isUndoAvailable());
+}
+
+void TestTodoViewWindowController::defaultTaskOnlyRootDropBoundary() {
+  const auto source =
+      groupedHeader() +
+      QStringLiteral("## Backing\n<!-- todo-list: {\"id\":\"tasks\",\"default\":true} -->\n\n"
+                     "# Alpha\n<!-- todo-group: {\"id\":\"alpha\"} -->\n\n"
+                     "## One\n<!-- todo-list: {\"id\":\"one\"} -->\n\n"
+                     "# Beta\n<!-- todo-group: {\"id\":\"beta\"} -->\n");
+  QVERIFY(load(source));
+  auto *model = m_controller->getListModel();
+  QCOMPARE(model->rowCount(), 7);
+  std::unique_ptr<QMimeData> mime(
+      model->mimeData({model->index(model->rowForGroup(key("alpha")))}));
+  QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowCount(), 0, {}));
+  QCOMPARE(model->groupAt(4)->m_key, key("beta"));
+  m_document->undo();
+  QCOMPARE(m_document->toPlainText(), source);
+  mime.reset(model->mimeData({model->index(model->rowForKey(key("one")))}));
+  QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowCount(), 0, {}));
+  QCOMPARE(model->rowForKey(key("one")), model->rowCount() - 1);
+  QCOMPARE(m_controller->getDocument().groupForList(list("one")),
+           m_controller->getDocument().defaultGroup());
+  QCOMPARE(model->rowForKey(key("tasks")), 3);
+  m_document->undo();
+  QCOMPARE(m_document->toPlainText(), source);
+  QVERIFY(!m_document->isUndoAvailable());
 }
 
 void TestTodoViewWindowController::defaultGroupMaterialization() {
@@ -1452,7 +1696,7 @@ void TestTodoViewWindowController::rootListProjection() {
   QVERIFY(customTask.data(Qt::AccessibleTextRole)
               .toString()
               .contains(QStringLiteral("Group: Default")));
-  QCOMPARE(model->index(3).data(TodoListModel::IncompleteCountRole).toInt(), rootCount + 2);
+  QCOMPARE(model->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 0);
   for (int row = 0; row < 3; ++row) {
     QCOMPARE(model->index(row).data(TodoListModel::IncompleteCountRole).toInt(), rootCount ? 1 : 0);
   }
@@ -1472,7 +1716,7 @@ void TestTodoViewWindowController::rootListProjection() {
   // Rebuilding a filtered snapshot must also ignore the latent Default collapse key.
   m_controller->setSearch(internalTitle);
   QCOMPARE(visibleKeys(tasks), implicit ? QStringList{key("custom-task")} : QStringList());
-  QCOMPARE(model->index(3).data(TodoListModel::IncompleteCountRole).toInt(), implicit ? 1 : 0);
+  QCOMPARE(model->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 0);
   m_controller->setSearch({});
   for (int offset = 0; offset < rootCount; ++offset) {
     QVERIFY(model->index(4 + offset).data(TodoListModel::ExpandedRole).toBool());
@@ -1507,7 +1751,7 @@ void TestTodoViewWindowController::internalGroupSearch() {
   m_controller->setSearch(QStringLiteral("DEFAULT"));
   QCOMPARE(visibleKeys(m_controller->getTaskModel()),
            QStringList({key("title"), key("note"), key("list-task"), key("custom-task")}));
-  QCOMPARE(lists->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 4);
+  QCOMPARE(lists->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 0);
   QCOMPARE(
       lists->index(lists->rowForKey(key("inbox"))).data(TodoListModel::IncompleteCountRole).toInt(),
       2);
@@ -1539,6 +1783,13 @@ void TestTodoViewWindowController::rootListDropBoundaries_data() {
   QTest::newRow("empty-middle") << header() + alpha + internal + beta;
   QTest::newRow("empty-after") << header() + alpha + beta + internal;
   QTest::newRow("absent") << header() + alpha + beta;
+  const auto backing =
+      QStringLiteral("## Backing\n<!-- todo-list: {\"id\":\"tasks\",\"default\":true} -->\n\n");
+  QTest::newRow("hidden-first-root") << header() + internal + backing + roots + alpha + beta;
+  auto splitRoots = roots;
+  splitRoots.insert(splitRoots.indexOf(QStringLiteral("## Spare")), backing);
+  QTest::newRow("hidden-middle-root") << header() + alpha + internal + splitRoots + beta;
+  QTest::newRow("hidden-last-root") << header() + alpha + beta + internal + roots + backing;
 }
 
 void TestTodoViewWindowController::rootListDropBoundaries() {
@@ -1563,6 +1814,12 @@ void TestTodoViewWindowController::rootListDropBoundaries() {
         !model->dropMimeData(mime.get(), Qt::MoveAction, model->rowForKey(key("spare")), 0, {}));
     QVERIFY(!model->dropMimeData(mime.get(), Qt::MoveAction, -1, 0,
                                  model->index(model->rowForKey(key("root")))));
+    std::unique_ptr<QMimeData> rootMime(
+        model->mimeData({model->index(model->rowForKey(key("root")))}));
+    QVERIFY(
+        model->dropMimeData(rootMime.get(), Qt::MoveAction, model->rowForKey(key("spare")), 0, {}));
+    rootMime.reset(model->mimeData({model->index(model->rowForKey(key("spare")))}));
+    QVERIFY(model->dropMimeData(rootMime.get(), Qt::MoveAction, model->rowCount(), 0, {}));
   }
   mime.reset(model->mimeData({model->index(model->rowForGroup(beta))}));
   QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowCount(), 0, {}));
@@ -1657,7 +1914,6 @@ void TestTodoViewWindowController::rootListDropBoundaries() {
       QVERIFY(owner && owner->m_isDefault);
       QCOMPARE(owner->m_listCount, rootCount + 1);
       QCOMPARE(model->rowForKey(key("two")) + 1, model->rowForKey(key("root")));
-      QCOMPARE(m_controller->getDocument().m_lists.at(owner->m_firstList).m_key, key("two"));
       m_document->undo();
       QCOMPARE(m_document->toPlainText(), source);
     }
@@ -2571,16 +2827,16 @@ void TestTodoViewWindowController::stableSortingAndCounts() {
   };
   QCOMPARE(count(TodoViewKind::List, key("work")), 2);
   QCOMPARE(count(TodoViewKind::List, key("home")), 2);
-  QCOMPARE(count(TodoViewKind::All), 4);
+  QCOMPARE(count(TodoViewKind::Tasks), 0);
   QCOMPARE(count(TodoViewKind::Important), 1);
   QCOMPARE(count(TodoViewKind::MyDay), 1);
   QCOMPARE(count(TodoViewKind::Planned), 3);
   m_controller->setSearch(QStringLiteral("Alpha"));
-  QCOMPARE(count(TodoViewKind::All), 2);
+  QCOMPARE(count(TodoViewKind::Tasks), 0);
   QCOMPARE(count(TodoViewKind::List, key("home")), 1);
   QCOMPARE(count(TodoViewKind::Planned), 1);
   m_controller->setTagFilter(QStringLiteral("work-plan"));
-  QCOMPARE(count(TodoViewKind::All), 0);
+  QCOMPARE(count(TodoViewKind::Tasks), 0);
   QCOMPARE(m_document->toPlainText(), projectionSource());
   QVERIFY(!m_document->isUndoAvailable());
 }

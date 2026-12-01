@@ -1027,6 +1027,15 @@ const TodoList *TodoDocument::findList(const QString &p_key) const {
   return nullptr;
 }
 
+const TodoList *TodoDocument::defaultTaskList() const {
+  for (const auto &list : m_lists) {
+    if (list.m_properties.value(QStringLiteral("default")).toBool()) {
+      return &list;
+    }
+  }
+  return nullptr;
+}
+
 const TodoItem *TodoDocument::findItem(const QString &p_key, const TodoList **p_list) const {
   if (p_list) {
     *p_list = nullptr;

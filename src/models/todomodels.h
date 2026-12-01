@@ -13,10 +13,10 @@ namespace vnotex {
 
 class ServiceLocator;
 
-enum class TodoViewKind { List, MyDay, Important, Planned, All };
+enum class TodoViewKind { List, MyDay, Important, Planned, All, Tasks };
 
 struct TodoProjection {
-  TodoViewKind m_view = TodoViewKind::All;
+  TodoViewKind m_view = TodoViewKind::Tasks;
   QString m_listKey;
   QString m_groupKey;
   QSet<QString> m_collapsedGroups;
@@ -71,6 +71,7 @@ public:
                    bool p_editable, int p_revision);
   int getRevision() const { return m_revision; }
   void setGroupExpanded(const QString &p_key, bool p_expanded);
+  // The effective default task list maps to the smart Tasks row, not an ordinary list row.
   int rowForKey(const QString &p_key) const;
   int rowForView(TodoViewKind p_view, const QString &p_listKey = {}) const;
   // Internal Default has no group row; returns -1 for its key.
@@ -103,6 +104,7 @@ private:
     int m_group = -1;
     int m_incompleteCount = 0;
     bool m_expanded = true;
+    int m_listCount = 0;
   };
 
   bool isOwnIndex(const QModelIndex &p_index) const;
@@ -205,7 +207,7 @@ private:
   int m_completedCount = 0;
   int m_revision = -1;
   bool m_editable = false;
-  bool m_reorderingEnabled = false;
+  QString m_reorderingListKey;
 };
 
 } // namespace vnotex

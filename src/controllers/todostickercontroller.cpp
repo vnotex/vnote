@@ -907,6 +907,8 @@ int TodoStickerController::addTask(const QString &p_title, const QString &p_dest
     }
     fields.m_due = m_dueDate;
     break;
+  case TodoViewKind::Tasks:
+    return 0; // The sticker offers real lists and calendar projections, not the editor's shortcut.
   }
   return applyTaskEdit(destination, false, std::move(fields));
 }
@@ -1009,6 +1011,7 @@ int TodoStickerController::applyTaskEdit(const QString &p_key, bool p_value,
           }
           auto fields = current->m_fields;
           controller.setView(TodoViewKind::List, current->m_listKey);
+          controller.setSelectedItemKey(key);
           switch (p_flag) {
           case TaskFlag::Checked:
             fields.m_checked = p_value;
@@ -1025,7 +1028,8 @@ int TodoStickerController::applyTaskEdit(const QString &p_key, bool p_value,
             return false;
           }
           // The first structured edit can replace a source-position list key with an ID.
-          self->m_pendingListKey = controller.getProjection().m_listKey;
+          const auto *updated = controller.getDocument().findItem(controller.getSelectedItemKey());
+          self->m_pendingListKey = updated->m_listKey;
         }
         *p_replacement = document.toPlainText();
         return true;

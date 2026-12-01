@@ -18,7 +18,7 @@ const QString TaskMimeType = QStringLiteral("application/x-vnote-todo-task");
 constexpr quint32 DragFormatVersion = 1;
 
 bool matchesView(const TodoItem &p_item, const TodoList &p_list, TodoViewKind p_view,
-                 const QString &p_listKey, const QDate &p_today) {
+                 const QString &p_listKey, const QDate &p_today, const TodoList *p_defaultList) {
   switch (p_view) {
   case TodoViewKind::List:
     return p_list.m_key == p_listKey;
@@ -30,6 +30,8 @@ bool matchesView(const TodoItem &p_item, const TodoList &p_list, TodoViewKind p_
     return p_item.m_fields.m_due.isValid();
   case TodoViewKind::All:
     return true;
+  case TodoViewKind::Tasks:
+    return &p_list == p_defaultList;
   }
   return false;
 }
@@ -142,7 +144,7 @@ QVariant TodoListModel::data(const QModelIndex &p_index, int p_role) const {
   case ExpandedRole:
     return group ? QVariant(row.m_expanded) : QVariant();
   case ListCountRole:
-    return groupHeader ? QVariant(group->m_listCount) : QVariant();
+    return groupHeader ? QVariant(row.m_listCount) : QVariant();
   default:
     break;
   }
@@ -166,7 +168,7 @@ QVariant TodoListModel::data(const QModelIndex &p_index, int p_role) const {
       return (row.m_expanded ? tr("%1, %2 lists, %3 incomplete tasks, expanded")
                              : tr("%1, %2 lists, %3 incomplete tasks, collapsed"))
           .arg(title)
-          .arg(group->m_listCount)
+          .arg(row.m_listCount)
           .arg(row.m_incompleteCount);
     }
     return title;
@@ -186,6 +188,9 @@ QVariant TodoListModel::data(const QModelIndex &p_index, int p_role) const {
     title = tr("Planned");
     break;
   case TodoViewKind::All:
+    title = tr("All");
+    break;
+  case TodoViewKind::Tasks:
     title = tr("Tasks");
     break;
   }
@@ -237,10 +242,11 @@ void TodoListModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
   m_rows.append({TodoViewKind::MyDay});
   m_rows.append({TodoViewKind::Important});
   m_rows.append({TodoViewKind::Planned});
-  m_rows.append({TodoViewKind::All});
+  m_rows.append({TodoViewKind::Tasks});
 
   if (m_document.isValid()) {
     const auto &lists = std::as_const(m_document.m_lists);
+    const auto *defaultList = m_document.defaultTaskList();
     const auto appendGroup = [&](int p_groupIndex) {
       const auto &group = m_document.m_groups.at(p_groupIndex);
       const bool expanded =
@@ -255,17 +261,23 @@ void TodoListModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
       for (int listIndex = group.m_firstList; listIndex < group.m_firstList + group.m_listCount;
            ++listIndex) {
         const auto &list = lists.at(listIndex);
+        const bool isDefault = &list == defaultList;
+        if (groupRow >= 0 && !isDefault) {
+          ++m_rows[groupRow].m_listCount;
+        }
         Row row{TodoViewKind::List, listIndex, p_groupIndex, 0, expanded};
         for (const auto &item : list.m_items) {
           if (item.m_fields.m_checked || !matchesFilters(item, list, groupMatches, p_projection)) {
             continue;
           }
           ++row.m_incompleteCount;
-          if (groupRow >= 0) {
+          if (groupRow >= 0 && !isDefault) {
             ++m_rows[groupRow].m_incompleteCount;
           }
-          ++m_rows[3].m_incompleteCount;
-          if (matchesView(item, list, TodoViewKind::MyDay, {}, p_projection.m_today)) {
+          if (isDefault) {
+            ++m_rows[3].m_incompleteCount;
+          }
+          if (p_projection.m_today.isValid() && item.m_fields.m_myDay == p_projection.m_today) {
             ++m_rows[0].m_incompleteCount;
           }
           if (item.m_fields.m_important) {
@@ -275,7 +287,9 @@ void TodoListModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
             ++m_rows[2].m_incompleteCount;
           }
         }
-        m_rows.append(row);
+        if (!isDefault) {
+          m_rows.append(row);
+        }
       }
     };
     // Project custom groups before root lists without changing source indexes or order.
@@ -299,7 +313,7 @@ void TodoListModel::setGroupExpanded(const QString &p_key, bool p_expanded) {
   if (first < 0 || m_rows.at(first).m_expanded == p_expanded) {
     return;
   }
-  const int last = first + groupAt(first)->m_listCount;
+  const int last = first + m_rows.at(first).m_listCount;
   for (int row = first; row <= last; ++row) {
     m_rows[row].m_expanded = p_expanded;
   }
@@ -312,6 +326,12 @@ int TodoListModel::rowForKey(const QString &p_key) const {
 }
 
 int TodoListModel::rowForView(TodoViewKind p_view, const QString &p_listKey) const {
+  if (p_view == TodoViewKind::List) {
+    const auto *defaultList = m_document.defaultTaskList();
+    if (defaultList && defaultList->m_key == p_listKey) {
+      p_view = TodoViewKind::Tasks;
+    }
+  }
   for (int row = 0; row < m_rows.size(); ++row) {
     if (m_rows.at(row).m_view != p_view ||
         (m_rows.at(row).m_group >= 0 && m_rows.at(row).m_list < 0)) {
@@ -411,8 +431,8 @@ bool TodoListModel::decodeDrop(const QMimeData *p_data, Qt::DropAction p_action,
   if (dragKind == DragKind::Group) {
     // The gap before the first root list is the end of the custom groups, not nesting.
     const auto *targetGroup = atEnd ? nullptr : groupAt(targetRow);
-    const bool atGroupEnd = atEnd || (targetGroup && targetGroup->m_isDefault &&
-                                      m_rows.at(targetRow).m_list == targetGroup->m_firstList);
+    const bool atGroupEnd =
+        atEnd || (targetGroup && targetGroup->m_isDefault && groupAt(targetRow - 1) != targetGroup);
     if (p_parent.isValid() || (!atGroupEnd && listAt(targetRow))) {
       return false;
     }
@@ -458,9 +478,8 @@ bool TodoListModel::decodeDrop(const QMimeData *p_data, Qt::DropAction p_action,
       beforeKey = m_document.m_lists.at(beforeList).m_key;
     }
     if (targetGroup == groupAt(sourceRow)) {
-      const int insertion =
-          beforeList >= 0 ? beforeList : targetGroup->m_firstList + targetGroup->m_listCount;
-      unchanged = insertion == source.m_list || insertion == source.m_list + 1;
+      const auto *next = groupAt(sourceRow + 1) == targetGroup ? listAt(sourceRow + 1) : nullptr;
+      unchanged = beforeKey == key || beforeKey == (next ? next->m_key : QString());
     }
   }
   if (p_drop) {
@@ -729,9 +748,17 @@ void TodoTaskModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
   m_document = p_document;
   m_projection = p_projection;
   m_editable = p_editable && m_document.isValid();
-  m_reorderingEnabled = m_editable && m_projection.m_view == TodoViewKind::List &&
-                        m_projection.m_sort == TodoSortOrder::Manual && !hasFilters(m_projection) &&
-                        m_document.findList(m_projection.m_listKey);
+  const auto *defaultList = m_document.defaultTaskList();
+  m_reorderingListKey.clear();
+  if (m_editable && m_projection.m_sort == TodoSortOrder::Manual && !hasFilters(m_projection)) {
+    const auto *list = m_projection.m_view == TodoViewKind::Tasks ? defaultList
+                       : m_projection.m_view == TodoViewKind::List
+                           ? m_document.findList(m_projection.m_listKey)
+                           : nullptr;
+    if (list) {
+      m_reorderingListKey = list->m_key;
+    }
+  }
   m_revision = p_revision;
   ++m_snapshot;
   ++m_dragSnapshot;
@@ -753,7 +780,7 @@ void TodoTaskModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
       for (int itemIndex = 0; itemIndex < list.m_items.size(); ++itemIndex) {
         const auto &item = list.m_items.at(itemIndex);
         if ((!filtered && !matchesView(item, list, m_projection.m_view, m_projection.m_listKey,
-                                       m_projection.m_today)) ||
+                                       m_projection.m_today, defaultList)) ||
             !matchesFilters(item, list, groupMatches, m_projection)) {
           continue;
         }
@@ -864,7 +891,7 @@ const TodoItem *TodoTaskModel::itemAt(int p_row) const {
   return &m_document.m_lists.at(row.m_list).m_items.at(row.m_item);
 }
 
-bool TodoTaskModel::isReorderingEnabled() const { return m_reorderingEnabled; }
+bool TodoTaskModel::isReorderingEnabled() const { return !m_reorderingListKey.isEmpty(); }
 
 QStringList TodoTaskModel::mimeTypes() const { return {TaskMimeType}; }
 
@@ -906,7 +933,7 @@ bool TodoTaskModel::decodeDrop(const QMimeData *p_data, Qt::DropAction p_action,
   stream >> version >> identity >> snapshot >> revision >> listKey >> key;
   if (stream.status() != QDataStream::Ok || !stream.atEnd() || version != DragFormatVersion ||
       identity != m_dragIdentity || snapshot != m_dragSnapshot || revision != m_revision ||
-      listKey != m_projection.m_listKey) {
+      listKey != m_reorderingListKey) {
     return false;
   }
   const auto *item = itemAt(rowForKey(key));
@@ -963,7 +990,7 @@ bool TodoTaskModel::dropMimeData(const QMimeData *p_data, Qt::DropAction p_actio
   if (currentNextKey == beforeKey) {
     return true;
   }
-  const auto listKey = m_projection.m_listKey;
+  const auto listKey = m_reorderingListKey;
   emit moveRequested(key, listKey, beforeKey, m_revision);
   return true;
 }

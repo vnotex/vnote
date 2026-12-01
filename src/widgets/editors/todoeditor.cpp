@@ -327,7 +327,7 @@ public:
       planned.moveTo(x, 7);
       planned.lineTo(x, 17);
     }
-    auto &home = m_icons[static_cast<int>(TodoViewKind::All)];
+    auto &home = m_icons[static_cast<int>(TodoViewKind::Tasks)];
     home.moveTo(3, 11);
     home.lineTo(12, 2);
     home.lineTo(21, 11);
@@ -358,7 +358,7 @@ public:
           QColor(p_theme->paletteColor(QStringLiteral("base#error#fg")));
       m_iconColors[static_cast<int>(TodoViewKind::Planned)] =
           QColor(p_theme->paletteColor(QStringLiteral("base#success#fg")));
-      m_iconColors[static_cast<int>(TodoViewKind::All)] = m_foreground;
+      m_iconColors[static_cast<int>(TodoViewKind::Tasks)] = m_foreground;
       p_view->viewport()->update();
     };
     refreshColors();
@@ -371,7 +371,7 @@ public:
     initStyleOption(&option, p_index);
     const bool group = p_index.data(TodoListModel::GroupRole).toBool();
     const auto view = p_index.data(TodoListModel::ViewKindRole).value<TodoViewKind>();
-    const bool separator = !group && view == TodoViewKind::All;
+    const bool separator = !group && view == TodoViewKind::Tasks;
     const bool selected = option.state & QStyle::State_Selected;
     const bool hovered = option.state & QStyle::State_MouseOver;
     const bool enabled = option.state & QStyle::State_Enabled;
@@ -486,14 +486,14 @@ public:
   QSize sizeHint(const QStyleOptionViewItem &p_option, const QModelIndex &p_index) const override {
     const bool separator =
         !p_index.data(TodoListModel::GroupRole).toBool() &&
-        p_index.data(TodoListModel::ViewKindRole).value<TodoViewKind>() == TodoViewKind::All;
+        p_index.data(TodoListModel::ViewKindRole).value<TodoViewKind>() == TodoViewKind::Tasks;
     return QSize(0, qMax(44, p_option.fontMetrics.height() + 24) + (separator ? 16 : 0));
   }
 
 private:
-  QPainterPath m_icons[5];
+  QPainterPath m_icons[static_cast<int>(TodoViewKind::Tasks) + 1];
   QPainterPath m_groupIcon;
-  QColor m_iconColors[5];
+  QColor m_iconColors[static_cast<int>(TodoViewKind::Tasks) + 1];
   QColor m_foreground;
   QColor m_activeForeground;
   QColor m_activeBackground;
@@ -1178,7 +1178,13 @@ void TodoEditor::refresh() {
     const auto &document = m_controller->getDocument();
     const auto *group = document.findGroup(projection.m_groupKey);
     if (group && group->m_isDefault && group->m_listCount > 0) {
-      groupRow = listModel->rowForKey(document.m_lists.at(group->m_firstList).m_key);
+      for (int i = 0; i < listModel->rowCount(); ++i) {
+        const auto *root = listModel->listAt(i);
+        if (root && document.groupForList(*root) == group) {
+          groupRow = i;
+          break;
+        }
+      }
     }
   }
   const int selectedRow =
@@ -1367,7 +1373,7 @@ void TodoEditor::refreshQuickAdd() {
                           (!planned || m_addDueDate.isValid()));
   const auto destination = quickAddDestination();
   const auto *list = !m_controller           ? nullptr
-                     : destination.isEmpty() ? m_controller->getDefaultTaskList()
+                     : destination.isEmpty() ? m_controller->getDocument().defaultTaskList()
                                              : m_controller->getDocument().findList(destination);
   const auto listName = list ? qualifiedListName(m_controller->getDocument(), *list)
                         : destination.isEmpty() ? tr("Tasks")
@@ -1403,7 +1409,7 @@ void TodoEditor::showQuickAddListMenu() {
   }
   const auto token = gesture();
   const auto &document = m_controller->getDocument();
-  const auto *defaultList = m_controller->getDefaultTaskList();
+  const auto *defaultList = document.defaultTaskList();
   const auto destination = quickAddDestination();
   auto *menu = named(new QMenu(this), "todoSelectListMenu", tr("Select List"));
   menu->setAttribute(Qt::WA_DeleteOnClose);
@@ -2371,7 +2377,8 @@ void TodoEditor::moveList(const QString &p_key, int p_direction) {
   const auto &document = m_controller->getDocument();
   const auto *list = document.findList(p_key);
   const auto *group = list ? document.groupForList(*list) : nullptr;
-  if (!group) {
+  const auto *defaultList = document.defaultTaskList();
+  if (!group || list == defaultList) {
     return;
   }
   const auto &lists = document.m_lists;
@@ -2383,7 +2390,10 @@ void TodoEditor::moveList(const QString &p_key, int p_direction) {
       break;
     }
   }
-  const int target = position + p_direction;
+  int target = position + p_direction;
+  if (target >= group->m_firstList && target < end && &lists[target] == defaultList) {
+    target += p_direction;
+  }
   if (position < 0 || target < group->m_firstList || target >= end) {
     return;
   }

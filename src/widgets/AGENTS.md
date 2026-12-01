@@ -1011,10 +1011,15 @@ with the effective list/date in their tooltips. Their menus change only the draf
 requires OK. A chosen date applies in every view; only unfiltered Planned requires one.
 Explicit list/date choices survive view changes and failed adds, and clear after a successful add
 or buffer replacement. The open real list is the implicit destination; smart/search/tag-filter
-views instead use the default Tasks list. The renamed Tasks smart view still combines every list.
+views instead use the default Tasks list. The built-in Tasks entry shows only that list and its
+incomplete count; its backing list is omitted from ordinary sidebar rows. My Day, Important,
+Planned and search remain cross-list, as does the sticker's calendar date projection.
 The default list is created only on an add, with its group/task in one undo transaction. Its optional
-`todo-list.default:true` marker survives rename/move but not duplication. Existing default-group
-lists titled Tasks can be adopted on the first default add; opening a file never rewrites it.
+`todo-list.default:true` marker survives rename/move but not duplication. Only that marker identifies
+default storage: an ordinary user-created list named Tasks is never adopted or hidden by its title.
+Source navigation to default storage selects the built-in Tasks entry. Group badges, collapse and
+list reordering follow visible children rather than the hidden backing list. Opening a file never
+rewrites it.
 No saved configuration changes or migration are needed. The My Day mark's tooltip and accessible
 description retain the stored date even when it is not today, before a user replaces it. Step
 rows fit the 320px details pane without outer horizontal scrolling.
