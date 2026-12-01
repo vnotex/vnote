@@ -260,11 +260,25 @@ closes admission and suppresses delivery immediately; running parses release the
 completion and drain asynchronously before final clearance. Never block the GUI waiting for
 cmark or reset a finished QFutureWatcher to a default future to release its result.
 
+`CodeBlockHighlightController` schedules page-scoped KSyntax token batches through the shared
+`vte::SyntaxHighlighting` component. Native-only theme snapshots and protected buffer/profile
+authorization never come from the browser. Workers receive immutable input and a protected
+operation lease, not GUI objects or services; isolated engine state and source buffers are
+released before the lease. A document replacement sends source-free cancellation for the old
+live page round even after the native generation advances, so its worker barrier can drain.
+
+`codeTokensInstalled` completes successful batches, including zero-block rounds;
+`codeHighlightTerminated` settles failures/cancellations. Code-block actions finish independently
+on both paths and also work when syntax highlighting is disabled. The viewer core reports a
+failed/cancelled round instead of document readiness, then starts its queued replacement.
+Source code/math coloring stays inside vtextedit and never requests a WebEngine helper.
+
 ## Markdown JS Jobs
 
 `MarkdownWebJobController` is a per-editor QObject receiving `ServiceLocator` and the buffer.
-It owns typed preview, code/math highlighting, stylesheet and HTML-to-Markdown
-requests. Heading anchors use the native controller without requiring WebEngine. Views only emit intents, provide geometry/session observations, and display results.
+It owns typed graph/math image previews and HTML-to-Markdown requests. Heading anchors use the
+native controller without requiring WebEngine. Views emit intents, provide geometry/session
+observations, and display results; syntax tokenization is not a browser job.
 The existing document models remain authoritative; the controller never constructs a QWidget.
 
 For each request, prefer the authorized current ready reader session. Otherwise ordinary notes

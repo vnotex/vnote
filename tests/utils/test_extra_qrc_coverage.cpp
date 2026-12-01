@@ -24,8 +24,8 @@
 //
 //   * src/data/extra/web/pdf.js/ — see above.
 //   * src/data/extra/themes/latex-light/ and .../latex-dark/ — a bundled theme
-//     is ~33 hand-added <file> lines (palette.json, interface.qss, web.css,
-//     highlight.css, text-editor.theme, README.md and 27 SVGs). A missed SVG
+//     has hand-added entries for palette.json, interface.qss, web.css,
+//     text-editor.theme, syntax themes, README.md and SVGs. A missed SVG
 //     does not fail anything: interface.qss url()s resolve to a missing qrc
 //     path and the affected control simply renders without its indicator.
 //     The expected set is derived from the directory listing, never a count,

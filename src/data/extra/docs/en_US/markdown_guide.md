@@ -149,7 +149,9 @@ Here is another sentence within the quote.
 **Notes**:
 
 * `lang` is optional to specify the language of the code; if not specified, VNote won't highlight the code
-    * For a detailed supported languages list, please visit [Prism](https://prismjs.com/#supported-languages)
+    * Source editing, reading and export use the bundled KSyntaxHighlighting definitions and syntax themes
+    * Language names and aliases are case-insensitive; examples include `cpp`, `javascript` / `js`, `python` / `py`, `rust` / `rs`, `bash` / `sh` and `powershell` / `ps1`
+    * Unknown languages remain plain text; diagram language tags still select their diagram renderer
 * It is always a good practice to add one empty line before the whole fenced code block
 
 ### Diagrams

@@ -45,14 +45,10 @@ private slots:
   void standardContextMenuIconsFollowThemeChanges();
 
   void getWebStyles_returnsOnlyWebCss();
-  void getSyntaxStyles_returnsOnlyHighlightCss();
-  void getWebStyles_and_getSyntaxStyles_areDisjoint();
+  void markdownSyntaxTheme_followsCurrentTheme();
   void getWebStyles_includesCurrentThemeWebCss();
-  void getSyntaxStyles_includesCurrentThemeHighlightCss();
   void styleCounts_matchThemesShippingThatFile();
   void styleEntries_haveDisplayNameAndExistingFile();
-  void styleLists_data();
-  void styleLists();
 
   void alternatingRowsFollowThemeChanges_data();
   void alternatingRowsFollowThemeChanges();
@@ -308,29 +304,15 @@ void TestThemeService::getWebStyles_returnsOnlyWebCss() {
   QVERIFY2(!styles.isEmpty(), "expected at least one web style");
   for (const auto &s : styles) {
     QCOMPARE(QFileInfo(s.second).fileName(), QStringLiteral("web.css"));
-    QVERIFY2(!s.second.endsWith(QStringLiteral("highlight.css")),
-             "web list must exclude highlight");
   }
 }
 
-void TestThemeService::getSyntaxStyles_returnsOnlyHighlightCss() {
+void TestThemeService::markdownSyntaxTheme_followsCurrentTheme() {
   vnotex::ThemeService svc(makeConfig());
-  const auto styles = svc.getSyntaxStyles();
-  QVERIFY2(!styles.isEmpty(), "expected at least one syntax style");
-  for (const auto &s : styles) {
-    QCOMPARE(QFileInfo(s.second).fileName(), QStringLiteral("highlight.css"));
-    QVERIFY2(!s.second.endsWith(QStringLiteral("web.css")), "syntax list must exclude web.css");
-  }
-}
-
-void TestThemeService::getWebStyles_and_getSyntaxStyles_areDisjoint() {
-  vnotex::ThemeService svc(makeConfig());
-  QSet<QString> webPaths;
-  for (const auto &s : svc.getWebStyles()) {
-    webPaths.insert(s.second);
-  }
-  for (const auto &s : svc.getSyntaxStyles()) {
-    QVERIFY2(!webPaths.contains(s.second), "web and syntax style paths must not intersect");
+  for (const auto &theme : svc.getAllThemes()) {
+    svc.switchTheme(theme.m_name);
+    QCOMPARE(svc.getMarkdownEditorHighlightTheme(),
+             svc.getCurrentTheme().getMarkdownEditorHighlightTheme());
   }
 }
 
@@ -348,38 +330,18 @@ void TestThemeService::getWebStyles_includesCurrentThemeWebCss() {
   QVERIFY2(found, "current theme web.css must appear in getWebStyles()");
 }
 
-void TestThemeService::getSyntaxStyles_includesCurrentThemeHighlightCss() {
-  vnotex::ThemeService svc(makeConfig());
-  const auto currentHighlight = svc.getFile(vnotex::Theme::File::HighlightStyleSheet);
-  QVERIFY(!currentHighlight.isEmpty());
-  bool found = false;
-  for (const auto &s : svc.getSyntaxStyles()) {
-    if (s.second == currentHighlight) {
-      found = true;
-      break;
-    }
-  }
-  QVERIFY2(found, "current theme highlight.css must appear in getSyntaxStyles()");
-}
-
 void TestThemeService::styleCounts_matchThemesShippingThatFile() {
   vnotex::ThemeService svc(makeConfig());
 
   int expectedWeb = 0;
-  int expectedSyntax = 0;
   for (const auto &th : svc.getAllThemes()) {
     if (!vnotex::Theme::getFile(th.m_folderPath, vnotex::Theme::File::WebStyleSheet).isEmpty()) {
       ++expectedWeb;
-    }
-    if (!vnotex::Theme::getFile(th.m_folderPath, vnotex::Theme::File::HighlightStyleSheet)
-             .isEmpty()) {
-      ++expectedSyntax;
     }
   }
 
   // Fixture has no web_styles/ search dir, so web count == #themes shipping web.css.
   QCOMPARE(svc.getWebStyles().size(), expectedWeb);
-  QCOMPARE(svc.getSyntaxStyles().size(), expectedSyntax);
 }
 
 void TestThemeService::styleEntries_haveDisplayNameAndExistingFile() {
@@ -391,29 +353,6 @@ void TestThemeService::styleEntries_haveDisplayNameAndExistingFile() {
     }
   };
   check(svc.getWebStyles());
-  check(svc.getSyntaxStyles());
-}
-
-void TestThemeService::styleLists_data() {
-  QTest::addColumn<bool>("web");
-  QTest::addColumn<QString>("expectedBasename");
-  QTest::addColumn<QString>("forbiddenBasename");
-  QTest::newRow("web") << true << QStringLiteral("web.css") << QStringLiteral("highlight.css");
-  QTest::newRow("syntax") << false << QStringLiteral("highlight.css") << QStringLiteral("web.css");
-}
-
-void TestThemeService::styleLists() {
-  QFETCH(bool, web);
-  QFETCH(QString, expectedBasename);
-  QFETCH(QString, forbiddenBasename);
-
-  vnotex::ThemeService svc(makeConfig());
-  const auto styles = web ? svc.getWebStyles() : svc.getSyntaxStyles();
-  QVERIFY(!styles.isEmpty());
-  for (const auto &s : styles) {
-    QCOMPARE(QFileInfo(s.second).fileName(), expectedBasename);
-    QVERIFY(QFileInfo(s.second).fileName() != forbiddenBasename);
-  }
 }
 
 // -------- interface.qss token resolution, across every bundled theme --------

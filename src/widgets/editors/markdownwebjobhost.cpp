@@ -52,7 +52,6 @@ struct MarkdownWebJobHost::ProtectedRuntime {
   WebEngineProfileService::ProtectedPage profile;
   WebViewer *view = nullptr;
   WebViewJobSession *session = nullptr;
-  QByteArray highlightCss;
 };
 
 MarkdownWebJobHost::MarkdownWebJobHost(ServiceLocator &p_services, const Buffer2 &p_buffer,
@@ -102,8 +101,7 @@ WebViewService::Bootstrap MarkdownWebJobHost::createSharedRuntime(ServiceLocator
     const auto &markdown = config->getEditorConfig().getMarkdownEditorConfig();
     // A new immutable endpoint needs the current theme even when the editor
     // revision is unchanged; theme identity is not part of the template cache key.
-    templates->updateMarkdownViewerTemplate(markdown, theme->fetchWebStyleSheet(),
-                                            theme->getFile(Theme::File::HighlightStyleSheet), true);
+    templates->updateMarkdownViewerTemplate(markdown, theme->fetchWebStyleSheet(), true);
     auto *adapter = new MarkdownViewerAdapter(p_services, p_page);
     p_channel->registerObject(QStringLiteral("vxAdapter"), adapter);
     if (templates->getMarkdownViewerTemplate().isEmpty()) {
@@ -129,11 +127,11 @@ WebViewService::Bootstrap MarkdownWebJobHost::createSharedRuntime(ServiceLocator
 void MarkdownWebJobHost::ensureProtectedSession() {
   if (!m_buffer.isEncrypted() || !m_buffer.isValid() || !m_buffer.acquireProtectedLease()) {
     releaseProtectedSession();
-    emit protectedSessionReady(nullptr, {});
+    emit protectedSessionReady(nullptr);
     return;
   }
   if (m_protected) {
-    emit protectedSessionReady(m_protected->session, m_protected->highlightCss);
+    emit protectedSessionReady(m_protected->session);
     return;
   }
   auto *profiles = m_services.get<WebEngineProfileService>();
@@ -141,7 +139,7 @@ void MarkdownWebJobHost::ensureProtectedSession() {
   auto *theme = m_services.get<ThemeService>();
   auto *config = m_services.get<ConfigMgr2>();
   if (!profiles || !templates || !theme || !config) {
-    emit protectedSessionReady(nullptr, {});
+    emit protectedSessionReady(nullptr);
     return;
   }
   m_protected = std::make_unique<ProtectedRuntime>();
@@ -149,7 +147,7 @@ void MarkdownWebJobHost::ensureProtectedSession() {
   runtime.profile = profiles->createProtectedProfile(m_buffer, this);
   if (!runtime.profile.profile) {
     m_protected.reset();
-    emit protectedSessionReady(nullptr, {});
+    emit protectedSessionReady(nullptr);
     return;
   }
   QColor background(theme->optionalPaletteColor(
@@ -162,17 +160,9 @@ void MarkdownWebJobHost::ensureProtectedSession() {
       runtime.profile.token, runtime.profile.nonce, theme->getCurrentTheme().name(),
       qGray(background.rgb()) < 128,
       config->getEditorConfig().getMarkdownEditorConfig().getMathRenderer(), resources);
-  for (auto it = resources.cbegin(); it != resources.cend(); ++it) {
-    if (it.key().startsWith(QStringLiteral("/app/themes/")) &&
-        it.key().endsWith(QStringLiteral("/highlight.css"))) {
-      runtime.highlightCss = it.value();
-      break;
-    }
-  }
-  if (html.isEmpty() || runtime.highlightCss.isEmpty() ||
-      !profiles->setProtectedDocument(runtime.profile.profile, html, resources)) {
+  if (html.isEmpty() || !profiles->setProtectedDocument(runtime.profile.profile, html, resources)) {
     releaseProtectedSession();
-    emit protectedSessionReady(nullptr, {});
+    emit protectedSessionReady(nullptr);
     return;
   }
   runtime.view = new WebViewer(config, background, 1.0, nullptr, runtime.profile.profile);
@@ -195,13 +185,18 @@ void MarkdownWebJobHost::ensureProtectedSession() {
   adapter->setProtectedView(true);
   auto *profile = runtime.profile.profile;
   adapter->setProtectedTypstAuthorization(runtime.profile.isAuthorized);
+  adapter->setProtectedSyntaxContext(m_buffer, runtime.profile.isAuthorized);
   connect(profiles, &WebEngineProfileService::protectedProfileRevoked, adapter,
           [adapter, profile](QWebEngineProfile *p_profile) {
-            if (p_profile == profile)
+            if (p_profile == profile) {
               adapter->revokeProtectedTypst();
+              adapter->revokeProtectedSyntax();
+            }
           });
   connect(profile, &QObject::destroyed, adapter, &MarkdownViewerAdapter::revokeProtectedTypst);
   connect(profiles, &QObject::destroyed, adapter, &MarkdownViewerAdapter::revokeProtectedTypst);
+  connect(profile, &QObject::destroyed, adapter, &MarkdownViewerAdapter::revokeProtectedSyntax);
+  connect(profiles, &QObject::destroyed, adapter, &MarkdownViewerAdapter::revokeProtectedSyntax);
   channel->registerObject(QStringLiteral("vxAdapter"), adapter);
   page->setWebChannel(channel);
   runtime.session = new WebViewJobSession(page, channel, page);
@@ -210,7 +205,7 @@ void MarkdownWebJobHost::ensureProtectedSession() {
   runtime.view->show();
   validateRuntimeOnLoad(page, runtime.session);
   page->load(runtime.profile.url);
-  emit protectedSessionReady(runtime.session, runtime.highlightCss);
+  emit protectedSessionReady(runtime.session);
 }
 
 void MarkdownWebJobHost::releaseProtectedSession() {

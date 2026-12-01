@@ -635,6 +635,7 @@ add_library(markdown_web_job_test_support STATIC
   ${CMAKE_SOURCE_DIR}/src/gui/services/vxpdfschemehandler.cpp
   ${CMAKE_SOURCE_DIR}/src/widgets/outlineprovider.cpp
   ${CMAKE_SOURCE_DIR}/src/controllers/markdownwebjobcontroller.cpp
+  ${CMAKE_SOURCE_DIR}/src/controllers/codeblockhighlightcontroller.cpp
   ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
   ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
   ${CMAKE_SOURCE_DIR}/src/widgets/editors/markdownvieweradapter.cpp
@@ -658,6 +659,16 @@ target_include_directories(markdown_web_job_test_support PUBLIC
 )
 target_link_libraries(markdown_web_job_test_support PUBLIC
   Qt6::WebEngineWidgets Qt6::WebChannel Qt6::Svg core_configs core_services VTextEdit
+)
+
+add_qt_test(test_codeblockhighlightcontroller
+  SOURCES test_codeblockhighlightcontroller.cpp
+  LINKS markdown_web_job_test_support Qt6::Concurrent vxcore
+  GUILESS
+)
+add_custom_command(TARGET test_codeblockhighlightcontroller POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_FILE:VTextEdit> $<TARGET_FILE_DIR:test_codeblockhighlightcontroller>
 )
 add_qt_test(test_markdownwebjobcontroller
   SOURCES test_markdownwebjobcontroller.cpp

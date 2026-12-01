@@ -1343,7 +1343,8 @@ an already scheduled full parse, otherwise parse directly without editor project
 
 `MarkdownViewerAdapter::setRenderedHtml()` publishes a fragment plus an opaque producer token
 into the existing page shell. `DocumentRenderer` sanitizes and installs it, discovers code nodes,
-and starts the existing Prism/math/diagram workers. Keep ordinary XSS policy and protected
+and starts the native `codehighlight` worker alongside math/diagram workers. Code tokens use
+generated KSyntax CSS, never a bundled `highlight.css`. Keep ordinary XSS policy and protected
 inert-DOM/resource restrictions: native HTML is not trusted HTML. Emoji shortcodes stay literal;
 existing cmark syntax, including wikilinks, is enabled in reader and export.
 Protected notes retain the established fixed profile: HTML/linkify on, soft newlines unless the
@@ -1768,13 +1769,14 @@ nonce and off-the-record profile. Publish the replacement before revoking the ol
 destroy old pages before their profile, and retain the editor, draft and undo history.
 Restore saved splitter sizes after viewer readiness, which otherwise redistributes live-preview panes.
 Discard pending sizes on read/edit or edit-view-mode changes so hidden-pane sizes cannot collapse a new layout.
-Edit-mode external syntax highlighting parses the same template-owned bundled `highlight.css`
-through the existing adapter; encrypted notes must never read the installed/custom stylesheet.
-Install the per-editor code/math palette after viewer readiness, including a lazily created editor.
-Theme changes reset stylesheet state before reload; generation and adapter checks reject obsolete
-CSS callbacks. Installing changed colors invalidates vtextedit's source-text and applied-format
-caches and rehighlights unchanged blocks without replacing text, selection or undo history.
-Ordinary editing retains the same cache keys and lookups; no per-block theme hashing is needed.
+Source code and LaTeX/Typst display-math coloring use `vte::SyntaxHighlighting` directly; they
+do not start WebEngine or parse a stylesheet. Reader/export code batches use the same native
+theme snapshot and generated token CSS in the application-owned style slot. Protected batches
+require the native profile authorization and buffer-operation lease; the browser cannot select
+theme files or syntax search paths, and its bundled-resource/CSP restrictions remain unchanged.
+Theme changes retire stale browser work and invalidate source-token/applied-format caches,
+rehighlighting unchanged text without replacing selection or undo history. There is no
+installed/custom Prism stylesheet load or external CSS palette callback.
 
 **HTML5 fullscreen remains disabled.** Enabling
 `QWebEngineSettings::FullScreenSupportEnabled` advertises it to every web view

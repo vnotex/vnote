@@ -14,20 +14,38 @@ class VXCore extends EventEmitter {
         this.kickedOff = false;
 
         this.initialized = false;
+        this.initializing = false;
+        this.windowLoaded = document.readyState === 'complete';
 
         this.os = VXCore.detectOS();
 
         window.addEventListener('load', () => {
             console.log('window load finished');
 
-            this.initOnLoad();
-
-            this.initialized = true;
-
-            // Signal out.
-            this.emit('initialized');
-            this.emit('ready');
+            this.windowLoaded = true;
+            this.tryInitialize();
         });
+    }
+
+    // Subclasses may require a transport as well as the loaded DOM. Both
+    // prerequisite owners call this barrier; neither initializes helpers alone.
+    canInitialize() {
+        return true;
+    }
+
+    tryInitialize() {
+        if (this.initialized || this.initializing || !this.windowLoaded || !this.canInitialize()) {
+            return;
+        }
+        this.initializing = true;
+        try {
+            this.initOnLoad();
+            this.initialized = true;
+        } finally {
+            this.initializing = false;
+        }
+        this.emit('initialized');
+        this.emit('ready');
     }
 
     // Base implementation of initOnLoad - can be overridden by subclasses

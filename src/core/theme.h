@@ -19,7 +19,6 @@ public:
     Palette = 0,
     QtStyleSheet,
     WebStyleSheet,
-    HighlightStyleSheet,
     TextEditorStyle,
     EditorHighlightStyle,
     MarkdownEditorHighlightStyle,
@@ -78,9 +77,7 @@ private:
     // Will be ignored if EditorHighlightStyle file exists within the theme.
     QString m_editorHighlightTheme;
 
-    // Use for MarkdownEditor code block highlight.
-    // If not specified, will use m_editorHighlightTheme.
-    // Valid only when KSyntaxCodeBlockHighlighter is used.
+    // Shared Markdown source/read/export syntax theme; falls back to the editor theme.
     QString m_markdownEditorHighlightTheme;
 
     // Whether this theme needs to backfill current standard palette to the theme palette.

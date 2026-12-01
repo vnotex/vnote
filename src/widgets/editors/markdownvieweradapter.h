@@ -16,12 +16,15 @@
 #include <optional>
 
 #include <core/global.h>
+#include <vtextedit/syntaxhighlighting.h>
 
 namespace vte {
 class TypstFragmentRenderer;
 }
 
 namespace vnotex {
+class Buffer2;
+class CodeBlockHighlightController;
 class ServiceLocator;
 struct SourcePosition;
 
@@ -73,13 +76,17 @@ public:
   void setProtectedTypstAuthorization(std::function<bool()> p_authorize);
   void revokeProtectedTypst();
 
+  // Native-only syntax policy: the page cannot choose a theme, buffer or profile.
+  void setSyntaxHighlightTheme(const vte::SyntaxHighlighting::ThemeSnapshot &p_theme);
+  QString syntaxStyleSheet() const;
+  void setProtectedSyntaxContext(const Buffer2 &p_buffer, std::function<bool()> p_authorize);
+  void revokeProtectedSyntax();
+
   // Native render token and the exact UTF-8 source parsed for this HTML.
   void setRenderedHtml(QString p_generation, const QString &p_html, int p_lineNumber = -1,
                        const QByteArray &p_source = QByteArray());
   const QString &documentGeneration() const { return m_generation; }
-  bool isDocumentReady() const {
-    return isReady() && !m_generation.isEmpty() && m_finishedGeneration == m_generation;
-  }
+  bool isDocumentReady() const;
 
   void scrollToPosition(const Position &p_pos);
 
@@ -125,6 +132,11 @@ public slots:
   void activateLink(const QString &p_generation, const QString &p_url);
 
   void setWorkFinished(const QString &p_generation);
+  void setWorkFailed(const QString &p_generation, const QString &p_error);
+  void setWorkCancelled(const QString &p_generation);
+
+  void highlightCodeBlocks(const QString &p_requestId, const QString &p_generation,
+                           const QJsonArray &p_blocks);
 
   void setPresentationState(bool p_active, const QString &p_error);
 
@@ -202,6 +214,9 @@ signals:
 
   void typstReady(const QString &p_id, const QJsonObject &p_result);
 
+  void codeBlocksHighlighted(const QString &p_requestId, const QString &p_generation,
+                             const QJsonObject &p_result);
+
   // The toggle of the task list item at 0-based source line @p_lineNumber was
   // rejected; the web side should restore the checkbox state.
   void taskListToggleRejected(const QString &p_generation, int p_lineNumber);
@@ -215,6 +230,8 @@ signals:
 
   // All rendering work has finished.
   void workFinished();
+  void workFailed(const QString &p_error);
+  void workCancelled();
 
   void headingsChanged();
 
@@ -258,6 +275,10 @@ private:
 
   void dispatchHtml(QString p_generation);
 
+  void initializeSyntaxHighlighting();
+  void terminateWork(const QString &p_generation, const QString &p_error, bool p_cancelled);
+  void retireSavedContent();
+
   void scrollToLine(int p_lineNumber);
 
   void scrollToAnchor(const QString &p_anchor);
@@ -272,6 +293,8 @@ private:
 
   QString m_generation;
   QString m_finishedGeneration;
+  QString m_settledGeneration;
+  QString m_installedGeneration;
   QString m_pendingHtml;
   QByteArray m_source;
   int m_pendingLineNumber = -1;
@@ -308,6 +331,8 @@ private:
   bool m_typstInFlight = false;
   bool m_retiringTypst = false;
 
+  CodeBlockHighlightController *m_codeHighlightController = nullptr;
+  quint64 m_syntaxPageEpoch = 0;
   ServiceLocator *m_services = nullptr; // Non-owning; set by ServiceLocator-aware constructor
 };
 } // namespace vnotex

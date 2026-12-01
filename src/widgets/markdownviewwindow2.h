@@ -273,12 +273,6 @@ private:
 
   MarkdownViewerAdapter *adapter() const;
 
-  void handleExternalMathHighlightRequest(int p_idx, quint64 p_timeStamp, const QString &p_text);
-
-  // Fetch the Prism .token styles for external math highlighting. Fenced code
-  // is highlighted natively by the editor's KSyntax backend.
-  void ensureExternalHighlightStyles();
-
   void onPrintFinished(bool p_succeeded);
 
   int getEditLineNumber() const;
@@ -433,12 +427,6 @@ private:
   bool m_outlineDocumentReset = false;
   bool m_applyingOutlineSourceEdit = false;
   QSharedPointer<OutlineSourceEditReceipt> m_pendingOutlineSourceEdit;
-
-  // Whether external code-block highlight styles have been fetched from the theme.
-  // Reset on theme change so styles are re-initialized from the new theme.
-  bool m_codeBlockStylesInitialized = false;
-  bool m_codeBlockStylesPending = false;
-  quint64 m_highlightStyleGeneration = 0;
 
   // Image tracking for obsolete-image cleanup. Both sets hold the EXACT
   // markdown destination string, which may be a note-relative local path or a

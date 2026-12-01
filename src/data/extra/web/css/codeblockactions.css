@@ -1,11 +1,79 @@
 /* Code block action buttons — collapse / copy toolbar */
 
+div.code-toolbar {
+  position: relative;
+}
+
+div.code-toolbar > .toolbar {
+  position: absolute;
+  top: .3em;
+  right: .2em;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity .15s ease-in-out;
+}
+
+div.code-toolbar:hover > .toolbar,
+div.code-toolbar:focus-within > .toolbar {
+  opacity: 1;
+}
+
+/* Theme web.css remains the sole owner of ordinary code padding and fonts. */
+pre.vx-codeblock {
+  position: relative;
+}
+
+pre.vx-codeblock > code {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+pre.vx-codeblock.vx-code-wrap > code,
+.vx-code-wrap pre.vx-codeblock > code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+pre.vx-codeblock.vx-code-numbered {
+  padding-inline-start: var(--vx-code-gutter-width);
+}
+
+pre.vx-codeblock > .vx-code-gutter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--vx-code-gutter-width);
+  box-sizing: border-box;
+  border-right: 1px solid;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+pre.vx-codeblock > .vx-code-gutter > span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding-right: .75ch;
+  text-align: right;
+  white-space: nowrap;
+}
+
+pre.vx-codeblock > .vx-code-gutter > span::before {
+  content: attr(data-line);
+}
+
 /* Icon button base */
 div.code-toolbar > .toolbar .vx-codeblock-action-btn {
   background: none;
   border: none;
   cursor: pointer;
   padding: 4px;
+  color: inherit;
+  font: inherit;
+  line-height: normal;
 }
 
 div.code-toolbar > .toolbar .vx-codeblock-action-btn svg {
@@ -38,7 +106,7 @@ div.code-toolbar.vx-collapsed::after {
   right: 0;
   height: 2em;
   pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--vx-code-bg, #f5f2f0));
+  background: linear-gradient(to bottom, transparent, var(--vx-code-bg));
   z-index: 1;
 }
 
@@ -64,4 +132,16 @@ div.code-toolbar > .toolbar .vx-codeblock-action-btn.vx-copied .vx-icon-copy {
 
 div.code-toolbar > .toolbar .vx-codeblock-action-btn.vx-copied .vx-icon-check {
   display: block;
+}
+
+@media print {
+  div.code-toolbar > .toolbar,
+  div.code-toolbar.vx-collapsed::after {
+    display: none;
+  }
+
+  div.code-toolbar > pre {
+    max-height: none !important;
+    overflow: visible !important;
+  }
 }

@@ -17,6 +17,10 @@ class MarkdownViewerCore extends VXCore {
         this.ongoingWorkers = new Set();
         this.finishingRound = false;
         this.exportInProgress = false;
+        this.roundOutcome = null;
+        this.on('codeHighlightTerminated', (generation, status, error) => {
+            this.setRoundOutcome(generation, status, error);
+        });
 
         this.pendingData = {
             document: null,
@@ -32,6 +36,10 @@ class MarkdownViewerCore extends VXCore {
 
         // Dict mapping from {id, index} to callback for renderGraph().
         this.renderGraphCallbacks = {}
+    }
+
+    canInitialize() {
+        return !!window.vxMarkdownAdapter;
     }
 
     initOnLoad() {
@@ -97,6 +105,17 @@ class MarkdownViewerCore extends VXCore {
         p_worker.register(this);
     }
 
+    setRoundOutcome(p_generation, p_status, p_error) {
+        if (p_generation !== this.documentGeneration || this.numOfOngoingWorkers === 0
+            || (p_status !== 'error' && p_status !== 'cancelled')) {
+            return;
+        }
+        // A failure is never downgraded by a subsequent cancellation.
+        if (!this.roundOutcome || p_status === 'error') {
+            this.roundOutcome = {status: p_status, error: p_error || ''};
+        }
+    }
+
     finishWorker(p_name, p_generation) {
         if (p_generation !== this.documentGeneration || !this.ongoingWorkers.delete(p_name)) {
             return;
@@ -109,8 +128,14 @@ class MarkdownViewerCore extends VXCore {
         // reentrant bridge/event listeners and explicitly empty pending HTML.
         this.finishingRound = true;
         try {
-            this.emit('fullMarkdownRendered');
-            window.vxMarkdownAdapter.setWorkFinished(p_generation);
+            if (this.roundOutcome?.status === 'error') {
+                window.vxMarkdownAdapter.setWorkFailed(p_generation, this.roundOutcome.error);
+            } else if (this.roundOutcome?.status === 'cancelled') {
+                window.vxMarkdownAdapter.setWorkCancelled(p_generation);
+            } else {
+                this.emit('fullMarkdownRendered');
+                window.vxMarkdownAdapter.setWorkFinished(p_generation);
+            }
         } finally {
             Promise.resolve().then(() => {
                 this.finishingRound = false;
@@ -154,7 +179,7 @@ class MarkdownViewerCore extends VXCore {
         if (window.vxPresentation) {
             window.vxPresentation.setActive(false);
         }
-        if (this.exportInProgress || this.numOfOngoingWorkers > 0
+        if (this.exportInProgress || this.numOfOngoingWorkers > 0 || this.roundOutcome
             || this.pendingData.document !== null || this.documentGeneration === null) {
             return;
         }
@@ -189,7 +214,7 @@ class MarkdownViewerCore extends VXCore {
     }
 
     kickOffMarkdown() {
-        if (this.kickedOff) {
+        if (this.kickedOff || !this.initialized || !window.vxMarkdownAdapter) {
             return;
         }
 
@@ -216,6 +241,7 @@ class MarkdownViewerCore extends VXCore {
             return;
         }
         this.documentGeneration = p_generation;
+        this.roundOutcome = null;
         this.pendingData.document = null;
         this.ongoingWorkers = new Set(this.workers.keys());
         this.numOfOngoingWorkers = this.ongoingWorkers.size;
@@ -471,7 +497,7 @@ class MarkdownViewerCore extends VXCore {
     saveContent(p_generation) {
         if (p_generation !== this.documentGeneration || !this.initialized
             || this.numOfOngoingWorkers > 0 || this.pendingData.document !== null
-            || this.exportInProgress) {
+            || this.exportInProgress || this.roundOutcome) {
             return;
         }
         if (window.vxPresentation) {

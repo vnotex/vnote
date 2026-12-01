@@ -90,20 +90,8 @@ QString HtmlTemplateService::fillScriptTag(const QString &p_scriptFile) {
       .arg(url.toString());
 }
 
-void HtmlTemplateService::fillThemeStyles(QString &p_template, const QString &p_webStyleSheetFile,
-                                          const QString &p_highlightStyleSheetFile) {
-  QString styles;
-  styles += fillStyleTag(p_webStyleSheetFile);
-  styles += fillStyleTag(p_highlightStyleSheetFile);
-
-  if (!styles.isEmpty()) {
-    p_template.replace(QStringLiteral("<!-- VX_THEME_STYLES_PLACEHOLDER -->"), styles);
-  }
-}
-
 void HtmlTemplateService::fillThemeStylesWithContent(QString &p_template,
-                                                     const QString &p_webStyleContent,
-                                                     const QString &p_highlightStyleSheetFile) {
+                                                     const QString &p_webStyleContent) {
   QString styles;
   if (!p_webStyleContent.isEmpty()) {
     // Defensive: reject content containing </style> to prevent template injection.
@@ -113,10 +101,8 @@ void HtmlTemplateService::fillThemeStylesWithContent(QString &p_template,
       styles += QStringLiteral("<style type=\"text/css\">\n%1\n</style>\n").arg(p_webStyleContent);
     }
   }
-  styles += fillStyleTag(p_highlightStyleSheetFile); // highlight CSS unchanged: still <link>
-  if (!styles.isEmpty()) {
-    p_template.replace(QStringLiteral("<!-- VX_THEME_STYLES_PLACEHOLDER -->"), styles);
-  }
+  styles += QStringLiteral("<style id=\"vx-syntax-style\" type=\"text/css\"></style>\n");
+  p_template.replace(QStringLiteral("<!-- VX_THEME_STYLES_PLACEHOLDER -->"), styles);
 }
 
 void HtmlTemplateService::fillGlobalStyles(QString &p_template, const WebResource &p_resource,
@@ -249,8 +235,7 @@ void HtmlTemplateService::updatePdfViewerTemplate(const PdfViewerConfig &p_confi
                                                   const QString &p_themeCss,
                                                   const QString &p_webStyleContent, bool p_force) {
   if (!p_force && p_config.revision() == m_pdfViewerTemplate.m_revision &&
-      p_themeCss == m_pdfViewerThemeCss &&
-      p_webStyleContent == m_pdfViewerWebStyleContent) {
+      p_themeCss == m_pdfViewerThemeCss && p_webStyleContent == m_pdfViewerWebStyleContent) {
     return;
   }
 
@@ -281,8 +266,7 @@ void HtmlTemplateService::generatePdfViewerTemplate(const PdfViewerConfig &p_con
     return;
   }
 
-  const auto themeStyles =
-      p_themeCss + QLatin1Char('\n') + pdfScrollBarStyles(p_webStyleContent);
+  const auto themeStyles = p_themeCss + QLatin1Char('\n') + pdfScrollBarStyles(p_webStyleContent);
   if (!themeStyles.trimmed().isEmpty()) {
     // Same defensive guard fillThemeStylesWithContent uses: content that closes
     // the style element would let a palette value inject markup.
@@ -302,7 +286,6 @@ void HtmlTemplateService::generatePdfViewerTemplate(const PdfViewerConfig &p_con
 
 void HtmlTemplateService::updateMarkdownViewerTemplate(const MarkdownEditorConfig &p_config,
                                                        const QString &p_webStyleContent,
-                                                       const QString &p_highlightStyleSheetFile,
                                                        bool p_force) {
   if (!p_force && p_config.revision() == m_markdownViewerTemplate.m_revision) {
     return;
@@ -321,8 +304,7 @@ void HtmlTemplateService::updateMarkdownViewerTemplate(const MarkdownEditorConfi
   }
 
   fillGlobalStyles(m_markdownViewerTemplate.m_template, viewerResource, QString());
-  fillThemeStylesWithContent(m_markdownViewerTemplate.m_template, p_webStyleContent,
-                             p_highlightStyleSheetFile);
+  fillThemeStylesWithContent(m_markdownViewerTemplate.m_template, p_webStyleContent);
 
   {
     MarkdownWebGlobalOptions opts;
@@ -465,7 +447,7 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
                          QStringLiteral("web/js/markdownviewer.js"),
                          QStringLiteral("web/js/xss.min.js"),
                          QStringLiteral("web/js/documentrenderer.js"),
-                         QStringLiteral("web/js/prism.js"),
+                         QStringLiteral("web/js/codeblockhighlighter.js"),
                          QStringLiteral("web/js/codeblockactions.js"),
                          QStringLiteral("web/js/mermaid.js"),
                          QStringLiteral("web/js/flowchart.js/raphael.min.js"),
@@ -483,16 +465,13 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
                          QStringLiteral("web/js/typst.js"),
                          QStringLiteral("web/js/markdownwebjobs.js")};
   scripts += c_presentationScripts;
-  const QStringList lazyScripts = {QStringLiteral("web/js/prism/prism.min.js"),
-                                   QStringLiteral("web/js/katex/katex.min.js"),
+  const QStringList lazyScripts = {QStringLiteral("web/js/katex/katex.min.js"),
                                    QStringLiteral("web/js/mermaid/mermaid.min.js"),
                                    QStringLiteral("web/js/wavedrom/theme-default.js"),
                                    QStringLiteral("web/js/wavedrom/wavedrom.min.js"),
                                    QStringLiteral("web/js/viz.js/viz.js"),
                                    QStringLiteral("web/js/viz.js/full.render.js")};
-  QStringList styles = {QStringLiteral("web/css/globalstyles.css"),
-                        webStylePath,
-                        themePath + QStringLiteral("/highlight.css"),
+  QStringList styles = {QStringLiteral("web/css/globalstyles.css"), webStylePath,
                         QStringLiteral("web/css/imageviewer.css"),
                         QStringLiteral("web/css/markdowndocument.css"),
                         QStringLiteral("web/css/codeblockactions.css")};
@@ -503,12 +482,6 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
     auto bytes = path == webStylePath ? webStyle : readBundled(path);
     if (bytes.isEmpty()) {
       return QString();
-    }
-    if (path == QStringLiteral("web/js/prism.js")) {
-      // This tag is made by our bundled loader, never by note-generated HTML.
-      bytes.replace("let scriptNode = document.createElement('script');",
-                    "let scriptNode = document.createElement('script');\n"
-                    "    scriptNode.nonce = document.currentScript.nonce;");
     }
     resources.insert(QStringLiteral("/app/") + path, bytes);
   }
@@ -597,7 +570,7 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
   html.replace(QStringLiteral("<script type=\"text/javascript\">"),
                QStringLiteral("<script nonce=\"%1\" type=\"text/javascript\">").arg(p_nonce));
   html.replace(QStringLiteral("/* VX_GLOBAL_STYLES_PLACEHOLDER */"), QString());
-  html.replace(QStringLiteral("<!-- VX_THEME_STYLES_PLACEHOLDER -->"), QString());
+  fillThemeStylesWithContent(html, QString());
   html.replace(QStringLiteral("/* VX_GLOBAL_OPTIONS_PLACEHOLDER */"), globalOptions);
   html.replace(QStringLiteral("<!-- VX_STYLES_PLACEHOLDER -->"), styleTags);
   html.replace(QStringLiteral("<!-- VX_SCRIPTS_PLACEHOLDER -->"), scriptTags);

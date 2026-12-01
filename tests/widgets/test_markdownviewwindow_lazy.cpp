@@ -24,6 +24,7 @@
 #include <QPrinter>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QRectF>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QSet>
@@ -42,11 +43,17 @@
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QWebChannel>
+#include <QWebEnginePage>
 #include <QWebEngineProfile>
+#include <QWebEngineSettings>
+#include <QWebEngineUrlRequestInfo>
+#include <QWebEngineUrlRequestInterceptor>
 #include <QWebEngineView>
 #include <QWindow>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
+#include <atomic>
 #include <memory>
 
 #include <controllers/markdownrendercontroller.h>
@@ -69,6 +76,7 @@
 #include <core/services/syncworkqueuemanager.h>
 #include <core/sessionconfig.h>
 #include <core/theme.h>
+#include <export/exporter.h>
 #include <export/webviewexporter.h>
 #include <gui/services/themeservice.h>
 #include <gui/services/vxpdfschemehandler.h>
@@ -92,6 +100,30 @@ using namespace vnotex;
 
 namespace tests {
 namespace {
+// Reopened exports may read only their relocated output folder, never the app's
+// installation, profile, source note or network. Native token CSS must stand alone.
+class OfflineExportRequests : public QWebEngineUrlRequestInterceptor {
+public:
+  explicit OfflineExportRequests(const QString &p_directory)
+      : m_directory(QDir(p_directory).absolutePath() + QLatin1Char('/')) {}
+
+  void interceptRequest(QWebEngineUrlRequestInfo &p_request) override {
+    const auto url = p_request.requestUrl();
+    if (url.scheme() == QStringLiteral("data") || url.scheme() == QStringLiteral("blob") ||
+        url.scheme() == QStringLiteral("about") ||
+        (url.isLocalFile() && url.toLocalFile().startsWith(m_directory, Qt::CaseInsensitive)))
+      return;
+    m_denied.store(true, std::memory_order_relaxed);
+    p_request.block(true);
+  }
+
+  bool denied() const { return m_denied.load(std::memory_order_relaxed); }
+
+private:
+  const QString m_directory;
+  std::atomic_bool m_denied{false};
+};
+
 class NativeShell : public QWidget {
 public:
   bool m_recreatePending = false;
@@ -216,6 +248,16 @@ QColor sourceTokenColor(MarkdownEditor *p_editor, int p_line, int p_column = 0) 
   return {};
 }
 
+QColor nativeTokenColor(const vte::SyntaxHighlighting::Result &p_result, qsizetype p_offset) {
+  for (const auto &token : p_result.tokens) {
+    if (token.offset <= p_offset && p_offset < token.offset + token.length) {
+      const auto &foreground = p_result.styles.at(token.styleIndex).format.foreground();
+      return foreground.style() == Qt::NoBrush ? QColor() : foreground.color();
+    }
+  }
+  return {};
+}
+
 void appendDraft(MarkdownEditor *p_editor, const QString &p_text) {
   auto *edit = p_editor->getTextEdit();
   auto cursor = edit->textCursor();
@@ -289,6 +331,8 @@ private slots:
   void noteLinkOpeningReview_data();
   void noteLinkOpeningReview();
   void assistanceBeforeReader();
+  void sourceOnlySyntaxWithoutWebRuntime_data();
+  void sourceOnlySyntaxWithoutWebRuntime();
   void mathNoteWithReadyRuntime_data();
   void mathNoteWithReadyRuntime();
   void endpointChangeReplaysCachedMath();
@@ -315,7 +359,12 @@ private slots:
   void editOnlyReplacementResumesHeadings();
   void unavailableReplacementCannotSaveOutgoingSource();
   void nativeHtmlExportIncludesEnhancements();
+  void nativeSyntaxHtmlExport_data();
+  void nativeSyntaxHtmlExport();
+  void nativeSyntaxHtmlExportFailure();
   void legacyResourcesKeepCustomization();
+  void syntaxResourceAvailability_data();
+  void syntaxResourceAvailability();
   void inactiveTabPreservesDraft_data();
   void inactiveTabPreservesDraft();
   void inactiveTimeoutLivePolicy();
@@ -1088,6 +1137,64 @@ void TestMarkdownViewWindowLazy::assistanceBeforeReader() {
   QVERIFY(!firstWindow.findChild<MarkdownViewer *>());
 }
 
+void TestMarkdownViewWindowLazy::sourceOnlySyntaxWithoutWebRuntime_data() {
+  QTest::addColumn<QString>("renderer");
+  QTest::addColumn<bool>("protectedNote");
+  for (const auto &renderer :
+       {QStringLiteral("katex"), QStringLiteral("mathjax"), QStringLiteral("typst")}) {
+    QTest::newRow(qPrintable(renderer + QStringLiteral("-ordinary"))) << renderer << false;
+    QTest::newRow(qPrintable(renderer + QStringLiteral("-protected"))) << renderer << true;
+  }
+}
+
+void TestMarkdownViewWindowLazy::sourceOnlySyntaxWithoutWebRuntime() {
+  QFETCH(QString, renderer);
+  QFETCH(bool, protectedNote);
+  markdownConfig().setInplacePreviewSources(MarkdownEditorConfig::NoInplacePreview);
+  markdownConfig().setMathRenderer(renderer);
+  const auto buffer = protectedNote ? openProtectedNote(QByteArrayLiteral("# Native source\n"))
+                                    : openNote(QStringLiteral("native-source.md"),
+                                               QByteArrayLiteral("# Native source\n"));
+  QVERIFY(buffer.isValid());
+  const int previousViews = webViewCount();
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  const auto math = renderer == QStringLiteral("typst") ? QStringLiteral("#let answer = 42")
+                                                        : QStringLiteral("\\frac{42}{17}");
+  appendDraft(editor,
+              QStringLiteral("\n```javascript\nconst answer = 42;\n```\n\n$$\n%1\n$$\n").arg(math));
+  const auto source = editor->getText();
+  const auto cursor = editor->getTextEdit()->textCursor();
+  const auto undo = editor->document()->availableUndoSteps();
+  const auto mathLine = editor->document()->find(math).blockNumber();
+  const auto numberColumn = math.indexOf(QStringLiteral("42"));
+  QTRY_VERIFY_WITH_TIMEOUT(sourceTokenColor(editor, 3).isValid() &&
+                               sourceTokenColor(editor, 3, 15).isValid() &&
+                               sourceTokenColor(editor, 3) != sourceTokenColor(editor, 3, 15),
+                           10000);
+  const bool typst = renderer == QStringLiteral("typst");
+  const auto delimiter = typst ? QStringLiteral("$") : QStringLiteral("$$");
+  const auto nativeSource = delimiter + QLatin1Char('\n') + math + QLatin1Char('\n') + delimiter;
+  vte::SyntaxHighlighting syntax(
+      vte::SyntaxHighlighting::resolveTheme(m_theme->getMarkdownEditorHighlightTheme()));
+  const auto expected = syntax.highlight(QStringView(nativeSource),
+                                         typst ? QStringLiteral("Typst") : QStringLiteral("LaTeX"));
+  QVERIFY2(expected.error.isEmpty(), qPrintable(expected.error));
+  for (const int column : {0, static_cast<int>(numberColumn)}) {
+    const auto color = nativeTokenColor(expected, delimiter.size() + 1 + column);
+    QVERIFY(color.isValid());
+    QTRY_COMPARE_WITH_TIMEOUT(sourceTokenColor(editor, mathLine, column), color, 10000);
+  }
+  QCOMPARE(editor->getText(), source);
+  QCOMPARE(editor->getTextEdit()->textCursor().position(), cursor.position());
+  QCOMPARE(editor->document()->availableUndoSteps(), undo);
+  QVERIFY(window.isModified());
+  QVERIFY(!window.findChild<MarkdownViewer *>());
+  QCOMPARE(webViewCount(), previousViews);
+}
+
 void TestMarkdownViewWindowLazy::mathNoteWithReadyRuntime_data() {
   QTest::addColumn<bool>("displayMath");
   QTest::newRow("inline") << false;
@@ -1126,6 +1233,11 @@ void TestMarkdownViewWindowLazy::mathNoteWithReadyRuntime() {
           [&](const QVector<QSharedPointer<vte::PreviewItem>> &p_items) { previews = p_items; });
   showWindow(window);
   QTRY_COMPARE_WITH_TIMEOUT(previews.size(), 3, 10000);
+  std::unique_ptr<vte::SyntaxHighlighting> syntax;
+  if (displayMath) {
+    syntax = std::make_unique<vte::SyntaxHighlighting>(
+        vte::SyntaxHighlighting::resolveTheme(m_theme->getMarkdownEditorHighlightTheme()));
+  }
   for (int i = 0; i < previews.size(); ++i) {
     QVERIFY(previews[i]);
     QVERIFY(!previews[i]->m_image.isNull());
@@ -1134,21 +1246,22 @@ void TestMarkdownViewWindowLazy::mathNoteWithReadyRuntime() {
       // Observe applied syntax styles, even if a result arrived during construction.
       const int line = 3 + i * 4;
       const int braceColumn = expressions[i].indexOf(QLatin1Char('{'));
-      QTRY_VERIFY_WITH_TIMEOUT(sourceTokenColor(editor, line).isValid() &&
-                                   sourceTokenColor(editor, line, braceColumn).isValid() &&
-                                   sourceTokenColor(editor, line) !=
-                                       sourceTokenColor(editor, line, braceColumn),
-                               10000);
+      const auto expected = syntax->highlight(QStringView(formulas[i]), QStringLiteral("LaTeX"));
+      QVERIFY2(expected.error.isEmpty(), qPrintable(expected.error));
+      for (const int column : {0, braceColumn}) {
+        const auto color = nativeTokenColor(expected, 3 + column);
+        QVERIFY(color.isValid());
+        QTRY_COMPARE_WITH_TIMEOUT(sourceTokenColor(editor, line, column), color, 10000);
+      }
     }
   }
   QSet<QString> submittedMath;
   for (const auto &request : requests) {
-    if (request[1].toString() == QStringLiteral("markdown.highlightMath")) {
+    if (request[1].toString() == QStringLiteral("markdown.previewMath")) {
       submittedMath.insert(request[2].toJsonObject().value(QStringLiteral("source")).toString());
     }
   }
-  QCOMPARE(submittedMath,
-           displayMath ? QSet<QString>(formulas.cbegin(), formulas.cend()) : QSet<QString>());
+  QCOMPARE(submittedMath, QSet<QString>(formulas.cbegin(), formulas.cend()));
   QCOMPARE(editor->getText(), QString::fromUtf8(source));
   QVERIFY(!window.isModified());
   QVERIFY(!window.findChild<MarkdownViewer *>());
@@ -1561,6 +1674,8 @@ void TestMarkdownViewWindowLazy::concealmentExperiencePrompt() {
 }
 
 void TestMarkdownViewWindowLazy::themeAndOptionsPreserveEditor() {
+  markdownConfig().setInplacePreviewSources(MarkdownEditorConfig::NoInplacePreview);
+  const int previousViews = webViewCount();
   const auto buffer = openNote(QStringLiteral("theme.md"), QByteArrayLiteral("# Theme\n"));
   const auto cleanBuffer =
       openNote(QStringLiteral("clean-theme.md"), QByteArrayLiteral("Plain note\n"));
@@ -1570,16 +1685,15 @@ void TestMarkdownViewWindowLazy::themeAndOptionsPreserveEditor() {
   Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
   showWindow(window);
   auto *editor = window.findChild<MarkdownEditor *>();
-  auto *jobs = window.findChild<MarkdownWebJobController *>();
-  QVERIFY(editor && jobs);
+  QVERIFY(editor);
   appendDraft(editor, QStringLiteral("\n```javascript\nconst color = 42;\n```\n\n"
                                      "$$\n\\alpha^2 + 42\n$$\n"));
   const auto source = editor->getText();
   auto *textEdit = editor->getTextEdit();
   const auto cursor = textEdit->textCursor();
   const auto undo = textEdit->document()->availableUndoSteps();
-  QSignalSpy highlighted(jobs, &MarkdownWebJobController::highlightMathReady);
-  QTRY_VERIFY_WITH_TIMEOUT(!highlighted.isEmpty(), 30000);
+  QTRY_VERIFY_WITH_TIMEOUT(sourceTokenColor(editor, 7).isValid(), 10000);
+  const auto oldMathColor = sourceTokenColor(editor, 7);
   QTRY_VERIFY_WITH_TIMEOUT(sourceTokenColor(editor, 3).isValid(), 30000);
   const auto oldColor = sourceTokenColor(editor, 3);
   m_theme->switchTheme(QStringLiteral("vscode-dark"));
@@ -1587,6 +1701,8 @@ void TestMarkdownViewWindowLazy::themeAndOptionsPreserveEditor() {
   QVERIFY(!cleanWindow.findChild<MarkdownViewer *>());
   QTRY_VERIFY_WITH_TIMEOUT(
       sourceTokenColor(editor, 3).isValid() && sourceTokenColor(editor, 3) != oldColor, 30000);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      sourceTokenColor(editor, 7).isValid() && sourceTokenColor(editor, 7) != oldMathColor, 10000);
   QVERIFY(!window.findChild<MarkdownViewer *>());
   QCOMPARE(editor->getText(), source);
   QCOMPARE(textEdit->textCursor().position(), cursor.position());
@@ -1603,6 +1719,7 @@ void TestMarkdownViewWindowLazy::themeAndOptionsPreserveEditor() {
   QCOMPARE(editor->getText(), source);
   QCOMPARE(textEdit->textCursor().position(), cursor.position());
   QCOMPARE(textEdit->document()->availableUndoSteps(), undo);
+  QCOMPARE(webViewCount(), previousViews);
   textEdit->document()->undo();
   QCOMPARE(editor->getText(), QStringLiteral("# Theme\n"));
 }
@@ -2348,6 +2465,259 @@ void TestMarkdownViewWindowLazy::nativeHtmlExportIncludesEnhancements() {
   QVERIFY(html.contains(QStringLiteral(":smile:")));
 }
 
+void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport_data() {
+  QTest::addColumn<bool>("embedStyles");
+  QTest::addColumn<bool>("explicitTheme");
+  QTest::newRow("embedded-follow-current") << true << false;
+  QTest::newRow("linked-follow-current") << false << false;
+  QTest::newRow("embedded-explicit-snapshot") << true << true;
+  QTest::newRow("linked-explicit-snapshot") << false << true;
+}
+
+void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport() {
+  QFETCH(bool, embedStyles);
+  QFETCH(bool, explicitTheme);
+  markdownConfig().setHtmlTagEnabled(true);
+  const auto code = QString::fromUtf8("const answer = 42;\n\t/* multiline\n comment */\n"
+                                      "const text = \"<tag>&\xF0\x9F\x98\x80\";\n\n");
+  const auto raw = QStringLiteral("def answer():\n\treturn 42");
+  const auto source = QStringLiteral("# Standalone syntax\n\n```javascript\n%1```\n\n"
+                                     "<pre><code class=\"language-python\">%2</code></pre>\n")
+                          .arg(code, raw.toHtmlEscaped());
+  const auto buffer = openNote(QStringLiteral("standalone-syntax.md"), source.toUtf8());
+  QVERIFY(buffer.isValid());
+  ExportInput input;
+  input.file.filePath = buffer.resolvedPath();
+  input.file.fileName = QStringLiteral("standalone-syntax.md");
+  input.file.fileTypeName = QStringLiteral("Markdown");
+  input.content = source;
+  ExportHtmlRequest request;
+  request.purpose = ExportHtmlPurpose::Standalone;
+  request.options.m_htmlOption.m_completePage = true;
+  request.options.m_htmlOption.m_embedStyles = embedStyles;
+  request.options.m_htmlOption.m_embedImages = false;
+  request.options.m_htmlOption.m_addOutlinePanel = false;
+  request.options.m_syntaxHighlightTheme =
+      explicitTheme ? vte::SyntaxHighlighting::resolveTheme(QString()).name : QString();
+  QString diagnostic;
+  request.options.m_syntaxHighlighting = ExportSyntaxHighlighting::capture(
+      m_services, request.options.m_syntaxHighlightTheme, diagnostic);
+  QVERIFY2(request.options.m_syntaxHighlighting, qPrintable(diagnostic));
+  QVERIFY2(diagnostic.isEmpty(), qPrintable(diagnostic));
+  const auto snapshot = request.options.m_syntaxHighlighting;
+  vte::SyntaxHighlighting syntax(snapshot->theme);
+  const auto expected = syntax.highlight(QStringView(code), QStringLiteral("javascript"));
+  QVERIFY(expected.error.isEmpty() && !expected.tokens.isEmpty());
+  QTemporaryDir output(m_directory.filePath(QStringLiteral("syntax-output-XXXXXX")));
+  QTemporaryDir relocated(m_directory.filePath(QStringLiteral("syntax-offline-XXXXXX")));
+  QVERIFY(output.isValid() && relocated.isValid());
+  const auto outputFile = output.filePath(QStringLiteral("standalone.html"));
+  bool themeChanged = false;
+  {
+    WebViewExporter exporter(m_services, nullptr, nullptr);
+    QStringList errors;
+    connect(&exporter, &ExportRenderer::logRequested, this,
+            [&](const QString &p_message) { errors.append(p_message); });
+    // renderHtml's native parse/page load is asynchronous. Change the UI theme
+    // while it waits: both explicit and follow-current selections are already frozen.
+    QTimer::singleShot(0, &exporter, [&] {
+      m_theme->switchTheme(QStringLiteral("vscode-dark"));
+      themeChanged = true;
+    });
+    QVERIFY2(exporter.renderHtml(input, request, outputFile),
+             qPrintable(errors.join(QLatin1Char('\n'))));
+    QVERIFY(themeChanged);
+    QVERIFY(snapshot->styleSheet().contains(snapshot->theme.css));
+  }
+  const auto offlineFile = relocated.filePath(QStringLiteral("standalone.html"));
+  QVERIFY(QFile::copy(outputFile, offlineFile));
+  if (!embedStyles) {
+    const auto relative = QStringLiteral("standalone_files/styles.css");
+    QFile css(output.filePath(relative));
+    QVERIFY(css.open(QIODevice::ReadOnly));
+    const auto content = QString::fromUtf8(css.readAll());
+    QVERIFY(!content.isEmpty());
+    QVERIFY(content.contains(snapshot->theme.css));
+    QVERIFY(!content.contains(QStringLiteral("<tag>")));
+    QVERIFY(QDir().mkpath(relocated.filePath(QStringLiteral("standalone_files"))));
+    QVERIFY(QFile::copy(css.fileName(), relocated.filePath(relative)));
+  }
+  QVERIFY(output.remove());
+  OfflineExportRequests requests(relocated.path());
+  QWebEngineProfile profile;
+  profile.setUrlRequestInterceptor(&requests);
+  QWebEnginePage page(&profile);
+  page.settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);
+  QSignalSpy loaded(&page, &QWebEnginePage::loadFinished);
+  page.load(QUrl::fromLocalFile(offlineFile));
+  QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 10000);
+  QVERIFY(loaded.first().first().toBool());
+  const auto dom =
+      QJsonDocument::fromJson(evaluate(&page, QStringLiteral(R"JS(JSON.stringify((() => {
+    const blocks = Array.from(document.querySelectorAll('pre > code'), code => ({
+      text:code.textContent, unsafe:!!code.querySelector('tag, script'),
+      runs:Array.from(code.children, node => ({text:node.textContent,
+        color:getComputedStyle(node).color, bold:Number(getComputedStyle(node).fontWeight) >= 700,
+        italic:getComputedStyle(node).fontStyle === 'italic'}))
+    }));
+    return {blocks, links:Array.from(document.querySelectorAll('link[rel="stylesheet"]'),
+      link => link.getAttribute('href')), nativeBridge:!!window.vxMarkdownAdapter};
+  })()))JS"))
+                                  .toString()
+                                  .toUtf8())
+          .object();
+  const auto blocks = dom.value(QStringLiteral("blocks")).toArray();
+  QCOMPARE(blocks.size(), 2);
+  QCOMPARE(blocks.at(0).toObject().value(QStringLiteral("text")).toString(), code);
+  QCOMPARE(blocks.at(1).toObject().value(QStringLiteral("text")).toString(), raw);
+  for (const auto &block : blocks)
+    QVERIFY(!block.toObject().value(QStringLiteral("unsafe")).toBool());
+  QVERIFY(!dom.value(QStringLiteral("nativeBridge")).toBool());
+  const auto runs = blocks.first().toObject().value(QStringLiteral("runs")).toArray();
+  QCOMPARE(runs.size(), expected.tokens.size());
+  for (int i = 0; i < runs.size(); ++i) {
+    const auto run = runs.at(i).toObject();
+    const auto &token = expected.tokens.at(i);
+    const auto &format = expected.styles.at(token.styleIndex).format;
+    QCOMPARE(run.value(QStringLiteral("text")).toString(), code.mid(token.offset, token.length));
+    if (format.foreground().style() != Qt::NoBrush) {
+      const auto color = format.foreground().color();
+      QCOMPARE(
+          run.value(QStringLiteral("color")).toString(),
+          QStringLiteral("rgb(%1, %2, %3)").arg(color.red()).arg(color.green()).arg(color.blue()));
+    }
+    QCOMPARE(run.value(QStringLiteral("bold")).toBool(), format.fontWeight() >= QFont::Bold);
+    QCOMPARE(run.value(QStringLiteral("italic")).toBool(), format.fontItalic());
+  }
+  const auto links = dom.value(QStringLiteral("links")).toArray();
+  if (embedStyles) {
+    QVERIFY(links.isEmpty());
+  } else {
+    QVERIFY(links.contains(QStringLiteral("standalone_files/styles.css")));
+    for (const auto &link : links)
+      QVERIFY(QUrl(link.toString()).isRelative());
+  }
+  QVERIFY(!requests.denied());
+
+  // PDF consumes this same completed, relocated HTML; there is no native adapter
+  // left to recolor it or supply missing styles during printing.
+  const auto pdfPath = relocated.filePath(QStringLiteral("standalone.pdf"));
+  QSignalSpy printed(&page, &QWebEnginePage::pdfPrintingFinished);
+  page.printToPdf(pdfPath);
+  QTRY_COMPARE_WITH_TIMEOUT(printed.count(), 1, 10000);
+  QCOMPARE(printed.first().at(0).toString(), pdfPath);
+  QVERIFY(printed.first().at(1).toBool());
+  QPdfDocument pdf;
+  QCOMPARE(pdf.load(pdfPath), QPdfDocument::Error::None);
+  QCOMPARE(pdf.pageCount(), 1);
+  const auto pdfText = pdf.getAllText(0).text();
+  QVERIFY(pdfText.contains(QStringLiteral("const answer = 42;")));
+  QVERIFY(pdfText.contains(QStringLiteral("<tag>")));
+  QVERIFY(pdfText.contains(QStringLiteral("def answer():")));
+  // Measure the actual PDF glyphs, not the DOM's own gutter calculation: a
+  // trailing text-node rect can otherwise make consecutive printed numbers overlap.
+  const auto allText = pdf.getAllText(0);
+  QVector<QRectF> digits;
+  for (int i = allText.startIndex(); i < allText.endIndex(); ++i) {
+    const auto selected = pdf.getSelectionAtIndex(0, i, 1);
+    if (selected.text().size() == 1 && selected.text().front().isDigit() &&
+        !selected.boundingRectangle().isEmpty()) {
+      digits.append(selected.boundingRectangle());
+    }
+  }
+  QVERIFY(!digits.isEmpty());
+  const auto leftmost = std::min_element(digits.cbegin(), digits.cend(),
+                                         [](const QRectF &a, const QRectF &b) {
+                                           return a.center().x() < b.center().x();
+                                         })
+                            ->center()
+                            .x();
+  QVector<QRectF> gutters;
+  for (const auto &digit : digits) {
+    if (digit.center().x() < leftmost + 4)
+      gutters.append(digit);
+  }
+  QCOMPARE(gutters.size(), 7);
+  std::sort(gutters.begin(), gutters.end(),
+            [](const QRectF &a, const QRectF &b) { return a.center().y() < b.center().y(); });
+  for (int i = 1; i < gutters.size(); ++i) {
+    QVERIFY(gutters[i].center().y() - gutters[i - 1].center().y() >
+            qMin(gutters[i].height(), gutters[i - 1].height()) * 0.8);
+  }
+  const auto stringOffset = code.indexOf(QStringLiteral("<tag>"));
+  QColor stringColor;
+  for (const auto &token : expected.tokens) {
+    if (token.offset <= stringOffset && stringOffset < token.offset + token.length) {
+      stringColor = expected.styles.at(token.styleIndex).format.foreground().color();
+      break;
+    }
+  }
+  QVERIFY(stringColor.isValid() && stringColor.saturation() > 20);
+  const auto raster = pdf.render(0, QSize(1200, 1600)).convertToFormat(QImage::Format_RGB32);
+  QVERIFY(!raster.isNull());
+  int nativeColorPixels = 0;
+  for (int y = 0; y < raster.height() && nativeColorPixels <= 20; ++y) {
+    const auto *pixels = reinterpret_cast<const QRgb *>(raster.constScanLine(y));
+    for (int x = 0; x < raster.width() && nativeColorPixels <= 20; ++x) {
+      nativeColorPixels += qAbs(qRed(pixels[x]) - stringColor.red()) <= 8 &&
+                           qAbs(qGreen(pixels[x]) - stringColor.green()) <= 8 &&
+                           qAbs(qBlue(pixels[x]) - stringColor.blue()) <= 8;
+    }
+  }
+  QVERIFY(nativeColorPixels > 20);
+  QVERIFY(!requests.denied());
+  const auto artifacts = qEnvironmentVariable("VNOTE_TEST_SYNTAX_ARTIFACTS");
+  if (!artifacts.isEmpty()) {
+    QVERIFY(QDir().mkpath(artifacts));
+    QTemporaryDir capture(QDir(artifacts).filePath(QString::fromLatin1(QTest::currentDataTag()) +
+                                                   QStringLiteral("-XXXXXX")));
+    QVERIFY(capture.isValid());
+    capture.setAutoRemove(false);
+    QVERIFY(QFile::copy(offlineFile, capture.filePath(QStringLiteral("standalone.html"))));
+    if (!embedStyles) {
+      const auto relative = QStringLiteral("standalone_files/styles.css");
+      QVERIFY(QDir().mkpath(capture.filePath(QStringLiteral("standalone_files"))));
+      QVERIFY(QFile::copy(relocated.filePath(relative), capture.filePath(relative)));
+    }
+    QVERIFY(QFile::copy(pdfPath, capture.filePath(QStringLiteral("standalone.pdf"))));
+    QVERIFY(raster.save(capture.filePath(QStringLiteral("standalone.png"))));
+    qInfo() << "Native syntax artifacts:" << capture.path();
+  }
+}
+
+void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExportFailure() {
+  markdownConfig().setHtmlTagEnabled(true);
+  const auto source = QStringLiteral("<pre><code class=\"language-%1\">secret failure</code></pre>")
+                          .arg(QString(257, QLatin1Char('x')));
+  const auto buffer = openNote(QStringLiteral("syntax-failure.md"), source.toUtf8());
+  QVERIFY(buffer.isValid());
+  ExportInput input;
+  input.file.filePath = buffer.resolvedPath();
+  input.file.fileName = QStringLiteral("syntax-failure.md");
+  input.file.fileTypeName = QStringLiteral("Markdown");
+  input.content = source;
+  ExportHtmlRequest request;
+  request.purpose = ExportHtmlPurpose::Standalone;
+  request.options.m_htmlOption.m_addOutlinePanel = false;
+  const auto output = m_directory.filePath(QStringLiteral("failed-native-syntax.html"));
+  WebViewExporter exporter(m_services, nullptr, nullptr);
+  QStringList errors;
+  connect(&exporter, &ExportRenderer::logRequested, this,
+          [&](const QString &p_message) { errors.append(p_message); });
+  QVERIFY(!exporter.renderHtml(input, request, output));
+  QVERIFY(!errors.isEmpty());
+  QVERIFY(!QFileInfo::exists(output));
+  input.content = QStringLiteral("```cpp\nint recovered_value = 42;\n```\n");
+  const auto recovered = m_directory.filePath(QStringLiteral("recovered-native-syntax.html"));
+  QVERIFY2(exporter.renderHtml(input, request, recovered),
+           qPrintable(errors.join(QLatin1Char('\n'))));
+  QFile file(recovered);
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  const auto html = file.readAll();
+  QVERIFY(html.contains("recovered_value"));
+  QVERIFY(!html.contains("secret failure"));
+}
+
 void TestMarkdownViewWindowLazy::legacyResourcesKeepCustomization() {
   const auto scriptName = QStringLiteral("web/js/native-custom-smoke.js");
   const auto styleName = QStringLiteral("web/css/native-custom-smoke.css");
@@ -2387,9 +2757,7 @@ void TestMarkdownViewWindowLazy::legacyResourcesKeepCustomization() {
   viewer.insert(QStringLiteral("resources"), resources);
   config.insert(QStringLiteral("viewerResource"), viewer);
   markdownConfig().fromJson(config);
-  m_templates->updateMarkdownViewerTemplate(markdownConfig(), m_theme->fetchWebStyleSheet(),
-                                            m_theme->getFile(Theme::File::HighlightStyleSheet),
-                                            true);
+  m_templates->updateMarkdownViewerTemplate(markdownConfig(), m_theme->fetchWebStyleSheet(), true);
 
   const auto buffer = openNote(QStringLiteral("legacy-resources.md"),
                                QByteArrayLiteral("# Native customization\n\n- [x] retained\n"));
@@ -2411,6 +2779,104 @@ void TestMarkdownViewWindowLazy::legacyResourcesKeepCustomization() {
           .toBool());
 }
 
+void TestMarkdownViewWindowLazy::syntaxResourceAvailability_data() {
+  QTest::addColumn<int>("syntaxGroup"); // 0: enabled, 1: disabled, 2: absent.
+  QTest::addColumn<bool>("actionsEnabled");
+  QTest::addColumn<bool>("emptyDocument");
+  QTest::newRow("zero-code-blocks") << 0 << true << true;
+  QTest::newRow("disabled-syntax") << 1 << true << false;
+  QTest::newRow("absent-syntax") << 2 << true << false;
+  QTest::newRow("disabled-actions") << 0 << false << false;
+}
+
+void TestMarkdownViewWindowLazy::syntaxResourceAvailability() {
+  QFETCH(int, syntaxGroup);
+  QFETCH(bool, actionsEnabled);
+  QFETCH(bool, emptyDocument);
+  auto config = markdownConfig().toJson();
+  auto viewer = config.value(QStringLiteral("viewerResource")).toObject();
+  auto resources = viewer.value(QStringLiteral("resources")).toArray();
+  bool foundSyntax = false;
+  bool foundActions = false;
+  for (int i = resources.size() - 1; i >= 0; --i) {
+    auto resource = resources.at(i).toObject();
+    const auto scripts = resource.value(QStringLiteral("scripts")).toArray();
+    if (scripts.contains(QStringLiteral("web/js/codeblockhighlighter.js"))) {
+      foundSyntax = true;
+      if (syntaxGroup == 2) {
+        resources.removeAt(i);
+        continue;
+      }
+      resource.insert(QStringLiteral("enabled"), syntaxGroup == 0);
+    }
+    if (scripts.contains(QStringLiteral("web/js/codeblockactions.js"))) {
+      foundActions = true;
+      resource.insert(QStringLiteral("enabled"), actionsEnabled);
+    }
+    resources[i] = resource;
+  }
+  QVERIFY(foundSyntax && foundActions);
+  viewer.insert(QStringLiteral("resources"), resources);
+  config.insert(QStringLiteral("viewerResource"), viewer);
+  markdownConfig().fromJson(config);
+  m_templates->updateMarkdownViewerTemplate(markdownConfig(), m_theme->fetchWebStyleSheet(), true);
+  const auto code = QStringLiteral("const answer = 42;\n// second\n// third\n// fourth\n");
+  const auto source =
+      QStringLiteral("# Resource round\n\n") +
+      (emptyDocument ? QString() : QStringLiteral("```javascript\n%1```\n").arg(code));
+  const auto buffer = openNote(QStringLiteral("syntax-resources.md"), source.toUtf8());
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Read);
+  showWindow(window);
+  auto *reader = window.findChild<MarkdownViewer *>();
+  QVERIFY(reader);
+  QVERIFY(waitForRenderedHeading(reader, QStringLiteral("Resource round")));
+  QCOMPARE(evaluate(reader->page(), QStringLiteral("vxcore.numOfOngoingWorkers")).toInt(), 0);
+  QVERIFY(!evaluate(reader->page(), QStringLiteral("vxcore.finishingRound")).toBool());
+  if (emptyDocument) {
+    QCOMPARE(
+        evaluate(reader->page(), QStringLiteral("document.querySelectorAll('pre > code').length"))
+            .toInt(),
+        0);
+    return;
+  }
+  QCOMPARE(
+      evaluate(reader->page(), QStringLiteral("document.querySelector('pre > code').textContent"))
+          .toString(),
+      code);
+  QCOMPARE(evaluate(reader->page(), QStringLiteral("!!document.querySelector('pre > code > span')"))
+               .toBool(),
+           syntaxGroup == 0);
+  QCOMPARE(
+      evaluate(reader->page(), QStringLiteral("!!document.querySelector('.vx-copy-btn')")).toBool(),
+      actionsEnabled);
+  QCOMPARE(evaluate(reader->page(), QStringLiteral("!!document.querySelector('.vx-collapse-btn')"))
+               .toBool(),
+           actionsEnabled);
+  if (actionsEnabled) {
+    QVERIFY(evaluate(reader->page(), QStringLiteral(R"JS((() => {
+      const button = document.querySelector('.vx-collapse-btn');
+      button.click();
+      const collapsed = button.getAttribute('aria-expanded') === 'false';
+      button.click();
+      return collapsed && button.getAttribute('aria-expanded') === 'true';
+    })())JS"))
+                .toBool());
+    reader->setFocus(Qt::OtherFocusReason);
+    QVERIFY(evaluate(reader->page(), QStringLiteral(R"JS((() => {
+      const button = document.querySelector('.vx-copy-btn');
+      button.focus();
+      return document.activeElement === button;
+    })())JS"))
+                .toBool());
+    auto *input = reader->focusProxy();
+    QVERIFY(input);
+    // Clipboard writes require a real user gesture, not a script-generated click.
+    QTest::keyClick(input, Qt::Key_Space);
+    QTRY_COMPARE(QApplication::clipboard()->text(), code);
+  }
+}
+
 void TestMarkdownViewWindowLazy::protectedLockWithoutReader() {
   const auto buffer = openProtectedNote(QByteArrayLiteral("# Protected draft\n"));
   QVERIFY(buffer.isValid() && buffer.isEncrypted());
@@ -2423,10 +2889,17 @@ void TestMarkdownViewWindowLazy::protectedLockWithoutReader() {
   QVERIFY(editor && jobs && host);
   QPointer<WebViewJobSession> fallback;
   connect(host, &MarkdownWebJobHost::protectedSessionReady, &window,
-          [&](WebViewJobSession *p_session, const QByteArray &) { fallback = p_session; });
-  QSignalSpy highlighted(jobs, &MarkdownWebJobController::highlightMathReady);
+          [&](WebViewJobSession *p_session) { fallback = p_session; });
+  bool mathPixels = false;
+  auto *helper = window.findChild<PreviewHelper *>();
+  QVERIFY(helper);
+  connect(helper, &PreviewHelper::inplacePreviewMathBlockUpdated, &window,
+          [&](const QVector<QSharedPointer<vte::PreviewItem>> &p_items) {
+            for (const auto &item : p_items)
+              mathPixels |= item && !item->m_image.isNull();
+          });
   appendDraft(editor, QStringLiteral("\n$$\n\\alpha^2 + 42\n$$\n"));
-  QTRY_VERIFY_WITH_TIMEOUT(!highlighted.isEmpty(), 30000);
+  QTRY_VERIFY_WITH_TIMEOUT(mathPixels, 30000);
   QVERIFY(fallback);
   QVERIFY(fallback->property("markdownJobProtected").toBool());
   QCOMPARE(webViewCount(), previousViews + 1);
@@ -2714,7 +3187,6 @@ void TestMarkdownViewWindowLazy::dormantModeChanges() {
                                  sourceTokenColor(editor, code.blockNumber()) !=
                                      sourceTokenColor(editor, code.blockNumber(), 16),
                              30000);
-    QSignalSpy highlighted(jobs, &MarkdownWebJobController::highlightMathReady);
     auto *helper = window.findChild<PreviewHelper *>();
     QVERIFY(helper);
     bool mathPixels = false;
@@ -2725,7 +3197,10 @@ void TestMarkdownViewWindowLazy::dormantModeChanges() {
               }
             });
     appendDraft(editor, QStringLiteral("\n$$\n\\alpha^2 + 42\n$$\n"));
-    QTRY_VERIFY_WITH_TIMEOUT(!highlighted.isEmpty() && mathPixels, 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(mathPixels, 30000);
+    const auto math = editor->document()->find(QStringLiteral("\\alpha^2 + 42"));
+    QVERIFY(!math.isNull());
+    QTRY_VERIFY_WITH_TIMEOUT(sourceTokenColor(editor, math.blockNumber()).isValid(), 10000);
     QVERIFY(!window.findChild<MarkdownViewer *>());
   }
   QVERIFY(window.isModified());
@@ -2851,7 +3326,7 @@ void TestMarkdownViewWindowLazy::inactiveProtectedResources() {
   QPointer<QWebEngineProfile> fallbackProfile;
   int fallbackCreations = 0;
   connect(host, &MarkdownWebJobHost::protectedSessionReady, &window,
-          [&](WebViewJobSession *p_session, const QByteArray &) {
+          [&](WebViewJobSession *p_session) {
             ++fallbackCreations;
             fallback = p_session;
             if (p_session) {
@@ -2861,9 +3336,17 @@ void TestMarkdownViewWindowLazy::inactiveProtectedResources() {
               }
             }
           });
-  QSignalSpy highlighted(jobs, &MarkdownWebJobController::highlightMathReady);
-  appendDraft(editor, QStringLiteral("\n$$\n\\alpha^2 + 42\n$$\n"));
-  QTRY_VERIFY_WITH_TIMEOUT(!highlighted.isEmpty(), 30000);
+  bool mathPixels = false;
+  auto *helper = window.findChild<PreviewHelper *>();
+  QVERIFY(helper);
+  connect(helper, &PreviewHelper::inplacePreviewMathBlockUpdated, &window,
+          [&](const QVector<QSharedPointer<vte::PreviewItem>> &p_items) {
+            for (const auto &item : p_items)
+              mathPixels |= item && !item->m_image.isNull();
+          });
+  appendDraft(editor, QStringLiteral("\n$$\n\\alpha^2 + 42\n$$\n\n"
+                                     "```javascript\nconst secret = 42;\n```\n"));
+  QTRY_VERIFY_WITH_TIMEOUT(mathPixels, 30000);
   QVERIFY(fallback && fallbackProfile);
   appendDraft(editor, QStringLiteral("\n# Protected unsaved draft\n"));
   const auto draft = editor->getText();
@@ -2893,6 +3376,11 @@ void TestMarkdownViewWindowLazy::inactiveProtectedResources() {
   QPointer<MarkdownViewer> reader = window.findChild<MarkdownViewer *>();
   QVERIFY(reader);
   QVERIFY(waitForRenderedHeading(reader, QStringLiteral("Protected unsaved draft")));
+  QCOMPARE(
+      evaluate(reader->page(), QStringLiteral("document.querySelector('pre > code').textContent"))
+          .toString(),
+      QStringLiteral("const secret = 42;\n"));
+  QVERIFY(!reader->adapter()->syntaxStyleSheet().isEmpty());
   QPointer<QWebEngineProfile> profile = reader->page()->profile();
   QVERIFY(profile && profile->isOffTheRecord());
   window.hide();
@@ -2905,6 +3393,11 @@ void TestMarkdownViewWindowLazy::inactiveProtectedResources() {
   reader = window.findChild<MarkdownViewer *>();
   QVERIFY(reader);
   QVERIFY(waitForRenderedHeading(reader, QStringLiteral("Protected unsaved draft")));
+  QCOMPARE(
+      evaluate(reader->page(), QStringLiteral("document.querySelector('pre > code').textContent"))
+          .toString(),
+      QStringLiteral("const secret = 42;\n"));
+  QVERIFY(!reader->adapter()->syntaxStyleSheet().isEmpty());
   profile = reader->page()->profile();
   QVERIFY(profile && profile->isOffTheRecord());
   window.hide();

@@ -39,44 +39,6 @@
     jobs.registerHandler('markdown.previewMath', (args, context) =>
         mathPreview(args, context, false));
 
-    jobs.registerHandler('markdown.highlightCode', (args) => {
-        const match = /^```[^\S\n]*(\S+)?\s*\n([\s\S]+)\n```\s*$/.exec(args.source);
-        if (!match || !match[1] || !match[2] || !Prism.languages[match[1]]) {
-            return '';
-        }
-        return Prism.highlight(match[2], Prism.languages[match[1]], match[1]);
-    });
-
-    jobs.registerHandler('markdown.highlightMath', (args) => {
-        if (core().getWorker('math').renderer === 'typst' || !Prism.languages.latex) {
-            return '';
-        }
-        // Each line must contain complete spans: the native highlighter consumes
-        // individual lines, while Prism's whole-formula tokens may cross newlines.
-        return args.source.split('\n').map(line =>
-            Prism.highlight(line, Prism.languages.latex, 'latex')).join('\n');
-    });
-
-    jobs.registerHandler('markdown.parseStyleSheet', (args) => {
-        const doc = document.implementation.createHTMLDocument('');
-        const style = doc.createElement('style');
-        style.textContent = args.source;
-        doc.body.appendChild(style);
-        const styles = [];
-        for (const rule of style.sheet.cssRules) {
-            if (rule.type === CSSRule.STYLE_RULE) {
-                styles.push({
-                    selector: rule.selectorText,
-                    color: rule.style.color,
-                    backgroundColor: rule.style.backgroundColor,
-                    fontWeight: rule.style.fontWeight,
-                    fontStyle: rule.style.fontStyle
-                });
-            }
-        }
-        return styles;
-    });
-
     jobs.registerHandler('markdown.htmlToMarkdown', (args) => {
         if (!turndown) {
             turndown = new TurndownConverter(core());

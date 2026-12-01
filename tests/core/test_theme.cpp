@@ -61,11 +61,35 @@ private slots:
   void testBackfilledRolesMatchThemeUtils();
   void testCppPaletteTokensDefined_data();
   void testCppPaletteTokensDefined();
+  void testMarkdownSyntaxThemeFallback();
 };
 
 void TestTheme::initTestCase() {}
 
 void TestTheme::cleanupTestCase() {}
+
+void TestTheme::testMarkdownSyntaxThemeFallback() {
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  vnotex::Theme::Metadata metadata;
+  metadata.m_editorHighlightTheme = QStringLiteral("Breeze Light");
+  vnotex::Theme theme(directory.path(), metadata, QJsonObject());
+  QCOMPARE(theme.getMarkdownEditorHighlightTheme(), QStringLiteral("Breeze Light"));
+  theme.m_metadata.m_markdownEditorHighlightTheme = QStringLiteral("Breeze Dark");
+  QCOMPARE(theme.getMarkdownEditorHighlightTheme(), QStringLiteral("Breeze Dark"));
+  const auto path = directory.filePath(QStringLiteral("markdown-editor-highlight.theme"));
+  QFile file(path);
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.close();
+  QCOMPARE(theme.getMarkdownEditorHighlightTheme(), path);
+  QVERIFY(file.remove());
+  theme.m_metadata.m_markdownEditorHighlightTheme.clear();
+  const auto editorPath = directory.filePath(QStringLiteral("editor-highlight.theme"));
+  file.setFileName(editorPath);
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.close();
+  QCOMPARE(theme.getMarkdownEditorHighlightTheme(), editorPath);
+}
 
 // T1 acceptance: regex must match @-tokens preceded by " (JSON-quoted values).
 void TestTheme::testTranslateStyleByPalette_jsonQuotedValue() {

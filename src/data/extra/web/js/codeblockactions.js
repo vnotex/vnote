@@ -5,29 +5,201 @@
   class CodeBlockActions {
     constructor() {
       this.collapsedLineCount = 3;
+      this.records = [];
+      this.layoutTimer = null;
+      this.resizeObserver = new ResizeObserver(() => this.scheduleLayout());
+      this.mutationObserver = new MutationObserver(changes => {
+        if (changes.some(change => this.records.some(({pre, code, wrapper}) =>
+            change.target === code || code.contains(change.target) ||
+            (change.target === pre && change.attributeName === 'class') ||
+            (change.target !== pre && change.target !== wrapper && change.target.contains(pre))))) {
+          this.scheduleLayout();
+        }
+      });
+      this.mutationObserver.observe(document.documentElement,
+        {attributes: true, subtree: true, attributeFilter: ['class', 'style']});
+      window.addEventListener('resize', () => this.scheduleLayout());
+      window.visualViewport?.addEventListener('resize', () => this.scheduleLayout());
+      document.fonts?.addEventListener('loadingdone', () => this.scheduleLayout());
+      document.fonts?.ready.then(() => this.scheduleLayout());
+      window.addEventListener('beforeprint', () => this.layout());
+      window.matchMedia('print').addEventListener('change', () => this.layout());
+      window.addEventListener('afterprint', () => this.scheduleLayout());
     }
 
-    bind(container) {
-      let toolbars = container.querySelectorAll('div.code-toolbar > .toolbar');
-      for (let i = 0; i < toolbars.length; ++i) {
-        let toolbar = toolbars[i];
-        let codeToolbar = toolbar.parentNode;
-        let preEl = codeToolbar.querySelector('pre');
-        let codeEl = preEl.querySelector('code');
-        let lineCount = codeEl.textContent.replace(/\n$/, '').split('\n').length;
+    reset() {
+      clearTimeout(this.layoutTimer);
+      this.layoutTimer = null;
+      this.resizeObserver.disconnect();
+      this.records = [];
+    }
 
-        // Rebuild serialized buttons: DOM attributes survive export, event listeners do not.
-        // Repeated initialization replaces the old listeners instead of adding duplicates.
-        toolbar.innerHTML = '';
-        toolbar.appendChild(this.createCopyButton(codeEl));
-        if (lineCount > this.collapsedLineCount) {
-          toolbar.appendChild(this.createCollapseButton(codeToolbar, preEl, codeEl));
-        } else {
-          codeToolbar.classList.remove('vx-collapsed');
-          preEl.style.maxHeight = '';
+    bind(container, options = {}, skip = new Set()) {
+      this.reset();
+      for (const code of container.querySelectorAll('pre > code')) {
+        const pre = code.parentElement;
+        const language = [...code.classList, ...pre.classList]
+          .map(name => /^(?:lang|language)-(.+)$/i.exec(name)).find(Boolean);
+        if (language && skip.has(language[1].toLowerCase())) {
+          continue;
         }
-        codeToolbar.style.setProperty('--vx-code-bg', getComputedStyle(preEl).backgroundColor);
+        pre.classList.add('vx-codeblock');
+        let wrapper = pre.parentElement;
+        if (!wrapper.classList.contains('code-toolbar')) {
+          wrapper = document.createElement('div');
+          wrapper.className = 'code-toolbar';
+          pre.before(wrapper);
+          wrapper.appendChild(pre);
+        }
+        const toolbarEnabled = options.removeCodeToolBarEnabled === undefined
+          ? wrapper.dataset.vxToolbar !== 'off' : !options.removeCodeToolBarEnabled;
+        wrapper.dataset.vxToolbar = toolbarEnabled ? 'on' : 'off';
+        const numbered = options.codeBlockLineNumberEnabled === undefined
+          ? !!pre.closest('.line-numbers') || wrapper.dataset.vxLineNumbers === 'on'
+          : options.codeBlockLineNumberEnabled;
+        const wrapped = options.codeBlockLineWrapEnabled === undefined
+          ? !!pre.closest('.vx-code-wrap') : options.codeBlockLineWrapEnabled;
+        wrapper.dataset.vxLineNumbers = numbered ? 'on' : 'off';
+        pre.classList.toggle('vx-code-numbered', numbered);
+        pre.classList.toggle('vx-code-wrap', wrapped);
+        // Gutters never enter code.textContent, the authoritative copy source.
+        pre.querySelectorAll(':scope > .vx-code-gutter').forEach(node => node.remove());
+        const lines = this.lineRanges(code.textContent);
+        let gutter = null;
+        if (numbered) {
+          gutter = document.createElement('span');
+          gutter.className = 'vx-code-gutter';
+          gutter.setAttribute('aria-hidden', 'true');
+          for (let i = 0; i < lines.length; ++i) {
+            const row = document.createElement('span');
+            row.dataset.line = String(i + 1);
+            gutter.appendChild(row);
+          }
+          pre.appendChild(gutter);
+          pre.style.setProperty('--vx-code-gutter-width', (String(lines.length).length + 2) + 'ch');
+        } else {
+          pre.style.removeProperty('--vx-code-gutter-width');
+        }
+        let toolbar = wrapper.querySelector(':scope > .toolbar');
+        if (toolbarEnabled) {
+          if (!toolbar) {
+            toolbar = document.createElement('div');
+            toolbar.className = 'toolbar';
+            wrapper.appendChild(toolbar);
+          }
+          // Serialized controls need fresh listeners in standalone exports.
+          toolbar.replaceChildren(this.createCopyButton(code));
+          if (lines.length > this.collapsedLineCount) {
+            toolbar.appendChild(this.createCollapseButton(wrapper, pre, code));
+          } else {
+            wrapper.classList.remove('vx-collapsed');
+            pre.style.maxHeight = '';
+          }
+        } else {
+          toolbar?.remove();
+          wrapper.classList.remove('vx-collapsed');
+          pre.style.maxHeight = '';
+        }
+        this.records.push({pre, code, wrapper, gutter, lines});
+        this.resizeObserver.observe(code);
+        this.resizeObserver.observe(pre);
       }
+      this.layout();
+    }
+
+    lineRanges(text) {
+      const lines = [];
+      const newline = /\r\n|\r|\n/g;
+      let start = 0;
+      let match;
+      while ((match = newline.exec(text))) {
+        lines.push([start, match.index, newline.lastIndex]);
+        start = newline.lastIndex;
+      }
+      if (start < text.length || lines.length === 0) {
+        lines.push([start, text.length, text.length]);
+      }
+      return lines;
+    }
+
+    scheduleLayout() {
+      if (this.layoutTimer === null) {
+        this.layoutTimer = setTimeout(() => {
+          this.layoutTimer = null;
+          this.layout();
+        }, 0);
+      }
+    }
+
+    layout() {
+      for (const {pre, code, wrapper, gutter, lines} of this.records) {
+        if (!pre.isConnected || code.getClientRects().length === 0) {
+          continue;
+        }
+        const style = getComputedStyle(code);
+        const preStyle = getComputedStyle(pre);
+        const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
+        wrapper.style.setProperty('--vx-code-bg', preStyle.backgroundColor);
+        if (wrapper.classList.contains('vx-collapsed')) {
+          this.updateCollapsedHeight(pre, code);
+        }
+        if (!gutter) {
+          continue;
+        }
+        gutter.style.font = style.font;
+        gutter.style.lineHeight = lineHeight + 'px';
+        // Resolve ch in the code font, not pre's possibly different font.
+        gutter.style.width = (String(lines.length).length + 2) + 'ch';
+        pre.style.setProperty('--vx-code-gutter-width', getComputedStyle(gutter).width);
+        // Measure the actual token DOM, including tabs, ligatures, Unicode and
+        // style-dependent glyph widths. No approximate character-width mirror.
+        const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+        const texts = [];
+        let length = 0;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          texts.push({node, start: length, end: length + node.length});
+          length += node.length;
+        }
+        let index = 0;
+        const point = (offset, startPoint = false) => {
+          // A start at a text-node boundary belongs to the following node.
+          // Otherwise Chromium's print layout can report the previous line's
+          // zero-width trailing rect before the selected line's actual glyphs.
+          while (index + 1 < texts.length &&
+              (texts[index].end < offset || (startPoint && texts[index].end === offset))) {
+            ++index;
+          }
+          return [texts[index].node, offset - texts[index].start];
+        };
+        const preRect = pre.getBoundingClientRect();
+        const scaleY = pre.offsetHeight ? preRect.height / pre.offsetHeight : 1;
+        const range = document.createRange();
+        for (let i = 0; i < lines.length; ++i) {
+          const [start, end, next] = lines[i];
+          let top = parseFloat(preStyle.paddingTop) + parseFloat(style.paddingTop) + i * lineHeight;
+          if (texts.length && next > start && scaleY > 0) {
+            const [startNode, startOffset] = point(start, true);
+            const [endNode, endOffset] = point(end > start ? end : next);
+            range.setStart(startNode, startOffset);
+            range.setEnd(endNode, endOffset);
+            const rect = range.getClientRects()[0];
+            if (rect && rect.height) {
+              top = (rect.top - preRect.top) / scaleY + pre.scrollTop - pre.clientTop -
+                (lineHeight - rect.height / scaleY) / 2;
+            }
+          }
+          gutter.children[i].style.top = top + 'px';
+        }
+      }
+    }
+
+    updateCollapsedHeight(pre, code) {
+      const style = getComputedStyle(code);
+      const preStyle = getComputedStyle(pre);
+      const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
+      pre.style.maxHeight = (lineHeight * this.collapsedLineCount +
+        parseFloat(preStyle.paddingTop) + parseFloat(preStyle.paddingBottom) +
+        parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)) + 'px';
     }
 
     createCopyButton(codeEl) {
@@ -56,9 +228,19 @@
       textarea.style.cssText = 'position:fixed;left:-9999px;';
       document.body.appendChild(textarea);
       textarea.select();
+      // Textarea.value normalizes CR/LF. Supply the original DOM text to the
+      // clipboard event instead of copying that normalized editing value.
+      const copy = event => {
+        if (event.clipboardData) {
+          event.clipboardData.setData('text/plain', text);
+          event.preventDefault();
+        }
+      };
+      document.addEventListener('copy', copy, true);
       try {
         document.execCommand('copy');
       } finally {
+        document.removeEventListener('copy', copy, true);
         document.body.removeChild(textarea);
       }
       btn.classList.add('vx-copied');
@@ -85,10 +267,7 @@
 
     setCollapsed(codeToolbar, preEl, codeEl, btn, collapsed) {
       if (collapsed) {
-        let lineHeight = parseFloat(getComputedStyle(codeEl).lineHeight);
-        let paddingTop = parseFloat(getComputedStyle(preEl).paddingTop);
-        let maxHeight = lineHeight * this.collapsedLineCount + paddingTop * 2;
-        preEl.style.maxHeight = maxHeight + 'px';
+        this.updateCollapsedHeight(preEl, codeEl);
       } else {
         preEl.style.maxHeight = '';
       }
@@ -142,16 +321,45 @@
       }
 
       registerInternal() {
-        this.vxcore.on('basicMarkdownRendered', () => {
+        this.vxcore.on('markdownContentWillChange', () => {
           this.contextAction = null;
-          try {
-            if (!window.vxOptions.removeCodeToolBarEnabled) {
-              actions.bind(this.vxcore.contentContainer);
-            }
-          } finally {
-            this.finishWork();
+          actions.reset();
+        });
+        // Register before rendering: a zero-block highlight pass can complete
+        // synchronously inside an earlier basicMarkdownRendered listener.
+        this.vxcore.on('codeTokensInstalled', generation => this.bindActions(generation));
+        this.vxcore.on('codeHighlightTerminated', generation => {
+          if (this.isCurrentWork(generation)) {
+            this.contextAction = null;
+            actions.reset();
+            this.finishWork(generation);
           }
         });
+        this.vxcore.on('basicMarkdownRendered', generation => {
+          if (!this.vxcore.getWorker('codehighlight')) {
+            this.bindActions(generation);
+          }
+        });
+      }
+
+      bindActions(generation) {
+        if (!this.isCurrentWork(generation)) {
+          return;
+        }
+        this.contextAction = null;
+        try {
+          const renderer = this.vxcore.getWorker('document');
+          actions.bind(this.vxcore.contentContainer, window.vxOptions,
+            renderer ? renderer.langsToSkipHighlight : new Set());
+        } catch (error) {
+          this.vxcore.setRoundOutcome(generation, 'error', String(error));
+        } finally {
+          this.finishWork(generation);
+        }
+      }
+
+      prepareForExport() {
+        actions.layout();
       }
     }
     window.vxcore.registerWorker(new CodeBlockActionsWorker());

@@ -2,18 +2,42 @@
 #define EXPORTER_H
 
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QVector>
+#include <vtextedit/syntaxhighlighting.h>
 
 #include "exportrenderer.h"
 #include "exportrendererfactory.h"
 #include <core/servicelocator.h>
 
+namespace tests {
+class TestHtmlPdfExporter;
+}
+
 namespace vnotex {
 class HtmlPdfExporter;
 
+// One operation owns its immutable theme and a union of generated native CSS rules.
+// Kept out of exportdata.h so configuration and HTML templates remain engine-free.
+struct ExportSyntaxHighlighting {
+  explicit ExportSyntaxHighlighting(const vte::SyntaxHighlighting::ThemeSnapshot &p_theme);
+  static QSharedPointer<ExportSyntaxHighlighting>
+  capture(ServiceLocator &p_services, const QString &p_selector, QString &p_diagnostic);
+  void addStyleSheet(const QString &p_css);
+  QString styleSheet() const;
+
+  const vte::SyntaxHighlighting::ThemeSnapshot theme;
+
+private:
+  QStringList m_rules;
+  QSet<QString> m_seenRules;
+};
+
 class Exporter : public QObject {
   Q_OBJECT
+  friend class tests::TestHtmlPdfExporter;
+
 public:
   Exporter(ServiceLocator &p_services, ExportRendererFactory p_renderers, QWidget *p_parent);
 
@@ -45,7 +69,8 @@ private:
   QString doExportCustom(const ExportOption &p_option, const QString &p_outputDir,
                          const ExportInput &p_input);
   bool doExportCustom(const ExportOption &p_option, const QStringList &p_files,
-                      const QStringList &p_resourcePaths, const QString &p_filePath);
+                      const QStringList &p_resourcePaths, const QString &p_filePath,
+                      const QString &p_workspace);
   QString doExportPdfAllInOne(const ExportOption &p_option, const QVector<ExportFileInfo> &p_files,
                               const QString &p_batchName);
   QString doExportCustomAllInOne(const ExportOption &p_option,
@@ -65,7 +90,8 @@ private:
   static QString outputPath(const ExportInput &p_input, const QString &p_outputDir,
                             const QString &p_suffix);
   static QString evaluateCommand(const ExportOption &p_option, const QStringList &p_files,
-                                 const QStringList &p_resourcePaths, const QString &p_filePath);
+                                 const QStringList &p_resourcePaths, const QString &p_filePath,
+                                 const QString &p_syntaxStyleFile);
   static QString getQuotedPath(const QString &p_path);
 
   ServiceLocator &m_services;

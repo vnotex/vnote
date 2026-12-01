@@ -2377,6 +2377,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::ExportDialog2</name>
     <message>
+        <source>Follow current Markdown syntax theme</source>
+        <translation>현재 Markdown 구문 테마 따르기</translation>
+    </message>
+    <message>
+        <source>Unavailable theme: %1</source>
+        <translation>사용할 수 없는 테마: %1</translation>
+    </message>
+    <message>
         <location filename="../../../widgets/dialogs/exportdialog2.cpp" line="+191"/>
         <source>Current buffer (%1)</source>
         <translation>현재 버퍼 (%1)</translation>
@@ -2513,8 +2521,8 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+4"/>
-        <source>Syntax style</source>
-        <translation>구문 스타일</translation>
+        <source>Syntax theme</source>
+        <translation>구문 테마</translation>
     </message>
     <message>
         <location line="+11"/>
@@ -2823,6 +2831,30 @@ Trust is remembered until you close this notebook.</source>
 </context>
 <context>
     <name>vnotex::Exporter</name>
+    <message>
+        <source>Syntax theme (%1) is unavailable; using the native default.</source>
+        <translation>구문 테마(%1)를 사용할 수 없어 기본 네이티브 테마를 사용합니다.</translation>
+    </message>
+    <message>
+        <source>Failed to resolve the native syntax theme.</source>
+        <translation>네이티브 구문 테마를 확인하지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Failed to create temporary directory for custom export.</source>
+        <translation>사용자 지정 내보내기용 임시 디렉터리를 만들지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>The syntax stylesheet workspace is unavailable.</source>
+        <translation>구문 스타일시트 작업 디렉터리를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The generated syntax stylesheet is empty.</source>
+        <translation>생성된 구문 스타일시트가 비어 있습니다.</translation>
+    </message>
+    <message>
+        <source>Failed to write syntax stylesheet (%1): %2</source>
+        <translation>구문 스타일시트(%1)를 쓰지 못했습니다: %2</translation>
+    </message>
     <message>
         <location filename="../../../export/exporter.cpp" line="+104"/>
         <location line="+48"/>
@@ -13528,6 +13560,18 @@ Continue?</source>
 </context>
 <context>
     <name>vnotex::WebViewExporter</name>
+    <message>
+        <source>Native syntax rendering failed: %1</source>
+        <translation>네이티브 구문 렌더링 실패: %1</translation>
+    </message>
+    <message>
+        <source>Failed to create stylesheet folder (%1).</source>
+        <translation>스타일시트 폴더(%1)를 만들지 못했습니다.</translation>
+    </message>
+    <message>
+        <source>Failed to write exported stylesheet (%1): %2</source>
+        <translation>내보낼 스타일시트(%1)를 쓰지 못했습니다: %2</translation>
+    </message>
     <message>
         <location filename="../../../export/webviewexporter.cpp" line="+326"/>
         <source>Source export format is not supported by this renderer.</source>

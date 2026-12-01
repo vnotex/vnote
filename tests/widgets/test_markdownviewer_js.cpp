@@ -2,17 +2,12 @@
 //
 // test_markdownviewer_js.cpp
 //
-// JS half of the clickable task-list-checkbox contract.
-//
-// The defect this gates is an install-ordering race: window.vxcore.contentContainer
-// is only set by MarkdownViewerCore::initOnLoad(), driven by the window 'load'
-// handler, while the QWebChannel callback may run before OR after that. Only one
-// of the two can be the installer, and neither may install twice (a double
-// listener would toggle the source line twice per click).
-//
-// Follows the QJSEngine seam of test_pdfviewercore_js.cpp: the REAL
-// src/data/extra/web/js/markdownviewer.js is read from disk and evaluated
-// unmodified; only its collaborators are stubbed.
+// Real viewer JavaScript behavior, from native-channel startup through rendering
+// and code-block interaction. Initialization joins DOM load and native readiness;
+// neither may construct helpers or publish headings/copy targets on its own.
+// Real QWebEngine fixtures exercise both orders and the first rendered document.
+// The narrow QJSEngine task-list seam also checks listener idempotence: a double
+// listener would toggle the source line twice per click.
 
 #include <QDir>
 #include <QFile>
@@ -35,6 +30,7 @@
 
 #include <utils/markdownhtmlrenderer.h>
 #include <utils/sectionnumberutils.h>
+#include <vtextedit/syntaxhighlighting.h>
 
 namespace tests {
 
@@ -58,8 +54,8 @@ QString readFile(const QString &p_path, QString *p_error) {
 }
 
 // Host environment. QJSEngine gives no DOM and no QWebChannel.
-// @p_initializedAtChannel: whether window.vxcore.initialized is already true
-// when the QWebChannel callback fires (i.e. 'load' won the race).
+// @p_initializedAtChannel: whether the DOM load prerequisite has arrived
+// before the QWebChannel callback. Initialization itself joins both prerequisites.
 QString prelude(bool p_initializedAtChannel) {
   return QStringLiteral(R"JS(
 var window = this;
@@ -79,8 +75,17 @@ var document = {
 
 window.__readyCallbacks = [];
 window.vxcore = {
-  initialized: %1,
-  contentContainer: %1 ? window.__container : null,
+  windowLoaded: %1,
+  initialized: false,
+  contentContainer: null,
+  tryInitialize: function() {
+    if (this.initialized || !this.windowLoaded || !window.vxMarkdownAdapter) { return; }
+    this.contentContainer = window.__container;
+    this.initialized = true;
+    for (var i = 0; i < window.__readyCallbacks.length; ++i) {
+      window.__readyCallbacks[i]();
+    }
+  },
   on: function(evt, cb) { if (evt === 'ready') { window.__readyCallbacks.push(cb); } },
   kickOffMarkdown: function() {},
   documentGeneration: 'document-1',
@@ -89,14 +94,10 @@ window.vxcore = {
   findText: function() {}, saveContent: function() {}, graphRenderDataReady: function() {}
 };
 
-// Fire the window 'load' equivalent: initOnLoad() sets contentContainer, then
-// every 'ready' callback runs.
+// Fire the other prerequisite through the same initialization barrier.
 window.__fireReady = function() {
-  window.vxcore.initialized = true;
-  window.vxcore.contentContainer = window.__container;
-  for (var i = 0; i < window.__readyCallbacks.length; ++i) {
-    window.__readyCallbacks[i]();
-  }
+  window.vxcore.windowLoaded = true;
+  window.vxcore.tryInitialize();
 };
 
 window.__toggleCalls = [];
@@ -118,6 +119,7 @@ window.__adapter = {
   crossCopyRequested: makeSignal(),
   findTextRequested: makeSignal(), contentRequested: makeSignal(),
   graphRenderDataReady: makeSignal(), taskListToggleRejected: makeSignal(),
+  codeBlocksHighlighted: makeSignal(), highlightCodeBlocks: function() {},
   presentationModeRequested: makeSignal(), setPresentationState: function() {},
   toggleTaskListItem: function(generation, line, checked) {
     window.__toggleCalls.push({ generation: generation, line: line, checked: checked });
@@ -425,11 +427,19 @@ private slots:
   void testInstall_loadBeforeChannel();
   void testInstall_channelBeforeLoad();
   void testInstall_onlyOnce();
+  void testStartup_jointDomChannelBarrier_data();
+  void testStartup_jointDomChannelBarrier();
   void testClick_forwardsLineAndState();
   void testClick_noSourceLineReverts();
   void testReject_revertsCheckbox();
   void testTaskList_nativeSourceMapping();
   void testDocument_latestPendingAndCompletion();
+  void testCodeHighlight_batchesPreserveText();
+  void testCodeHighlight_zeroAndDisabled_data();
+  void testCodeHighlight_zeroAndDisabled();
+  void testCodeHighlight_terminalRecovery_data();
+  void testCodeHighlight_terminalRecovery();
+  void testCodeActions_layoutCopyAndOffline();
   void testHeadingFolding_enabledAndDisabledDecoration();
   void testHeadingFolding_hierarchyBoundaries();
   void testHeadingFolding_buttonOnlyAndNestedState();
@@ -454,6 +464,12 @@ private:
                                 const QString &p_generation, bool p_wait = true);
   void waitForDocument(QWebEnginePage &p_page, const QString &p_generation);
   void evaluateNavigation(QWebEnginePage &p_page, const QString &p_script, QJsonObject &p_result);
+  void setupCodePage(QWebEnginePage &p_page, bool p_highlighter = true,
+                     bool p_actionsFirst = false);
+  void takeCodeRequest(QWebEnginePage &p_page, QJsonObject &p_request);
+  void deliverCodeResult(QWebEnginePage &p_page, const QJsonObject &p_request,
+                         const QJsonObject &p_result);
+  QJsonObject highlightCodeRequest(const QJsonObject &p_request);
 };
 
 void TestMarkdownViewerJs::runCrossCopyScript(const QString &p_script, const QUrl &p_baseUrl,
@@ -2690,8 +2706,218 @@ return {exportStarted: true};
   QVERIFY(result.value(QStringLiteral("exported")).toBool());
 }
 
+void TestMarkdownViewerJs::testStartup_jointDomChannelBarrier_data() {
+  QTest::addColumn<bool>("channelBeforeLoad");
+  QTest::newRow("channel-before-dom-load") << true;
+  QTest::newRow("dom-load-before-channel") << false;
+}
+
+void TestMarkdownViewerJs::testStartup_jointDomChannelBarrier() {
+  QFETCH(bool, channelBeforeLoad);
+  const auto rendered = vnotex::MarkdownHtmlRenderer::render(
+      QByteArray("# Startup heading\n\n- [ ] First task\n\n```text\none\ntwo\nthree\nfour\n```"),
+      {});
+  QVERIFY2(rendered.error.isEmpty(), qPrintable(rendered.error));
+  const QJsonObject config{{QStringLiteral("channelBeforeLoad"), channelBeforeLoad},
+                           {QStringLiteral("html"), rendered.html}};
+  QString source =
+      QStringLiteral(R"JS(
+window.__startupConfig = %1;
+window.__startupErrors = [];
+window.addEventListener('error', event => __startupErrors.push(event.message));
+window.vxOptions = {headingFoldingEnabled: true, scrollable: true, protectFromXss: true};
+window.vxI18n = {tr: key => key};
+window.__startupEvents = [];
+window.__headingReports = [];
+window.__targetReports = [];
+window.__completedGenerations = [];
+window.__taskToggles = [];
+window.__nativeReadyCount = 0;
+window.__jobsBound = false;
+window.__startupSignals = {};
+function startupSignal(name) {
+  const listeners = [];
+  const signal = {connect(listener) { listeners.push(listener); },
+    emit(...args) { listeners.forEach(listener => listener(...args)); },
+    get listenerCount() { return listeners.length; }};
+  __startupSignals[name] = signal;
+  return signal;
+}
+window.__startupAdapter = {
+  setHeadings(headings, numbered) {
+    __headingReports.push({headings, numbered});
+    // Publications during construction must not reenter initialization.
+    vxcore.tryInitialize();
+  },
+  setCrossCopyTargets(targets) {
+    __targetReports.push(targets);
+    vxcore.tryInitialize();
+  },
+  setReady(ready) {
+    if (!ready) { throw new Error('Unexpected non-ready startup'); }
+    ++__nativeReadyCount;
+    window.__atNativeReady = {
+      initialized: vxcore.initialized,
+      helpers: !!vxcore.nodeLineMapper && !!vxcore.crossCopyer && !!vxcore.searcher,
+      headings: __headingReports.length,
+      targets: __targetReports.length,
+      jobsBound: __jobsBound,
+      signalsConnected: Object.values(__startupSignals).every(signal => signal.listenerCount === 1)
+    };
+    __startupAdapter.htmlUpdated.emit(__startupConfig.html, 'startup');
+  },
+  setWorkFinished(generation) { __completedGenerations.push(generation); },
+  setWorkFailed(generation, error) { __startupErrors.push(generation + ': ' + error); },
+  setWorkCancelled(generation) { __startupErrors.push(generation + ': cancelled'); },
+  setCurrentHeadingAnchor(index, anchor) { window.__currentHeading = {index, anchor}; },
+  setTopLineNumber(line) { window.__topLine = line; },
+  toggleTaskListItem(generation, line, checked) { __taskToggles.push({generation, line, checked}); }
+};
+for (const name of ['htmlUpdated', 'editLineNumberUpdated', 'anchorScrollRequested',
+  'sourcePositionRequested', 'scrollRequested', 'crossCopyRequested', 'findTextRequested',
+  'contentRequested', 'graphRenderDataReady', 'taskListToggleRejected', 'presentationModeRequested']) {
+  __startupAdapter[name] = startupSignal(name);
+}
+window.vxWebJobs = {bind() { __jobsBound = true; }};
+window.qt = {webChannelTransport: {}};
+function QWebChannel(transport, callback) {
+  const observeFirstPrerequisite = () => {
+    window.__firstPrerequisite = {
+      initialized: vxcore.initialized,
+      mapper: !!vxcore.nodeLineMapper,
+      headings: __headingReports.length,
+      targets: __targetReports.length,
+      ready: __nativeReadyCount,
+      windowLoaded: vxcore.windowLoaded,
+      adapter: !!window.vxMarkdownAdapter
+    };
+  };
+  const deliver = () => callback({objects: {vxAdapter: __startupAdapter, vxJobs: {}}});
+  if (__startupConfig.channelBeforeLoad) {
+    deliver();
+    observeFirstPrerequisite();
+  } else {
+    window.addEventListener('load', () => {
+      observeFirstPrerequisite();
+      setTimeout(deliver, 0);
+    }, {once: true});
+  }
+}
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(config).toJson(QJsonDocument::Compact)));
+  QString error;
+  for (const auto *name :
+       {"eventemitter.js", "vxcore.js", "vxworker.js", "utils.js", "markdownviewercore.js",
+        "nodelinemapper.js", "crosscopy.js", "markjs.js", "imageviewer.js", "xss.min.js",
+        "documentrenderer.js", "codeblockactions.js"}) {
+    source += readFile(webDir() + QStringLiteral("/js/") + QLatin1String(name), &error) +
+              QLatin1Char('\n');
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+  }
+  source += QStringLiteral(R"JS(
+vxcore.on('initialized', () => __startupEvents.push('initialized'));
+vxcore.on('ready', () => __startupEvents.push('ready'));
+)JS");
+  source += readFile(webDir() + QStringLiteral("/js/markdownviewer.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  // A parser-blocking script runs before the real frame load event. Only the
+  // native transport is a test collaborator; initialization/rendering helpers
+  // and their native heading/copy publications are the production code.
+  const auto frameHtml =
+      QStringLiteral(
+          "<!doctype html><html><body><div id='body-container'><div id='vx-content'></div></div>"
+          "<div id='vx-inplace-preview'></div><script "
+          "src='data:text/javascript;base64,%1'></script>"
+          "</body></html>")
+          .arg(QString::fromLatin1(source.toUtf8().toBase64()));
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  QSignalSpy loaded(&page, &QWebEnginePage::loadFinished);
+  page.setHtml(QStringLiteral("<!doctype html><html><body><iframe width='640' height='480' "
+                              "srcdoc=\"%1\"></iframe></body></html>")
+                   .arg(frameHtml.toHtmlEscaped()));
+  QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 10000);
+  QVERIFY(loaded.at(0).at(0).toBool());
+  waitForDocument(page, QStringLiteral("startup"));
+
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const mapper = vxcore.nodeLineMapper;
+const copier = vxcore.crossCopyer;
+const searcher = vxcore.searcher;
+vxcore.tryInitialize();
+window.dispatchEvent(new Event('load'));
+vxcore.tryInitialize();
+const checkbox = vxcore.contentContainer.querySelector('.task-list-item-checkbox');
+checkbox.click();
+const heading = vxcore.contentContainer.querySelector('h1');
+const folding = heading.querySelector('.vx-heading-fold-toggle');
+folding.click();
+const folded = vxcore.contentContainer.querySelector('.vx-heading-fold-content').hidden;
+folding.click();
+return {errors: __startupErrors, first: __firstPrerequisite, atReady: __atNativeReady,
+  events: __startupEvents, nativeReady: __nativeReadyCount, targets: __targetReports,
+  headings: __headingReports, completions: __completedGenerations, toggles: __taskToggles,
+  helpersStable: mapper === vxcore.nodeLineMapper && copier === vxcore.crossCopyer && searcher === vxcore.searcher,
+  bodyBound: vxcore.bodyContainer === document.getElementById('body-container'),
+  previewBound: vxcore.inplacePreviewContainer === document.getElementById('vx-inplace-preview'),
+  heading: heading.textContent, folded,
+  expanded: !vxcore.contentContainer.querySelector('.vx-heading-fold-content').hidden,
+  code: vxcore.contentContainer.querySelector('pre > code').textContent,
+  toolbar: !!vxcore.contentContainer.querySelector('.vx-copy-btn')};
+)JS"),
+                     result);
+  QCOMPARE(result.value(QStringLiteral("errors")).toArray(), QJsonArray());
+  const auto first = result.value(QStringLiteral("first")).toObject();
+  QVERIFY(!first.value(QStringLiteral("initialized")).toBool());
+  QVERIFY(!first.value(QStringLiteral("mapper")).toBool());
+  QCOMPARE(first.value(QStringLiteral("headings")).toInt(), 0);
+  QCOMPARE(first.value(QStringLiteral("targets")).toInt(), 0);
+  QCOMPARE(first.value(QStringLiteral("ready")).toInt(), 0);
+  QCOMPARE(first.value(QStringLiteral("windowLoaded")).toBool(), !channelBeforeLoad);
+  QCOMPARE(first.value(QStringLiteral("adapter")).toBool(), channelBeforeLoad);
+  const auto atReady = result.value(QStringLiteral("atReady")).toObject();
+  for (const auto *key : {"initialized", "helpers", "jobsBound", "signalsConnected"}) {
+    QVERIFY2(atReady.value(QLatin1String(key)).toBool(), key);
+  }
+  QCOMPARE(atReady.value(QStringLiteral("headings")).toInt(), 1);
+  QCOMPARE(atReady.value(QStringLiteral("targets")).toInt(), 1);
+  QCOMPARE(result.value(QStringLiteral("events")).toArray(),
+           QJsonArray::fromStringList({QStringLiteral("initialized"), QStringLiteral("ready")}));
+  QCOMPARE(result.value(QStringLiteral("nativeReady")).toInt(), 1);
+  QCOMPARE(result.value(QStringLiteral("completions")).toArray(),
+           QJsonArray{QStringLiteral("startup")});
+  const auto targets = result.value(QStringLiteral("targets")).toArray();
+  QCOMPARE(targets.size(), 1);
+  QCOMPARE(targets[0].toArray(),
+           QJsonArray::fromStringList({QStringLiteral("No Background"), QStringLiteral("Evernote"),
+                                       QStringLiteral("OneNote"), QStringLiteral("Microsoft Word"),
+                                       QStringLiteral("WeChat Public Account Editor"),
+                                       QStringLiteral("Raw HTML")}));
+  const auto headings = result.value(QStringLiteral("headings")).toArray();
+  QCOMPARE(headings.size(), 2);
+  QCOMPARE(headings[0].toObject().value(QStringLiteral("headings")).toArray(), QJsonArray());
+  const auto documentHeadings = headings[1].toObject().value(QStringLiteral("headings")).toArray();
+  QCOMPARE(documentHeadings.size(), 1);
+  QCOMPARE(documentHeadings[0].toObject().value(QStringLiteral("name")).toString(),
+           QStringLiteral("Startup heading"));
+  const auto toggles = result.value(QStringLiteral("toggles")).toArray();
+  QCOMPARE(toggles.size(), 1);
+  QCOMPARE(toggles[0].toObject().value(QStringLiteral("generation")).toString(),
+           QStringLiteral("startup"));
+  QCOMPARE(toggles[0].toObject().value(QStringLiteral("line")).toInt(), 2);
+  QVERIFY(toggles[0].toObject().value(QStringLiteral("checked")).toBool());
+  for (const auto *key :
+       {"helpersStable", "bodyBound", "previewBound", "folded", "expanded", "toolbar"}) {
+    QVERIFY2(result.value(QLatin1String(key)).toBool(), key);
+  }
+  QCOMPARE(result.value(QStringLiteral("heading")).toString(), QStringLiteral("Startup heading"));
+  QCOMPARE(result.value(QStringLiteral("code")).toString(),
+           QStringLiteral("one\ntwo\nthree\nfour\n"));
+}
+
 void TestMarkdownViewerJs::testInstall_loadBeforeChannel() {
-  // 'load' already ran: the QWebChannel callback must be the installer.
+  // DOM load already arrived: the channel callback joins the barrier.
   QJSEngine engine;
   setup(engine, true);
 
@@ -2898,6 +3124,528 @@ return {completed: __completedGenerations, images: vxcore.contentContainer.query
   QCOMPARE(result.value(QStringLiteral("images")).toInt(), 0);
   QCOMPARE(result.value(QStringLiteral("destinations")).toArray(),
            QJsonArray::fromStringList({"current.md"}));
+}
+
+void TestMarkdownViewerJs::setupCodePage(QWebEnginePage &p_page, bool p_highlighter,
+                                         bool p_actionsFirst) {
+  setupNavigationPage(p_page);
+  QString error;
+  QString source = QStringLiteral(R"JS(
+window.vxI18n = {tr: key => key};
+window.__codeRequests = [];
+window.__codeEvents = [];
+window.__failedGenerations = [];
+window.__cancelledGenerations = [];
+window.vxMarkdownAdapter.setWorkFailed = (generation, error) =>
+  __failedGenerations.push({generation, error});
+window.vxMarkdownAdapter.setWorkCancelled = generation => __cancelledGenerations.push(generation);
+window.vxCodeHighlightBridge = {
+  highlightCodeBlocks: (id, generation, blocks) => __codeRequests.push({id, generation, blocks})
+};
+vxcore.on('codeTokensInstalled', generation => __codeEvents.push(['success', generation]));
+vxcore.on('codeHighlightTerminated', (generation, status) => __codeEvents.push([status, generation]));
+)JS");
+  QStringList scripts{QStringLiteral("vxworker.js")};
+  if (p_actionsFirst) {
+    scripts.append(QStringLiteral("codeblockactions.js"));
+  }
+  if (p_highlighter) {
+    scripts.append(QStringLiteral("codeblockhighlighter.js"));
+  }
+  if (!p_actionsFirst) {
+    scripts.append(QStringLiteral("codeblockactions.js"));
+  }
+  for (const auto &name : scripts) {
+    source += readFile(webDir() + QStringLiteral("/js/") + name, &error) + QLatin1Char('\n');
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+  }
+  const auto dreamy = readFile(webDir() + QStringLiteral("/../themes/dreamy/web.css"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  const auto actions = readFile(webDir() + QStringLiteral("/css/codeblockactions.css"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  const QJsonObject assets{{QStringLiteral("source"), source},
+                           {QStringLiteral("css"), dreamy + actions}};
+  QJsonObject result;
+  evaluateNavigation(
+      p_page,
+      QStringLiteral(R"JS(
+const assets = %1;
+const style = document.createElement('style');
+style.textContent = assets.css + '\npre code {font-family:monospace;font-size:16px}';
+document.head.appendChild(style);
+const script = document.createElement('script');
+script.textContent = assets.source;
+document.head.appendChild(script);
+return {ready: !!vxcore.getWorker('codeblockactions')};
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(assets).toJson(QJsonDocument::Compact))),
+      result);
+  QVERIFY(result.value(QStringLiteral("ready")).toBool());
+}
+
+void TestMarkdownViewerJs::takeCodeRequest(QWebEnginePage &p_page, QJsonObject &p_request) {
+  QJsonObject result;
+  const auto available = [&]() {
+    evaluateNavigation(p_page, QStringLiteral("return {request: __codeRequests.shift() || null};"),
+                       result);
+    return result.value(QStringLiteral("request")).isObject();
+  };
+  QVERIFY(QTest::qWaitFor(available, 5000));
+  p_request = result.value(QStringLiteral("request")).toObject();
+}
+
+QJsonObject TestMarkdownViewerJs::highlightCodeRequest(const QJsonObject &p_request) {
+  const auto theme = vte::SyntaxHighlighting::resolveTheme(QString());
+  vte::SyntaxHighlighting highlighter(theme);
+  QJsonArray blocks;
+  QString css = theme.css;
+  for (const auto &value : p_request.value(QStringLiteral("blocks")).toArray()) {
+    const auto block = value.toObject();
+    const auto text = block.value(QStringLiteral("text")).toString();
+    const auto highlighted = highlighter.highlight(
+        QStringView(text), block.value(QStringLiteral("language")).toString());
+    if (!highlighted.error.isEmpty() || highlighted.cancelled) {
+      return {{QStringLiteral("status"), QStringLiteral("error")},
+              {QStringLiteral("error"), highlighted.error}};
+    }
+    QJsonArray tokens;
+    QJsonArray styles;
+    for (const auto &token : highlighted.tokens) {
+      tokens.append(QJsonArray{static_cast<qint64>(token.offset), static_cast<qint64>(token.length),
+                               token.styleIndex});
+    }
+    for (const auto &style : highlighted.styles) {
+      styles.append(style.className);
+    }
+    css += highlighted.css;
+    blocks.append(QJsonObject{{QStringLiteral("id"), block.value(QStringLiteral("id"))},
+                              {QStringLiteral("tokens"), tokens},
+                              {QStringLiteral("styles"), styles}});
+  }
+  return {{QStringLiteral("status"), QStringLiteral("success")},
+          {QStringLiteral("themeClass"), theme.className},
+          {QStringLiteral("css"), css},
+          {QStringLiteral("blocks"), blocks}};
+}
+
+void TestMarkdownViewerJs::deliverCodeResult(QWebEnginePage &p_page, const QJsonObject &p_request,
+                                             const QJsonObject &p_result) {
+  const QJsonObject payload{{QStringLiteral("request"), p_request},
+                            {QStringLiteral("result"), p_result}};
+  QJsonObject result;
+  evaluateNavigation(
+      p_page,
+      QStringLiteral(R"JS(
+const payload = %1;
+vxcore.getWorker('codehighlight').handleNativeResult(payload.request.id,
+  payload.request.generation, payload.result);
+return {delivered: true};
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact))),
+      result);
+  QVERIFY(result.value(QStringLiteral("delivered")).toBool());
+}
+
+void TestMarkdownViewerJs::testCodeActions_layoutCopyAndOffline() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupCodePage(page, false);
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+vxOptions.codeBlockLineNumberEnabled = true;
+vxOptions.codeBlockLineWrapEnabled = true;
+vxcore.contentContainer.style.width = '260px';
+window.__source = '0123456789 '.repeat(24) + '\n\t<raw> & \uD834\uDD1E\n\n' +
+  Array.from({length: 998}, (_, index) => 'line ' + (index + 4)).join('\n');
+window.__copies = [];
+document.execCommand = command => {
+  if (command === 'copy') {
+    const event = new ClipboardEvent('copy', {clipboardData: new DataTransfer(), cancelable: true});
+    document.dispatchEvent(event);
+    __copies.push(event.clipboardData.getData('text/plain'));
+  }
+  return true;
+};
+vxcore.setRenderedHtml('<pre><code>' + __source.replace(/&/g, '&amp;').replace(/</g, '&lt;') +
+  '</code></pre><pre class="language-txt"><code></code></pre>', 'layout');
+window.__alignment = () => {
+  const pre = vxcore.contentContainer.querySelector('pre');
+  const code = pre.querySelector('code');
+  const gutter = pre.querySelector('.vx-code-gutter');
+  const rows = gutter.children;
+  const range = document.createRange();
+  const offsets = [0, __source.indexOf('\n') + 1];
+  const aligned = offsets.every((offset, index) => {
+    range.setStart(code.firstChild, offset);
+    range.setEnd(code.firstChild, offset + 1);
+    const text = range.getBoundingClientRect();
+    const row = rows[index].getBoundingClientRect();
+    return Math.abs(text.top + text.height / 2 - row.top - row.height / 2) < 2;
+  });
+  return {aligned, count: rows.length, gap: rows[1].getBoundingClientRect().top -
+    rows[0].getBoundingClientRect().top, width: gutter.getBoundingClientRect().width,
+    digits: getComputedStyle(rows[1000], '::before').content,
+    emptyCount: vxcore.contentContainer.querySelectorAll('pre')[1]
+      .querySelector('.vx-code-gutter').children.length};
+};
+return {submitted: true};
+)JS"),
+                     result);
+  waitForDocument(page, QStringLiteral("layout"));
+  evaluateNavigation(page, QStringLiteral("return __alignment();"), result);
+  QVERIFY(result.value(QStringLiteral("aligned")).toBool());
+  QCOMPARE(result.value(QStringLiteral("count")).toInt(), 1001);
+  QCOMPARE(result.value(QStringLiteral("emptyCount")).toInt(), 1);
+  QCOMPARE(result.value(QStringLiteral("digits")).toString(), QStringLiteral("\"1001\""));
+  const auto originalGap = result.value(QStringLiteral("gap")).toDouble();
+  const auto originalWidth = result.value(QStringLiteral("width")).toDouble();
+  QVERIFY(originalGap > 24);
+
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const pre = vxcore.contentContainer.querySelector('pre');
+const wrapper = pre.closest('.code-toolbar');
+wrapper.querySelector('.vx-copy-btn').click();
+vxcore.emit('codeTokensInstalled', 'layout');
+wrapper.querySelector('.vx-copy-btn').click();
+const rect = pre.getBoundingClientRect();
+const worker = vxcore.getWorker('codeblockactions');
+const action = worker.resolveContextAction(rect.left + rect.width / 2, rect.top + 10);
+worker.activateContextAction(action.id);
+const collapsed = wrapper.classList.contains('vx-collapsed');
+worker.activateContextAction(action.id);
+const once = wrapper.classList.contains('vx-collapsed');
+wrapper.querySelector('.vx-collapse-btn').click();
+return {exact: __copies.length === 2 && __copies.every(text => text === __source),
+  noGutterText: pre.textContent === __source,
+  inaccessible: pre.querySelector('.vx-code-gutter').getAttribute('aria-hidden') === 'true',
+  collapsed, once, expanded: !wrapper.classList.contains('vx-collapsed'),
+  taggedPadding: getComputedStyle(vxcore.contentContainer.querySelectorAll('code')[1]).paddingTop,
+  untaggedPadding: getComputedStyle(pre.querySelector('code')).paddingTop};
+)JS"),
+                     result);
+  for (const auto *key :
+       {"exact", "noGutterText", "inaccessible", "collapsed", "once", "expanded"}) {
+    QVERIFY2(result.value(QLatin1String(key)).toBool(), key);
+  }
+  QCOMPARE(result.value(QStringLiteral("taggedPadding")).toString(), QStringLiteral("12px"));
+  QCOMPARE(result.value(QStringLiteral("untaggedPadding")).toString(), QStringLiteral("12px"));
+
+  evaluateNavigation(page, QStringLiteral(R"JS(
+vxcore.contentContainer.style.width = '520px';
+return {resized: true};
+)JS"),
+                     result);
+  const auto resized = [&]() {
+    evaluateNavigation(page, QStringLiteral("return __alignment();"), result);
+    return result.value(QStringLiteral("aligned")).toBool() &&
+           result.value(QStringLiteral("gap")).toDouble() < originalGap;
+  };
+  QVERIFY(QTest::qWaitFor(resized, 5000));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+vxcore.contentContainer.querySelector('code').style.fontSize = '22px';
+vxcore.contentContainer.style.zoom = '1.25';
+return {zoomed: true};
+)JS"),
+                     result);
+  const auto zoomed = [&]() {
+    evaluateNavigation(page, QStringLiteral("return __alignment();"), result);
+    return result.value(QStringLiteral("aligned")).toBool() &&
+           result.value(QStringLiteral("width")).toDouble() > originalWidth * 1.5;
+  };
+  QVERIFY(QTest::qWaitFor(zoomed, 5000));
+
+  QString error;
+  const auto actions = readFile(webDir() + QStringLiteral("/js/codeblockactions.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  const QJsonObject assets{{QStringLiteral("source"), actions}};
+  evaluateNavigation(
+      page,
+      QStringLiteral(R"JS(
+const assets = %1;
+const frame = document.createElement('iframe');
+document.body.appendChild(frame);
+const offline = frame.contentWindow;
+const doc = offline.document;
+doc.body.innerHTML = vxcore.contentContainer.outerHTML;
+for (const original of document.head.querySelectorAll('style')) {
+  const style = doc.createElement('style');
+  style.textContent = original.textContent;
+  doc.head.appendChild(style);
+}
+offline.vxI18n = {tr: key => key};
+window.__offline = offline;
+offline.__copied = null;
+offline.__originalCopy = doc.querySelector('.vx-copy-btn');
+doc.execCommand = () => {
+  const event = new offline.ClipboardEvent('copy',
+    {clipboardData: new offline.DataTransfer(), cancelable: true});
+  doc.dispatchEvent(event);
+  offline.__copied = event.clipboardData.getData('text/plain');
+  return true;
+};
+const script = doc.createElement('script');
+script.textContent = assets.source;
+doc.head.appendChild(script);
+return {installed: true};
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(assets).toJson(QJsonDocument::Compact))),
+      result);
+  const auto rebound = [&]() {
+    evaluateNavigation(page, QStringLiteral(R"JS(
+return {ready: __offline.document.querySelector('.vx-copy-btn') !== __offline.__originalCopy};
+)JS"),
+                       result);
+    return result.value(QStringLiteral("ready")).toBool();
+  };
+  QVERIFY(QTest::qWaitFor(rebound, 5000));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const offline = __offline;
+const wrapper = offline.document.querySelector('.code-toolbar');
+wrapper.querySelector('.vx-copy-btn').click();
+wrapper.querySelector('.vx-collapse-btn').click();
+return {offline: !offline.vxcore, exact: offline.__copied === __source,
+  collapsed: wrapper.classList.contains('vx-collapsed'),
+  rows: wrapper.querySelectorAll('.vx-code-gutter > span').length,
+  oneToolbar: wrapper.querySelectorAll('.toolbar').length === 1};
+)JS"),
+                     result);
+  for (const auto *key : {"offline", "exact", "collapsed", "oneToolbar"}) {
+    QVERIFY2(result.value(QLatin1String(key)).toBool(), key);
+  }
+  QCOMPARE(result.value(QStringLiteral("rows")).toInt(), 1001);
+
+  // Toolbar opt-out must not suppress independent wrapping/numbering work.
+  evaluateNavigation(page, QStringLiteral(R"JS(
+vxOptions.removeCodeToolBarEnabled = true;
+vxcore.setRenderedHtml('<pre><code>one\ntwo\nthree\nfour</code></pre>', 'no-toolbar');
+return {submitted: true};
+)JS"),
+                     result);
+  waitForDocument(page, QStringLiteral("no-toolbar"));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+return {buttons: vxcore.contentContainer.querySelectorAll('button').length,
+  rows: vxcore.contentContainer.querySelectorAll('.vx-code-gutter > span').length,
+  wrapping: getComputedStyle(vxcore.contentContainer.querySelector('code')).whiteSpace};
+)JS"),
+                     result);
+  QCOMPARE(result.value(QStringLiteral("buttons")).toInt(), 0);
+  QCOMPARE(result.value(QStringLiteral("rows")).toInt(), 4);
+  QCOMPARE(result.value(QStringLiteral("wrapping")).toString(), QStringLiteral("pre-wrap"));
+}
+
+void TestMarkdownViewerJs::testCodeHighlight_batchesPreserveText() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupCodePage(page);
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+vxcore.getWorker('document').addLangsToSkipHighlight(['mermaid']);
+window.__sources = ['const value = "<img src=x onerror=alert(1)> & \uD834\uDD1E";\r\n\t// end\n',
+  'a\n\n', '', 'no final newline', 'x'.repeat(270000)];
+while (__sources.length < 70) { __sources.push('const n = 1;\n'); }
+const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\r/g, '&#13;');
+vxcore.setRenderedHtml(__sources.map((text, index) =>
+  '<pre class="language-javascript"><code class="' +
+  (index === 4 ? 'language-unknown-vnote' : '') + '">' + escape(text) + '</code></pre>').join('') +
+  '<pre><code class="language-mermaid">graph TD; A--&gt;B</code></pre>', 'tokens');
+return {submitted: true};
+)JS"),
+                     result);
+  QJsonObject request;
+  int blocks = 0;
+  int batches = 0;
+  while (blocks < 70) {
+    takeCodeRequest(page, request);
+    const auto batch = request.value(QStringLiteral("blocks")).toArray();
+    QVERIFY(!batch.isEmpty());
+    QVERIFY(batch.size() <= 64);
+    qsizetype size = 0;
+    for (const auto &block : batch) {
+      size += block.toObject().value(QStringLiteral("text")).toString().size();
+    }
+    QVERIFY(batch.size() == 1 || size <= 256 * 1024);
+    const auto highlighted = highlightCodeRequest(request);
+    QCOMPARE(highlighted.value(QStringLiteral("status")).toString(), QStringLiteral("success"));
+    deliverCodeResult(page, request, highlighted);
+    blocks += batch.size();
+    ++batches;
+  }
+  QVERIFY(batches >= 3);
+  waitForDocument(page, QStringLiteral("tokens"));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const codes = Array.from(vxcore.contentContainer.querySelectorAll('pre > code'));
+const code = codes[0];
+const pre = code.parentElement;
+let copied = null;
+document.execCommand = () => {
+  const event = new ClipboardEvent('copy', {clipboardData: new DataTransfer(), cancelable: true});
+  document.dispatchEvent(event);
+  copied = event.clipboardData.getData('text/plain');
+  return true;
+};
+code.closest('.code-toolbar').querySelector('.vx-copy-btn').click();
+return {exact: __sources.every((source, index) => codes[index].textContent === source),
+  exactCopy: copied === __sources[0],
+  safe: code.querySelector('img') === null, tokens: code.querySelectorAll('span').length,
+  cssInHead: document.head.querySelectorAll('style#vx-syntax-style').length === 1,
+  theme: pre.classList.contains('vx-codeblock') && pre.classList.length > 2,
+  baseColor: getComputedStyle(pre).color === getComputedStyle(code).color,
+  baseBackground: getComputedStyle(pre).backgroundColor === getComputedStyle(code).backgroundColor,
+  padding: getComputedStyle(code).paddingTop, prePadding: getComputedStyle(pre).paddingTop,
+  diagrams: codes[70].textContent === 'graph TD; A-->B' &&
+    !codes[70].parentElement.classList.contains('vx-codeblock'),
+  toolbars: vxcore.contentContainer.querySelectorAll('.toolbar').length,
+  events: __codeEvents, failed: __failedGenerations};
+)JS"),
+                     result);
+  for (const auto *key : {"exact", "exactCopy", "safe", "cssInHead", "theme", "baseColor",
+                          "baseBackground", "diagrams"}) {
+    QVERIFY2(result.value(QLatin1String(key)).toBool(), key);
+  }
+  QVERIFY(result.value(QStringLiteral("tokens")).toInt() > 0);
+  QCOMPARE(result.value(QStringLiteral("padding")).toString(), QStringLiteral("12px"));
+  QCOMPARE(result.value(QStringLiteral("prePadding")).toString(), QStringLiteral("0px"));
+  QCOMPARE(result.value(QStringLiteral("toolbars")).toInt(), 70);
+  QCOMPARE(result.value(QStringLiteral("failed")).toArray(), QJsonArray());
+  QCOMPARE(
+      result.value(QStringLiteral("events")).toArray(),
+      (QJsonArray{QJsonValue(QJsonArray{QStringLiteral("success"), QStringLiteral("tokens")})}));
+}
+
+void TestMarkdownViewerJs::testCodeHighlight_zeroAndDisabled_data() {
+  QTest::addColumn<bool>("highlighter");
+  QTest::addColumn<bool>("actionsFirst");
+  QTest::newRow("highlighter-first") << true << false;
+  QTest::newRow("actions-first") << true << true;
+  QTest::newRow("absent-or-disabled-highlighter") << false << false;
+}
+
+void TestMarkdownViewerJs::testCodeHighlight_zeroAndDisabled() {
+  QFETCH(bool, highlighter);
+  QFETCH(bool, actionsFirst);
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupCodePage(page, highlighter, actionsFirst);
+  renderNavigationDocument(page, QString(), QStringLiteral("zero"));
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+return {requests: __codeRequests.length, events: __codeEvents, debt: vxcore.numOfOngoingWorkers};
+)JS"),
+                     result);
+  QCOMPARE(result.value(QStringLiteral("requests")).toInt(), 0);
+  QCOMPARE(result.value(QStringLiteral("debt")).toInt(), 0);
+  QCOMPARE(result.value(QStringLiteral("events")).toArray().size(), highlighter ? 1 : 0);
+  renderNavigationDocument(page, QStringLiteral("```unknown\none\ntwo\nthree\nfour\n```"),
+                           QStringLiteral("plain"), false);
+  if (highlighter) {
+    QJsonObject request;
+    takeCodeRequest(page, request);
+    deliverCodeResult(page, request, highlightCodeRequest(request));
+  }
+  waitForDocument(page, QStringLiteral("plain"));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const code = vxcore.contentContainer.querySelector('pre > code');
+const wrapper = code.closest('.code-toolbar');
+const collapse = wrapper.querySelector('.vx-collapse-btn');
+collapse.click();
+return {copy: !!wrapper.querySelector('.vx-copy-btn'), collapsed: wrapper.classList.contains('vx-collapsed'),
+  source: code.textContent, expanded: collapse.getAttribute('aria-expanded'),
+  wrappers: vxcore.contentContainer.querySelectorAll('.code-toolbar').length};
+)JS"),
+                     result);
+  QVERIFY(result.value(QStringLiteral("copy")).toBool());
+  QVERIFY(result.value(QStringLiteral("collapsed")).toBool());
+  QCOMPARE(result.value(QStringLiteral("source")).toString(),
+           QStringLiteral("one\ntwo\nthree\nfour\n"));
+  QCOMPARE(result.value(QStringLiteral("expanded")).toString(), QStringLiteral("false"));
+  QCOMPARE(result.value(QStringLiteral("wrappers")).toInt(), 1);
+}
+
+void TestMarkdownViewerJs::testCodeHighlight_terminalRecovery_data() {
+  QTest::addColumn<QString>("failure");
+  for (const auto *name :
+       {"error", "cancelled", "range", "style", "missing-bridge", "throwing-bridge"}) {
+    QTest::newRow(name) << QString::fromLatin1(name);
+  }
+}
+
+void TestMarkdownViewerJs::testCodeHighlight_terminalRecovery() {
+  QFETCH(QString, failure);
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupCodePage(page);
+  QJsonObject result;
+  const QJsonObject config{{QStringLiteral("failure"), failure}};
+  evaluateNavigation(
+      page,
+      QStringLiteral(R"JS(
+const config = %1;
+const bridge = window.vxCodeHighlightBridge;
+vxcore.on('codeHighlightTerminated', () => { window.vxCodeHighlightBridge = bridge; });
+if (config.failure === 'missing-bridge') { delete window.vxCodeHighlightBridge; }
+if (config.failure === 'throwing-bridge') {
+  window.vxCodeHighlightBridge = {highlightCodeBlocks() { throw new Error('transport rejected'); }};
+}
+vxcore.setRenderedHtml('<pre><code class="lang-js">const x = 1;</code></pre>', 'failed');
+vxcore.setRenderedHtml('<pre><code class="lang-python">print(1)</code></pre>', 'replacement');
+return {queued: true};
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(config).toJson(QJsonDocument::Compact))),
+      result);
+  QJsonObject request;
+  QJsonObject reply;
+  if (!failure.endsWith(QStringLiteral("bridge"))) {
+    takeCodeRequest(page, request);
+    if (failure == QStringLiteral("range") || failure == QStringLiteral("style")) {
+      reply = highlightCodeRequest(request);
+      auto blocks = reply.value(QStringLiteral("blocks")).toArray();
+      auto block = blocks[0].toObject();
+      if (failure == QStringLiteral("range")) {
+        block.insert(QStringLiteral("tokens"), QJsonArray{QJsonArray{0, 100000, 0}});
+      } else {
+        block.insert(QStringLiteral("styles"), QJsonArray{QStringLiteral("bad class")});
+      }
+      blocks[0] = block;
+      reply.insert(QStringLiteral("blocks"), blocks);
+    } else {
+      reply = {{QStringLiteral("status"), failure},
+               {QStringLiteral("error"), QStringLiteral("native termination")}};
+    }
+    deliverCodeResult(page, request, reply);
+  }
+  QJsonObject replacement;
+  takeCodeRequest(page, replacement);
+  if (!request.isEmpty()) {
+    deliverCodeResult(page, request, reply);
+    deliverCodeResult(page, request, highlightCodeRequest(request));
+  }
+  evaluateNavigation(page, QStringLiteral(R"JS(
+return {finished: __completedGenerations, waiting: vxcore.numOfOngoingWorkers > 0,
+  generation: vxcore.documentGeneration};
+)JS"),
+                     result);
+  QCOMPARE(result.value(QStringLiteral("finished")).toArray(), QJsonArray());
+  QVERIFY(result.value(QStringLiteral("waiting")).toBool());
+  QCOMPARE(result.value(QStringLiteral("generation")).toString(), QStringLiteral("replacement"));
+  deliverCodeResult(page, replacement, highlightCodeRequest(replacement));
+  waitForDocument(page, QStringLiteral("replacement"));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+return {finished: __completedGenerations, failed: __failedGenerations,
+  cancelled: __cancelledGenerations, events: __codeEvents,
+  debt: vxcore.numOfOngoingWorkers, finishing: vxcore.finishingRound,
+  toolbars: vxcore.contentContainer.querySelectorAll('.toolbar').length};
+)JS"),
+                     result);
+  QCOMPARE(result.value(QStringLiteral("finished")).toArray(),
+           QJsonArray{QStringLiteral("replacement")});
+  QCOMPARE(result.value(QStringLiteral("failed")).toArray().size(),
+           failure == QStringLiteral("cancelled") ? 0 : 1);
+  QCOMPARE(result.value(QStringLiteral("cancelled")).toArray().size(),
+           failure == QStringLiteral("cancelled") ? 1 : 0);
+  QCOMPARE(result.value(QStringLiteral("events")).toArray().size(), 2);
+  QCOMPARE(result.value(QStringLiteral("debt")).toInt(), 0);
+  QVERIFY(!result.value(QStringLiteral("finishing")).toBool());
+  QCOMPARE(result.value(QStringLiteral("toolbars")).toInt(), 1);
 }
 
 void TestMarkdownViewerJs::testHeadingFolding_enabledAndDisabledDecoration() {

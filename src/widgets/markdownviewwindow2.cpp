@@ -52,6 +52,7 @@
 #include <vtextedit/markdownhighlighter.h>
 #include <vtextedit/markdownutils.h>
 #include <vtextedit/previewmgr.h>
+#include <vtextedit/syntaxhighlighting.h>
 #include <vtextedit/texteditutils.h>
 #include <vtextedit/vtextedit.h>
 
@@ -117,7 +118,6 @@ using namespace vnotex;
 
 struct MarkdownViewWindow2::ProtectedView {
   WebEngineProfileService::ProtectedPage page;
-  QByteArray highlightStyleSheet;
   bool documentPublished = false;
   QList<int> splitterSizesOnReady;
 };
@@ -551,9 +551,6 @@ void MarkdownViewWindow2::releaseProtectedView() {
   invalidateNativeRender(true);
   m_nativeRender->revoke();
   m_webJobHost->releaseProtectedSession();
-  ++m_highlightStyleGeneration;
-  m_codeBlockStylesInitialized = false;
-  m_codeBlockStylesPending = false;
   if (m_syncPreviewTimer) {
     m_syncPreviewTimer->stop();
   }
@@ -1308,7 +1305,7 @@ void MarkdownViewWindow2::setupTextEditor() {
 
   auto *themeService = getServices().get<ThemeService>();
   auto themeContent = themeService->fetchTextEditorStyle();
-  auto syntaxTheme = themeService->getEditorHighlightTheme();
+  auto syntaxTheme = themeService->getMarkdownEditorHighlightTheme();
   qreal scaleFactor = WidgetUtils::calculateScaleFactor();
 
   const auto &widgetConfig = configMgr->getWidgetConfig();
@@ -1383,13 +1380,6 @@ void MarkdownViewWindow2::setupTextEditor() {
           &MarkdownWebJobController::htmlToMarkdown);
   connect(m_webJobs, &MarkdownWebJobController::htmlToMarkdownReady, m_editor,
           &MarkdownEditor::handleHtmlToMarkdownData);
-  connect(m_webJobs, &MarkdownWebJobController::highlightMathReady, m_editor,
-          &MarkdownEditor::handleExternalMathHighlightData);
-
-  // External display math ($$...$$) source highlighting pipeline.
-  connect(m_editor, &MarkdownEditor::externalMathHighlightRequested, this,
-          &MarkdownViewWindow2::handleExternalMathHighlightRequest);
-
   // Switch to read mode when editor requests it.
   // Save first to avoid losing unsaved changes (legacy: read(true) calls save).
   connect(m_editor, &MarkdownEditor::readRequested, this, [this]() {
@@ -1465,13 +1455,6 @@ bool MarkdownViewWindow2::setupViewer() {
       const auto html = htmlTemplateService->protectedMarkdownViewerTemplate(
           page.token, page.nonce, themeService->getCurrentTheme().name(),
           qGray(background.rgb()) < 128, mdConfig.getMathRenderer(), resources);
-      for (auto it = resources.cbegin(); it != resources.cend(); ++it) {
-        if (it.key().startsWith(QStringLiteral("/app/themes/")) &&
-            it.key().endsWith(QStringLiteral("/highlight.css"))) {
-          m_protectedView->highlightStyleSheet = it.value();
-          break;
-        }
-      }
       m_protectedView->documentPublished =
           profiles->setProtectedDocument(page.profile, html, resources);
     }
@@ -1485,9 +1468,7 @@ bool MarkdownViewWindow2::setupViewer() {
       return false;
     }
   } else {
-    htmlTemplateService->updateMarkdownViewerTemplate(
-        mdConfig, themeService->fetchWebStyleSheet(),
-        themeService->getFile(Theme::File::HighlightStyleSheet));
+    htmlTemplateService->updateMarkdownViewerTemplate(mdConfig, themeService->fetchWebStyleSheet());
   }
 
   // Create adapter and viewer.
@@ -1504,14 +1485,21 @@ bool MarkdownViewWindow2::setupViewer() {
     auto *profiles = getServices().get<WebEngineProfileService>();
     auto *profile = m_protectedView->page.profile;
     adapterObj->setProtectedTypstAuthorization(m_protectedView->page.isAuthorized);
+    adapterObj->setProtectedSyntaxContext(getBuffer(), m_protectedView->page.isAuthorized);
     connect(profiles, &WebEngineProfileService::protectedProfileRevoked, adapterObj,
             [adapterObj, profile](QWebEngineProfile *p_profile) {
-              if (p_profile == profile)
+              if (p_profile == profile) {
                 adapterObj->revokeProtectedTypst();
+                adapterObj->revokeProtectedSyntax();
+              }
             });
     connect(profile, &QObject::destroyed, adapterObj, &MarkdownViewerAdapter::revokeProtectedTypst);
     connect(profiles, &QObject::destroyed, adapterObj,
             &MarkdownViewerAdapter::revokeProtectedTypst);
+    connect(profile, &QObject::destroyed, adapterObj,
+            &MarkdownViewerAdapter::revokeProtectedSyntax);
+    connect(profiles, &QObject::destroyed, adapterObj,
+            &MarkdownViewerAdapter::revokeProtectedSyntax);
   }
   m_viewer->setController(m_windowController);
   updateSectionNumberOptions();
@@ -1524,9 +1512,7 @@ bool MarkdownViewWindow2::setupViewer() {
 
   m_viewerPageInitialized = false;
   m_viewerBufferRevision = -1;
-  m_webJobs->setPreferredSession(m_viewer->jobSession(), m_protectedView
-                                                             ? m_protectedView->highlightStyleSheet
-                                                             : QByteArray());
+  m_webJobs->setPreferredSession(m_viewer->jobSession());
 
   if (m_protectedView) {
     auto *webPage = qobject_cast<WebPage *>(m_viewer->page());
@@ -1698,6 +1684,25 @@ void MarkdownViewWindow2::connectViewerSignals() {
       m_splitter->setSizes(m_inactiveReaderState.m_splitterSizes);
     }
     requestPresentationWhenReady();
+  });
+
+  connect(adapterObj, &MarkdownViewerAdapter::workFailed, this,
+          [this, current](const QString &p_error) {
+            if (!current()) {
+              return;
+            }
+            m_printPending = false;
+            m_printer.reset();
+            setPresentationMode(false);
+            qWarning() << "Markdown highlighting failed:" << p_error;
+            showMessage(tr("Unable to render Markdown"));
+          });
+  connect(adapterObj, &MarkdownViewerAdapter::workCancelled, this, [this, current]() {
+    if (current()) {
+      m_printPending = false;
+      m_printer.reset();
+      setPresentationMode(false);
+    }
   });
 
   // Drain explicit navigation only after the current native document is displayed.
@@ -1933,9 +1938,6 @@ void MarkdownViewWindow2::invalidateWebJobs(bool p_suspend) {
     m_printPending = false;
     m_printer.reset();
   }
-  ++m_highlightStyleGeneration;
-  m_codeBlockStylesInitialized = false;
-  m_codeBlockStylesPending = false;
   m_webJobs->setPreferredSession(nullptr);
   if (p_suspend) {
     m_webJobs->setSuspended(true);
@@ -1955,7 +1957,6 @@ void MarkdownViewWindow2::refreshEditorWebJobs() {
   if (m_editor && m_sourceAvailable && !m_rebindingBuffer && isEnabled() &&
       !m_readerResourcesSuspended) {
     updateJobRenderContext();
-    ensureExternalHighlightStyles();
     m_editor->refreshPreviewHighlight();
   }
 }
@@ -3317,9 +3318,11 @@ void MarkdownViewWindow2::initializeViewerPage() {
   adapter()->reset();
   m_viewer->jobSession()->setProperty("markdownJobBufferId", getBuffer().id());
   m_viewer->jobSession()->setProperty("markdownJobProtected", getBuffer().isEncrypted());
-  m_webJobs->setPreferredSession(m_viewer->jobSession(), m_protectedView
-                                                             ? m_protectedView->highlightStyleSheet
-                                                             : QByteArray());
+  m_webJobs->setPreferredSession(m_viewer->jobSession());
+  auto *themeService = getServices().get<ThemeService>();
+  adapter()->setSyntaxHighlightTheme(
+      vte::SyntaxHighlighting::resolveTheme(themeService->getMarkdownEditorHighlightTheme(),
+                                            qGray(themeService->getBaseBackground().rgb()) < 128));
   if (m_protectedView) {
     m_viewer->load(m_protectedView->page.url);
   } else {
@@ -3859,14 +3862,12 @@ void MarkdownViewWindow2::handleEditorConfigChange() {
   auto *htmlTemplateService = getServices().get<HtmlTemplateService>();
   auto *themeService = getServices().get<ThemeService>();
   if (!getBuffer().isEncrypted()) {
-    htmlTemplateService->updateMarkdownViewerTemplate(
-        mdConfig, themeService->fetchWebStyleSheet(),
-        themeService->getFile(Theme::File::HighlightStyleSheet));
+    htmlTemplateService->updateMarkdownViewerTemplate(mdConfig, themeService->fetchWebStyleSheet());
   }
 
   if (m_editor) {
     auto themeContent = themeService->fetchTextEditorStyle();
-    auto syntaxTheme = themeService->getEditorHighlightTheme();
+    auto syntaxTheme = themeService->getMarkdownEditorHighlightTheme();
     qreal scaleFactor = WidgetUtils::calculateScaleFactor();
 
     const auto &widgetConfig = configMgr->getWidgetConfig();
@@ -3930,7 +3931,7 @@ void MarkdownViewWindow2::handleThemeChanged() {
   // ---- Editor refresh ----
   if (m_editor) {
     auto themeContent = themeService->fetchTextEditorStyle();
-    auto syntaxTheme = themeService->getEditorHighlightTheme();
+    auto syntaxTheme = themeService->getMarkdownEditorHighlightTheme();
     qreal scaleFactor = WidgetUtils::calculateScaleFactor();
 
     const auto &widgetConfig = configMgr->getWidgetConfig();
@@ -3960,9 +3961,7 @@ void MarkdownViewWindow2::handleThemeChanged() {
     auto *htmlTemplateService = getServices().get<HtmlTemplateService>();
     if (!getBuffer().isEncrypted()) {
       htmlTemplateService->updateMarkdownViewerTemplate(
-          mdConfig, themeService->fetchWebStyleSheet(),
-          themeService->getFile(Theme::File::HighlightStyleSheet),
-          /*p_force=*/true);
+          mdConfig, themeService->fetchWebStyleSheet(), /*p_force=*/true);
     }
 
     // Update WebEngine page background.
@@ -4648,71 +4647,6 @@ bool MarkdownViewWindow2::eventFilter(QObject *p_obj, QEvent *p_event) {
   }
 
   return ViewWindow2::eventFilter(p_obj, p_event);
-}
-
-void MarkdownViewWindow2::handleExternalMathHighlightRequest(int p_idx, quint64 p_timeStamp,
-                                                             const QString &p_text) {
-  // Style initialization can synchronously rehighlight and replace the caller's math blocks.
-  // Keep the shared string data alive until the request has copied it into its JSON payload.
-  const QString text = p_text;
-  ensureExternalHighlightStyles();
-  m_webJobs->highlightMath(p_idx, p_timeStamp, text);
-}
-
-void MarkdownViewWindow2::ensureExternalHighlightStyles() {
-  if (m_readerResourcesSuspended || m_rebindingBuffer || !m_sourceAvailable ||
-      m_codeBlockStylesInitialized || m_codeBlockStylesPending || !isEnabled()) {
-    return;
-  }
-  if (!m_editor) {
-    return;
-  }
-
-  m_codeBlockStylesPending = true;
-  const auto generation = ++m_highlightStyleGeneration;
-  const auto bufferGeneration = getBufferGeneration();
-  const QPointer<MarkdownViewWindow2> guard(this);
-  m_webJobs->fetchHighlightStyles(
-      [this, guard, generation,
-       bufferGeneration](const QVector<MarkdownWebJobController::CssRuleStyle> *rules) {
-        if (!guard || generation != m_highlightStyleGeneration ||
-            bufferGeneration != getBufferGeneration() || m_rebindingBuffer) {
-          return;
-        }
-        m_codeBlockStylesPending = false;
-        if (!rules || !m_editor) {
-          return;
-        }
-        MarkdownEditor::ExternalCodeBlockHighlightStyles styles;
-
-        const QString prefix(".token.");
-        for (const auto &rule : *rules) {
-          bool isFirst = true;
-          QTextCharFormat fmt;
-
-          // Just fetch `.token.attr` styles.
-          auto selects = rule.m_selector.split(QLatin1Char(','));
-          for (const auto &sel : selects) {
-            const auto ts = sel.trimmed();
-            if (!ts.startsWith(prefix)) {
-              continue;
-            }
-            auto classList = ts.mid(prefix.size()).split(QLatin1Char('.'));
-            for (const auto &cla : classList) {
-              if (isFirst) {
-                fmt = rule.toTextCharFormat();
-                isFirst = false;
-              }
-              styles.insert(cla, fmt);
-            }
-          }
-        }
-
-        // Installing the palette clears cached token formats and requests a fresh
-        // highlight without replacing the document or its undo history.
-        m_codeBlockStylesInitialized = true;
-        m_editor->setExternalCodeBlockHighlihgtStyles(styles);
-      });
 }
 
 void MarkdownViewWindow2::onPrintFinished(bool p_succeeded) {

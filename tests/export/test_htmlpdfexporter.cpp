@@ -30,8 +30,10 @@
 #include <QWebEngineView>
 
 #include <core/servicelocator.h>
+#include <export/exporter.h>
 #include <export/htmlpdfexporter.h>
 #include <export/mindmapexporter.h>
+#include <vtextedit/syntaxhighlighting.h>
 #include <vxcore/vxcore.h>
 
 #include <cmath>
@@ -932,7 +934,186 @@ private slots:
   void invalidInputsLeaveNoOutput();
   void delayedImageSettlesBeforePdf();
   void cancellationDiscardsLateResponseAndConverterCanBeReused();
+  void nativeSyntaxSnapshotAndUnion();
+  void customSyntaxWorkspaceLifetime_data();
+  void customSyntaxWorkspaceLifetime();
+  void customSyntaxHtmlUnionAndWriteFailure();
 };
+
+void TestHtmlPdfExporter::nativeSyntaxSnapshotAndUnion() {
+  ServiceLocator services;
+  QString diagnostic;
+  auto state = ExportSyntaxHighlighting::capture(services, QString(), diagnostic);
+  QVERIFY(state);
+  QVERIFY(diagnostic.isEmpty());
+  QVERIFY(state->theme.isValid());
+  const auto base = state->styleSheet();
+  QVERIFY(!base.isEmpty());
+  const auto nativeThemes = vte::SyntaxHighlighting::themes();
+  QVERIFY(!nativeThemes.isEmpty());
+  auto selected =
+      ExportSyntaxHighlighting::capture(services, nativeThemes.first().second, diagnostic);
+  QVERIFY(selected);
+  QVERIFY(diagnostic.isEmpty());
+  const auto selectedCss = selected->theme.css;
+  auto unavailable = ExportSyntaxHighlighting::capture(
+      services, QStringLiteral("missing-native-theme-for-export-test"), diagnostic);
+  QVERIFY(unavailable);
+  QVERIFY(!diagnostic.isEmpty());
+  QCOMPARE(unavailable->theme.css, state->theme.css);
+  QCOMPARE(selected->theme.css, selectedCss);
+
+  vte::SyntaxHighlighting highlighter(state->theme);
+  const QString cpp = QStringLiteral("// first document\nint main() { return 42; }\n");
+  const QString python = QStringLiteral("def greeting():\n\treturn \"hello <&> 世界\"\n");
+  const auto first = highlighter.highlight(QStringView(cpp), QStringLiteral("cpp"));
+  const auto second = highlighter.highlight(QStringView(python), QStringLiteral("python"));
+  QVERIFY(first.error.isEmpty());
+  QVERIFY(second.error.isEmpty());
+  QVERIFY(!first.tokens.isEmpty());
+  QVERIFY(!second.tokens.isEmpty());
+  state->addStyleSheet(first.css);
+  state->addStyleSheet(second.css);
+  const auto combined = state->styleSheet();
+  QVERIFY(combined.size() > base.size());
+  for (const auto &result : {first, second}) {
+    for (const auto &style : result.styles) {
+      QVERIFY(combined.contains(QLatin1Char('.') + style.className));
+    }
+  }
+  state->addStyleSheet(first.css);
+  state->addStyleSheet(second.css);
+  state->addStyleSheet(state->theme.css);
+  QCOMPARE(state->styleSheet(), combined);
+  QVERIFY(!combined.contains(cpp));
+  QVERIFY(!combined.contains(python));
+  QVERIFY(!combined.contains(QStringLiteral("file:")));
+  QVERIFY(!combined.contains(QStringLiteral("qrc:")));
+}
+
+void TestHtmlPdfExporter::customSyntaxWorkspaceLifetime_data() {
+  QTest::addColumn<bool>("allInOne");
+  QTest::newRow("raw-single") << false;
+  QTest::newRow("raw-all-in-one") << true;
+}
+
+void TestHtmlPdfExporter::customSyntaxWorkspaceLifetime() {
+  QFETCH(bool, allInOne);
+  QTemporaryDir directory(QDir::tempPath() + QStringLiteral("/native export paths XXXXXX"));
+  QVERIFY(directory.isValid());
+  ServiceLocator services;
+  ExportRendererFactory factory(services);
+  Exporter exporter(services, std::move(factory), nullptr);
+  ExportCustomOption custom;
+  custom.m_useHtmlInput = false;
+  custom.m_allInOne = allInOne;
+  custom.m_targetSuffix = QStringLiteral("json");
+  custom.m_command = QLatin1Char('"') + QCoreApplication::applicationFilePath() +
+                     QStringLiteral("\" --syntax-export-child --inputs %1 --resources %2 "
+                                    "--rendering %3 --syntax %4 --output %5");
+  ExportOption option;
+  option.m_customOption = &custom;
+  option.m_outputDir = directory.path();
+  option.m_renderingStyleFile = directory.filePath(QStringLiteral("my rendering.css"));
+  QVERIFY(writeFile(option.m_renderingStyleFile, "body { margin: 0; }"));
+  QString diagnostic;
+  option.m_syntaxHighlighting = ExportSyntaxHighlighting::capture(services, QString(), diagnostic);
+  QVERIFY(option.m_syntaxHighlighting);
+  const auto inputPath = directory.filePath(QStringLiteral("source one.md"));
+  const auto secondPath = directory.filePath(QStringLiteral("source two.md"));
+  QVERIFY(writeFile(inputPath, "```cpp\nint answer = 42;\n```\n"));
+  QVERIFY(writeFile(secondPath, "```python\nprint('hello')\n```\n"));
+  ExportInput input;
+  input.file.filePath = inputPath;
+  input.file.fileName = QFileInfo(inputPath).fileName();
+  input.file.resourcePath = directory.path();
+  input.file.fileTypeName = QStringLiteral("Markdown");
+  auto second = input.file;
+  second.filePath = secondPath;
+  second.fileName = QFileInfo(secondPath).fileName();
+  const auto output = allInOne ? exporter.doExportCustomAllInOne(option, {input.file, second},
+                                                                 QStringLiteral("batch name"))
+                               : exporter.doExportCustom(option, directory.path(), input);
+  QVERIFY2(!output.isEmpty(), qPrintable(custom.m_command));
+  const auto report = QJsonDocument::fromJson(readFile(output)).object();
+  QCOMPARE(report["css"].toString(), option.m_syntaxHighlighting->styleSheet());
+  QCOMPARE(report["rendering"].toString(), option.m_renderingStyleFile);
+  QCOMPARE(report["resources"].toString(), directory.path());
+  QCOMPARE(report["inputs"].toArray().size(), allInOne ? 2 : 1);
+  QCOMPARE(report["inputs"].toArray().first().toString(), inputPath);
+  const auto stylesheet = report["syntaxPath"].toString();
+  QVERIFY(!stylesheet.isEmpty());
+  // The child read it successfully; only returning from the owning entrypoint retires it.
+  QVERIFY(!QFileInfo::exists(stylesheet));
+  QVERIFY(!QDir(QFileInfo(stylesheet).absolutePath()).exists());
+}
+
+void TestHtmlPdfExporter::customSyntaxHtmlUnionAndWriteFailure() {
+  QTemporaryDir directory(QDir::tempPath() + QStringLiteral("/native HTML export XXXXXX"));
+  QVERIFY(directory.isValid());
+  ServiceLocator services;
+  ExportRendererFactory factory(services);
+  Exporter exporter(services, std::move(factory), nullptr);
+  ExportCustomOption custom;
+  custom.m_command = QLatin1Char('"') + QCoreApplication::applicationFilePath() +
+                     QStringLiteral("\" --syntax-export-child --inputs %1 --resources %2 "
+                                    "--rendering %3 --syntax %4 --output %5");
+  ExportOption option;
+  option.m_customOption = &custom;
+  option.m_renderingStyleFile = directory.filePath(QStringLiteral("rendering.css"));
+  QVERIFY(writeFile(option.m_renderingStyleFile, "body{}"));
+  QString diagnostic;
+  option.m_syntaxHighlighting = ExportSyntaxHighlighting::capture(services, QString(), diagnostic);
+  QVERIFY(option.m_syntaxHighlighting);
+  vte::SyntaxHighlighting highlighter(option.m_syntaxHighlighting->theme);
+  QStringList files;
+  const QStringList sources{QStringLiteral("// comment\nint x = 1;\n"),
+                            QStringLiteral("def value():\n    return 'text <&>'\n")};
+  for (int i = 0; i < sources.size(); ++i) {
+    const auto &source = sources.at(i);
+    const auto result = highlighter.highlight(QStringView(source), i == 0 ? QStringLiteral("cpp")
+                                                                          : QStringLiteral("py"));
+    QVERIFY(result.error.isEmpty());
+    QVERIFY(!result.tokens.isEmpty());
+    option.m_syntaxHighlighting->addStyleSheet(result.css);
+    QString markup;
+    qsizetype offset = 0;
+    for (const auto &token : result.tokens) {
+      markup += source.mid(offset, token.offset - offset).toHtmlEscaped();
+      markup += QStringLiteral("<span class=\"%1\">%2</span>")
+                    .arg(result.styles.at(token.styleIndex).className,
+                         source.mid(token.offset, token.length).toHtmlEscaped());
+      offset = token.offset + token.length;
+    }
+    markup += source.mid(offset).toHtmlEscaped();
+    const auto html = QStringLiteral("<!doctype html><style>%1%2</style>"
+                                     "<pre class=\"vx-codeblock %3\"><code>%4</code></pre>")
+                          .arg(option.m_syntaxHighlighting->theme.css, result.css,
+                               option.m_syntaxHighlighting->theme.className, markup);
+    const auto path = directory.filePath(QStringLiteral("input %1.html").arg(i));
+    QVERIFY(writeFile(path, html.toUtf8()));
+    files.append(path);
+  }
+  const auto workspace = directory.filePath(QStringLiteral("syntax workspace"));
+  QVERIFY(QDir().mkpath(workspace));
+  const auto output = directory.filePath(QStringLiteral("result.json"));
+  QVERIFY(exporter.doExportCustom(option, files, {directory.path()}, output, workspace));
+  const auto report = QJsonDocument::fromJson(readFile(output)).object();
+  QCOMPARE(report["css"].toString(), option.m_syntaxHighlighting->styleSheet());
+  QCOMPARE(report["inputs"].toArray().size(), 2);
+  QCOMPARE(report["syntaxPath"].toString(), QDir(workspace).filePath(QStringLiteral("syntax.css")));
+  const auto failedOutput = directory.filePath(QStringLiteral("failed.json"));
+  QSignalSpy logs(&exporter, &Exporter::logRequested);
+  QVERIFY(!exporter.doExportCustom(option, files, {directory.path()}, failedOutput, QString()));
+  QVERIFY(!QFileInfo::exists(failedOutput));
+  QVERIFY(!logs.isEmpty());
+  QVERIFY(QFile::remove(QDir(workspace).filePath(QStringLiteral("syntax.css"))));
+  QVERIFY(QDir().mkpath(QDir(workspace).filePath(QStringLiteral("syntax.css"))));
+  logs.clear();
+  QVERIFY(!exporter.doExportCustom(option, files, {directory.path()}, failedOutput, workspace));
+  QVERIFY(!QFileInfo::exists(failedOutput));
+  QVERIFY(!logs.isEmpty());
+}
 
 void TestHtmlPdfExporter::naturalSizeDocumentAndReadableArticles_data() {
   QTest::addColumn<bool>("tall");
@@ -1379,6 +1560,60 @@ void TestHtmlPdfExporter::cancellationDiscardsLateResponseAndConverterCanBeReuse
 } // namespace tests
 
 int main(int argc, char **argv) {
+  if (argc > 1 && QByteArray(argv[1]) == QByteArrayLiteral("--syntax-export-child")) {
+    QCoreApplication application(argc, argv);
+    const auto arguments = application.arguments();
+    auto argument = [&arguments](const QString &p_name) {
+      const auto index = arguments.indexOf(p_name);
+      return index >= 0 && index + 1 < arguments.size()
+                 ? QDir::fromNativeSeparators(arguments.at(index + 1))
+                 : QString();
+    };
+    const auto syntax = argument(QStringLiteral("--syntax"));
+    QFile stylesheet(syntax);
+    if (syntax.isEmpty() || !stylesheet.open(QIODevice::ReadOnly)) {
+      return 2;
+    }
+    const auto css = stylesheet.readAll();
+    if (css.isEmpty()) {
+      return 3;
+    }
+    QJsonArray inputs;
+    const auto begin = arguments.indexOf(QStringLiteral("--inputs")) + 1;
+    const auto end = arguments.indexOf(QStringLiteral("--resources"));
+    if (begin < 1 || end < begin) {
+      return 4;
+    }
+    for (int i = begin; i < end; ++i) {
+      const auto path = QDir::fromNativeSeparators(arguments.at(i));
+      if (!QFileInfo::exists(path)) {
+        return 5;
+      }
+      inputs.append(path);
+      if (QFileInfo(path).suffix() == QStringLiteral("html")) {
+        QFile input(path);
+        if (!input.open(QIODevice::ReadOnly)) {
+          return 7;
+        }
+        const auto html = QString::fromUtf8(input.readAll());
+        const QRegularExpression tokenClass(QStringLiteral("class=\"(vx-syntax-[a-f0-9]+)\""));
+        auto tokens = tokenClass.globalMatch(html);
+        while (tokens.hasNext()) {
+          if (!css.contains((QLatin1Char('.') + tokens.next().captured(1)).toUtf8())) {
+            return 8;
+          }
+        }
+      }
+    }
+    const QJsonObject report{{"css", QString::fromUtf8(css)},
+                             {"syntaxPath", syntax},
+                             {"rendering", argument(QStringLiteral("--rendering"))},
+                             {"resources", argument(QStringLiteral("--resources"))},
+                             {"inputs", inputs}};
+    QFile output(argument(QStringLiteral("--output")));
+    const auto bytes = QJsonDocument(report).toJson();
+    return output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size() ? 0 : 6;
+  }
   vxcore_set_test_mode(1);
   QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
   QStandardPaths::setTestModeEnabled(true);

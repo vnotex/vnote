@@ -1,7 +1,6 @@
 #ifndef MARKDOWNWEBJOBHOST_H
 #define MARKDOWNWEBJOBHOST_H
 
-#include <QByteArray>
 #include <QObject>
 #include <memory>
 
@@ -29,7 +28,7 @@ public slots:
 
 signals:
   // Emitted when attached, not when JavaScript is ready. Null is a terminal creation failure.
-  void protectedSessionReady(WebViewJobSession *p_session, const QByteArray &p_highlightCss);
+  void protectedSessionReady(WebViewJobSession *p_session);
 
 private slots:
   void onProtectedLockingChanged(bool p_locking);

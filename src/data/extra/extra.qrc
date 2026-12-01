@@ -119,8 +119,7 @@
         <file>web/js/viz.js/full.render.js</file>
         <file>web/js/viz.js/viz.js</file>
         <file>web/js/graphviz.js</file>
-        <file>web/js/prism/prism.min.js</file>
-        <file>web/js/prism.js</file>
+        <file>web/js/codeblockhighlighter.js</file>
         <file>web/js/codeblockactions.js</file>
         <file>web/js/sectionnumber.js</file>
         <file>web/js/presentation.js</file>
@@ -448,7 +447,6 @@
         <file>dicts/en_US.aff</file>
         <file>dicts/en_US.dic</file>
         <file>themes/native/text-editor.theme</file>
-        <file>themes/native/highlight.css</file>
         <file>themes/native/interface.qss</file>
         <file>themes/native/web.css</file>
         <file>themes/native/palette.json</file>
@@ -466,7 +464,6 @@
         <file>themes/moonlight/down.svg</file>
         <file>themes/moonlight/down_disabled.svg</file>
         <file>themes/moonlight/float.svg</file>
-        <file>themes/moonlight/highlight.css</file>
         <file>themes/moonlight/interface.qss</file>
         <file>themes/moonlight/left.svg</file>
         <file>themes/moonlight/left_disabled.svg</file>
@@ -500,7 +497,6 @@
         <file>themes/dreamy/down.svg</file>
         <file>themes/dreamy/down_disabled.svg</file>
         <file>themes/dreamy/float.svg</file>
-        <file>themes/dreamy/highlight.css</file>
         <file>themes/dreamy/interface.qss</file>
         <file>themes/dreamy/left.svg</file>
         <file>themes/dreamy/left_disabled.svg</file>
@@ -533,7 +529,6 @@
         <file>themes/jadeite/down.svg</file>
         <file>themes/jadeite/down_disabled.svg</file>
         <file>themes/jadeite/float.svg</file>
-        <file>themes/jadeite/highlight.css</file>
         <file>themes/jadeite/interface.qss</file>
         <file>themes/jadeite/left.svg</file>
         <file>themes/jadeite/left_disabled.svg</file>
@@ -565,7 +560,6 @@
         <file>themes/everforest-dark/down.svg</file>
         <file>themes/everforest-dark/down_disabled.svg</file>
         <file>themes/everforest-dark/float.svg</file>
-        <file>themes/everforest-dark/highlight.css</file>
         <file>themes/everforest-dark/interface.qss</file>
         <file>themes/everforest-dark/left.svg</file>
         <file>themes/everforest-dark/left_disabled.svg</file>
@@ -599,7 +593,6 @@
         <file>themes/latex-dark/down.svg</file>
         <file>themes/latex-dark/expand_toolbar.svg</file>
         <file>themes/latex-dark/float.svg</file>
-        <file>themes/latex-dark/highlight.css</file>
         <file>themes/latex-dark/interface.qss</file>
         <file>themes/latex-dark/left_disabled.svg</file>
         <file>themes/latex-dark/left.svg</file>
@@ -634,7 +627,6 @@
         <file>themes/latex-light/down.svg</file>
         <file>themes/latex-light/expand_toolbar.svg</file>
         <file>themes/latex-light/float.svg</file>
-        <file>themes/latex-light/highlight.css</file>
         <file>themes/latex-light/interface.qss</file>
         <file>themes/latex-light/left_disabled.svg</file>
         <file>themes/latex-light/left.svg</file>
@@ -672,7 +664,6 @@
         <file>themes/pure/down.svg</file>
         <file>themes/pure/down_disabled.svg</file>
         <file>themes/pure/float.svg</file>
-        <file>themes/pure/highlight.css</file>
         <file>themes/pure/interface.qss</file>
         <file>themes/pure/left.svg</file>
         <file>themes/pure/left_disabled.svg</file>
@@ -704,7 +695,6 @@
         <file>themes/pink-shock/down.svg</file>
         <file>themes/pink-shock/down_disabled.svg</file>
         <file>themes/pink-shock/float.svg</file>
-        <file>themes/pink-shock/highlight.css</file>
         <file>themes/pink-shock/interface.qss</file>
         <file>themes/pink-shock/left.svg</file>
         <file>themes/pink-shock/left_disabled.svg</file>
@@ -736,7 +726,6 @@
         <file>themes/solarized-dark/down.svg</file>
         <file>themes/solarized-dark/down_disabled.svg</file>
         <file>themes/solarized-dark/float.svg</file>
-        <file>themes/solarized-dark/highlight.css</file>
         <file>themes/solarized-dark/interface.qss</file>
         <file>themes/solarized-dark/left.svg</file>
         <file>themes/solarized-dark/left_disabled.svg</file>
@@ -770,7 +759,6 @@
         <file>themes/solarized-light/down.svg</file>
         <file>themes/solarized-light/down_disabled.svg</file>
         <file>themes/solarized-light/float.svg</file>
-        <file>themes/solarized-light/highlight.css</file>
         <file>themes/solarized-light/interface.qss</file>
         <file>themes/solarized-light/left.svg</file>
         <file>themes/solarized-light/left_disabled.svg</file>
@@ -1321,7 +1309,6 @@
         <file>themes/vscode-dark/down.svg</file>
         <file>themes/vscode-dark/down_disabled.svg</file>
         <file>themes/vscode-dark/float.svg</file>
-        <file>themes/vscode-dark/highlight.css</file>
         <file>themes/vscode-dark/interface.qss</file>
         <file>themes/vscode-dark/left.svg</file>
         <file>themes/vscode-dark/left_disabled.svg</file>
@@ -1357,7 +1344,6 @@
         <file>themes/lucius/editor-highlight.theme</file>
         <file>themes/lucius/expand_toolbar.svg</file>
         <file>themes/lucius/float.svg</file>
-        <file>themes/lucius/highlight.css</file>
         <file>themes/lucius/interface.qss</file>
         <file>themes/lucius/left.svg</file>
         <file>themes/lucius/left_disabled.svg</file>
@@ -1390,7 +1376,6 @@
         <file>themes/vue-light/down.svg</file>
         <file>themes/vue-light/down_disabled.svg</file>
         <file>themes/vue-light/float.svg</file>
-        <file>themes/vue-light/highlight.css</file>
         <file>themes/vue-light/interface.qss</file>
         <file>themes/vue-light/left.svg</file>
         <file>themes/vue-light/left_disabled.svg</file>
@@ -1424,7 +1409,6 @@
         <file>themes/vue-dark/down.svg</file>
         <file>themes/vue-dark/down_disabled.svg</file>
         <file>themes/vue-dark/float.svg</file>
-        <file>themes/vue-dark/highlight.css</file>
         <file>themes/vue-dark/interface.qss</file>
         <file>themes/vue-dark/left.svg</file>
         <file>themes/vue-dark/left_disabled.svg</file>
@@ -1444,8 +1428,6 @@
         <file>themes/vue-dark/up.svg</file>
         <file>themes/vue-dark/up_disabled.svg</file>
         <file>themes/vue-dark/web.css</file>
-        <file>themes/vx-idea/code_highlight/highlight-dark.css</file>
-        <file>themes/vx-idea/code_highlight/highlight-one-light.css</file>
         <file>themes/vx-idea/tips_components/alert.png</file>
         <file>themes/vx-idea/tips_components/sytle.css</file>
         <file>themes/vx-idea/arrow_dropdown.svg</file>
@@ -1462,7 +1444,6 @@
         <file>themes/vx-idea/down.svg</file>
         <file>themes/vx-idea/down_disabled.svg</file>
         <file>themes/vx-idea/float.svg</file>
-        <file>themes/vx-idea/highlight.css</file>
         <file>themes/vx-idea/interface.qss</file>
         <file>themes/vx-idea/left.svg</file>
         <file>themes/vx-idea/left_disabled.svg</file>

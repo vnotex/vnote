@@ -379,8 +379,6 @@ QString Theme::getFileName(File p_fileType) {
     return QStringLiteral("interface.qss");
   case File::WebStyleSheet:
     return QStringLiteral("web.css");
-  case File::HighlightStyleSheet:
-    return QStringLiteral("highlight.css");
   case File::TextEditorStyle:
     return QStringLiteral("text-editor.theme");
   case File::EditorHighlightStyle:

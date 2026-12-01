@@ -30,6 +30,7 @@ target_sources(vnote PRIVATE
     markdowneditorcontroller.cpp markdowneditorcontroller.h
     markdownwebjobcontroller.cpp markdownwebjobcontroller.h
     markdownrendercontroller.cpp markdownrendercontroller.h
+    codeblockhighlightcontroller.cpp codeblockhighlightcontroller.h
     markdownviewwindowcontroller.cpp markdownviewwindowcontroller.h
     notelinkcontroller.cpp notelinkcontroller.h
     graphviewwindowcontroller.cpp graphviewwindowcontroller.h

@@ -76,6 +76,9 @@ void applyMarkdownConfigFields(const MarkdownEditorConfig &p_mdConfig,
   p_editorConfig->m_autoFormatTableSourceEnabled = p_mdConfig.getAlignTableSourceEnabled();
 
   p_editorConfig->m_autoFoldPreviewedBlocksEnabled = p_mdConfig.getAutoFoldPreviewedBlocksEnabled();
+  p_editorConfig->m_mathHighlightSyntax = p_mdConfig.getMathRenderer() == QStringLiteral("typst")
+                                              ? QStringLiteral("Typst")
+                                              : QStringLiteral("LaTeX");
 
   switch (p_mdConfig.getConcealmentMode()) {
   case MarkdownEditorConfig::ConcealmentMode::None:

@@ -45,6 +45,7 @@
 #include <export/exportstylesheet.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/iconutils.h>
+#include <vtextedit/syntaxhighlighting.h>
 #include <vxcore/notebook_json_keys.h>
 
 #include "../locationinputwithbrowsebutton.h"
@@ -327,22 +328,11 @@ ExportDialog2::ExportDialog2(ServiceLocator &p_services, const ExportContext &p_
 
 ExportDialog2::~ExportDialog2() = default;
 
-void ExportDialog2::showEvent(QShowEvent *p_event) {
-  // A new app session starts with the current theme, not the last run's export styles.
-  static bool s_themeInitialized = false;
-  if (!s_themeInitialized) {
-    s_themeInitialized = true;
-    followTheme();
-  }
-  ScrollDialog::showEvent(p_event);
-}
-
 void ExportDialog2::followTheme() {
   auto *theme = m_services.get<ThemeService>();
   const int renderingIdx =
       m_renderingStyleCombo->findData(theme->getFile(Theme::File::WebStyleSheet));
-  const int syntaxIdx =
-      m_syntaxStyleCombo->findData(theme->getFile(Theme::File::HighlightStyleSheet));
+  const int syntaxIdx = m_syntaxStyleCombo->findData(QString());
   if (renderingIdx >= 0) {
     m_renderingStyleCombo->setCurrentIndex(renderingIdx);
   }
@@ -441,7 +431,7 @@ void ExportDialog2::setupUI() {
   // Row 2: Rendering style + Syntax style + Follow Theme.
   auto *themeService = m_services.get<ThemeService>();
   const auto webStyles = themeService->getWebStyles();
-  const auto syntaxStyles = themeService->getSyntaxStyles();
+  const auto syntaxStyles = vte::SyntaxHighlighting::themes();
 
   m_renderingStyleCombo = WidgetsFactory::createComboBox(optionsGroupBox);
   m_renderingStyleCombo->setObjectName(QLatin1String(kRenderingStyleComboName));
@@ -450,6 +440,7 @@ void ExportDialog2::setupUI() {
   for (const auto &style : webStyles) {
     m_renderingStyleCombo->addItem(style.first, style.second);
   }
+  m_syntaxStyleCombo->addItem(tr("Follow current Markdown syntax theme"), QString());
   for (const auto &style : syntaxStyles) {
     m_syntaxStyleCombo->addItem(style.first, style.second);
   }
@@ -458,7 +449,7 @@ void ExportDialog2::setupUI() {
   m_renderingStyleLabel->setObjectName(QLatin1String(kRenderingStyleLabelName));
   commonLayout->addWidget(m_renderingStyleLabel, 2, 0);
   commonLayout->addWidget(m_renderingStyleCombo, 2, 1);
-  m_syntaxStyleLabel = new QLabel(tr("Syntax style"), optionsGroupBox);
+  m_syntaxStyleLabel = new QLabel(tr("Syntax theme"), optionsGroupBox);
   m_syntaxStyleLabel->setObjectName(QLatin1String(kSyntaxStyleLabelName));
   commonLayout->addWidget(m_syntaxStyleLabel, 2, 2);
   commonLayout->addWidget(m_syntaxStyleCombo, 2, 3);
@@ -904,13 +895,14 @@ void ExportDialog2::restoreFields(const ExportOption &p_option) {
   }
   m_renderingStyleCombo->setCurrentIndex(idx >= 0 ? idx : 0);
 
-  idx = m_syntaxStyleCombo->findData(p_option.m_syntaxHighlightStyleFile);
+  idx = m_syntaxStyleCombo->findData(p_option.m_syntaxHighlightTheme);
   if (idx < 0) {
-    // Persisted value not available OR a stale non-highlight value: fall back to the current
-    // theme's highlight.css so syntax colors always resolve to a real Prism stylesheet.
-    idx = m_syntaxStyleCombo->findData(themeService->getFile(Theme::File::HighlightStyleSheet));
+    // Keep an unavailable explicit choice visible and let export diagnose/default it.
+    m_syntaxStyleCombo->addItem(tr("Unavailable theme: %1").arg(p_option.m_syntaxHighlightTheme),
+                                p_option.m_syntaxHighlightTheme);
+    idx = m_syntaxStyleCombo->count() - 1;
   }
-  m_syntaxStyleCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+  m_syntaxStyleCombo->setCurrentIndex(idx);
 
   restoreHtmlFields(p_option.m_htmlOption);
   restorePdfFields(p_option.m_pdfOption);
@@ -935,7 +927,7 @@ ExportOption ExportDialog2::collectFields() {
   option.m_recursive = m_recursiveCheck->isChecked();
   option.m_exportAttachments = m_exportAttachmentsCheck->isChecked();
   option.m_renderingStyleFile = m_renderingStyleCombo->currentData().toString();
-  option.m_syntaxHighlightStyleFile = m_syntaxStyleCombo->currentData().toString();
+  option.m_syntaxHighlightTheme = m_syntaxStyleCombo->currentData().toString();
 
   saveHtmlFields(option.m_htmlOption);
   savePdfFields(option.m_pdfOption);

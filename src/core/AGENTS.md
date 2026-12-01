@@ -206,6 +206,18 @@ force while the stamp remains below the boundary, as can downgrade/re-upgrade.
 Coverage: the default-open-mode migration cases in `tests/core/test_configmgr2.cpp` verify
 the boundary, persistence and restart.
 
+The `4.15.3` schema cutover replaces each saved Markdown `prism` resource group in place with
+`codehighlight`, replacing only shipped script paths and removing shipped syntax CSS paths.
+Group order, enabled state, unrelated resources and custom CSS/scripts remain unchanged. Missing
+groups are not inserted: absence or disablement remains a rendered-syntax opt-out, independent
+of code-block controls. Fresh resources include the native worker once, not in `built_in`.
+Session export options now store `syntaxHighlightTheme` (empty follows current Markdown syntax);
+the legacy filename key loads as empty only when the new key is absent and is omitted on save.
+Explicit native selections, rendering CSS and custom commands survive. No persisted web-backend
+flag existed and none is migrated. Old user CSS files are not deleted from disk.
+Coverage: `testNativeSyntaxMigration*`, `testNativeSyntaxTheme_sessionPrecedence` in
+`test_configmgr2`, including old load/save/restart, opt-outs, custom content and the version gate.
+
 ### Shared editor input mode
 
 `EditorConfig` owns the portable `editor.core.inputMode` preference in `vnotex.json`
@@ -526,12 +538,11 @@ QString editor   = themeService->fetchTextEditorStyle();
 
 These files load and apply as-is, with no `@`-token substitution:
 
-- `highlight.css`, PrismJS code-block CSS (third-party, kept verbatim)
 - `editor-highlight.theme` / `markdown-editor-highlight.theme`, KSyntaxHighlighting JSON (vendored, format-specific)
 
 ### Backward Compatibility
 
-Existing themes use hardcoded hex throughout. The new resolver is a no-op on files that contain no `@` tokens. Running `translateStyleByPalette` on `body { color: #222222; }` returns the input unchanged. The ten pre-existing shipped themes (pure, native, vue-light, vue-dark, vscode-dark, solarized-light, solarized-dark, moonlight, everforest-dark, vx-idea) continue to render exactly as before; the two newer ones (latex-light, latex-dark) are token-resolved by design.
+The palette resolver is a no-op on files that contain no `@` tokens. Running `translateStyleByPalette` on `body { color: #222222; }` returns the input unchanged. General UI and page styles keep this behavior. Code-block colors instead come from the effective KSyntax theme; Prism token selectors and per-theme `highlight.css` are no longer consumed.
 
 ### Authoring Example
 
@@ -567,6 +578,13 @@ body {
 - Resolution is performed lazily, on each `fetch*()` call. There is no caching, no temp file, no precomputed asset.
 - Consumers (`MarkdownViewWindow2`, `TextViewWindow2`) pass the resolved string content directly into `vte::Theme::createThemeFromContent()` and `HtmlTemplateService::updateMarkdownViewerTemplate()`. Both were updated to accept content rather than file paths.
 - This capability is **opt-in**: existing themes do not need any changes. New themes can adopt tokens incrementally per file.
+
+`Theme::getMarkdownEditorHighlightTheme()` is the common source/read/export selector: dedicated
+Markdown native theme, editor native theme, then the library's light/dark default. Theme files
+are KSyntax `.theme` files; UI decoration themes and general `web.css` remain separate.
+`HtmlTemplateService` never links VTextEdit or reads a syntax CSS file: it reserves an empty
+`vx-syntax-style` element for native generated CSS. Protected templates keep the existing
+`style-src 'unsafe-inline' vxnote:` policy, without style nonces, and load only bundled workers.
 
 ## Theme Token Conversion Convention
 
@@ -643,8 +661,8 @@ not removal of the pilot limits above. Native, pure and pink-shock remain unchan
 - Opaque CSS named colors may resolve to equivalent hex. Intrinsic `transparent`, `none`,
   `inherit` and `currentColor` remain CSS paint operations. Preserve exact fractional `rgba(...)`
   expressions: encoding their alpha as 8-bit hex would change values.
-- `highlight.css`, SVGs and KSyntax theme files still load without token expansion. Their literal
-  colors, including optional VX styles, are outside this cleanup; no resolver/build pipeline is added.
+- SVGs and KSyntax theme files do not use palette-token expansion. Their literal colors are
+  outside this palette cleanup; generated syntax CSS comes from the native theme snapshot.
 
 ### Verification Template
 

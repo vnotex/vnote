@@ -23,8 +23,8 @@ struct WebResource;
 // Replaces HtmlTemplateHelper's singleton-dependent logic with DI via ConfigMgr2.
 //
 // Receives ConfigMgr2 via constructor for resolving config file paths.
-// Theme-dependent data (style sheet paths) is passed as plain QString parameters
-// by the caller (view layer), keeping this service free of GUI dependencies.
+// Theme-dependent resolved CSS is passed as plain QString content by the caller,
+// keeping this service free of GUI and VTextEdit dependencies.
 //
 // Registered in ServiceLocator; all ViewWindow2 subclasses access via
 // getServices().get<HtmlTemplateService>().
@@ -58,16 +58,12 @@ public:
   // Update Markdown viewer template from config + theme data.
   // @p_webStyleContent: resolved web CSS content (token-substituted) from
   //                     ThemeService::fetchWebStyleSheet(); inlined as <style>.
-  // @p_highlightStyleSheetFile: path from ThemeService::getFile(Theme::File::HighlightStyleSheet);
-  //                             linked via <link>.
   void updateMarkdownViewerTemplate(const MarkdownEditorConfig &p_config,
-                                    const QString &p_webStyleContent,
-                                    const QString &p_highlightStyleSheetFile, bool p_force = false);
+                                    const QString &p_webStyleContent, bool p_force = false);
 
   // Shared read-mode/export injection: web CSS must already be palette-resolved.
-  // Rejects closing style tags; syntax-highlight CSS remains linked.
-  static void fillThemeStylesWithContent(QString &p_template, const QString &p_webStyleContent,
-                                         const QString &p_highlightStyleSheetFile);
+  // Rejects closing style tags and reserves the native worker's owned syntax style slot.
+  static void fillThemeStylesWithContent(QString &p_template, const QString &p_webStyleContent);
 
   // Get the cached Markdown viewer template HTML.
   const QString &getMarkdownViewerTemplate() const;
@@ -127,10 +123,6 @@ private:
   static QString fillStyleTagForUrl(const QString &p_url);
 
   static QString fillScriptTagForUrl(const QString &p_url, bool p_module);
-
-  // Generate theme style tags from file paths.
-  static void fillThemeStyles(QString &p_template, const QString &p_webStyleSheetFile,
-                              const QString &p_highlightStyleSheetFile);
 
   void generatePdfViewerTemplate(const PdfViewerConfig &p_config, const QString &p_themeCss,
                                  const QString &p_webStyleContent, Template &p_template) const;

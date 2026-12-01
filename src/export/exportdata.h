@@ -7,6 +7,7 @@
 class QPageLayout;
 
 namespace vnotex {
+struct ExportSyntaxHighlighting;
 enum class ExportSource {
   CurrentBuffer = 0,
   CurrentNote,
@@ -139,7 +140,8 @@ struct ExportOption {
 
   QString m_renderingStyleFile;
 
-  QString m_syntaxHighlightStyleFile;
+  // Empty follows the current Markdown syntax theme; otherwise a registered native theme ID.
+  QString m_syntaxHighlightTheme;
 
   QString m_outputDir;
 
@@ -154,6 +156,10 @@ struct ExportOption {
   QString m_customExport;
 
   // Following fields are used in runtime only.
+  // Shared only for one export operation: frozen native theme plus encountered CSS rules.
+  // Forward declared to keep configuration/template services independent of VTextEdit.
+  QSharedPointer<ExportSyntaxHighlighting> m_syntaxHighlighting;
+
   ExportCustomOption *m_customOption = nullptr;
 
   // Runtime-only: true when HTML is an internal input to another export format.

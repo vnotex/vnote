@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+* **Syntax highlighting**
+    * Unify Markdown source, reading view and HTML/PDF export on KSyntaxHighlighting with shared native language and theme resolution
+    * Highlight LaTeX and Typst display-math source without starting a browser helper
+    * Remove Prism and per-theme `highlight.css`; retain code-block copying, collapse/expand, line numbers and wrapping, with generated syntax CSS in standalone exports
+
 ## v4.15.2
 A maintenance release with steadier TODO planning, improved Markdown editing and clearer file navigation on top of VNote 4.15.1:
 

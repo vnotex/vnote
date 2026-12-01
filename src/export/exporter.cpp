@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QWidget>
 #include <algorithm>
@@ -13,11 +14,77 @@
 #include "exportstylesheet.h"
 #include "htmlpdfexporter.h"
 #include <core/configmgr2.h>
+#include <gui/services/themeservice.h>
 #include <utils/fileutils2.h>
 #include <utils/pathutils.h>
 #include <utils/processutils.h>
 
 using namespace vnotex;
+
+ExportSyntaxHighlighting::ExportSyntaxHighlighting(
+    const vte::SyntaxHighlighting::ThemeSnapshot &p_theme)
+    : theme(p_theme) {
+  addStyleSheet(theme.css);
+}
+
+QSharedPointer<ExportSyntaxHighlighting>
+ExportSyntaxHighlighting::capture(ServiceLocator &p_services, const QString &p_selector,
+                                  QString &p_diagnostic) {
+  p_diagnostic.clear();
+  const auto *current = p_services.get<ThemeService>();
+  const bool dark = current && current->getBaseBackground().lightness() < 128;
+  QString selector = p_selector;
+  if (selector.isEmpty()) {
+    if (current) {
+      selector = current->getMarkdownEditorHighlightTheme();
+    }
+  } else {
+    const auto themes = vte::SyntaxHighlighting::themes();
+    const bool registered =
+        std::any_of(themes.cbegin(), themes.cend(),
+                    [&selector](const auto &p_theme) { return p_theme.second == selector; });
+    if (!registered) {
+      p_diagnostic =
+          Exporter::tr("Syntax theme (%1) is unavailable; using the native default.").arg(selector);
+      selector.clear();
+    }
+  }
+  const auto snapshot = vte::SyntaxHighlighting::resolveTheme(selector, dark);
+  if (!snapshot.isValid()) {
+    p_diagnostic = Exporter::tr("Failed to resolve the native syntax theme.");
+    return {};
+  }
+  return QSharedPointer<ExportSyntaxHighlighting>::create(snapshot);
+}
+
+void ExportSyntaxHighlighting::addStyleSheet(const QString &p_css) {
+  // Only the native serializer supplies these flat, validated rules, never user CSS.
+  static const QRegularExpression rule(QStringLiteral("[^{}]+\\{[^{}]*\\}"));
+  auto matches = rule.globalMatch(p_css);
+  while (matches.hasNext()) {
+    auto css = matches.next().captured().trimmed();
+    if (!m_seenRules.contains(css)) {
+      m_seenRules.insert(css);
+      m_rules.append(std::move(css));
+    }
+  }
+}
+
+QString ExportSyntaxHighlighting::styleSheet() const { return m_rules.join(QLatin1Char('\n')); }
+
+static bool needsSyntaxHighlighting(const ExportOption &p_option, const QString &p_fileType) {
+  if (p_option.m_targetFormat == ExportFormat::Custom && p_option.m_customOption &&
+      p_option.m_customOption->m_command.contains(QStringLiteral("%4"))) {
+    return true;
+  }
+  if (p_fileType.compare(QStringLiteral("Markdown"), Qt::CaseInsensitive) != 0) {
+    return false;
+  }
+  return p_option.m_targetFormat == ExportFormat::HTML ||
+         p_option.m_targetFormat == ExportFormat::PDF ||
+         (p_option.m_targetFormat == ExportFormat::Custom && p_option.m_customOption &&
+          p_option.m_customOption->m_useHtmlInput);
+}
 
 Exporter::Exporter(ServiceLocator &p_services, ExportRendererFactory p_renderers, QWidget *p_parent)
     : QObject(p_parent), m_services(p_services), m_renderers(std::move(p_renderers)) {}
@@ -87,6 +154,17 @@ QString Exporter::doExportFile(const ExportOption &p_option, const QString &p_co
                                const QString &p_fileTypeName) {
   m_askedToStop = false;
   ExportOption option(p_option);
+  if (needsSyntaxHighlighting(option, p_fileTypeName)) {
+    QString syntaxDiagnostic;
+    option.m_syntaxHighlighting = ExportSyntaxHighlighting::capture(
+        m_services, option.m_syntaxHighlightTheme, syntaxDiagnostic);
+    if (!syntaxDiagnostic.isEmpty()) {
+      emit logRequested(syntaxDiagnostic);
+    }
+    if (!option.m_syntaxHighlighting) {
+      return {};
+    }
+  }
   std::optional<ExportCustomOption> custom;
   if (option.m_customOption) {
     custom = *option.m_customOption;
@@ -129,6 +207,19 @@ QStringList Exporter::doExportBatch(const ExportOption &p_option,
     return {};
   }
   ExportOption option(p_option);
+  if (std::any_of(p_files.cbegin(), p_files.cend(), [&option](const ExportFileInfo &p_file) {
+        return needsSyntaxHighlighting(option, p_file.fileTypeName);
+      })) {
+    QString syntaxDiagnostic;
+    option.m_syntaxHighlighting = ExportSyntaxHighlighting::capture(
+        m_services, option.m_syntaxHighlightTheme, syntaxDiagnostic);
+    if (!syntaxDiagnostic.isEmpty()) {
+      emit logRequested(syntaxDiagnostic);
+    }
+    if (!option.m_syntaxHighlighting) {
+      return {};
+    }
+  }
   std::optional<ExportCustomOption> custom;
   if (option.m_customOption) {
     custom = *option.m_customOption;
@@ -412,11 +503,14 @@ QString Exporter::doExportCustomAllInOne(const ExportOption &p_option,
   QStringList resourcePaths;
 
   QTemporaryDir tmpDir;
+  const bool needsWorkspace = p_option.m_customOption &&
+                              (p_option.m_customOption->m_useHtmlInput ||
+                               p_option.m_customOption->m_command.contains(QStringLiteral("%4")));
+  if (needsWorkspace && !tmpDir.isValid()) {
+    emit logRequested(tr("Failed to create temporary directory for custom export."));
+    return QString();
+  }
   if (p_option.m_customOption && p_option.m_customOption->m_useHtmlInput) {
-    if (!tmpDir.isValid()) {
-      emit logRequested(tr("Failed to create temporary directory to hold HTML files."));
-      return QString();
-    }
 
     inputFiles = renderBatchHtml(getExportOptionForIntermediateHtml(p_option, tmpDir.path()),
                                  p_files, tmpDir.path());
@@ -456,7 +550,7 @@ QString Exporter::doExportCustomAllInOne(const ExportOption &p_option,
     return QString();
   }
   auto destFilePath = PathUtils::concatenateFilePath(outputFolder, fileName);
-  bool success = doExportCustom(p_option, inputFiles, resourcePaths, destFilePath);
+  bool success = doExportCustom(p_option, inputFiles, resourcePaths, destFilePath, tmpDir.path());
   if (success) {
     emit logRequested(tr("Exported to (%1).").arg(destFilePath));
     return destFilePath;
@@ -469,13 +563,15 @@ QString Exporter::doExportCustom(const ExportOption &p_option, const QString &p_
                                  const ExportInput &p_input) {
   Q_ASSERT(p_option.m_customOption);
   QTemporaryDir temporary;
+  if ((p_option.m_customOption->m_useHtmlInput ||
+       p_option.m_customOption->m_command.contains(QStringLiteral("%4"))) &&
+      !temporary.isValid()) {
+    emit logRequested(tr("Failed to create temporary directory for custom export."));
+    return QString();
+  }
   QString input = p_input.file.filePath;
   QString resourcePath = p_input.file.resourcePath;
   if (p_option.m_customOption->m_useHtmlInput) {
-    if (!temporary.isValid()) {
-      emit logRequested(tr("Failed to create temporary directory to hold HTML files."));
-      return QString();
-    }
     input = doExportHtml(getExportOptionForIntermediateHtml(p_option, temporary.path()),
                          temporary.path(), p_input);
     resourcePath = QFileInfo(input).absolutePath();
@@ -485,7 +581,8 @@ QString Exporter::doExportCustom(const ExportOption &p_option, const QString &p_
   }
   const auto destination =
       outputPath(p_input, p_outputDir, p_option.m_customOption->m_targetSuffix);
-  return !destination.isEmpty() && doExportCustom(p_option, {input}, {resourcePath}, destination)
+  return !destination.isEmpty() &&
+                 doExportCustom(p_option, {input}, {resourcePath}, destination, temporary.path())
              ? destination
              : QString();
 }
@@ -591,8 +688,28 @@ void Exporter::exportAttachments(const QString &p_attachmentFolderPath,
 }
 
 bool Exporter::doExportCustom(const ExportOption &p_option, const QStringList &p_files,
-                              const QStringList &p_resourcePaths, const QString &p_filePath) {
-  const auto cmd = evaluateCommand(p_option, p_files, p_resourcePaths, p_filePath);
+                              const QStringList &p_resourcePaths, const QString &p_filePath,
+                              const QString &p_workspace) {
+  QString syntaxStyleFile;
+  if (p_option.m_customOption->m_command.contains(QStringLiteral("%4"))) {
+    if (p_workspace.isEmpty() || !QDir(p_workspace).exists() || !p_option.m_syntaxHighlighting) {
+      emit logRequested(tr("The syntax stylesheet workspace is unavailable."));
+      return false;
+    }
+    const auto css = p_option.m_syntaxHighlighting->styleSheet();
+    if (css.isEmpty()) {
+      emit logRequested(tr("The generated syntax stylesheet is empty."));
+      return false;
+    }
+    syntaxStyleFile = QDir(p_workspace).filePath(QStringLiteral("syntax.css"));
+    const auto error = FileUtils2::writeFile(syntaxStyleFile, css);
+    if (error) {
+      emit logRequested(
+          tr("Failed to write syntax stylesheet (%1): %2").arg(syntaxStyleFile, error.what()));
+      return false;
+    }
+  }
+  const auto cmd = evaluateCommand(p_option, p_files, p_resourcePaths, p_filePath, syntaxStyleFile);
 
   emit logRequested(tr("Custom command: %1").arg(cmd));
   qDebug() << "custom export" << cmd;
@@ -608,7 +725,8 @@ bool Exporter::doExportCustom(const ExportOption &p_option, const QStringList &p
 }
 
 QString Exporter::evaluateCommand(const ExportOption &p_option, const QStringList &p_files,
-                                  const QStringList &p_resourcePaths, const QString &p_filePath) {
+                                  const QStringList &p_resourcePaths, const QString &p_filePath,
+                                  const QString &p_syntaxStyleFile) {
   auto cmd(p_option.m_customOption->m_command);
 
   QString inputs;
@@ -644,7 +762,7 @@ QString Exporter::evaluateCommand(const ExportOption &p_option, const QStringLis
   cmd.replace("%1", inputs);
   cmd.replace("%2", resourcePath);
   cmd.replace("%3", getQuotedPath(p_option.m_renderingStyleFile));
-  cmd.replace("%4", getQuotedPath(p_option.m_syntaxHighlightStyleFile));
+  cmd.replace("%4", getQuotedPath(p_syntaxStyleFile));
   cmd.replace("%5", getQuotedPath(p_filePath));
   return cmd;
 }

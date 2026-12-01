@@ -485,11 +485,18 @@ themes/[theme-name]/
 ├── palette.json        # Color definitions
 ├── interface.qss       # Qt stylesheet
 ├── web.css             # Markdown preview styles
-├── highlight.css       # Code syntax highlighting
-├── text-editor.theme   # Editor colors
+├── text-editor.theme   # Editor decoration colors
+├── editor-highlight.theme           # Optional native KSyntax theme
+├── markdown-editor-highlight.theme  # Optional shared Markdown source/read syntax theme
 ├── README.md           # Optional: provenance / attribution note
 └── *.svg               # Theme-specific icons
 ```
+
+Code foreground/background, token, selection and gutter colors come from the shared native
+KSyntaxHighlighting theme snapshot, not per-UI-theme syntax CSS. Markdown falls back from its
+dedicated syntax theme to the editor theme, then the native light/dark default. General code
+layout stays in `web.css` and the shared code-block controls stylesheet. Export may override the
+syntax theme independently of rendering CSS; its generated CSS remains self-contained offline.
 
 ---
 

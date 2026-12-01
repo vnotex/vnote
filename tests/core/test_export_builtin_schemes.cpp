@@ -1,6 +1,6 @@
-#include <QtTest>
 #include <QJsonObject>
 #include <QVector>
+#include <QtTest>
 
 #include <export/exportdata.h>
 
@@ -28,6 +28,9 @@ void TestExportBuiltinSchemes::testBuiltinNamesAndSuffixes() {
   QCOMPARE(schemes[0].m_targetSuffix, QStringLiteral("docx"));
   QVERIFY(schemes[0].m_useHtmlInput);
   QVERIFY(schemes[0].m_command.contains(QStringLiteral("pandoc")));
+  // Rendering and generated native syntax styles remain separate public command inputs.
+  QVERIFY(schemes[0].m_command.contains(QStringLiteral("--css=%3 --css=%4")));
+  QVERIFY(!schemes[0].m_command.contains(QStringLiteral("\"%4\"")));
 
   QCOMPARE(schemes[1].m_name, QStringLiteral("PNG"));
   QCOMPARE(schemes[1].m_targetSuffix, QStringLiteral("png"));

@@ -16,8 +16,6 @@ namespace HtmlTemplateUtils {
 struct MarkdownParas {
   QString m_webStyleSheetFile;
 
-  QString m_highlightStyleSheetFile;
-
   bool m_transparentBackgroundEnabled = false;
 
   bool m_scrollable = true;

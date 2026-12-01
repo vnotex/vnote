@@ -57,7 +57,7 @@ struct MarkdownWebGlobalOptions {
   // no-op -- `scale` is the only effective lever (verified by measuring rendered height).
   qreal m_mathJaxScale = -1;
 
-  // Whether remove the tool bar of code blocks added by Prism.js.
+  // Whether remove the application's code-block toolbar.
   bool m_removeCodeToolBarEnabled = false;
 
   QString toJavascriptObject() const;

@@ -246,7 +246,7 @@ QJsonObject ExportOption::toJson() const {
   obj["targetFormat"] = static_cast<int>(m_targetFormat);
   obj["useTransparentBg"] = m_useTransparentBg;
   obj["renderingStyleFile"] = m_renderingStyleFile;
-  obj["syntaxHighlightStyleFile"] = m_syntaxHighlightStyleFile;
+  obj["syntaxHighlightTheme"] = m_syntaxHighlightTheme;
   obj["outputDir"] = m_outputDir;
   obj["recursive"] = m_recursive;
   obj["exportAttachments"] = m_exportAttachments;
@@ -317,7 +317,7 @@ void ExportOption::fromJson(const QJsonObject &p_obj) {
 
   m_useTransparentBg = p_obj["useTransparentBg"].toBool();
   m_renderingStyleFile = p_obj["renderingStyleFile"].toString();
-  m_syntaxHighlightStyleFile = p_obj["syntaxHighlightStyleFile"].toString();
+  m_syntaxHighlightTheme = p_obj["syntaxHighlightTheme"].toString();
   m_outputDir = p_obj["outputDir"].toString();
   m_recursive = p_obj["recursive"].toBool();
   m_exportAttachments = p_obj["exportAttachments"].toBool();
@@ -332,7 +332,7 @@ bool ExportOption::operator==(const ExportOption &p_other) const {
              m_outputDir == p_other.m_outputDir && m_recursive == p_other.m_recursive &&
              m_exportAttachments == p_other.m_exportAttachments &&
              m_renderingStyleFile == p_other.m_renderingStyleFile &&
-             m_syntaxHighlightStyleFile == p_other.m_syntaxHighlightStyleFile;
+             m_syntaxHighlightTheme == p_other.m_syntaxHighlightTheme;
 
   if (!ret) {
     return false;

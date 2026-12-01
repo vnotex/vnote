@@ -229,6 +229,53 @@ void MainConfig::doVersionSpecificOverride(const QString &p_previousVersion) {
     }
     coreConfig.setUnitedEntryAlias(aliases);
   }
+
+  static const QVersionNumber c_nativeSyntaxVersion(4, 15, 3);
+  if (QVersionNumber::fromString(p_previousVersion) < c_nativeSyntaxVersion) {
+    auto migrate = [](WebResource &p_resource) {
+      for (auto &group : p_resource.m_resources) {
+        if (group.m_name != QStringLiteral("prism")) {
+          continue;
+        }
+        group.m_name = QStringLiteral("codehighlight");
+        // Keep this group at the same index with exactly its existing enabled state.
+        // A custom-only or empty group stays custom-only/empty; absence is an opt-out.
+        bool replaced = group.m_scripts.contains(QStringLiteral("web/js/codeblockhighlighter.js"));
+        for (auto it = group.m_scripts.begin(); it != group.m_scripts.end();) {
+          if (*it == QStringLiteral("web/js/prism.js") ||
+              *it == QStringLiteral("web/js/prism/prism.min.js")) {
+            if (!replaced) {
+              *it++ = QStringLiteral("web/js/codeblockhighlighter.js");
+              replaced = true;
+            } else {
+              it = group.m_scripts.erase(it);
+            }
+          } else {
+            ++it;
+          }
+        }
+        static const QStringList bundledThemes = {
+            QStringLiteral("dreamy"),         QStringLiteral("everforest-dark"),
+            QStringLiteral("jadeite"),        QStringLiteral("latex-dark"),
+            QStringLiteral("latex-light"),    QStringLiteral("lucius"),
+            QStringLiteral("moonlight"),      QStringLiteral("native"),
+            QStringLiteral("pink-shock"),     QStringLiteral("pure"),
+            QStringLiteral("solarized-dark"), QStringLiteral("solarized-light"),
+            QStringLiteral("vscode-dark"),    QStringLiteral("vue-dark"),
+            QStringLiteral("vue-light"),      QStringLiteral("vx-idea")};
+        for (const auto &theme : bundledThemes) {
+          group.m_styles.removeAll(QStringLiteral("themes/%1/highlight.css").arg(theme));
+        }
+        group.m_styles.removeAll(
+            QStringLiteral("themes/vx-idea/code_highlight/highlight-dark.css"));
+        group.m_styles.removeAll(
+            QStringLiteral("themes/vx-idea/code_highlight/highlight-one-light.css"));
+      }
+    };
+    auto &markdown = getEditorConfig().getMarkdownEditorConfig();
+    migrate(markdown.m_viewerResource);
+    migrate(markdown.m_exportResource);
+  }
 }
 
 QString MainConfig::peekVersion(const QJsonObject &p_jboj) {

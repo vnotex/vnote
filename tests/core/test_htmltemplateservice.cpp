@@ -27,10 +27,9 @@ class TestHtmlTemplateService : public QObject {
 
 private slots:
   void testFillThemeStylesWithContent_inlinesWebContent();
-  void testFillThemeStylesWithContent_emptyContentSkipsStyleBlock();
-  void testFillThemeStylesWithContent_highlightStillUsesLink();
+  void testFillThemeStylesWithContent_emptyContentReservesSyntaxSlot();
+  void testFillThemeStylesWithContent_ownsSyntaxSlot();
   void testFillThemeStylesWithContent_rejectsClosingStyleTag();
-  void testFillThemeStyles_pathBasedUnchanged();
   void testFillPdfResources_emitsSameOriginVxPdfUrls();
   void testFillPdfResources_moduleTypeOnlyForMjs();
   void testFillPdfResources_skipsDisabledAndGlobal();
@@ -91,7 +90,7 @@ void TestHtmlTemplateService::testFillThemeStylesWithContent_inlinesWebContent()
   QString tmpl =
       QStringLiteral("<html><head>%1</head></html>").arg(QString::fromLatin1(kPlaceholder));
   QString webCss = QStringLiteral("body { color: red; }");
-  vnotex::HtmlTemplateService::fillThemeStylesWithContent(tmpl, webCss, QString());
+  vnotex::HtmlTemplateService::fillThemeStylesWithContent(tmpl, webCss);
 
   QVERIFY2(tmpl.contains(QStringLiteral("<style type=\"text/css\">")),
            qPrintable(QStringLiteral("expected <style> opener; got: %1").arg(tmpl)));
@@ -100,29 +99,22 @@ void TestHtmlTemplateService::testFillThemeStylesWithContent_inlinesWebContent()
   QVERIFY2(!tmpl.contains(QString::fromLatin1(kPlaceholder)), "placeholder should be replaced");
 }
 
-void TestHtmlTemplateService::testFillThemeStylesWithContent_emptyContentSkipsStyleBlock() {
-  QString tmpl =
-      QStringLiteral("<html><head>%1</head></html>").arg(QString::fromLatin1(kPlaceholder));
-  vnotex::HtmlTemplateService::fillThemeStylesWithContent(tmpl, QString(), QString());
-
-  QVERIFY2(!tmpl.contains(QStringLiteral("<style")),
-           qPrintable(QStringLiteral("empty content should skip style block; got: %1").arg(tmpl)));
+void TestHtmlTemplateService::testFillThemeStylesWithContent_emptyContentReservesSyntaxSlot() {
+  QString tmpl = QStringLiteral("<html><head>%1</head></html>").arg(QLatin1String(kPlaceholder));
+  vnotex::HtmlTemplateService::fillThemeStylesWithContent(tmpl, QString());
+  QCOMPARE(tmpl.count(QStringLiteral("<style")), 1);
+  QVERIFY(tmpl.contains(QStringLiteral("id=\"vx-syntax-style\"")));
+  QVERIFY(!tmpl.contains(QStringLiteral("<link")));
+  QVERIFY(!tmpl.contains(QLatin1String(kPlaceholder)));
 }
 
-void TestHtmlTemplateService::testFillThemeStylesWithContent_highlightStillUsesLink() {
-  // Use a temp file path for the highlight stylesheet so fillStyleTag generates a <link>.
-  QTemporaryFile hlFile;
-  QVERIFY(hlFile.open());
-  hlFile.write("/* highlight css */");
-  hlFile.flush();
-
-  QString tmpl =
-      QStringLiteral("<html><head>%1</head></html>").arg(QString::fromLatin1(kPlaceholder));
-  vnotex::HtmlTemplateService::fillThemeStylesWithContent(tmpl, QStringLiteral("body{}"),
-                                                          hlFile.fileName());
-
-  QVERIFY2(tmpl.contains(QStringLiteral("<link rel=\"stylesheet\"")),
-           qPrintable(QStringLiteral("expected <link> for highlight; got: %1").arg(tmpl)));
+void TestHtmlTemplateService::testFillThemeStylesWithContent_ownsSyntaxSlot() {
+  QString tmpl = QStringLiteral("<html><head>%1</head></html>").arg(QLatin1String(kPlaceholder));
+  vnotex::HtmlTemplateService::fillThemeStylesWithContent(tmpl, QStringLiteral("body{}"));
+  QCOMPARE(tmpl.count(QStringLiteral("id=\"vx-syntax-style\"")), 1);
+  QVERIFY(
+      tmpl.contains(QStringLiteral("<style id=\"vx-syntax-style\" type=\"text/css\"></style>")));
+  QVERIFY(!tmpl.contains(QStringLiteral("<link")));
 }
 
 void TestHtmlTemplateService::testFillThemeStylesWithContent_rejectsClosingStyleTag() {
@@ -134,29 +126,12 @@ void TestHtmlTemplateService::testFillThemeStylesWithContent_rejectsClosingStyle
   // The defensive guard should refuse to inline this. Suppress the expected qWarning.
   QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral(".*</style>.*refusing.*")));
 
-  vnotex::HtmlTemplateService::fillThemeStylesWithContent(tmpl, maliciousContent, QString());
+  vnotex::HtmlTemplateService::fillThemeStylesWithContent(tmpl, maliciousContent);
 
-  QVERIFY2(!tmpl.contains(QStringLiteral("<style")),
-           qPrintable(QStringLiteral("malicious content must not be inlined; got: %1").arg(tmpl)));
+  QCOMPARE(tmpl.count(QStringLiteral("<style")), 1);
+  QVERIFY(!tmpl.contains(maliciousContent));
   QVERIFY2(!tmpl.contains(QStringLiteral("<script>")),
            "script tag must be rejected too (collateral)");
-}
-
-void TestHtmlTemplateService::testFillThemeStyles_pathBasedUnchanged() {
-  // Regression test: the original path-based fillThemeStyles is preserved for Mind Map.
-  QTemporaryFile webFile;
-  QVERIFY(webFile.open());
-  webFile.write("/* web css */");
-  webFile.flush();
-
-  QString tmpl =
-      QStringLiteral("<html><head>%1</head></html>").arg(QString::fromLatin1(kPlaceholder));
-  vnotex::HtmlTemplateService::fillThemeStyles(tmpl, webFile.fileName(), QString());
-
-  QVERIFY2(tmpl.contains(QStringLiteral("<link rel=\"stylesheet\"")),
-           qPrintable(QStringLiteral("path-based should produce <link>; got: %1").arg(tmpl)));
-  QVERIFY2(!tmpl.contains(QStringLiteral("<style")),
-           "path-based should NOT inline content as <style>");
 }
 
 // ============ PDF resources (vxpdf:// + ESM) ============
@@ -276,6 +251,13 @@ void TestHtmlTemplateService::testProtectedTemplate_bundledAllowlist() {
     QVERIFY2(policy.contains(QLatin1String(directive)), directive);
   }
   QVERIFY(policy.contains(QStringLiteral("script-src 'nonce-%1'").arg(nonce)));
+  QVERIFY(policy.contains(QStringLiteral("style-src 'unsafe-inline' vxnote:")));
+  QVERIFY(!policy.contains(QStringLiteral("style-src 'nonce-")));
+  QVERIFY(html.contains(QStringLiteral("id=\"vx-syntax-style\"")));
+  QVERIFY(resources.contains(QStringLiteral("/app/web/js/codeblockhighlighter.js")));
+  QVERIFY(!resources.contains(QStringLiteral("/app/web/js/prism.js")));
+  QVERIFY(!resources.contains(QStringLiteral("/app/web/js/prism/prism.min.js")));
+  QVERIFY(!resources.contains(QStringLiteral("/app/themes/pure/highlight.css")));
   QVERIFY(!policy.contains(QStringLiteral("unsafe-eval")));
   static const QRegularExpression resourceTag(
       QStringLiteral("<(?:script|link)\\b[^>]*(?:src|href)=\"([^\"]+)\"[^>]*>"));

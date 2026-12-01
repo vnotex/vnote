@@ -9,7 +9,6 @@ target_sources(vnote PRIVATE
     typstexporter.cpp typstexporter.h
     htmlpdfexporter.cpp htmlpdfexporter.h
     exportfontresolver.cpp exportfontresolver.h
-    exportstyleresolver.cpp exportstyleresolver.h
     imgsrcrewriter.cpp imgsrcrewriter.h
     webviewexporter.cpp webviewexporter.h
     wkhtmltopdfhtmlpatch.cpp wkhtmltopdfhtmlpatch.h

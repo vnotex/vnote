@@ -265,7 +265,6 @@ class CrossCopy {
         }
     }
 
-    // Seems not needed with Prism highlight.
     static rule_useCodeBackgroundForPre(p_info, p_doc) {
         let preCodes = p_doc.querySelectorAll('pre code');
         for (let i = 0; i < preCodes.length; ++i) {

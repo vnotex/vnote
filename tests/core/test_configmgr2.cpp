@@ -96,6 +96,10 @@ private slots:
   void testPdfJsMigration_resetsTheV3ScriptListInMemoryAndOnSave();
   void testPdfJsMigration_doesNotRunOnTheSameOrANewerVersion();
   void testPdfJsMigration_realUpgradeRewritesTheConfigFile();
+  void testNativeSyntaxMigration_data();
+  void testNativeSyntaxMigration();
+  void testNativeSyntaxMigration_persistenceAndRestart();
+  void testNativeSyntaxTheme_sessionPrecedence();
   void testPdfToolOptions_defaultsAndRoundTrips();
 
   void testPdfToolOptions_normalization_data();
@@ -1312,6 +1316,175 @@ void TestConfigMgr2::testUnitedEntryDescriptionMigration_persistsAndRestarts() {
     QVERIFY(!restarted.isVersionChanged());
     restarted.initAfterQtAppStarted();
     QCOMPARE(restarted.getCoreConfig().getUnitedEntryAlias(), QJsonArray{describedAlias});
+  }
+}
+
+void TestConfigMgr2::testNativeSyntaxMigration_data() {
+  QTest::addColumn<QString>("version");
+  QTest::addColumn<bool>("enabled");
+  QTest::addColumn<bool>("present");
+  QTest::addColumn<bool>("migrated");
+  QTest::newRow("enabled") << QStringLiteral("4.15.2") << true << true << true;
+  QTest::newRow("disabled") << QStringLiteral("4.15.2") << false << true << true;
+  QTest::newRow("missing") << QStringLiteral("4.15.2") << true << false << true;
+  QTest::newRow("boundary") << QStringLiteral("4.15.3") << false << true << false;
+  QTest::newRow("newer") << QStringLiteral("4.16.0") << true << true << false;
+}
+
+void TestConfigMgr2::testNativeSyntaxMigration() {
+  QFETCH(QString, version);
+  QFETCH(bool, enabled);
+  QFETCH(bool, present);
+  QFETCH(bool, migrated);
+  const QJsonObject custom{{"name", "custom"},
+                           {"enabled", false},
+                           {"scripts", QJsonArray{"custom.js"}},
+                           {"styles", QJsonArray{"custom.css"}}};
+  const QJsonObject syntax{
+      {"name", "prism"},
+      {"enabled", enabled},
+      {"scripts",
+       QJsonArray{"before.js", "web/js/prism.js", "web/js/prism/prism.min.js", "after.js"}},
+      {"styles", QJsonArray{"themes/pure/highlight.css", "mine/highlight.css",
+                            "themes/vx-idea/code_highlight/highlight-dark.css"}}};
+  QJsonArray groups{custom};
+  if (present) {
+    groups.append(syntax);
+  }
+  groups.append(QJsonObject{{"name", "codeblock_actions"},
+                            {"enabled", true},
+                            {"scripts", QJsonArray{"web/js/codeblockactions.js"}},
+                            {"styles", QJsonArray{"custom-actions.css"}}});
+  MainConfig config(m_configMgr);
+  auto json = config.toJson();
+  auto editor = json["editor"].toObject();
+  auto markdown = editor["markdown_editor"].toObject();
+  for (const auto *key : {"viewerResource", "exportResource"}) {
+    auto resource = markdown[key].toObject();
+    resource["resources"] = groups;
+    markdown[key] = resource;
+  }
+  editor["markdown_editor"] = markdown;
+  json["editor"] = editor;
+  config.fromJson(json);
+  config.doVersionSpecificOverride(version);
+  const auto &md = config.getEditorConfig().getMarkdownEditorConfig();
+  for (const auto *resource : {&md.getViewerResource(), &md.getExportResource()}) {
+    const auto result = resource->toJson()["resources"].toArray();
+    QCOMPARE(result.size(), groups.size());
+    QCOMPARE(result.first(), groups.first());
+    QCOMPARE(result.last(), groups.last());
+    if (present && migrated) {
+      const auto native = result.at(1).toObject();
+      QCOMPARE(native["name"].toString(), QStringLiteral("codehighlight"));
+      QCOMPARE(native["enabled"].toBool(), enabled);
+      QCOMPARE(native["scripts"].toArray(),
+               QJsonArray({"before.js", "web/js/codeblockhighlighter.js", "after.js"}));
+      QCOMPARE(native["styles"].toArray(), QJsonArray({"mine/highlight.css"}));
+    } else {
+      QCOMPARE(result, groups);
+    }
+  }
+  const auto once = config.toJson();
+  config.doVersionSpecificOverride(version);
+  QCOMPARE(config.toJson(), once);
+  MainConfig fresh(m_configMgr);
+  int nativeGroups = 0;
+  for (const auto &group :
+       fresh.getEditorConfig().getMarkdownEditorConfig().getViewerResource().m_resources) {
+    if (group.m_name == QStringLiteral("codehighlight")) {
+      ++nativeGroups;
+      QVERIFY(group.m_enabled);
+      QCOMPARE(group.m_scripts, QStringList({QStringLiteral("web/js/codeblockhighlighter.js")}));
+    }
+  }
+  QCOMPARE(nativeGroups, 1);
+}
+
+void TestConfigMgr2::testNativeSyntaxTheme_sessionPrecedence() {
+  for (const bool explicitSelection : {false, true}) {
+    auto option = ExportOption().toJson();
+    option.remove(QStringLiteral("syntaxHighlightTheme"));
+    option["syntaxHighlightStyleFile"] = QStringLiteral("old/highlight.css");
+    option["renderingStyleFile"] = QStringLiteral("custom/page.css");
+    if (explicitSelection) {
+      option["syntaxHighlightTheme"] = QStringLiteral("Breeze Dark");
+    }
+    const QJsonArray commands{QJsonObject{{"name", "Mine"}, {"command", "tool %1 %3 %4 %5"}}};
+    SessionConfig session(m_configMgr);
+    session.fromJson(QJsonObject{
+        {"export", QJsonObject{{"exportOption", option}, {"customOptions", commands}}}});
+    QCOMPARE(session.getExportOption().m_syntaxHighlightTheme,
+             explicitSelection ? QStringLiteral("Breeze Dark") : QString());
+    QCOMPARE(session.getExportOption().m_renderingStyleFile, QStringLiteral("custom/page.css"));
+    QCOMPARE(session.getCustomExportOptions().first().m_command,
+             QStringLiteral("tool %1 %3 %4 %5"));
+    const auto saved = session.toJson()["export"].toObject()["exportOption"].toObject();
+    QVERIFY(saved.contains(QStringLiteral("syntaxHighlightTheme")));
+    QVERIFY(!saved.contains(QStringLiteral("syntaxHighlightStyleFile")));
+  }
+}
+
+void TestConfigMgr2::testNativeSyntaxMigration_persistenceAndRestart() {
+  const auto originalMain = m_configService->getConfigByName(DataLocation::App, "vnotex");
+  const auto originalSession = m_configService->getConfigByName(DataLocation::Local, "session");
+  const auto restore = qScopeGuard([&]() {
+    m_configService->updateConfigByName(DataLocation::App, "vnotex", originalMain);
+    m_configService->updateConfigByName(DataLocation::Local, "session", originalSession);
+  });
+  MainConfig defaults(m_configMgr);
+  auto main = defaults.toJson();
+  main["metadata"] = QJsonObject{{"version", "4.15.2"}};
+  auto editor = main["editor"].toObject();
+  auto markdown = editor["markdown_editor"].toObject();
+  const QJsonArray legacy{QJsonObject{
+      {"name", "prism"}, {"enabled", false}, {"scripts", QJsonArray{"web/js/prism.js", "my.js"}}}};
+  for (const auto *key : {"viewerResource", "exportResource"}) {
+    auto resource = markdown[key].toObject();
+    resource["resources"] = legacy;
+    markdown[key] = resource;
+  }
+  editor["markdown_editor"] = markdown;
+  main["editor"] = editor;
+  auto option = ExportOption().toJson();
+  option.remove(QStringLiteral("syntaxHighlightTheme"));
+  option["syntaxHighlightStyleFile"] = QStringLiteral("themes/pure/highlight.css");
+  const QJsonObject session{{"export", QJsonObject{{"exportOption", option}}}};
+  QVERIFY(!m_configService->updateConfigByName(DataLocation::App, "vnotex", main));
+  QVERIFY(!m_configService->updateConfigByName(DataLocation::Local, "session", session));
+  TempDirFixture temporary;
+  QVERIFY(temporary.isValid());
+  const auto resources = buildExtraDataFixture(temporary);
+  QJsonObject migrated;
+  {
+    ConfigMgr2 manager(m_configService);
+    manager.setExtraDataSourceRootOverrideForTesting(resources);
+    manager.init();
+    QVERIFY(manager.isVersionChanged());
+    manager.initAfterQtAppStarted();
+    migrated = manager.getEditorConfig().getMarkdownEditorConfig().toJson();
+    QCOMPARE(migrated["viewerResource"]
+                 .toObject()["resources"]
+                 .toArray()
+                 .first()
+                 .toObject()["name"]
+                 .toString(),
+             QStringLiteral("codehighlight"));
+    QVERIFY(manager.getSessionConfig().getExportOption().m_syntaxHighlightTheme.isEmpty());
+  }
+  const auto savedSession = m_configService->getConfigByName(DataLocation::Local, "session");
+  const auto savedOption = savedSession["export"].toObject()["exportOption"].toObject();
+  QVERIFY(savedOption.contains(QStringLiteral("syntaxHighlightTheme")));
+  QVERIFY(!savedOption.contains(QStringLiteral("syntaxHighlightStyleFile")));
+  {
+    ConfigMgr2 restarted(m_configService);
+    restarted.setExtraDataSourceRootOverrideForTesting(resources);
+    restarted.init();
+    QVERIFY(!restarted.isVersionChanged());
+    restarted.initAfterQtAppStarted();
+    QCOMPARE(restarted.getEditorConfig().getMarkdownEditorConfig().toJson(), migrated);
+    restarted.getConfig().doVersionSpecificOverride(QStringLiteral("4.15.3"));
+    QCOMPARE(restarted.getEditorConfig().getMarkdownEditorConfig().toJson(), migrated);
   }
 }
 

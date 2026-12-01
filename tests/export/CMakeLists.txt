@@ -1,11 +1,3 @@
-# GUI-free unit test for the export syntax-highlight style resolver (Task 3 invariant).
-add_qt_test(test_exportstyleresolver
-  SOURCES
-    test_exportstyleresolver.cpp
-    ${CMAKE_SOURCE_DIR}/src/export/exportstyleresolver.cpp
-  GUILESS
-)
-
 # GUI-free round-trip test for ExportPdfOption JSON serialization (header/footer fields).
 add_qt_test(test_exportdata
   SOURCES
@@ -36,6 +28,11 @@ set(_native_export_sources
   ${CMAKE_SOURCE_DIR}/src/core/buffer/filetypehelper.cpp
   ${CMAKE_SOURCE_DIR}/src/gui/services/mindmapimageloader.cpp
   ${CMAKE_SOURCE_DIR}/src/gui/utils/imageutils.cpp
+  ${CMAKE_SOURCE_DIR}/src/gui/services/themeservice.cpp
+  ${CMAKE_SOURCE_DIR}/src/gui/utils/commentcolorswatch.cpp
+  ${CMAKE_SOURCE_DIR}/src/gui/utils/themeutils.cpp
+  ${CMAKE_SOURCE_DIR}/src/gui/utils/iconutils.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/theme.cpp
 )
 foreach(_export_test test_mindmapexport test_htmlpdfexporter)
   add_qt_test(${_export_test}

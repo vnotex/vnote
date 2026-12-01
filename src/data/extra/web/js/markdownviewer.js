@@ -52,11 +52,17 @@ function revertTaskListItem(p_generation, p_lineNumber) {
     }
 }
 
+window.vxcore.on('ready', function() {
+    installImageViewHandler();
+    if (window.vxMarkdownAdapter) {
+        window.vxcore.kickOffMarkdown();
+        installTaskListHandler();
+    }
+});
+
 new QWebChannel(qt.webChannelTransport,
     function(p_channel) {
         let adapter = p_channel.objects.vxAdapter;
-        // Export the adapter globally.
-        window.vxMarkdownAdapter = adapter;
         // Bind native Typst before either reader kickoff or the jobs-ready handshake.
         // The channel can arrive before workers register; resolve the worker on reply.
         if (adapter.typstReady && typeof adapter.typstReady.connect === 'function'
@@ -70,6 +76,19 @@ new QWebChannel(qt.webChannelTransport,
                 }
             });
             window.vxTypstBridge = adapter;
+        }
+        // Resolve on reply: the channel may precede worker registration, but must
+        // be connected before setReady() can publish the first document.
+        if (adapter.codeBlocksHighlighted &&
+            typeof adapter.codeBlocksHighlighted.connect === 'function' &&
+            typeof adapter.highlightCodeBlocks === 'function') {
+            adapter.codeBlocksHighlighted.connect(function(p_id, p_generation, p_result) {
+                const worker = window.vxcore.getWorker('codehighlight');
+                if (worker) {
+                    worker.handleNativeResult(p_id, p_generation, p_result);
+                }
+            });
+            window.vxCodeHighlightBridge = adapter;
         }
         window.vxWebJobs.bind(p_channel.objects.vxJobs);
 
@@ -121,9 +140,14 @@ new QWebChannel(qt.webChannelTransport,
         adapter.taskListToggleRejected.connect(function(p_generation, p_lineNumber) {
             revertTaskListItem(p_generation, p_lineNumber);
         });
+        // Publish the channel prerequisite only after every native signal is
+        // connected. Helper constructors may publish headings/copy targets,
+        // and ready can synchronously deliver the first document.
+        window.vxMarkdownAdapter = adapter;
 
         installImageViewHandler();
         console.log('QWebChannel has been set up');
+        window.vxcore.tryInitialize();
         if (window.vxcore.initialized) {
             window.vxcore.kickOffMarkdown();
             installTaskListHandler();
@@ -136,10 +160,3 @@ function installImageViewHandler() {
     }
 }
 
-window.vxcore.on('ready', function() {
-    installImageViewHandler();
-    if (window.vxMarkdownAdapter) {
-        window.vxcore.kickOffMarkdown();
-        installTaskListHandler();
-    }
-});

@@ -2,9 +2,9 @@
 
 #include <QApplication>
 #include <QBuffer>
+#include <QColor>
 #include <QFile>
 #include <QImage>
-#include <QJsonArray>
 #include <QScopeGuard>
 #include <QSet>
 #include <QStandardPaths>
@@ -30,6 +30,23 @@ using namespace vnotex;
 
 namespace tests {
 namespace {
+void completePngPreview(WebViewJobSession &p_session, const QString &p_id, const QColor &p_color) {
+  QImage image(2, 3, QImage::Format_ARGB32);
+  image.fill(p_color);
+  QByteArray png;
+  QBuffer bytes(&png);
+  QVERIFY(bytes.open(QIODevice::WriteOnly));
+  QVERIFY(image.save(&bytes, "PNG"));
+  p_session.complete(p_id, true,
+                     QJsonObject{{QStringLiteral("format"), QStringLiteral("png")},
+                                 {QStringLiteral("data"), QString::fromLatin1(png.toBase64())},
+                                 {QStringLiteral("base64"), true},
+                                 {QStringLiteral("needScale"), true},
+                                 {QStringLiteral("logicalWidth"), 40},
+                                 {QStringLiteral("logicalHeight"), 20}},
+                     {});
+}
+
 // Drive the actual session scheduler/owner lifetimes through its public bridge slots.
 // No fake controller policy and no payload-echo handler is involved.
 struct Endpoint {
@@ -58,6 +75,9 @@ struct Endpoint {
   void ready() { session.setReady(session.generation()); }
   void complete(int p_index, const QString &p_markdown = QStringLiteral("**Converted**")) {
     session.complete(requests.at(p_index).at(0).toString(), true, p_markdown, {});
+  }
+  void completePreview(int p_index, const QColor &p_color = Qt::blue) {
+    completePngPreview(session, requests.at(p_index).at(0).toString(), p_color);
   }
 };
 
@@ -97,6 +117,9 @@ struct SharedRuntime {
   void complete(int p_index, const QString &p_markdown = QStringLiteral("**Converted**")) {
     session->complete(requests.at(p_index), true, p_markdown, {});
   }
+  void completePreview(int p_index, const QColor &p_color = Qt::blue) {
+    completePngPreview(*session, requests.at(p_index), p_color);
+  }
 };
 } // namespace
 
@@ -126,7 +149,6 @@ private slots:
   void protectedSessionsAreWindowScoped();
   void protectedLockCancelsBeforeReaderExistsAndCanResume();
   void protectedFailureNeverUsesOrdinaryService();
-  void protectedStylesUseSelectedBundledBytes();
   void invalidBufferRejectsWork();
   void emptyConversionIsDifferentFromFailure();
   void bufferCloseRejectsLateCompletion();
@@ -242,7 +264,7 @@ void TestMarkdownWebJobController::endpointPolicy() {
   int protectedRequests = 0;
   connect(&controller, &MarkdownWebJobController::protectedSessionRequested, &controller, [&]() {
     ++protectedRequests;
-    controller.setProtectedSession(&fallback.session, QByteArrayLiteral(".token { color: red; }"));
+    controller.setProtectedSession(&fallback.session);
   });
   if (readerState >= 2)
     reader.ready();
@@ -322,10 +344,10 @@ void TestMarkdownWebJobController::generationCancellationSettlesOnce() {
   SharedRuntime shared(m_buffers.get(), &m_hooks, false);
   MarkdownWebJobController controller(shared.services, m_ordinary);
   QSignalSpy pasteReady(&controller, &MarkdownWebJobController::htmlToMarkdownReady);
-  QSignalSpy highlighted(&controller, &MarkdownWebJobController::highlightCodeBlockReady);
+  QSignalSpy previews(&controller, &MarkdownWebJobController::mathPreviewDataReady);
   QSignalSpy failed(&controller, &MarkdownWebJobController::operationFailed);
   controller.htmlToMarkdown(1, 9, QStringLiteral("<b>Paste</b>"));
-  controller.highlightCodeBlock(2, 9, QStringLiteral("```cpp\nint pending;\n```"));
+  controller.previewMath(2, 9, QStringLiteral("x^2"), 1);
   QVERIFY(shared.requests.isEmpty());
   controller.invalidate();
   QCOMPARE(failed.size(), 1);
@@ -334,7 +356,7 @@ void TestMarkdownWebJobController::generationCancellationSettlesOnce() {
   QCOMPARE(failed.first().at(2).toULongLong(), quint64(9));
   QVERIFY(!failed.first().at(3).toString().isEmpty());
   QCOMPARE(pasteReady.size(), 0);
-  QCOMPARE(highlighted.size(), 0);
+  QCOMPARE(previews.size(), 0);
   shared.session->setReady(shared.session->generation());
   QCoreApplication::processEvents();
   QVERIFY(shared.requests.isEmpty());
@@ -359,7 +381,7 @@ void TestMarkdownWebJobController::suspensionCancelsOnceAndResumes() {
   QSignalSpy release(&controller, &MarkdownWebJobController::protectedSessionReleaseRequested);
   QSignalSpy requested(&controller, &MarkdownWebJobController::protectedSessionRequested);
   QSignalSpy pasted(&controller, &MarkdownWebJobController::htmlToMarkdownReady);
-  QSignalSpy highlighted(&controller, &MarkdownWebJobController::highlightCodeBlockReady);
+  QSignalSpy previews(&controller, &MarkdownWebJobController::graphPreviewDataReady);
   QSignalSpy failed(&controller, &MarkdownWebJobController::operationFailed);
   controller.setPreferredSession(&reader.session);
   QCOMPARE(ready.size(), 1);
@@ -373,7 +395,7 @@ void TestMarkdownWebJobController::suspensionCancelsOnceAndResumes() {
   controller.htmlToMarkdown(1, 9, QStringLiteral("<strong>Pending</strong>"));
   QTRY_COMPARE(reader.requests.size(), 1);
   controller.htmlToMarkdown(3, 10, QStringLiteral("<b>Queued paste</b>"));
-  controller.highlightCodeBlock(4, 10, QStringLiteral("```cpp\npending\n```"));
+  controller.previewGraph(4, 10, QStringLiteral("mermaid"), QStringLiteral("graph TD; A-->B"), 1);
   controller.setSuspended(true);
   QCOMPARE(failed.size(), 3);
   QSet<quint64> failedIds;
@@ -391,7 +413,7 @@ void TestMarkdownWebJobController::suspensionCancelsOnceAndResumes() {
   reader.complete(0, QStringLiteral("**Stale**"));
   QTRY_COMPARE(reader.releasedScopes.size(), 1);
   QCOMPARE(pasted.size(), 0);
-  QCOMPARE(highlighted.size(), 0);
+  QCOMPARE(previews.size(), 0);
   QCOMPARE(failed.size(), 3);
   QCOMPARE(reader.requests.size(), 1);
   QCOMPARE(ready.size(), 1);
@@ -416,6 +438,20 @@ void TestMarkdownWebJobController::suspensionCancelsOnceAndResumes() {
   QCOMPARE(pasted.first().at(0).toULongLong(), quint64(5));
   QCOMPARE(pasted.first().at(1).toULongLong(), quint64(11));
   QCOMPARE(pasted.first().at(2).toString(), QStringLiteral("*Fresh*"));
+  controller.previewGraph(4, 11, QStringLiteral("mermaid"), QStringLiteral("graph TD; B-->C"), 1);
+  QTRY_COMPARE(replacement.requests.size(), 2);
+  replacement.completePreview(1);
+  QCOMPARE(previews.size(), 1);
+  const auto preview =
+      qvariant_cast<MarkdownWebJobController::PreviewData>(previews.first().first());
+  QCOMPARE(preview.m_id, quint64(4));
+  QCOMPARE(preview.m_timeStamp, quint64(11));
+  QCOMPARE(preview.m_format, QStringLiteral("png"));
+  QVERIFY(preview.m_needScale);
+  QCOMPARE(preview.m_logicalSize, QSize(40, 20));
+  const auto image = QImage::fromData(preview.m_data);
+  QCOMPARE(image.size(), QSize(2, 3));
+  QCOMPARE(image.pixelColor(0, 0), QColor(Qt::blue));
   QCOMPARE(failed.size(), 3);
   QCOMPARE(shared.created, 0);
 }
@@ -435,30 +471,26 @@ void TestMarkdownWebJobController::suspensionRejectsColdWork() {
   QSignalSpy requested(&controller, &MarkdownWebJobController::protectedSessionRequested);
   QSignalSpy ready(&controller, &MarkdownWebJobController::ready);
   QSignalSpy converted(&controller, &MarkdownWebJobController::htmlToMarkdownReady);
+  QSignalSpy mathPreviews(&controller, &MarkdownWebJobController::mathPreviewDataReady);
+  QSignalSpy graphPreviews(&controller, &MarkdownWebJobController::graphPreviewDataReady);
   QSignalSpy failed(&controller, &MarkdownWebJobController::operationFailed);
   connect(&controller, &MarkdownWebJobController::protectedSessionRequested, &controller, [&]() {
     fallback = std::make_unique<Endpoint>(buffer);
     fallback->ready();
-    controller.setProtectedSession(&fallback->session, QByteArrayLiteral("bundled"));
+    controller.setProtectedSession(&fallback->session);
   });
   controller.setSuspended(true);
-  int styleCallbacks = 0;
-  controller.fetchHighlightStyles([&](const auto *p_styles) {
-    ++styleCallbacks;
-    QVERIFY(!p_styles);
-  });
   controller.previewMath(1, 1, QStringLiteral("x^2"), 1);
   controller.previewGraph(2, 1, QStringLiteral("mermaid"), QStringLiteral("graph TD; A-->B"), 1);
-  controller.highlightMath(3, 1, QStringLiteral("x^2"));
-  controller.highlightCodeBlock(4, 1, QStringLiteral("```cpp\nint x;\n```"));
   controller.htmlToMarkdown(5, 1, QStringLiteral("<b>Dormant</b>"));
-  QCOMPARE(styleCallbacks, 1);
   QCOMPARE(failed.size(), 1);
   QCOMPARE(failed.first().at(0).toString(), QStringLiteral("markdown.htmlToMarkdown"));
   QCOMPARE(failed.first().at(1).toULongLong(), quint64(5));
   QVERIFY(!failed.first().at(3).toString().isEmpty());
   QVERIFY(converted.isEmpty());
   QCoreApplication::processEvents();
+  QVERIFY(mathPreviews.isEmpty());
+  QVERIFY(graphPreviews.isEmpty());
   QCOMPARE(requested.size(), 0);
   QCOMPARE(ready.size(), 0);
   QCOMPARE(shared.created, 0);
@@ -483,6 +515,8 @@ void TestMarkdownWebJobController::suspensionRejectsColdWork() {
   QCOMPARE(converted.first().at(0).toULongLong(), quint64(6));
   QCOMPARE(converted.first().at(2).toString(), QStringLiteral("**Converted**"));
   QCOMPARE(failed.size(), 1);
+  QVERIFY(mathPreviews.isEmpty());
+  QVERIFY(graphPreviews.isEmpty());
   QCOMPARE(requested.size(), protectedBuffer ? 1 : 0);
   QCOMPARE(shared.created, protectedBuffer ? 0 : 1);
   QCOMPARE(ready.size(), 1);
@@ -557,7 +591,7 @@ void TestMarkdownWebJobController::suspendedProtectedSessionIsReleased() {
   fallback = std::make_unique<Endpoint>(m_private);
   fallback->ready();
   const QPointer<WebViewJobSession> lateSession(&fallback->session);
-  controller.setProtectedSession(lateSession, QByteArrayLiteral("late bundled CSS"));
+  controller.setProtectedSession(lateSession);
   QCOMPARE(release.size(), 2);
   QVERIFY(lateSession.isNull());
   QCOMPARE(ready.size(), 0);
@@ -572,7 +606,7 @@ void TestMarkdownWebJobController::suspendedProtectedSessionIsReleased() {
   connect(&controller, &MarkdownWebJobController::protectedSessionRequested, &controller, [&]() {
     fallback = std::make_unique<Endpoint>(m_private);
     fallback->ready();
-    controller.setProtectedSession(&fallback->session, QByteArrayLiteral("fresh bundled CSS"));
+    controller.setProtectedSession(&fallback->session);
   });
   controller.htmlToMarkdown(2, 2, QStringLiteral("<strong>Converted</strong>"));
   QCOMPARE(requested.size(), 2);
@@ -666,7 +700,7 @@ void TestMarkdownWebJobController::suspensionDoesNotUnlockProtectedBuffer() {
   connect(&controller, &MarkdownWebJobController::protectedSessionRequested, &controller, [&]() {
     fallback = std::make_unique<Endpoint>(m_private);
     fallback->ready();
-    controller.setProtectedSession(&fallback->session, QByteArrayLiteral("bundled"));
+    controller.setProtectedSession(&fallback->session);
   });
   controller.setSuspended(true);
   QVERIFY(m_buffers->beginProtectedLocking());
@@ -708,23 +742,34 @@ void TestMarkdownWebJobController::suspensionDoesNotUnlockProtectedBuffer() {
 void TestMarkdownWebJobController::staleAutomaticGenerationCannotPublish() {
   SharedRuntime shared(m_buffers.get(), &m_hooks);
   MarkdownWebJobController controller(shared.services, m_ordinary);
-  QSignalSpy highlighted(&controller, &MarkdownWebJobController::highlightCodeBlockReady);
-  controller.highlightCodeBlock(3, 10, QStringLiteral("```cpp\nold\n```"));
+  QSignalSpy previews(&controller, &MarkdownWebJobController::mathPreviewDataReady);
+  QSignalSpy failed(&controller, &MarkdownWebJobController::operationFailed);
+  controller.previewMath(3, 10, QStringLiteral("x=1"), 1);
   QTRY_COMPARE(shared.requests.size(), 1);
-  controller.highlightCodeBlock(3, 11, QStringLiteral("```cpp\ncurrent\n```"));
+  controller.previewMath(3, 11, QStringLiteral("x=2"), 1);
   // Cancelled active rendering must drain before its replacement can execute.
   QCoreApplication::processEvents();
   QCOMPARE(shared.requests.size(), 1);
-  shared.session->complete(shared.requests.at(0), true, QStringLiteral("stale HTML"), {});
-  QCOMPARE(highlighted.size(), 0);
+  shared.completePreview(0, Qt::red);
+  QCOMPARE(previews.size(), 0);
   QTRY_COMPARE(shared.requests.size(), 2);
-  shared.session->complete(shared.requests.at(1), true, QStringLiteral("current HTML"), {});
-  QCOMPARE(highlighted.size(), 1);
-  QCOMPARE(highlighted.first().at(1).toULongLong(), quint64(11));
-  controller.highlightCodeBlock(3, 9, QStringLiteral("```cpp\neven older\n```"));
+  shared.completePreview(1);
+  QCOMPARE(previews.size(), 1);
+  const auto preview =
+      qvariant_cast<MarkdownWebJobController::PreviewData>(previews.first().first());
+  QCOMPARE(preview.m_id, quint64(3));
+  QCOMPARE(preview.m_timeStamp, quint64(11));
+  QCOMPARE(preview.m_format, QStringLiteral("png"));
+  QVERIFY(preview.m_needScale);
+  QCOMPARE(preview.m_logicalSize, QSize(40, 20));
+  const auto image = QImage::fromData(preview.m_data);
+  QCOMPARE(image.size(), QSize(2, 3));
+  QCOMPARE(image.pixelColor(0, 0), QColor(Qt::blue));
+  controller.previewMath(3, 9, QStringLiteral("x=0"), 1);
   QCoreApplication::processEvents();
   QCOMPARE(shared.requests.size(), 2);
-  QCOMPARE(highlighted.size(), 1);
+  QCOMPARE(previews.size(), 1);
+  QVERIFY(failed.isEmpty());
 }
 
 void TestMarkdownWebJobController::ownerDestructionAndEndpointTeardown() {
@@ -762,8 +807,8 @@ void TestMarkdownWebJobController::protectedSessionsAreWindowScoped() {
   secondFallback.ready();
   MarkdownWebJobController first(shared.services, m_private);
   MarkdownWebJobController second(shared.services, m_private);
-  first.setProtectedSession(&firstFallback.session, QByteArrayLiteral("bundled first"));
-  second.setProtectedSession(&secondFallback.session, QByteArrayLiteral("bundled second"));
+  first.setProtectedSession(&firstFallback.session);
+  second.setProtectedSession(&secondFallback.session);
   // A second window must not borrow the first window's protected session, even for the same note.
   second.setPreferredSession(&firstFallback.session);
   QSignalSpy firstConverted(&first, &MarkdownWebJobController::htmlToMarkdownReady);
@@ -800,9 +845,8 @@ void TestMarkdownWebJobController::protectedLockCancelsBeforeReaderExistsAndCanR
   Endpoint fallback(m_private);
   fallback.ready();
   MarkdownWebJobController controller(shared.services, m_private);
-  connect(&controller, &MarkdownWebJobController::protectedSessionRequested, &controller, [&]() {
-    controller.setProtectedSession(&fallback.session, QByteArrayLiteral("bundled"));
-  });
+  connect(&controller, &MarkdownWebJobController::protectedSessionRequested, &controller,
+          [&]() { controller.setProtectedSession(&fallback.session); });
   QSignalSpy release(&controller, &MarkdownWebJobController::protectedSessionReleaseRequested);
   QSignalSpy converted(&controller, &MarkdownWebJobController::htmlToMarkdownReady);
   QSignalSpy failed(&controller, &MarkdownWebJobController::operationFailed);
@@ -833,7 +877,7 @@ void TestMarkdownWebJobController::protectedFailureNeverUsesOrdinaryService() {
   SharedRuntime shared(m_buffers.get(), &m_hooks);
   MarkdownWebJobController controller(shared.services, m_private);
   connect(&controller, &MarkdownWebJobController::protectedSessionRequested, &controller,
-          [&]() { controller.setProtectedSession(nullptr, {}); });
+          [&]() { controller.setProtectedSession(nullptr); });
   QSignalSpy converted(&controller, &MarkdownWebJobController::htmlToMarkdownReady);
   QSignalSpy failed(&controller, &MarkdownWebJobController::operationFailed);
   controller.htmlToMarkdown(1, 1, QStringLiteral("<b>Must stay private</b>"));
@@ -842,37 +886,6 @@ void TestMarkdownWebJobController::protectedFailureNeverUsesOrdinaryService() {
   QCOMPARE(failed.first().at(1).toULongLong(), quint64(1));
   QVERIFY(!failed.first().at(3).toString().isEmpty());
   QVERIFY(converted.isEmpty());
-  QCOMPARE(shared.created, 0);
-}
-
-void TestMarkdownWebJobController::protectedStylesUseSelectedBundledBytes() {
-  SharedRuntime shared(m_buffers.get(), &m_hooks);
-  Endpoint fallback(m_private);
-  fallback.ready();
-  MarkdownWebJobController controller(shared.services, m_private);
-  const QByteArray css(".token.keyword { color: rgb(10, 20, 30); }");
-  connect(&controller, &MarkdownWebJobController::protectedSessionRequested, &controller,
-          [&]() { controller.setProtectedSession(&fallback.session, css); });
-  int callbacks = 0;
-  QVector<MarkdownWebJobController::CssRuleStyle> styles;
-  controller.fetchHighlightStyles([&](const auto *p_rules) {
-    ++callbacks;
-    if (p_rules)
-      styles = *p_rules;
-  });
-  QTRY_COMPARE(fallback.requests.size(), 1);
-  QCOMPARE(fallback.requests.first().at(1).toString(), QStringLiteral("markdown.parseStyleSheet"));
-  QCOMPARE(
-      fallback.requests.first().at(2).toJsonObject().value(QStringLiteral("source")).toString(),
-      QString::fromUtf8(css));
-  fallback.session.complete(
-      fallback.requests.first().at(0).toString(), true,
-      QJsonArray{QJsonObject{{QStringLiteral("selector"), QStringLiteral(".token.keyword")},
-                             {QStringLiteral("color"), QStringLiteral("rgb(10, 20, 30)")}}},
-      {});
-  QCOMPARE(callbacks, 1);
-  QCOMPARE(styles.size(), 1);
-  QCOMPARE(styles.first().toTextCharFormat().foreground().color(), QColor(10, 20, 30));
   QCOMPARE(shared.created, 0);
 }
 
@@ -942,23 +955,39 @@ void TestMarkdownWebJobController::collidingLocalIdsRemainOwnerScoped() {
   SharedRuntime shared(m_buffers.get(), &m_hooks);
   MarkdownWebJobController first(shared.services, m_ordinary);
   MarkdownWebJobController second(shared.services, m_ordinary);
-  QSignalSpy firstReady(&first, &MarkdownWebJobController::highlightCodeBlockReady);
-  QSignalSpy secondReady(&second, &MarkdownWebJobController::highlightCodeBlockReady);
-  first.highlightCodeBlock(7, 42, QStringLiteral("```cpp\nfirst\n```"));
-  second.highlightCodeBlock(7, 42, QStringLiteral("```cpp\nsecond\n```"));
+  QSignalSpy firstReady(&first, &MarkdownWebJobController::graphPreviewDataReady);
+  QSignalSpy secondReady(&second, &MarkdownWebJobController::graphPreviewDataReady);
+  QSignalSpy firstFailed(&first, &MarkdownWebJobController::operationFailed);
+  QSignalSpy secondFailed(&second, &MarkdownWebJobController::operationFailed);
+  first.previewGraph(7, 42, QStringLiteral("mermaid"), QStringLiteral("graph TD; A-->B"), 1);
+  second.previewGraph(7, 42, QStringLiteral("mermaid"), QStringLiteral("graph TD; X-->Y"), 1);
   QTRY_COMPARE(shared.requests.size(), 1);
-  shared.session->complete(shared.requests.at(0), true, QStringLiteral("first highlight"), {});
+  shared.completePreview(0, Qt::red);
   QCOMPARE(firstReady.size(), 1);
   QCOMPARE(secondReady.size(), 0);
   QTRY_COMPARE(shared.requests.size(), 2);
   QVERIFY(shared.requests.at(0) != shared.requests.at(1));
-  shared.session->complete(shared.requests.at(1), true, QStringLiteral("second highlight"), {});
+  shared.completePreview(1);
   QCOMPARE(firstReady.size(), 1);
   QCOMPARE(secondReady.size(), 1);
-  QCOMPARE(firstReady.first().at(0).toInt(), 7);
-  QCOMPARE(secondReady.first().at(0).toInt(), 7);
-  QCOMPARE(firstReady.first().at(2).toString(), QStringLiteral("first highlight"));
-  QCOMPARE(secondReady.first().at(2).toString(), QStringLiteral("second highlight"));
+  const auto firstPreview =
+      qvariant_cast<MarkdownWebJobController::PreviewData>(firstReady.first().first());
+  const auto secondPreview =
+      qvariant_cast<MarkdownWebJobController::PreviewData>(secondReady.first().first());
+  QCOMPARE(firstPreview.m_id, quint64(7));
+  QCOMPARE(secondPreview.m_id, quint64(7));
+  QCOMPARE(firstPreview.m_timeStamp, quint64(42));
+  QCOMPARE(secondPreview.m_timeStamp, quint64(42));
+  QCOMPARE(firstPreview.m_format, QStringLiteral("png"));
+  QCOMPARE(secondPreview.m_format, QStringLiteral("png"));
+  const auto firstImage = QImage::fromData(firstPreview.m_data);
+  const auto secondImage = QImage::fromData(secondPreview.m_data);
+  QCOMPARE(firstImage.size(), QSize(2, 3));
+  QCOMPARE(secondImage.size(), QSize(2, 3));
+  QCOMPARE(firstImage.pixelColor(0, 0), QColor(Qt::red));
+  QCOMPARE(secondImage.pixelColor(0, 0), QColor(Qt::blue));
+  QVERIFY(firstFailed.isEmpty());
+  QVERIFY(secondFailed.isEmpty());
   QCOMPARE(shared.created, 1);
 }
 
@@ -967,7 +996,7 @@ void TestMarkdownWebJobController::protectedPreviewRejectsActiveImages() {
   Endpoint fallback(m_private);
   fallback.ready();
   MarkdownWebJobController controller(shared.services, m_private);
-  controller.setProtectedSession(&fallback.session, QByteArrayLiteral("bundled"));
+  controller.setProtectedSession(&fallback.session);
   QSignalSpy previews(&controller, &MarkdownWebJobController::graphPreviewDataReady);
   QSignalSpy failures(&controller, &MarkdownWebJobController::operationFailed);
   controller.previewGraph(4, 20, QStringLiteral("mermaid"), QStringLiteral("graph TD; A-->B"), 1);
@@ -984,30 +1013,21 @@ void TestMarkdownWebJobController::protectedPreviewRejectsActiveImages() {
   QCOMPARE(previews.size(), 0);
   QCOMPARE(failures.size(), 1);
 
-  QImage image(2, 3, QImage::Format_ARGB32);
-  image.fill(Qt::blue);
-  QByteArray png;
-  QBuffer bytes(&png);
-  QVERIFY(bytes.open(QIODevice::WriteOnly));
-  QVERIFY(image.save(&bytes, "PNG"));
   controller.previewGraph(4, 21, QStringLiteral("mermaid"), QStringLiteral("graph TD; B-->C"), 2);
   QTRY_COMPARE(fallback.requests.size(), 2);
-  fallback.session.complete(
-      fallback.requests.at(1).at(0).toString(), true,
-      QJsonObject{{QStringLiteral("format"), QStringLiteral("png")},
-                  {QStringLiteral("data"), QString::fromLatin1(png.toBase64())},
-                  {QStringLiteral("base64"), true},
-                  {QStringLiteral("needScale"), true},
-                  {QStringLiteral("logicalWidth"), 40},
-                  {QStringLiteral("logicalHeight"), 20}},
-      {});
+  fallback.completePreview(1);
   QCOMPARE(previews.size(), 1);
   const auto preview =
       qvariant_cast<MarkdownWebJobController::PreviewData>(previews.first().first());
   QCOMPARE(preview.m_id, quint64(4));
   QCOMPARE(preview.m_timeStamp, quint64(21));
+  QCOMPARE(preview.m_format, QStringLiteral("png"));
+  QVERIFY(preview.m_needScale);
   QCOMPARE(preview.m_logicalSize, QSize(40, 20));
-  QCOMPARE(QImage::fromData(preview.m_data).size(), QSize(2, 3));
+  const auto image = QImage::fromData(preview.m_data);
+  QCOMPARE(image.size(), QSize(2, 3));
+  QCOMPARE(image.pixelColor(0, 0), QColor(Qt::blue));
+  QCOMPARE(failures.size(), 1);
   QCOMPARE(shared.created, 0);
 }
 
@@ -1076,7 +1096,7 @@ void TestMarkdownWebJobController::readyTracksEffectiveEndpointOnly() {
   reader.ready();
   MarkdownWebJobController controller(shared.services, m_private);
   QSignalSpy ready(&controller, &MarkdownWebJobController::ready);
-  controller.setProtectedSession(&fallback.session, QByteArrayLiteral("bundled"));
+  controller.setProtectedSession(&fallback.session);
   QCOMPARE(ready.size(), 0);
   controller.setPreferredSession(&reader.session);
   QCOMPARE(ready.size(), 1);
@@ -1118,22 +1138,37 @@ void TestMarkdownWebJobController::scopeCleanupReachesEveryObservedEndpoint() {
 void TestMarkdownWebJobController::individualCancellationPreservesOtherBlocks() {
   SharedRuntime shared(m_buffers.get(), &m_hooks);
   MarkdownWebJobController controller(shared.services, m_ordinary);
-  QSignalSpy highlighted(&controller, &MarkdownWebJobController::highlightCodeBlockReady);
-  controller.highlightCodeBlock(1, 9, QStringLiteral("```cpp\nold first\n```"));
+  QSignalSpy previews(&controller, &MarkdownWebJobController::mathPreviewDataReady);
+  QSignalSpy failed(&controller, &MarkdownWebJobController::operationFailed);
+  controller.previewMath(1, 9, QStringLiteral("x=1"), 1);
   QTRY_COMPARE(shared.requests.size(), 1);
-  controller.highlightCodeBlock(2, 9, QStringLiteral("```cpp\nsecond\n```"));
-  controller.highlightCodeBlock(1, 10, QStringLiteral("```cpp\nnew first\n```"));
-  shared.session->complete(shared.requests.at(0), true, QStringLiteral("cancelled old first"), {});
-  QCOMPARE(highlighted.size(), 0);
+  controller.previewMath(2, 9, QStringLiteral("y=2"), 1);
+  controller.previewMath(1, 10, QStringLiteral("x=3"), 1);
+  shared.completePreview(0, Qt::red);
+  QCOMPARE(previews.size(), 0);
   QTRY_COMPARE(shared.requests.size(), 2);
-  shared.session->complete(shared.requests.at(1), true, QStringLiteral("second highlight"), {});
-  QCOMPARE(highlighted.size(), 1);
-  QCOMPARE(highlighted.first().at(0).toInt(), 2);
+  shared.completePreview(1);
+  QCOMPARE(previews.size(), 1);
+  const auto secondPreview =
+      qvariant_cast<MarkdownWebJobController::PreviewData>(previews.first().first());
+  QCOMPARE(secondPreview.m_id, quint64(2));
+  QCOMPARE(secondPreview.m_timeStamp, quint64(9));
+  QCOMPARE(secondPreview.m_format, QStringLiteral("png"));
+  const auto secondImage = QImage::fromData(secondPreview.m_data);
+  QCOMPARE(secondImage.size(), QSize(2, 3));
+  QCOMPARE(secondImage.pixelColor(0, 0), QColor(Qt::blue));
   QTRY_COMPARE(shared.requests.size(), 3);
-  shared.session->complete(shared.requests.at(2), true, QStringLiteral("new first highlight"), {});
-  QCOMPARE(highlighted.size(), 2);
-  QCOMPARE(highlighted.last().at(0).toInt(), 1);
-  QCOMPARE(highlighted.last().at(1).toULongLong(), quint64(10));
+  shared.completePreview(2, Qt::green);
+  QCOMPARE(previews.size(), 2);
+  const auto firstPreview =
+      qvariant_cast<MarkdownWebJobController::PreviewData>(previews.last().first());
+  QCOMPARE(firstPreview.m_id, quint64(1));
+  QCOMPARE(firstPreview.m_timeStamp, quint64(10));
+  QCOMPARE(firstPreview.m_format, QStringLiteral("png"));
+  const auto firstImage = QImage::fromData(firstPreview.m_data);
+  QCOMPARE(firstImage.size(), QSize(2, 3));
+  QCOMPARE(firstImage.pixelColor(0, 0), QColor(Qt::green));
+  QVERIFY(failed.isEmpty());
 }
 } // namespace tests
 

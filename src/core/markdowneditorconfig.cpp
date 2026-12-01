@@ -624,12 +624,12 @@ WebResource MarkdownEditorConfig::defaultViewerResource() {
     res.m_resources.append(r);
   }
 
-  // prism
+  // Native rendered syntax highlighting (independently configurable).
   {
     WebResource::Resource r;
-    r.m_name = QStringLiteral("prism");
+    r.m_name = QStringLiteral("codehighlight");
     r.m_enabled = true;
-    r.m_scripts = QStringList{QStringLiteral("web/js/prism.js")};
+    r.m_scripts = QStringList{QStringLiteral("web/js/codeblockhighlighter.js")};
     res.m_resources.append(r);
   }
 

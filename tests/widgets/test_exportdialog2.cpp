@@ -175,6 +175,7 @@ private slots:
   void hiddenPreferencesSurviveReopen();
   void customizedStyleVisibility_data();
   void customizedStyleVisibility();
+  void unavailableSyntaxThemeAndFollowCurrent();
   void customizedStyleDefaults();
   void customizedStyleOverride_data();
   void customizedStyleOverride();
@@ -964,6 +965,27 @@ void TestExportDialog2::customStylesAndReadonlySchemes() {
   QVERIFY(saved.first().m_targetPageScrollable);
 }
 
+void TestExportDialog2::unavailableSyntaxThemeAndFollowCurrent() {
+  auto option = m_config->getSessionConfig().getExportOption();
+  option.m_syntaxHighlightTheme = QStringLiteral("unavailable-explicit-native-theme");
+  m_config->getSessionConfig().setExportOption(option);
+  QVERIFY(openDialog(context()));
+  QVERIFY(selectSource(ExportSource::CurrentFolder));
+  QVERIFY(selectFormat(ExportFormat::HTML));
+  auto *syntax = control<QComboBox>("syntaxStyleCombo");
+  QCOMPARE(syntax->currentData().toString(), option.m_syntaxHighlightTheme);
+  m_dialog->close();
+  QCOMPARE(m_config->getSessionConfig().getExportOption().m_syntaxHighlightTheme,
+           option.m_syntaxHighlightTheme);
+  QVERIFY(openDialog(context()));
+  QVERIFY(selectSource(ExportSource::CurrentFolder));
+  QVERIFY(selectFormat(ExportFormat::HTML));
+  QVERIFY(QMetaObject::invokeMethod(control("followThemeButton"), "click", Qt::DirectConnection));
+  QVERIFY(control<QComboBox>("syntaxStyleCombo")->currentData().toString().isEmpty());
+  m_dialog->close();
+  QVERIFY(m_config->getSessionConfig().getExportOption().m_syntaxHighlightTheme.isEmpty());
+}
+
 void TestExportDialog2::hiddenPreferencesSurviveReopen() {
   QVERIFY(openDialog(context()));
   QVERIFY(selectSource(ExportSource::CurrentFolder));
@@ -972,6 +994,8 @@ void TestExportDialog2::hiddenPreferencesSurviveReopen() {
   auto *syntax = control<QComboBox>("syntaxStyleCombo");
   QVERIFY(rendering->count() > 1);
   QVERIFY(syntax->count() > 1);
+  QCOMPARE(syntax->itemData(0).toString(), QString());
+  QVERIFY(!syntax->itemData(1).toString().endsWith(QStringLiteral(".css")));
   rendering->setCurrentIndex((rendering->currentIndex() + 1) % rendering->count());
   syntax->setCurrentIndex((syntax->currentIndex() + 1) % syntax->count());
   const auto renderingPath = rendering->currentData().toString();
@@ -1005,7 +1029,7 @@ void TestExportDialog2::hiddenPreferencesSurviveReopen() {
   QVERIFY(saved.m_pdfOption.m_addTableOfContents);
   QVERIFY(saved.m_pdfOption.m_allInOne);
   QCOMPARE(saved.m_renderingStyleFile, renderingPath);
-  QCOMPARE(saved.m_syntaxHighlightStyleFile, syntaxPath);
+  QCOMPARE(saved.m_syntaxHighlightTheme, syntaxPath);
   QVERIFY(openDialog(context()));
   verifyPdfRows(false, false, false);
   QVERIFY(selectSource(ExportSource::CurrentFolder));

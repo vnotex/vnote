@@ -180,10 +180,6 @@ pre code {
     tab-size: 4;
 }
 
-pre[class*="language-"] code {
-    padding: 0;
-}
-
 aside {
     display: block;
     float: right;

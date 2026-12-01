@@ -146,7 +146,9 @@ Here is another sentence within the quote.
 **注意**：
 
 * `lang`用于指定代码块的代码语言，可选；如果不指定，VNote不会尝试高亮代码
-    * 请访问[Prism](https://prismjs.com/#supported-languages)获取一个完整的支持语言列表
+    * 源码编辑、阅读和导出统一使用内置的 KSyntaxHighlighting 语法定义和语法主题
+    * 语言名称和别名不区分大小写，例如 `cpp`、`javascript` / `js`、`python` / `py`、`rust` / `rs`、`bash` / `sh` 和 `powershell` / `ps1`
+    * 未识别的语言保持纯文本显示；图表语言标记仍由相应的图表引擎处理
 * 总是在一个代码块前面添加一个空行是一个不错的实践
 
 ### 图表

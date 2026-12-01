@@ -54,6 +54,16 @@ metadata-based system themes, and Windows standard-menu icon contrast in both
 Undo/Redo states. Run on the native Windows platform to exercise the icon provider;
 offscreen runs cannot verify it. Restore the system scheme and palette between test slots.
 
+Markdown source, preview and read mode share the native syntax selector exposed by ThemeService;
+the reusable vtextedit catalog owns language/theme resolution. Export's syntax picker enumerates
+registered KSyntax themes plus an empty follow-current value; page rendering CSS is independent.
+Capture the effective native theme before export begins. All intermediate documents retain that
+snapshot, and custom `%4` receives their generated CSS union in an owned temporary workspace
+that survives until the external process exits. Raw-Markdown converters receive native base CSS
+but remain responsible for their own parser/token classes. Missing explicit themes are diagnosed
+and use the native default, never a legacy CSS file. Standalone HTML embeds generated native CSS
+or writes it beside the document with relative links.
+
 ### Scrollbar colors
 
 All non-Native bundled themes share `widgets#qscrollbar#handle#bg`,

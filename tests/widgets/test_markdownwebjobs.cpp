@@ -15,13 +15,16 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QThreadPool>
 #include <QWebChannel>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
 #include <QWebEngineSettings>
 #include <QWebEngineView>
 #include <QXmlStreamReader>
+#include <QtConcurrent/QtConcurrentRun>
 
+#include <vtextedit/syntaxhighlighting.h>
 #include <vtextedit/typstfragmentrenderer.h>
 #include <vtextedit/typstruntime.h>
 
@@ -30,11 +33,17 @@
 #include <utility>
 
 #include <core/servicelocator.h>
+#include <core/services/bufferservice.h>
+#include <core/services/hookmanager.h>
+#include <core/services/notebookcoreservice.h>
+#include <core/services/notebookiogate.h>
+#include <core/services/syncworkqueuemanager.h>
 #include <gui/services/webviewjobs.h>
 #include <gui/services/webviewservice.h>
 #include <gui/utils/imageutils.h>
 #include <utils/markdownhtmlrenderer.h>
 #include <utils/webutils.h>
+#include <vxcore/vxcore.h>
 #include <widgets/editors/markdownvieweradapter.h>
 
 using namespace vnotex;
@@ -67,7 +76,7 @@ const QStringList &scripts() {
                                     QStringLiteral("markdownviewer.js"),
                                     QStringLiteral("xss.min.js"),
                                     QStringLiteral("documentrenderer.js"),
-                                    QStringLiteral("prism.js"),
+                                    QStringLiteral("codeblockhighlighter.js"),
                                     QStringLiteral("codeblockactions.js"),
                                     QStringLiteral("mermaid.js"),
                                     QStringLiteral("flowchart.js/raphael.min.js"),
@@ -112,7 +121,11 @@ QString runtimeHtml(const QColor &p_color, const QString &p_mathJaxScript,
               .arg(QString::fromUtf8(QJsonDocument(options).toJson(QJsonDocument::Compact))));
   html.replace(QStringLiteral("/* VX_GLOBAL_STYLES_PLACEHOLDER */"),
                QStringLiteral("#vx-content {font:18px Arial;color:%1;}").arg(p_color.name()));
-  QString tags;
+  QString tags =
+      QStringLiteral("<link rel=\"stylesheet\" href=\"%1\">\n")
+          .arg(QUrl::fromLocalFile(webDir() + QStringLiteral("/css/codeblockactions.css"))
+                   .toString()
+                   .toHtmlEscaped());
   if (p_protected) {
     // Production protected templates preload CSS; their math worker never uses CSS XHR.
     tags += QStringLiteral("<link rel=\"stylesheet\" href=\"%1\">\n")
@@ -195,9 +208,95 @@ int inkPixels(const QImage &p_image, const QColor &p_color = QColor()) {
   return count;
 }
 
+// Syntax authorization uses a real encrypted buffer and the production lease
+// barrier. It is intentionally independent of the denied Typst capability below.
+struct ProtectedSyntaxRuntime {
+  QTemporaryDir directory;
+  VxCoreContextHandle context = nullptr;
+  HookManager hooks;
+  NotebookIoGate gate;
+  SyncWorkQueueManager queues;
+  std::unique_ptr<NotebookCoreService> notebooks;
+  std::unique_ptr<BufferService> buffers;
+  QString notebook;
+  Buffer2 buffer;
+
+  ~ProtectedSyntaxRuntime() {
+    // Runtime destroys its pages/adapters before this fixture and its lease owner.
+    if (buffers) {
+      buffers->cancelProtectedLocking();
+      if (!QTest::qWaitFor([this] { return buffers->protectedOperationsIdle(); }, 10000))
+        QTest::qFail("Protected syntax operations did not drain", __FILE__, __LINE__);
+      if (buffer.isValid())
+        buffers->closeBuffer(buffer.id());
+    }
+    buffer = {};
+    if (notebooks && !notebook.isEmpty())
+      notebooks->closeNotebook(notebook);
+    buffers.reset();
+    notebooks.reset();
+    if (context)
+      vxcore_context_destroy(context);
+  }
+
+  QString initialize(ServiceLocator &p_services) {
+    if (!directory.isValid())
+      return QStringLiteral("Cannot create protected syntax fixture directory");
+    const auto contextError = vxcore_context_create(nullptr, &context);
+    if (contextError != VXCORE_OK)
+      return QString::fromUtf8(vxcore_error_message(contextError));
+    notebooks = std::make_unique<NotebookCoreService>(context);
+    notebooks->setHookManager(&hooks);
+    notebooks->setNotebookIoGate(&gate);
+    buffers = std::make_unique<BufferService>(context, &hooks, &gate, AutoSavePolicy::None);
+    buffers->setSyncWorkQueueManager(&queues);
+    notebook = notebooks->createNotebook(directory.filePath(QStringLiteral("notebook")),
+                                         QStringLiteral("{\"name\":\"Protected web syntax\"}"),
+                                         NotebookType::Bundled);
+    if (notebook.isEmpty())
+      return QStringLiteral("Cannot create protected syntax fixture notebook");
+    const QByteArray password("protected-web-syntax-fixture-password");
+    QString node;
+    const auto encrypted =
+        QtConcurrent::run([&]() -> VxCoreError {
+          auto setup = notebooks->prepareNotebookEncryption(notebook, {}, password);
+          if (!setup.isValid())
+            return setup.m_error;
+          auto maintenance = queues.tryAcquireMaintenance({notebook});
+          if (!maintenance.isValid())
+            return VXCORE_ERR_INVALID_STATE;
+          NotebookIoGate::ScopedLock lock(gate, notebook);
+          const auto error = notebooks->commitNotebookEncryption(setup);
+          return error == VXCORE_OK
+                     ? notebooks->createEncryptedNote(
+                           notebook, {}, QStringLiteral("private.md"), QStringLiteral("markdown"),
+                           QByteArrayLiteral("# Protected syntax\n"), &node)
+                     : error;
+        }).result();
+    if (encrypted != VXCORE_OK)
+      return QString::fromUtf8(vxcore_error_message(encrypted));
+    const auto locked = notebooks->lockAllEncryption();
+    if (locked != VXCORE_OK)
+      return QString::fromUtf8(vxcore_error_message(locked));
+    const auto unlocked = QtConcurrent::run([&] {
+                            return notebooks->unlockNoteEncryption(
+                                notebook, QStringLiteral("private.md.vne"), password);
+                          }).result();
+    if (unlocked != VXCORE_OK)
+      return QString::fromUtf8(vxcore_error_message(unlocked));
+    buffer = buffers->openBufferByNodeId(node);
+    if (!buffer.isValid() || !buffer.isEncrypted())
+      return QStringLiteral("Cannot open protected syntax fixture buffer");
+    p_services.registerService(buffers.get());
+    p_services.registerService(&hooks);
+    return {};
+  }
+};
+
 struct Runtime {
   // Declared first: pages, services and their registry all die before native workers.
   std::unique_ptr<vte::TypstRuntime> typstRuntime;
+  std::unique_ptr<ProtectedSyntaxRuntime> protectedSyntax;
   ServiceLocator services;
   QWebEngineProfile profile;
   std::unique_ptr<WebViewService> service;
@@ -206,12 +305,17 @@ struct Runtime {
   QPointer<MarkdownViewerAdapter> adapter;
   WebViewJobSession *session = nullptr;
   quint64 generation = 0;
+  QString protectedSyntaxError;
 
   explicit Runtime(bool p_shared, const QColor &p_color = QColor(17, 85, 153),
                    const QUrl &p_base = QUrl::fromLocalFile(webDir() + QLatin1Char('/')),
                    const QString &p_mathJaxScript = QString(),
                    const QString &p_renderer = QString(), bool p_protected = false,
                    bool p_runtimeAvailable = true) {
+    if (p_protected) {
+      protectedSyntax = std::make_unique<ProtectedSyntaxRuntime>();
+      protectedSyntaxError = protectedSyntax->initialize(services);
+    }
     if (p_runtimeAvailable) {
       typstRuntime = std::make_unique<vte::TypstRuntime>();
       services.registerService<vte::TypstRuntime>(typstRuntime.get());
@@ -221,6 +325,18 @@ struct Runtime {
       this->page = page;
       adapter = new MarkdownViewerAdapter(services, page);
       adapter->setProtectedView(p_protected);
+      adapter->setSyntaxHighlightTheme(vte::SyntaxHighlighting::resolveTheme(QString()));
+      if (p_protected && protectedSyntaxError.isEmpty()) {
+        const QPointer<QWebEnginePage> protectedPage(page);
+        adapter->setProtectedSyntaxContext(protectedSyntax->buffer, [this, protectedPage] {
+          return protectedPage && protectedPage->profile() == &profile &&
+                 profile.isOffTheRecord() && protectedSyntax->buffer.isValid() &&
+                 protectedSyntax->buffer.isEncrypted() &&
+                 !protectedSyntax->buffers->isProtectedLocking();
+        });
+        // Do not setProtectedTypstAuthorization(): these tests require that
+        // independent capability to remain denied despite valid syntax admission.
+      }
       channel->registerObject(QStringLiteral("vxAdapter"), adapter);
       page->settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, true);
       page->setHtml(runtimeHtml(p_color, p_mathJaxScript, p_renderer, p_protected), p_base);
@@ -520,6 +636,38 @@ bool nativeMathPending(const Runtime &p_runtime) {
   return renderer && renderer->isRendering();
 }
 
+// Hold the actual native executor at its queue boundary, without delaying Chromium.
+class SyntaxRuntimeGate {
+public:
+  SyntaxRuntimeGate() : m_previousMaximum(QThreadPool::globalInstance()->maxThreadCount()) {
+    QThreadPool::globalInstance()->setMaxThreadCount(1);
+    m_future = QtConcurrent::run([this] {
+      m_started.release();
+      m_resume.acquire();
+    });
+    m_entered = m_started.tryAcquire(1, 10000);
+  }
+  ~SyntaxRuntimeGate() {
+    release();
+    m_future.waitForFinished();
+    QThreadPool::globalInstance()->setMaxThreadCount(m_previousMaximum);
+  }
+  bool entered() const { return m_entered; }
+  void release() {
+    if (!m_released) {
+      m_released = true;
+      m_resume.release();
+    }
+  }
+
+private:
+  int m_previousMaximum;
+  QSemaphore m_started;
+  QSemaphore m_resume;
+  QFuture<void> m_future;
+  bool m_entered = false;
+  bool m_released = false;
+};
 } // namespace
 
 class TestMarkdownWebJobs : public QObject {
@@ -536,6 +684,10 @@ private slots:
   void htmlMathUnsupportedTokens();
   void allOperations_data();
   void allOperations();
+  void nativeCodeRendering();
+  void nativeCodeCancellation_data();
+  void nativeCodeCancellation();
+  void nativeCodeFailureRecovery();
   void previewWorkspaceDoesNotAffectReader();
   void graphAlgorithms_data();
   void graphAlgorithms();
@@ -912,6 +1064,7 @@ void TestMarkdownWebJobs::typstAdapterBoundary() {
 }
 
 void TestMarkdownWebJobs::initTestCase() {
+  vxcore_set_test_mode(1);
   for (const auto &file : scripts()) {
     QVERIFY2(QFile::exists(webDir() + QStringLiteral("/js/") + file), qPrintable(file));
   }
@@ -1578,23 +1731,13 @@ void TestMarkdownWebJobs::allOperations() {
              source(QStringLiteral("<p><a href=\"../other.md#two\">Beta</a></p>"
                                    "<img src=\"images/local.png\" width=\"37\" height=\"19\" />")),
              &ownerB);
-  const auto code =
-      submit(runtime.session, QStringLiteral("markdown.highlightCode"),
-             source(QStringLiteral("```javascript\nconst answer = 42;\n```")), &ownerA);
-  const auto mathSource = submit(runtime.session, QStringLiteral("markdown.highlightMath"),
-                                 source(QStringLiteral("$$\n\\frac{a}{b}\n+ c\n$$")), &ownerB);
-  const auto styles =
-      submit(runtime.session, QStringLiteral("markdown.parseStyleSheet"),
-             source(QStringLiteral(".token.keyword {color:#115599;background-color:#eef1f4;"
-                                   "font-weight:bold;font-style:italic;}")),
-             &ownerA);
   const auto graph =
       submit(runtime.session, QStringLiteral("markdown.previewGraph"),
              preview(QStringLiteral("graph TD\n A[Alpha] --> B[Beta]"), QStringLiteral("mermaid")),
              &ownerA);
   const auto math = submit(runtime.session, QStringLiteral("markdown.previewMath"),
                            preview(QStringLiteral("$\\frac{a^2+1}{\\sqrt{b}}$")), &ownerB);
-  for (const auto &job : {htmlA, htmlB, code, mathSource, styles, graph, math}) {
+  for (const auto &job : {htmlA, htmlB, graph, math}) {
     QTRY_VERIFY_WITH_TIMEOUT(job->finished, 30000);
     QCOMPARE(job->result.status, WebViewJobResult::Status::Success);
   }
@@ -1603,21 +1746,6 @@ void TestMarkdownWebJobs::allOperations() {
   QCOMPARE(htmlB->result.value.toString(),
            QStringLiteral("[Beta](../other.md#two)\n\n<img src=\"images/local.png\" width=\"37\" "
                           "height=\"19\" />"));
-  QVERIFY(code->result.value.toString().contains(
-      QStringLiteral("<span class=\"token keyword\">const</span>")));
-  const auto lines = mathSource->result.value.toString().split(QLatin1Char('\n'));
-  QCOMPARE(lines.size(), 4);
-  QVERIFY(lines.at(1).contains(QStringLiteral("token")));
-  for (const auto &line : lines) {
-    QCOMPARE(line.count(QStringLiteral("<span")), line.count(QStringLiteral("</span>")));
-  }
-  const auto rule = styles->result.value.toArray().at(0).toObject();
-  QCOMPARE(rule.value(QStringLiteral("selector")).toString(), QStringLiteral(".token.keyword"));
-  QCOMPARE(rule.value(QStringLiteral("color")).toString(), QStringLiteral("rgb(17, 85, 153)"));
-  QCOMPARE(rule.value(QStringLiteral("backgroundColor")).toString(),
-           QStringLiteral("rgb(238, 241, 244)"));
-  QCOMPARE(rule.value(QStringLiteral("fontWeight")).toString(), QStringLiteral("bold"));
-  QCOMPARE(rule.value(QStringLiteral("fontStyle")).toString(), QStringLiteral("italic"));
   QVERIFY(inkPixels(image(graph->result.value)) > 100);
   QVERIFY(inkPixels(image(math->result.value), QColor(17, 85, 153)) > 30);
   QCOMPARE(rendered.count(), 0);
@@ -1638,9 +1766,14 @@ void TestMarkdownWebJobs::allOperations() {
   QCOMPARE(evaluate(runtime.page, QStringLiteral("document.querySelector('#vx-content h1').id"))
                .toString(),
            document.headings.first().anchor);
+  QCOMPARE(evaluate(runtime.page,
+                    QStringLiteral("document.querySelector('#vx-content pre > code').textContent"))
+               .toString(),
+           QStringLiteral("const answer = 42;\n"));
   QVERIFY(evaluate(runtime.page,
-                   QStringLiteral("!!document.querySelector('#vx-content code .token.keyword')"))
+                   QStringLiteral("!!document.querySelector('#vx-content pre > code > span')"))
               .toBool());
+  QVERIFY(!runtime.adapter->syntaxStyleSheet().isEmpty());
   QVERIFY(evaluate(runtime.page,
                    QStringLiteral("!!document.querySelector('#vx-content .vx-mermaid-graph svg')"))
               .toBool());
@@ -1670,6 +1803,229 @@ void TestMarkdownWebJobs::allOperations() {
   QCOMPARE(evaluate(runtime.page, QStringLiteral("vxcore.documentGeneration")).toString(),
            generation);
   QCOMPARE(rendered.count(), 1);
+}
+
+void TestMarkdownWebJobs::nativeCodeRendering() {
+  Runtime runtime(false);
+  QSignalSpy rendered(runtime.adapter, &MarkdownViewerAdapter::workFinished);
+  QSignalSpy failures(runtime.adapter, &MarkdownViewerAdapter::workFailed);
+  const auto javascript = QString::fromUtf8("const answer = 42;\n\t/* multiline\n comment */\n"
+                                            "const text = \"<tag>&\xF0\x9F\x98\x80\";\n\n");
+  const auto unknown = QString::fromUtf8("\t<untouched>&\xF0\x9F\x98\x80\n\n");
+  const auto python = QStringLiteral("def answer():\n\treturn 42");
+  const auto source = QStringLiteral("# Native code\n\n```javascript\n%1```\n\n"
+                                     "```not-a-real-language\n%2```\n\n"
+                                     "<pre><code class=\"language-python\">%3</code></pre>\n")
+                          .arg(javascript, unknown, python.toHtmlEscaped());
+  QString previousKeywordColor;
+  for (const bool dark : {false, true}) {
+    const auto theme = vte::SyntaxHighlighting::resolveTheme(QString(), dark);
+    QVERIFY(theme.isValid());
+    runtime.adapter->setSyntaxHighlightTheme(theme);
+    vte::SyntaxHighlighting syntax(theme);
+    const auto js = syntax.highlight(QStringView(javascript), QStringLiteral("javascript"));
+    const auto py = syntax.highlight(QStringView(python), QStringLiteral("python"));
+    QVERIFY(js.error.isEmpty() && py.error.isEmpty());
+    QVERIFY(!js.tokens.isEmpty() && !py.tokens.isEmpty());
+    const auto document = runtime.renderDocument(source);
+    QVERIFY2(document.error.isEmpty(), qPrintable(document.error));
+    QTRY_COMPARE_WITH_TIMEOUT(rendered.count(), dark ? 2 : 1, 30000);
+    QVERIFY(runtime.adapter->isDocumentReady());
+    QCOMPARE(failures.count(), 0);
+    const auto dom = evaluateObject(runtime.page, QStringLiteral(R"JS((() => {
+      const blocks = Array.from(vxcore.contentContainer.querySelectorAll('pre > code'), code => {
+        let offset = 0;
+        const runs = [];
+        for (const node of code.childNodes) {
+          const text = node.textContent;
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            const style = getComputedStyle(node);
+            runs.push({offset, text, color:style.color, background:style.backgroundColor,
+              bold:Number(style.fontWeight) >= 700, italic:style.fontStyle === 'italic',
+              underline:style.textDecorationLine.includes('underline'),
+              strike:style.textDecorationLine.includes('line-through')});
+          }
+          offset += text.length;
+        }
+        return {text:code.textContent, runs, unsafe:!!code.querySelector('tag, script')};
+      });
+      return {blocks, css:document.getElementById('vx-syntax-style').textContent,
+        workers:vxcore.numOfOngoingWorkers, finishing:vxcore.finishingRound,
+        copies:vxcore.contentContainer.querySelectorAll('.vx-copy-btn').length};
+    })())JS"));
+    const auto blocks = dom.value(QStringLiteral("blocks")).toArray();
+    QCOMPARE(blocks.size(), 3);
+    QCOMPARE(blocks.at(0).toObject().value(QStringLiteral("text")).toString(), javascript);
+    QCOMPARE(blocks.at(1).toObject().value(QStringLiteral("text")).toString(), unknown);
+    QCOMPARE(blocks.at(2).toObject().value(QStringLiteral("text")).toString(), python);
+    QVERIFY(blocks.at(1).toObject().value(QStringLiteral("runs")).toArray().isEmpty());
+    for (const auto &block : blocks)
+      QVERIFY(!block.toObject().value(QStringLiteral("unsafe")).toBool());
+    QCOMPARE(dom.value(QStringLiteral("workers")).toInt(-1), 0);
+    QVERIFY(!dom.value(QStringLiteral("finishing")).toBool());
+    QCOMPARE(dom.value(QStringLiteral("copies")).toInt(), 3);
+    const auto css = dom.value(QStringLiteral("css")).toString();
+    QVERIFY(css.contains(theme.css));
+    QVERIFY(css.contains(js.css));
+    QVERIFY(css.contains(py.css));
+    QVERIFY(runtime.adapter->syntaxStyleSheet().contains(theme.css));
+    QVERIFY(!css.contains(QStringLiteral("<tag>")));
+    const auto rgb = [](const QColor &color) {
+      return QStringLiteral("rgb(%1, %2, %3)")
+          .arg(color.red())
+          .arg(color.green())
+          .arg(color.blue());
+    };
+    const auto verifyRuns = [&](int index, const QString &text,
+                                const vte::SyntaxHighlighting::Result &expected) {
+      const auto runs = blocks.at(index).toObject().value(QStringLiteral("runs")).toArray();
+      QCOMPARE(runs.size(), expected.tokens.size());
+      for (int i = 0; i < runs.size(); ++i) {
+        const auto run = runs.at(i).toObject();
+        const auto &token = expected.tokens.at(i);
+        const auto &format = expected.styles.at(token.styleIndex).format;
+        QCOMPARE(run.value(QStringLiteral("offset")).toInteger(), token.offset);
+        QCOMPARE(run.value(QStringLiteral("text")).toString(),
+                 text.mid(token.offset, token.length));
+        if (format.foreground().style() != Qt::NoBrush)
+          QCOMPARE(run.value(QStringLiteral("color")).toString(), rgb(format.foreground().color()));
+        if (format.background().style() != Qt::NoBrush)
+          QCOMPARE(run.value(QStringLiteral("background")).toString(),
+                   rgb(format.background().color()));
+        QCOMPARE(run.value(QStringLiteral("bold")).toBool(), format.fontWeight() >= QFont::Bold);
+        QCOMPARE(run.value(QStringLiteral("italic")).toBool(), format.fontItalic());
+        QCOMPARE(run.value(QStringLiteral("underline")).toBool(), format.fontUnderline());
+        QCOMPARE(run.value(QStringLiteral("strike")).toBool(), format.fontStrikeOut());
+      }
+    };
+    verifyRuns(0, javascript, js);
+    verifyRuns(2, python, py);
+    const auto keywordColor = blocks.at(0)
+                                  .toObject()
+                                  .value(QStringLiteral("runs"))
+                                  .toArray()
+                                  .first()
+                                  .toObject()
+                                  .value(QStringLiteral("color"))
+                                  .toString();
+    if (dark)
+      QVERIFY(keywordColor != previousKeywordColor);
+    previousKeywordColor = keywordColor;
+  }
+}
+
+void TestMarkdownWebJobs::nativeCodeCancellation_data() {
+  QTest::addColumn<bool>("changeTheme");
+  QTest::newRow("source-replacement") << false;
+  QTest::newRow("theme-and-source-replacement") << true;
+}
+
+void TestMarkdownWebJobs::nativeCodeCancellation() {
+  QFETCH(bool, changeTheme);
+  Runtime runtime(false);
+  QTRY_VERIFY_WITH_TIMEOUT(runtime.session->isReady() && runtime.adapter->isReady(), 10000);
+  QSignalSpy rendered(runtime.adapter, &MarkdownViewerAdapter::workFinished);
+  QSignalSpy replies(runtime.adapter, &MarkdownViewerAdapter::codeBlocksHighlighted);
+  SyntaxRuntimeGate gate;
+  QVERIFY(gate.entered());
+  evaluate(runtime.page, QStringLiteral(R"JS(
+    window.syntaxTerminals = []; window.syntaxSuccesses = [];
+    vxcore.on('codeHighlightTerminated', (generation, status) => syntaxTerminals.push({generation, status}));
+    vxcore.on('codeTokensInstalled', generation => syntaxSuccesses.push(generation));
+  )JS"));
+  QVERIFY(runtime.renderDocument(QStringLiteral("```javascript\nconst obsolete = 1;\n```\n"))
+              .error.isEmpty());
+  const auto oldGeneration = runtime.adapter->documentGeneration();
+  QTRY_VERIFY_WITH_TIMEOUT(
+      evaluate(runtime.page, QStringLiteral("!!vxcore.getWorker('codehighlight').round?.requestId"))
+          .toBool(),
+      10000);
+  QCOMPARE(rendered.count(), 0);
+  QCOMPARE(replies.count(), 0);
+  if (changeTheme)
+    runtime.adapter->setSyntaxHighlightTheme(
+        vte::SyntaxHighlighting::resolveTheme(QString(), true));
+  QVERIFY(
+      runtime
+          .renderDocument(QStringLiteral("# Current\n\n```javascript\nconst current = 42;\n```\n"))
+          .error.isEmpty());
+  const auto generation = runtime.adapter->documentGeneration();
+  QTRY_VERIFY_WITH_TIMEOUT(!replies.isEmpty(), 10000);
+  const auto cancelled = replies.first();
+  QCOMPARE(cancelled.at(1).toString(), oldGeneration);
+  QCOMPARE(cancelled.at(2).toJsonObject().value(QStringLiteral("status")).toString(),
+           QStringLiteral("cancelled"));
+  QVERIFY(cancelled.at(2).toJsonObject().value(QStringLiteral("blocks")).toArray().isEmpty());
+  QTRY_COMPARE_WITH_TIMEOUT(
+      evaluate(runtime.page, QStringLiteral("vxcore.documentGeneration")).toString(), generation,
+      10000);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      evaluate(runtime.page, QStringLiteral("!!vxcore.getWorker('codehighlight').round?.requestId"))
+          .toBool(),
+      10000);
+  // Replay an observed, source-free terminal control while the replacement is still
+  // genuinely waiting on native work. It must not finish that replacement round.
+  runtime.adapter->codeBlocksHighlighted(cancelled.at(0).toString(), oldGeneration,
+                                         cancelled.at(2).toJsonObject());
+  const auto waiting = evaluateObject(runtime.page, QStringLiteral(R"JS((() => ({
+    terminals:syntaxTerminals, successes:syntaxSuccesses, workers:vxcore.numOfOngoingWorkers,
+    generation:vxcore.documentGeneration
+  }))())JS"));
+  QCOMPARE(waiting.value(QStringLiteral("generation")).toString(), generation);
+  QCOMPARE(waiting.value(QStringLiteral("terminals")).toArray().size(), 1);
+  QVERIFY(waiting.value(QStringLiteral("successes")).toArray().isEmpty());
+  QVERIFY(waiting.value(QStringLiteral("workers")).toInt() > 0);
+  QVERIFY(!runtime.adapter->isDocumentReady());
+  QCOMPARE(rendered.count(), 0);
+  gate.release();
+  QTRY_COMPARE_WITH_TIMEOUT(rendered.count(), 1, 30000);
+  QVERIFY(runtime.adapter->isDocumentReady());
+  const auto done = evaluateObject(runtime.page, QStringLiteral(R"JS((() => ({
+    terminals:syntaxTerminals, successes:syntaxSuccesses, workers:vxcore.numOfOngoingWorkers,
+    text:document.querySelector('pre > code').textContent, finishing:vxcore.finishingRound
+  }))())JS"));
+  QCOMPARE(done.value(QStringLiteral("terminals")).toArray().size(), 1);
+  QCOMPARE(done.value(QStringLiteral("successes")).toArray(), QJsonArray{generation});
+  QCOMPARE(done.value(QStringLiteral("text")).toString(), QStringLiteral("const current = 42;\n"));
+  QCOMPARE(done.value(QStringLiteral("workers")).toInt(-1), 0);
+  QVERIFY(!done.value(QStringLiteral("finishing")).toBool());
+}
+
+void TestMarkdownWebJobs::nativeCodeFailureRecovery() {
+  Runtime runtime(false);
+  QSignalSpy rendered(runtime.adapter, &MarkdownViewerAdapter::workFinished);
+  QSignalSpy failed(runtime.adapter, &MarkdownViewerAdapter::workFailed);
+  QSignalSpy content(runtime.adapter, &MarkdownViewerAdapter::contentReady);
+  const auto invalid =
+      QStringLiteral("<pre><code class=\"language-%1\">const invalid = 1;</code></pre>")
+          .arg(QString(257, QLatin1Char('x')));
+  QVERIFY(runtime.renderDocument(invalid).error.isEmpty());
+  runtime.adapter->saveContent();
+  QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10000);
+  QVERIFY(!failed.first().first().toString().isEmpty());
+  QVERIFY(!runtime.adapter->isDocumentReady());
+  QCOMPARE(rendered.count(), 0);
+  QCOMPARE(content.count(), 1);
+  QVERIFY(content.first().at(2).toString().isNull());
+  QCOMPARE(evaluate(runtime.page, QStringLiteral("vxcore.numOfOngoingWorkers")).toInt(), 0);
+  QVERIFY(!evaluate(runtime.page, QStringLiteral("vxcore.finishingRound")).toBool());
+  QVERIFY(runtime
+              .renderDocument(
+                  QStringLiteral("# Recovered\n\n```javascript\nconst recovered = 42;\n```\n"))
+              .error.isEmpty());
+  QTRY_COMPARE_WITH_TIMEOUT(rendered.count(), 1, 30000);
+  QVERIFY(runtime.adapter->isDocumentReady());
+  QCOMPARE(failed.count(), 1);
+  QCOMPARE(content.count(), 1); // The rejected export must not capture its successor.
+  QCOMPARE(
+      evaluate(runtime.page, QStringLiteral("document.querySelector('pre > code').textContent"))
+          .toString(),
+      QStringLiteral("const recovered = 42;\n"));
+  QVERIFY(!runtime.adapter->syntaxStyleSheet().isEmpty());
+  runtime.adapter->saveContent();
+  QTRY_COMPARE_WITH_TIMEOUT(content.count(), 2, 10000);
+  QVERIFY(content.last().at(2).toString().contains(QStringLiteral("recovered")));
+  QVERIFY(!content.last().at(2).toString().contains(QStringLiteral("invalid")));
 }
 
 void TestMarkdownWebJobs::previewWorkspaceDoesNotAffectReader() {
@@ -2294,11 +2650,6 @@ void TestMarkdownWebJobs::typstReaderAndPreviews() {
     QCOMPARE(larger->result.status, WebViewJobResult::Status::Success);
     QVERIFY(std::abs(image(larger->result.value).width() - baseline.width() * 4.0 / 3) <= 2);
     QVERIFY(std::abs(image(larger->result.value).height() - baseline.height() * 4.0 / 3) <= 2);
-    const auto highlight = submit(runtime.session, QStringLiteral("markdown.highlightMath"),
-                                  source(QStringLiteral("$$sum_(i=1)^n i$$")), &owner);
-    QTRY_VERIFY_WITH_TIMEOUT(highlight->finished, 10000);
-    QCOMPARE(highlight->result.status, WebViewJobResult::Status::Success);
-    QCOMPARE(highlight->result.value.toString(), QString());
     for (const auto &invalid : {QStringLiteral("$frac($"), QStringLiteral("$\\frac{a}{b}$")}) {
       const auto failed = submit(runtime.session, QStringLiteral("markdown.previewMath"),
                                  scopedPreview(invalid, QStringLiteral("recovery")), &owner);
@@ -2677,10 +3028,11 @@ void TestMarkdownWebJobs::typstExportAndCrossCopy() {
 }
 
 void TestMarkdownWebJobs::typstProtectedSvgRaster() {
-  // Isolate the SVG interchange using real native output, not a fabricated reply
-  // or an always-authorized adapter. This fixture grants no protected-note lease.
+  // Isolate the SVG interchange using real native output, not a fabricated reply.
+  // The encrypted buffer authorizes syntax completion only, never native Typst.
   Runtime runtime(false, QColor(31, 83, 157), QUrl::fromLocalFile(webDir() + QLatin1Char('/')),
                   QString(), QStringLiteral("typst"), true);
+  QVERIFY2(runtime.protectedSyntaxError.isEmpty(), qPrintable(runtime.protectedSyntaxError));
   QVERIFY(runtime.typstRuntime->isAvailable());
   QSignalSpy rendered(runtime.adapter, &MarkdownViewerAdapter::workFinished);
   QVERIFY(runtime.renderDocument(QStringLiteral("Raster boundary")).error.isEmpty());
@@ -2814,10 +3166,13 @@ void TestMarkdownWebJobs::typstProtectedAndUnavailable() {
   for (const bool shared : {true, false}) {
     Runtime runtime(shared, QColor(31, 83, 157), QUrl::fromLocalFile(webDir() + QLatin1Char('/')),
                     QString(), QStringLiteral("mathjax"), true);
+    QVERIFY2(runtime.protectedSyntaxError.isEmpty(), qPrintable(runtime.protectedSyntaxError));
     QObject owner;
     QSignalSpy rendered(runtime.adapter, &MarkdownViewerAdapter::workFinished);
     QSignalSpy native(runtime.adapter, &MarkdownViewerAdapter::typstReady);
-    QVERIFY(runtime.renderDocument(QStringLiteral("Protected $\\frac{a^2}{\\sqrt{b}}$ text"))
+    QVERIFY(runtime
+                .renderDocument(QStringLiteral("Protected $\\frac{a^2}{\\sqrt{b}}$ text\n\n"
+                                               "```javascript\nconst protectedValue = 42;\n```\n"))
                 .error.isEmpty());
     QTRY_COMPARE_WITH_TIMEOUT(rendered.count(), 1, 30000);
     QVERIFY(runtime.adapter->isDocumentReady());
@@ -2839,6 +3194,12 @@ void TestMarkdownWebJobs::typstProtectedAndUnavailable() {
              QStringLiteral("\\frac{a^2}{\\sqrt{b}}"));
     QVERIFY(dom.value(QStringLiteral("width")).toDouble() > 10);
     QVERIFY(!dom.value(QStringLiteral("mathjax")).toBool());
+    QCOMPARE(
+        evaluate(runtime.page, QStringLiteral("document.querySelector('pre > code').textContent"))
+            .toString(),
+        QStringLiteral("const protectedValue = 42;\n"));
+    QVERIFY(evaluate(runtime.page, QStringLiteral("!!document.querySelector('pre > code > span')"))
+                .toBool());
     QCOMPARE(native.count(), 0);
     // Exercise the protected slot through the real WebChannel, not just a C++ call.
     evaluate(runtime.page, QStringLiteral("vxMarkdownAdapter.renderTypstMath('protected-web', "
@@ -2870,10 +3231,11 @@ void TestMarkdownWebJobs::typstProtectedAndUnavailable() {
 
   for (const auto &[protectedView, shared] : {std::pair{true, true}, std::pair{true, false},
                                               std::pair{false, true}, std::pair{false, false}}) {
-    // This synthetic profile grants no protected-note lease. Typst is selected,
-    // but a bare protected adapter must fail locally just like an absent runtime.
+    // Protected pages have a real syntax lease but no Typst authorization.
+    // Ordinary pages have no native Typst runtime; neither may fabricate math output.
     Runtime runtime(shared, QColor(31, 83, 157), QUrl::fromLocalFile(webDir() + QLatin1Char('/')),
                     QString(), QStringLiteral("typst"), protectedView, protectedView);
+    QVERIFY2(runtime.protectedSyntaxError.isEmpty(), qPrintable(runtime.protectedSyntaxError));
     QObject owner;
     QSignalSpy rendered(runtime.adapter, &MarkdownViewerAdapter::workFinished);
     QSignalSpy native(runtime.adapter, &MarkdownViewerAdapter::typstReady);
@@ -3547,6 +3909,13 @@ void TestMarkdownWebJobs::typstBlocksExportAndCrossCopy() {
 } // namespace tests
 
 int main(int argc, char **argv) {
+  QTemporaryDir storage;
+  if (!storage.isValid())
+    return 1;
+  const auto temporaryRoot = storage.path().toLocal8Bit();
+  qputenv("TMP", temporaryRoot);
+  qputenv("TEMP", temporaryRoot);
+  qputenv("TMPDIR", temporaryRoot);
   QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
   QStandardPaths::setTestModeEnabled(true);
   QApplication app(argc, argv);

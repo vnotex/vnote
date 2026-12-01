@@ -15,9 +15,11 @@
 #include "../outlineprovider.h"
 #include "graphvizhelper.h"
 #include "plantumlhelper.h"
+#include <controllers/codeblockhighlightcontroller.h>
 #include <core/fileopensettings.h>
 #include <core/logging.h>
 #include <core/servicelocator.h>
+#include <gui/services/themeservice.h>
 #include <gui/utils/imageutils.h>
 #include <utils/sectionnumberutils.h>
 #include <vtextedit/typstfragmentrenderer.h>
@@ -128,13 +130,19 @@ MarkdownViewerAdapter::Heading MarkdownViewerAdapter::Heading::fromJson(const QJ
                  p_obj.value(QStringLiteral("anchor")).toString());
 }
 
-MarkdownViewerAdapter::MarkdownViewerAdapter(QObject *p_parent) : WebViewAdapter(p_parent) {}
+MarkdownViewerAdapter::MarkdownViewerAdapter(QObject *p_parent) : WebViewAdapter(p_parent) {
+  initializeSyntaxHighlighting();
+}
 
 MarkdownViewerAdapter::MarkdownViewerAdapter(ServiceLocator &p_services, QObject *p_parent)
-    : WebViewAdapter(p_parent), m_services(&p_services) {}
+    : WebViewAdapter(p_parent), m_services(&p_services) {
+  initializeSyntaxHighlighting();
+}
 
 MarkdownViewerAdapter::~MarkdownViewerAdapter() {
   m_retiringTypst = true;
+  m_contentRequested = false;
+  delete m_codeHighlightController;
   m_typstActive.reset();
   m_typstQueue.clear();
   m_typstIds.clear();
@@ -148,8 +156,15 @@ void MarkdownViewerAdapter::setProtectedView(bool p_protected) {
   }
   m_protectedView = p_protected;
   m_source.clear();
+  m_finishedGeneration.clear();
   // A protection transition never carries formulas or authorization into another mode.
+  const QPointer<MarkdownViewerAdapter> guard(this);
+  m_codeHighlightController->setProtectedView(p_protected);
+  if (!guard)
+    return;
   revokeProtectedTypst();
+  if (guard)
+    retireSavedContent();
 }
 
 void MarkdownViewerAdapter::setProtectedTypstAuthorization(std::function<bool()> p_authorize) {
@@ -175,6 +190,77 @@ void MarkdownViewerAdapter::revokeProtectedTypst() {
 
 bool MarkdownViewerAdapter::isTypstAuthorized() const {
   return !m_protectedView || (m_protectedTypstAuthorization && m_protectedTypstAuthorization());
+}
+
+void MarkdownViewerAdapter::initializeSyntaxHighlighting() {
+  auto *themes = m_services ? m_services->get<ThemeService>() : nullptr;
+  const auto theme = vte::SyntaxHighlighting::resolveTheme(
+      themes ? themes->getMarkdownEditorHighlightTheme() : QString(),
+      themes && themes->getBaseBackground().lightness() < 128);
+  m_codeHighlightController = new CodeBlockHighlightController(m_services, theme, this);
+  connect(m_codeHighlightController, &CodeBlockHighlightController::highlighted, this,
+          [this](const QString &p_id, const QString &p_generation, const QJsonObject &p_result) {
+            if (!isReady() || m_syntaxPageEpoch != getResetGeneration())
+              return;
+            // Old-generation cancellations must drain the still-live browser round;
+            // source/token-bearing replies may only reach the installed current document.
+            if (p_result.value(QStringLiteral("status")) != QStringLiteral("cancelled") &&
+                (p_generation != m_generation || p_generation != m_installedGeneration))
+              return;
+            emit codeBlocksHighlighted(p_id, p_generation, p_result);
+          });
+}
+
+void MarkdownViewerAdapter::setSyntaxHighlightTheme(
+    const vte::SyntaxHighlighting::ThemeSnapshot &p_theme) {
+  m_finishedGeneration.clear();
+  const QPointer<MarkdownViewerAdapter> guard(this);
+  m_codeHighlightController->setTheme(p_theme);
+  if (guard)
+    retireSavedContent();
+}
+
+QString MarkdownViewerAdapter::syntaxStyleSheet() const {
+  return m_codeHighlightController->styleSheet();
+}
+
+void MarkdownViewerAdapter::setProtectedSyntaxContext(const Buffer2 &p_buffer,
+                                                      std::function<bool()> p_authorize) {
+  if (!m_protectedView)
+    return;
+  m_finishedGeneration.clear();
+  const QPointer<MarkdownViewerAdapter> guard(this);
+  m_codeHighlightController->setProtectedContext(p_buffer, std::move(p_authorize));
+  if (guard)
+    retireSavedContent();
+}
+
+void MarkdownViewerAdapter::revokeProtectedSyntax() {
+  if (!m_protectedView)
+    return;
+  m_finishedGeneration.clear();
+  const QPointer<MarkdownViewerAdapter> guard(this);
+  m_codeHighlightController->revokeProtected();
+  if (guard)
+    retireSavedContent();
+}
+
+void MarkdownViewerAdapter::highlightCodeBlocks(const QString &p_requestId,
+                                                const QString &p_generation,
+                                                const QJsonArray &p_blocks) {
+  if (!isReady() || m_syntaxPageEpoch != getResetGeneration())
+    return;
+  if (p_generation.isEmpty() || p_generation != m_generation ||
+      p_generation != m_installedGeneration || p_generation == m_settledGeneration) {
+    emit codeBlocksHighlighted(p_requestId, p_generation,
+                               {{QStringLiteral("status"), QStringLiteral("cancelled")},
+                                {QStringLiteral("blocks"), QJsonArray()},
+                                {QStringLiteral("themeClass"), QString()},
+                                {QStringLiteral("css"), QString()},
+                                {QStringLiteral("error"), QString()}});
+    return;
+  }
+  m_codeHighlightController->highlight(p_requestId, p_generation, p_blocks);
 }
 
 QString MarkdownViewerAdapter::protectedImageUrl(const QString &p_url) {
@@ -231,16 +317,14 @@ void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString 
   const bool cancelContent = std::exchange(m_contentRequested, false);
   m_generation = p_generation;
   m_finishedGeneration.clear();
+  m_settledGeneration.clear();
+  m_installedGeneration.clear();
   m_pendingHtml = p_html;
   m_source = p_source;
   m_pendingLineNumber = p_lineNumber;
   m_hasPendingHtml = true;
   const auto resetGeneration = getResetGeneration();
   const QPointer<MarkdownViewerAdapter> guard(this);
-  retireTypst(QString(), true);
-  if (!guard || guard->getResetGeneration() != resetGeneration || p_generation != m_generation) {
-    return;
-  }
   if (cancelContent) {
     emit contentReady(QString(), QString(), QString(), QString());
     if (!guard || guard->getResetGeneration() != resetGeneration) {
@@ -248,6 +332,17 @@ void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString 
     }
   }
   if (p_generation != m_generation) {
+    return;
+  }
+  if (m_syntaxPageEpoch != resetGeneration) {
+    m_codeHighlightController->resetPage();
+    m_syntaxPageEpoch = resetGeneration;
+  }
+  m_codeHighlightController->setDocument(p_generation);
+  if (!guard || guard->getResetGeneration() != resetGeneration || p_generation != m_generation)
+    return;
+  retireTypst(QString(), true);
+  if (!guard || guard->getResetGeneration() != resetGeneration || p_generation != m_generation) {
     return;
   }
   if (isReady() && !m_dispatchingHtml) {
@@ -276,6 +371,7 @@ void MarkdownViewerAdapter::dispatchHtml(QString p_generation) {
   qCDebug(lcPerfPreview) << "adapter HTML dispatched generation=" << p_generation
                          << "chars=" << html.size()
                          << "atMs=" << QDateTime::currentMSecsSinceEpoch();
+  m_installedGeneration = p_generation;
   emit htmlUpdated(html, p_generation);
   if (!guard) {
     return;
@@ -550,13 +646,58 @@ void MarkdownViewerAdapter::setCrossCopyResult(quint64 p_id, quint64 p_timeStamp
   emit crossCopyReady(p_id, p_timeStamp, p_html);
 }
 
+bool MarkdownViewerAdapter::isDocumentReady() const {
+  return isReady() && m_syntaxPageEpoch == getResetGeneration() && !m_generation.isEmpty() &&
+         m_finishedGeneration == m_generation && m_codeHighlightController->isCurrent(m_generation);
+}
+
 void MarkdownViewerAdapter::setWorkFinished(const QString &p_generation) {
-  if (p_generation.isEmpty() || p_generation != m_generation ||
-      p_generation == m_finishedGeneration) {
+  if (!isReady() || m_syntaxPageEpoch != getResetGeneration() || p_generation.isEmpty() ||
+      p_generation != m_generation || p_generation != m_installedGeneration ||
+      p_generation == m_settledGeneration)
+    return;
+  if (!m_codeHighlightController->isCurrent(p_generation)) {
+    setWorkCancelled(p_generation);
     return;
   }
+  m_settledGeneration = p_generation;
   m_finishedGeneration = p_generation;
   emit workFinished();
+}
+
+void MarkdownViewerAdapter::setWorkFailed(const QString &p_generation, const QString &p_error) {
+  terminateWork(p_generation, p_error, false);
+}
+
+void MarkdownViewerAdapter::setWorkCancelled(const QString &p_generation) {
+  terminateWork(p_generation, {}, true);
+}
+
+void MarkdownViewerAdapter::terminateWork(const QString &p_generation, const QString &p_error,
+                                          bool p_cancelled) {
+  if (!isReady() || m_syntaxPageEpoch != getResetGeneration() || p_generation.isEmpty() ||
+      p_generation != m_generation || p_generation != m_installedGeneration ||
+      p_generation == m_settledGeneration)
+    return;
+  m_settledGeneration = p_generation;
+  m_finishedGeneration.clear();
+  const bool cancelContent = std::exchange(m_contentRequested, false);
+  const auto epoch = getResetGeneration();
+  const QPointer<MarkdownViewerAdapter> guard(this);
+  m_codeHighlightController->cancel();
+  if (!guard || epoch != getResetGeneration() || p_generation != m_generation)
+    return;
+  if (p_cancelled)
+    emit workCancelled();
+  else
+    emit workFailed(p_error.isEmpty() ? tr("Markdown rendering failed.") : p_error);
+  if (cancelContent && guard && epoch == getResetGeneration())
+    emit contentReady(QString(), QString(), QString(), QString());
+}
+
+void MarkdownViewerAdapter::retireSavedContent() {
+  if (std::exchange(m_contentRequested, false))
+    emit contentReady(QString(), QString(), QString(), QString());
 }
 
 void MarkdownViewerAdapter::setPresentationMode(bool p_active, bool p_darkTheme) {
@@ -631,7 +772,7 @@ void MarkdownViewerAdapter::setSavedContent(const QString &p_generation,
                                             const QString &p_headContent,
                                             const QString &p_styleContent, const QString &p_content,
                                             const QString &p_bodyClassList) {
-  if (!m_contentRequested || p_generation != m_generation) {
+  if (!m_contentRequested || !isDocumentReady() || p_generation != m_generation) {
     return;
   }
   m_contentRequested = false;
@@ -644,6 +785,8 @@ void MarkdownViewerAdapter::reset() {
   const bool cancelContent = std::exchange(m_contentRequested, false);
   m_generation.clear();
   m_finishedGeneration.clear();
+  m_settledGeneration.clear();
+  m_installedGeneration.clear();
   m_pendingHtml.clear();
   m_source.clear();
   m_pendingLineNumber = -1;
@@ -655,7 +798,9 @@ void MarkdownViewerAdapter::reset() {
   m_headingsHaveSectionNumber = false;
   m_currentHeadingIndex = -1;
   m_crossCopyTargets.clear();
+  m_codeHighlightController->resetPage();
   setReady(false);
+  m_syntaxPageEpoch = getResetGeneration();
 
   // Finish retiring state before cancellation receivers can publish a new document.
   const auto resetGeneration = getResetGeneration();

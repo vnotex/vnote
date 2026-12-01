@@ -101,21 +101,30 @@ void TestExportData::testExportOptionStyleEquality() {
   QVERIFY(!(a == b));
 
   vnotex::ExportOption c;
-  c.m_syntaxHighlightStyleFile = QStringLiteral("custom-syntax.css");
+  c.m_syntaxHighlightTheme = QStringLiteral("Breeze Dark");
   QVERIFY(!(a == c));
 }
 
 void TestExportData::testExportOptionStyleRoundTrip() {
   vnotex::ExportOption opt;
   opt.m_renderingStyleFile = QStringLiteral("custom-render.css");
-  opt.m_syntaxHighlightStyleFile = QStringLiteral("custom-syntax.css");
+  opt.m_syntaxHighlightTheme = QStringLiteral("Breeze Dark");
 
   vnotex::ExportOption restored;
   restored.fromJson(opt.toJson());
 
   QCOMPARE(restored.m_renderingStyleFile, opt.m_renderingStyleFile);
-  QCOMPARE(restored.m_syntaxHighlightStyleFile, opt.m_syntaxHighlightStyleFile);
+  QCOMPARE(restored.m_syntaxHighlightTheme, opt.m_syntaxHighlightTheme);
   QVERIFY(restored == opt);
+  QVERIFY(!opt.toJson().contains(QStringLiteral("syntaxHighlightStyleFile")));
+  auto legacy = opt.toJson();
+  legacy.remove(QStringLiteral("syntaxHighlightTheme"));
+  legacy.insert(QStringLiteral("syntaxHighlightStyleFile"), QStringLiteral("old/highlight.css"));
+  restored.fromJson(legacy);
+  QVERIFY(restored.m_syntaxHighlightTheme.isEmpty());
+  legacy.insert(QStringLiteral("syntaxHighlightTheme"), opt.m_syntaxHighlightTheme);
+  restored.fromJson(legacy);
+  QCOMPARE(restored.m_syntaxHighlightTheme, opt.m_syntaxHighlightTheme);
 }
 
 void TestExportData::testExportFormatPersistence_data() {

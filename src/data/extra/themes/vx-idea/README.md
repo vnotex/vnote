@@ -11,20 +11,17 @@
 
 ## 1. 可选配置
 
-### 1.1 适配2套代码高亮主题
+### 1.1 代码高亮主题
 
-详见主题目录 `code_higlight` 文件夹内容，因人而异，可根据需求参考官方自定义。
+编辑、阅读和导出的代码高亮统一使用 KSyntaxHighlighting。使用主题目录中的
+`markdown-editor-highlight.theme` 定义 Markdown 代码颜色；未提供时使用
+`editor-highlight.theme` 或 `palette.json` 元数据指定的原生主题，再回退到原生浅色/深色默认主题。
 
-主题默认样式为`highlight-one-light.css`，当前提供：`highlight-dark.css`、`highlight-one-light.css`两款代码样式；主题样式基于仓库[PrismJS Themes](https://github.com/PrismJS/prism-themes)样式微调而来，具体支持语言样式请参考[Prism.js](https://prismjs.com)。
-
-使用主题时，请将`code_highlight`文件夹下样式，复制重命名替换主题根目录下`highlight.css`样式，重启Vnotex即可生效。
+导出的“语法主题”可以跟随当前 Markdown 语法主题，也可以选择其他已注册的 KSyntax 主题。
+文章布局仍由 `web.css` 控制；导出的代码样式会嵌入 HTML 或保存为相对链接的样式表，离线查看无需安装高亮引擎。
 
 主题首选字体是`YaHei Consolas Hybrid`，可自行搜索下载安装。
 
-```ini
-highlight-dark.css #dark样式
-highlight-one-light.css #light样式
-```
 
 
 ### 1.2 alert组件增强

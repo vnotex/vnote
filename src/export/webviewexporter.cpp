@@ -2,7 +2,7 @@
 
 #include "imgsrcrewriter.h"
 
-#include "exportstyleresolver.h"
+#include "exporter.h"
 #include "wkhtmltopdfhtmlpatch.h"
 
 #include <QCoreApplication>
@@ -193,8 +193,7 @@ QString generateMarkdownViewerTemplate(ConfigMgr2 &p_configMgr,
     const auto placeholder = QStringLiteral("<!-- VX_THEME_STYLES_PLACEHOLDER -->");
     htmlTemplate.replace(placeholder, fillStyleTag(p_paras.m_webStyleSheetFile) + placeholder);
   }
-  HtmlTemplateService::fillThemeStylesWithContent(htmlTemplate, p_webStyleContent,
-                                                  p_paras.m_highlightStyleSheetFile);
+  HtmlTemplateService::fillThemeStylesWithContent(htmlTemplate, p_webStyleContent);
 
   MarkdownWebGlobalOptions opts;
   opts.m_webPlantUml = p_config.getWebPlantUml();
@@ -209,6 +208,7 @@ QString generateMarkdownViewerTemplate(ConfigMgr2 &p_configMgr,
   opts.m_protectFromXss = p_config.getProtectFromXss();
   opts.m_indentFirstLineEnabled = p_config.getIndentFirstLineEnabled();
   opts.m_codeBlockLineNumberEnabled = p_config.getCodeBlockLineNumberEnabled();
+  opts.m_codeBlockLineWrapEnabled = p_config.getCodeBlockLineWrapEnabled();
   opts.m_transparentBackgroundEnabled = p_paras.m_transparentBackgroundEnabled;
   opts.m_scrollable = p_paras.m_scrollable;
   opts.m_bodyWidth = p_paras.m_bodyWidth;
@@ -315,7 +315,8 @@ void WebViewExporter::clear() {
 
   m_htmlTemplate.clear();
   m_exportHtmlTemplate.clear();
-  m_syntaxHighlightStyleFile.clear();
+  m_syntaxStyleSheet.clear();
+  m_syntaxHighlighting.clear();
 
   m_exportOngoing = false;
 }
@@ -354,7 +355,9 @@ bool WebViewExporter::renderHtml(const ExportInput &p_input, const ExportHtmlReq
     emit logRequested(tr("MIME HTML export is not supported."));
     return false;
   }
-  prepare(p_request);
+  if (!prepare(p_request)) {
+    return false;
+  }
   m_exportOngoing = true;
   m_webViewStates = WebViewState::Started;
 
@@ -362,6 +365,7 @@ bool WebViewExporter::renderHtml(const ExportInput &p_input, const ExportHtmlReq
   const auto contentPath = file.filePath.isEmpty() ? file.resourcePath : file.filePath;
   auto baseUrl = PathUtils::pathToUrl(contentPath);
   m_viewer->adapter()->reset();
+  m_viewer->adapter()->setSyntaxHighlightTheme(m_syntaxHighlighting->theme);
   m_viewer->setHtml(m_htmlTemplate, baseUrl);
 
   const bool addToc =
@@ -415,13 +419,14 @@ bool WebViewExporter::renderHtml(const ExportInput &p_input, const ExportHtmlReq
     if (m_askedToStop || isWebViewFailed() || timer.hasExpired(30000)) {
       emit logRequested(
           tr("Failed or cancelled while preparing HTML for (%1).").arg(file.fileName));
+      stop();
       m_exportOngoing = false;
       return false;
     }
   }
 
-  // Let the diagram adapters finish their queued work before serializing the live DOM.
-  Utils::sleepWait(200);
+  m_syntaxStyleSheet = m_viewer->adapter()->syntaxStyleSheet();
+  m_syntaxHighlighting->addStyleSheet(m_syntaxStyleSheet);
   RasterFlags rasterFlags;
   rasterFlags.setFlag(RasterizeMath, option.m_rasterizeMathEnabled);
   rasterFlags.setFlag(RasterizeDiagrams, option.m_rasterizeDiagramsEnabled);
@@ -429,6 +434,9 @@ bool WebViewExporter::renderHtml(const ExportInput &p_input, const ExportHtmlReq
       !m_askedToStop && doExportHtml(option.m_htmlOption, p_outputFile, baseUrl, rasterFlags,
                                      option.m_pdfOption.m_layout.data());
   m_exportOngoing = false;
+  if (!success) {
+    stop();
+  }
   return success;
 }
 
@@ -436,6 +444,9 @@ void WebViewExporter::stop() {
   m_askedToStop = true;
   if (m_nativeCancelled) {
     m_nativeCancelled->store(true, std::memory_order_release);
+  }
+  if (m_viewer) {
+    m_viewer->adapter()->reset();
   }
 }
 
@@ -458,7 +469,7 @@ bool WebViewExporter::doExportHtml(const ExportHtmlOption &p_htmlOption,
                 // Maybe unnecessary. Just to avoid duplicated signal connections.
                 disconnect(m_viewer->adapter(), &MarkdownViewerAdapter::contentReady, this, 0);
 
-                if (m_askedToStop || p_content.isNull()) {
+                if (m_askedToStop || isWebViewFailed() || p_content.isNull()) {
                   state = ExportState::Failed;
                   return;
                 }
@@ -489,7 +500,7 @@ bool WebViewExporter::doExportHtml(const ExportHtmlOption &p_htmlOption,
   while (state == ExportState::Busy) {
     Utils::sleepWait(100);
 
-    if (m_askedToStop || timer.hasExpired(30000)) {
+    if (m_askedToStop || isWebViewFailed() || timer.hasExpired(30000)) {
       emit logRequested(tr("Failed or cancelled while serializing HTML."));
       break;
     }
@@ -516,20 +527,32 @@ bool WebViewExporter::writeHtmlFile(const QString &p_file, const QUrl &p_baseUrl
   const auto title = QStringLiteral("%1").arg(baseName);
   HtmlTemplateUtils::fillTitle(htmlContent, title);
 
-  if (!p_styleContent.isEmpty() && p_embedStyles) {
-    // Utils.fetchStyleContent() serializes the viewer's live stylesheets, but it can miss the
-    // syntax-highlight <link> (leaving exported code blocks uncolored and the copy-button
-    // toolbar unpositioned). Prepend the highlight stylesheet content so the static file is
-    // self-contained. Prepended (not appended) so the serialized rules can still override.
-    if (!m_syntaxHighlightStyleFile.isEmpty()) {
-      const auto highlightContent =
-          readTemplateFile(m_syntaxHighlightStyleFile, "failed to read highlight stylesheet");
-      if (!highlightContent.isEmpty()) {
-        p_styleContent = highlightContent + QStringLiteral("\n") + p_styleContent;
-      }
-    }
+  // Capture the current native stylesheet explicitly; it must not depend on CSSOM access.
+  p_styleContent += QLatin1Char('\n') + m_syntaxStyleSheet;
+  if (!p_styleContent.trimmed().isEmpty()) {
     embedStyleResources(p_styleContent);
-    HtmlTemplateUtils::fillStyleContent(htmlContent, p_styleContent);
+    if (p_embedStyles) {
+      HtmlTemplateUtils::fillStyleContent(htmlContent, p_styleContent);
+    } else {
+      if (!QDir().mkpath(resourceFolder)) {
+        emit logRequested(tr("Failed to create stylesheet folder (%1).").arg(resourceFolder));
+        return false;
+      }
+      const auto stylesheet = QDir(resourceFolder).filePath(QStringLiteral("styles.css"));
+      const auto error = FileUtils2::writeFile(stylesheet, p_styleContent);
+      if (error) {
+        emit logRequested(
+            tr("Failed to write exported stylesheet (%1): %2").arg(stylesheet, error.what()));
+        return false;
+      }
+      QUrl stylesheetUrl;
+      stylesheetUrl.setPath(resourceFolderName + QStringLiteral("/styles.css"));
+      const auto href = stylesheetUrl.toString(QUrl::FullyEncoded).toHtmlEscaped();
+      const auto placeholder = QStringLiteral("<!-- VX_HEAD_PLACEHOLDER -->");
+      htmlContent.replace(placeholder,
+                          QStringLiteral("<link rel=\"stylesheet\" href=\"%1\">\n").arg(href) +
+                              placeholder);
+    }
   }
 
   if (!p_headContent.isEmpty()) {
@@ -576,7 +599,7 @@ QSize WebViewExporter::pageLayoutSize(const QPageLayout &p_layout) const {
   return QSize(rect.width() * m_viewer->logicalDpiX(), rect.height() * m_viewer->logicalDpiY());
 }
 
-void WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
+bool WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
   Q_ASSERT(!m_viewer && !m_exportOngoing);
   const auto &p_option = p_request.options;
 
@@ -584,6 +607,18 @@ void WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
   auto *configMgr = m_services.get<ConfigMgr2>();
   Q_ASSERT(themeService);
   Q_ASSERT(configMgr);
+  m_syntaxHighlighting = p_option.m_syntaxHighlighting;
+  if (!m_syntaxHighlighting) {
+    QString diagnostic;
+    m_syntaxHighlighting =
+        ExportSyntaxHighlighting::capture(m_services, p_option.m_syntaxHighlightTheme, diagnostic);
+    if (!diagnostic.isEmpty()) {
+      emit logRequested(diagnostic);
+    }
+  }
+  if (!m_syntaxHighlighting) {
+    return false;
+  }
 
   auto *adapter = new MarkdownViewerAdapter(m_services, this);
   m_viewer = new MarkdownViewer(adapter, m_services, themeService->getBaseBackground(), 1,
@@ -594,6 +629,12 @@ void WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
   });
   connect(adapter, &MarkdownViewerAdapter::workFinished, this,
           [this]() { m_webViewStates |= WebViewState::WorkFinished; });
+  connect(adapter, &MarkdownViewerAdapter::workFailed, this, [this](const QString &p_error) {
+    m_webViewStates |= WebViewState::Failed;
+    emit logRequested(tr("Native syntax rendering failed: %1").arg(p_error));
+  });
+  connect(adapter, &MarkdownViewerAdapter::workCancelled, this,
+          [this]() { m_webViewStates |= WebViewState::Failed; });
 
   const bool scrollable =
       p_request.purpose != ExportHtmlPurpose::Pdf && p_option.m_htmlOption.m_scrollable;
@@ -643,17 +684,6 @@ void WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
     // Keep the selected stylesheet when resolution is unavailable, as for standalone CSS.
     paras.m_webStyleSheetFile = webStyleFile;
   }
-  // Guarantee a real highlight.css: honor the selected syntax style only when it truly is a
-  // highlight.css, else fall back to the current theme's highlight.css. Fixes the regression
-  // where a persisted web.css left code blocks without Prism .token colors.
-  const auto highlightStyleFile = resolveSyntaxHighlightFile(
-      p_option.m_syntaxHighlightStyleFile, themeService->getFile(Theme::File::HighlightStyleSheet));
-
-  paras.m_highlightStyleSheetFile = highlightStyleFile;
-  // Remember the resolved highlight stylesheet so writeHtmlFile() can embed its content
-  // directly (see m_syntaxHighlightStyleFile). This guarantees syntax colors and the
-  // code-block copy-button toolbar styling survive into the static exported file.
-  m_syntaxHighlightStyleFile = highlightStyleFile;
   paras.m_transparentBackgroundEnabled = p_option.m_useTransparentBg;
   paras.m_scrollable = scrollable;
   paras.m_headingFoldingEnabled =
@@ -679,6 +709,7 @@ void WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
     m_exportHtmlTemplate = generateMarkdownExportTemplate(*configMgr, config, addOutlinePanel,
                                                           paras.m_headingFoldingEnabled);
   }
+  return true;
 }
 
 bool WebViewExporter::embedStyleResources(QString &p_html) const {

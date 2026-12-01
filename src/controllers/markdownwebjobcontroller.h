@@ -7,7 +7,6 @@
 #include <QObject>
 #include <QPointer>
 #include <QSize>
-#include <QTextCharFormat>
 #include <QVector>
 
 #include <functional>
@@ -39,23 +38,12 @@ public:
     QSize m_logicalSize;
   };
 
-  struct CssRuleStyle {
-    QTextCharFormat toTextCharFormat() const;
-    static CssRuleStyle fromJson(const QJsonObject &p_obj);
-    QString m_selector;
-    QString m_color;
-    QString m_backgroundColor;
-    QString m_fontWeight;
-    QString m_fontStyle;
-  };
-
   MarkdownWebJobController(ServiceLocator &p_services, const Buffer2 &p_buffer,
                            QObject *p_parent = nullptr);
   ~MarkdownWebJobController() override;
 
-  void setPreferredSession(WebViewJobSession *p_session,
-                           const QByteArray &p_protectedHighlightCss = {});
-  void setProtectedSession(WebViewJobSession *p_session, const QByteArray &p_highlightCss);
+  void setPreferredSession(WebViewJobSession *p_session);
+  void setProtectedSession(WebViewJobSession *p_session);
   void setRenderContext(qreal p_devicePixelRatio, qreal p_width);
   void setSuspended(bool p_suspended);
   void invalidate();
@@ -64,16 +52,11 @@ public:
   void previewGraph(quint64 p_id, TimeStamp p_timeStamp, const QString &p_language,
                     const QString &p_text, qreal p_scale);
   void previewMath(quint64 p_id, TimeStamp p_timeStamp, const QString &p_text, qreal p_scale);
-  void highlightCodeBlock(int p_idx, quint64 p_timeStamp, const QString &p_text);
-  void highlightMath(int p_idx, quint64 p_timeStamp, const QString &p_text);
   void htmlToMarkdown(quint64 p_id, quint64 p_timeStamp, const QString &p_html);
-  void fetchHighlightStyles(std::function<void(const QVector<CssRuleStyle> *)> p_callback);
 
 signals:
   void graphPreviewDataReady(const PreviewData &p_data);
   void mathPreviewDataReady(const PreviewData &p_data);
-  void highlightCodeBlockReady(int p_idx, quint64 p_timeStamp, const QString &p_html);
-  void highlightMathReady(int p_idx, quint64 p_timeStamp, const QString &p_html);
   void htmlToMarkdownReady(quint64 p_id, quint64 p_timeStamp, const QString &p_text);
   // Explicit user actions receive failure here, never a fabricated empty success.
   void operationFailed(const QString &p_operation, quint64 p_id, quint64 p_timeStamp,
@@ -97,15 +80,13 @@ private:
   void notifyReadyEndpoint();
   void releaseDrainedProtectedSession();
   void submit(const QString &p_operation, QJsonObject p_arguments, Completion p_completion,
-              const QString &p_automaticKey = {}, quint64 p_timeStamp = 0,
-              bool p_styleSheet = false);
+              const QString &p_automaticKey = {}, quint64 p_timeStamp = 0);
   void dispatch(quint64 p_request);
   void finish(quint64 p_request, const WebViewJobResult &p_result);
   void cancel(quint64 p_request);
   void cancelAll();
   void preview(bool p_math, quint64 p_id, TimeStamp p_timeStamp, const QString &p_language,
                const QString &p_text, qreal p_scale);
-  void highlight(bool p_math, int p_idx, quint64 p_timeStamp, const QString &p_text);
 
   ServiceLocator &m_services;
   const Buffer2 &m_buffer;
@@ -117,8 +98,6 @@ private:
   QHash<WebViewJobSession *, QMetaObject::Connection> m_observed;
   QString m_preferredGeneration;
   quint64 m_preferredEpoch = 0;
-  QByteArray m_preferredCss;
-  QByteArray m_protectedCss;
   QHash<quint64, std::shared_ptr<Request>> m_requests;
   QHash<QString, quint64> m_automaticRequests;
   QHash<QString, quint64> m_automaticStamps;

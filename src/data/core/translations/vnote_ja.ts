@@ -2409,6 +2409,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::ExportDialog2</name>
     <message>
+        <source>Follow current Markdown syntax theme</source>
+        <translation>現在の Markdown 構文テーマに従う</translation>
+    </message>
+    <message>
+        <source>Unavailable theme: %1</source>
+        <translation>利用できないテーマ: %1</translation>
+    </message>
+    <message>
         <location filename="../../../widgets/dialogs/exportdialog2.cpp" line="+472"/>
         <location line="+1"/>
         <source>Follow Theme</source>
@@ -2606,8 +2614,8 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+4"/>
-        <source>Syntax style</source>
-        <translation>シンタックススタイル</translation>
+        <source>Syntax theme</source>
+        <translation>構文テーマ</translation>
     </message>
     <message>
         <location line="+120"/>
@@ -2855,6 +2863,30 @@ Trust is remembered until you close this notebook.</source>
 </context>
 <context>
     <name>vnotex::Exporter</name>
+    <message>
+        <source>Syntax theme (%1) is unavailable; using the native default.</source>
+        <translation>構文テーマ（%1）は利用できないため、ネイティブの既定テーマを使用します。</translation>
+    </message>
+    <message>
+        <source>Failed to resolve the native syntax theme.</source>
+        <translation>ネイティブの構文テーマを解決できませんでした。</translation>
+    </message>
+    <message>
+        <source>Failed to create temporary directory for custom export.</source>
+        <translation>カスタムエクスポート用の一時ディレクトリを作成できませんでした。</translation>
+    </message>
+    <message>
+        <source>The syntax stylesheet workspace is unavailable.</source>
+        <translation>構文スタイルシートの作業ディレクトリを利用できません。</translation>
+    </message>
+    <message>
+        <source>The generated syntax stylesheet is empty.</source>
+        <translation>生成された構文スタイルシートが空です。</translation>
+    </message>
+    <message>
+        <source>Failed to write syntax stylesheet (%1): %2</source>
+        <translation>構文スタイルシート（%1）を書き込めませんでした: %2</translation>
+    </message>
     <message>
         <location filename="../../../export/exporter.cpp" line="+104"/>
         <location line="+48"/>
@@ -14983,6 +15015,18 @@ Continue?</source>
 </context>
 <context>
     <name>vnotex::WebViewExporter</name>
+    <message>
+        <source>Native syntax rendering failed: %1</source>
+        <translation>ネイティブ構文の描画に失敗しました: %1</translation>
+    </message>
+    <message>
+        <source>Failed to create stylesheet folder (%1).</source>
+        <translation>スタイルシートフォルダー（%1）を作成できませんでした。</translation>
+    </message>
+    <message>
+        <source>Failed to write exported stylesheet (%1): %2</source>
+        <translation>エクスポートするスタイルシート（%1）を書き込めませんでした: %2</translation>
+    </message>
     <message>
         <location filename="../../../export/webviewexporter.cpp" line="+326"/>
         <source>Source export format is not supported by this renderer.</source>

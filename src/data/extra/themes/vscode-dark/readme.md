@@ -18,7 +18,7 @@
 > 使用```palette.json```进行调配
 
 ## 阅读模式
-> 使用```web.css```进行文章样式调整，使用```highlight.css```定义语法高亮
+> 使用```web.css```调整文章样式。代码语法高亮与编辑模式共用 KSyntaxHighlighting 主题：优先使用```markdown-editor-highlight.theme```，其次使用```editor-highlight.theme```或主题元数据指定的原生主题，最后使用原生浅色/深色默认主题。导出可以选择其他已注册的语法主题，或跟随当前 Markdown 语法主题。
 
 ## 编辑模式
 > 使用```text-editor.theme```进行样式调整

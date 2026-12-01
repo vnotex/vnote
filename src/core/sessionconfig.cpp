@@ -496,6 +496,12 @@ void SessionConfig::doVersionSpecificOverride(const QString &p_previousVersion) 
   if (!previousVersion.isNull() && previousVersion < c_markdownExperienceVersion) {
     setHasConfirmedMarkdownEditorConcealment(false);
   }
+
+  // loadExportOption() already normalized the legacy filename to follow-current.
+  // Persist that schema cutover even if no user-visible option changed.
+  if (previousVersion < QVersionNumber(4, 15, 3)) {
+    update();
+  }
 }
 
 const ExportOption &SessionConfig::getExportOption() const { return m_exportOption; }
@@ -759,7 +765,12 @@ SessionConfig::findExternalProgramBySuffix(const QString &p_suffix) const {
 void SessionConfig::loadExportOption(const QJsonObject &p_session) {
   auto exportObj = p_session[QStringLiteral("export")].toObject();
 
-  m_exportOption.fromJson(exportObj[QStringLiteral("exportOption")].toObject());
+  auto option = exportObj[QStringLiteral("exportOption")].toObject();
+  if (!option.contains(QStringLiteral("syntaxHighlightTheme")) &&
+      option.contains(QStringLiteral("syntaxHighlightStyleFile"))) {
+    option.insert(QStringLiteral("syntaxHighlightTheme"), QString());
+  }
+  m_exportOption.fromJson(option);
 
   auto customArr = exportObj[QStringLiteral("customOptions")].toArray();
   m_customExportOptions.resize(customArr.size());
