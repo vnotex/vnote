@@ -173,6 +173,8 @@ private slots:
   void nativePdfEffectiveOptionsAndPreference();
   void customStylesAndReadonlySchemes();
   void hiddenPreferencesSurviveReopen();
+  void customizedStyleVisibility_data();
+  void customizedStyleVisibility();
   void customizedStyleDefaults();
   void customizedStyleOverride_data();
   void customizedStyleOverride();
@@ -482,9 +484,6 @@ QVector<int> TestExportDialog2::targets() const {
 
 void TestExportDialog2::verifyPage(ExportFormat format) {
   QCOMPARE(control<QComboBox>("formatCombo")->currentData().toInt(), static_cast<int>(format));
-  verifyVisible(
-      {QStringLiteral("applyCustomizedStylesCheck"), QStringLiteral("editExportStyleButton")},
-      format == ExportFormat::HTML);
   const char *expected = "sourceOptionsPage";
   if (format == ExportFormat::HTML)
     expected = "htmlOptionsPage";
@@ -1024,6 +1023,65 @@ void TestExportDialog2::hiddenPreferencesSurviveReopen() {
   QVERIFY(control<QCheckBox>("exportAttachmentsCheck")->isChecked());
 }
 
+void TestExportDialog2::customizedStyleVisibility_data() {
+  QTest::addColumn<int>("workspace");
+  QTest::addColumn<int>("format");
+  QTest::addColumn<bool>("htmlInput");
+  QTest::addColumn<bool>("visible");
+  QTest::newRow("typst-html") << 0 << int(ExportFormat::HTML) << false << true;
+  QTest::newRow("mindmap-html") << 1 << int(ExportFormat::HTML) << false << true;
+  QTest::newRow("markdown-html") << 2 << int(ExportFormat::HTML) << false << true;
+  QTest::newRow("native-pdf") << 0 << int(ExportFormat::PDF) << false << false;
+  QTest::newRow("mindmap-pdf") << 1 << int(ExportFormat::PDF) << false << true;
+  QTest::newRow("markdown-pdf") << 2 << int(ExportFormat::PDF) << false << true;
+  QTest::newRow("markdown-typst-pdf") << 3 << int(ExportFormat::PDF) << false << true;
+  QTest::newRow("mindmap-typst-pdf") << 4 << int(ExportFormat::PDF) << false << true;
+  QTest::newRow("custom-raw") << 0 << int(ExportFormat::Custom) << false << false;
+  QTest::newRow("custom-native-html") << 0 << int(ExportFormat::Custom) << true << true;
+  QTest::newRow("custom-markdown-html") << 2 << int(ExportFormat::Custom) << true << true;
+  QTest::newRow("typst-source") << 0 << int(ExportFormat::Typst) << false << false;
+  QTest::newRow("mindmap-source") << 1 << int(ExportFormat::MindMap) << false << false;
+  QTest::newRow("markdown-source") << 2 << int(ExportFormat::Markdown) << false << false;
+  QTest::newRow("no-target") << 5 << int(ExportFormat::HTML) << false << false;
+}
+
+void TestExportDialog2::customizedStyleVisibility() {
+  QFETCH(int, workspace);
+  QFETCH(int, format);
+  QFETCH(bool, htmlInput);
+  QFETCH(bool, visible);
+  const QStringList workspaces{m_typstWorkspace, m_mindmapWorkspace,      m_markdownWorkspace,
+                               m_mixedWorkspace, m_mindmapTypstWorkspace, m_emptyWorkspace};
+  QVERIFY(openDialog(context()));
+  QVERIFY(selectSource(ExportSource::Workspace, workspaces.at(workspace)));
+  if (workspace == 5) {
+    QVERIFY(targets().isEmpty());
+  } else {
+    QVERIFY(selectFormat(static_cast<ExportFormat>(format)));
+  }
+  if (format == int(ExportFormat::Custom)) {
+    control<QCheckBox>("useHtmlInputCheck")->setChecked(htmlInput);
+  }
+  QVERIFY(QTest::qWaitForWindowExposed(m_dialog.get()));
+  QCoreApplication::processEvents();
+  verifyVisible(
+      {QStringLiteral("applyCustomizedStylesCheck"), QStringLiteral("editExportStyleButton")},
+      visible);
+  if (visible) {
+    auto *row = control("applyCustomizedStylesCheck")->parentWidget();
+    auto *group = control("formatGroupBox");
+    auto *stack = control("htmlOptionsPage")->parentWidget();
+    QCOMPARE(row->parentWidget(), group);
+    QVERIFY(group->layout()->indexOf(row) > group->layout()->indexOf(control("mixedFormatInfo")));
+    QVERIFY(group->layout()->indexOf(row) < group->layout()->indexOf(stack));
+    QVERIFY(row->geometry().bottom() < stack->geometry().top());
+    QVERIFY(row->rect().contains(control("editExportStyleButton")->geometry()));
+    if (format == int(ExportFormat::PDF) && (workspace == 3 || workspace == 4)) {
+      QVERIFY(control("mixedFormatInfo")->isVisibleTo(m_dialog.get()));
+    }
+  }
+}
+
 void TestExportDialog2::customizedStyleDefaults() {
   auto selected = context();
   selected.bufferPath = path(QStringLiteral("selected/a.md"));
@@ -1076,16 +1134,31 @@ void TestExportDialog2::customizedStyleDefaults() {
 
 void TestExportDialog2::customizedStyleOverride_data() {
   QTest::addColumn<bool>("enabled");
-  QTest::newRow("explicit-off") << false;
-  QTest::newRow("explicit-on") << true;
+  QTest::addColumn<int>("format");
+  QTest::newRow("html-explicit-off") << false << int(ExportFormat::HTML);
+  QTest::newRow("html-explicit-on") << true << int(ExportFormat::HTML);
+  QTest::newRow("pdf-explicit-off") << false << int(ExportFormat::PDF);
+  QTest::newRow("pdf-explicit-on") << true << int(ExportFormat::PDF);
+  QTest::newRow("custom-explicit-off") << false << int(ExportFormat::Custom);
+  QTest::newRow("custom-explicit-on") << true << int(ExportFormat::Custom);
 }
 
 void TestExportDialog2::customizedStyleOverride() {
   QFETCH(bool, enabled);
+  QFETCH(int, format);
   auto selected = context();
   selected.presetSource = enabled ? ExportSource::CurrentFolder : ExportSource::CurrentBuffer;
   QVERIFY(openDialog(selected));
+  if (format == int(ExportFormat::PDF)) {
+    QVERIFY(
+        selectSource(ExportSource::Workspace, enabled ? m_markdownWorkspace : m_mindmapWorkspace));
+  }
+  QVERIFY(selectFormat(static_cast<ExportFormat>(format)));
+  if (format == int(ExportFormat::Custom)) {
+    control<QCheckBox>("useHtmlInputCheck")->setChecked(true);
+  }
   auto *check = control<QCheckBox>("applyCustomizedStylesCheck");
+  QVERIFY(check->isVisibleTo(m_dialog.get()));
   QCOMPARE(check->isChecked(), !enabled);
   check->click();
   QCOMPARE(check->isChecked(), enabled);
@@ -1099,6 +1172,18 @@ void TestExportDialog2::customizedStyleOverride() {
   control<QCheckBox>("recursiveCheck")->setChecked(true);
   QCOMPARE(check->isChecked(), enabled);
   QVERIFY(selectFormat(ExportFormat::PDF));
+  QVERIFY(selectSource(ExportSource::CurrentBuffer));
+  QVERIFY(!check->isVisibleTo(m_dialog.get()));
+  QCOMPARE(check->isChecked(), enabled);
+  QVERIFY(selectFormat(ExportFormat::Custom));
+  auto *htmlInput = control<QCheckBox>("useHtmlInputCheck");
+  htmlInput->setChecked(false);
+  QVERIFY(!check->isVisibleTo(m_dialog.get()));
+  QCOMPARE(check->isChecked(), enabled);
+  htmlInput->setChecked(true);
+  QVERIFY(check->isVisibleTo(m_dialog.get()));
+  QCOMPARE(check->isChecked(), enabled);
+  htmlInput->setChecked(false);
   m_dialog->close();
   auto saved = m_config->getSessionConfig().getExportOption();
   QVERIFY(saved.m_htmlOption.m_applyCustomizedStyles.has_value());
@@ -1109,6 +1194,8 @@ void TestExportDialog2::customizedStyleOverride() {
   restored.fromJson(saved.toJson());
   m_config->getSessionConfig().setExportOption(restored);
   QVERIFY(openDialog(selected));
+  QVERIFY(!control("applyCustomizedStylesCheck")->isVisibleTo(m_dialog.get()));
+  QCOMPARE(control<QCheckBox>("applyCustomizedStylesCheck")->isChecked(), enabled);
   QVERIFY(selectFormat(ExportFormat::HTML));
   QCOMPARE(control<QCheckBox>("applyCustomizedStylesCheck")->isChecked(), enabled);
   QVERIFY(selectSource(ExportSource::CurrentFolder));
@@ -1123,13 +1210,18 @@ void TestExportDialog2::customizedStyleOverride() {
 
 void TestExportDialog2::editExportStyle_data() {
   QTest::addColumn<int>("initialState");
-  QTest::newRow("missing-seeds-default") << 0;
-  QTest::newRow("customized-preserved") << 1;
-  QTest::newRow("empty-preserved") << 2;
+  QTest::addColumn<int>("format");
+  for (const auto format : {ExportFormat::HTML, ExportFormat::PDF, ExportFormat::Custom}) {
+    const auto prefix = QByteArray::number(int(format));
+    QTest::newRow((prefix + "-missing-seeds-default").constData()) << 0 << int(format);
+    QTest::newRow((prefix + "-customized-preserved").constData()) << 1 << int(format);
+    QTest::newRow((prefix + "-empty-preserved").constData()) << 2 << int(format);
+  }
 }
 
 void TestExportDialog2::editExportStyle() {
   QFETCH(int, initialState);
+  QFETCH(int, format);
   const auto stylePath = m_config->getFileFromConfigFolder(QStringLiteral("web/css/export.css"));
   QVERIFY(!stylePath.isEmpty());
   const bool existed = QFileInfo::exists(stylePath);
@@ -1165,7 +1257,14 @@ void TestExportDialog2::editExportStyle() {
   settings.m_htmlOption.m_applyCustomizedStyles = false;
   m_config->getSessionConfig().setExportOption(settings);
   QVERIFY(openDialog(selected));
-  QVERIFY(selectFormat(ExportFormat::HTML));
+  if (format == int(ExportFormat::PDF)) {
+    QVERIFY(selectSource(ExportSource::Workspace, m_mindmapWorkspace));
+  }
+  QVERIFY(selectFormat(static_cast<ExportFormat>(format)));
+  if (format == int(ExportFormat::Custom)) {
+    control<QCheckBox>("useHtmlInputCheck")->setChecked(true);
+  }
+  QVERIFY(control("editExportStyleButton")->isVisibleTo(m_dialog.get()));
   QVERIFY(!control<QCheckBox>("applyCustomizedStylesCheck")->isChecked());
   QVERIFY(control("editExportStyleButton")->isEnabled());
   int opens = 0;
@@ -1206,6 +1305,7 @@ void TestExportDialog2::editExportStyle() {
   QCOMPARE(QFileInfo(stylePath).size(), 0);
 
   // Opening and saving the CSS buffer must not replace the dialog's original snapshot.
+  QVERIFY(selectSource(ExportSource::CurrentBuffer));
   QVERIFY(selectFormat(ExportFormat::Typst));
   control<QPushButton>("exportButton")->click();
   const auto files = outputFiles(m_output);

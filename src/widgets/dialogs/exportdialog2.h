@@ -96,6 +96,10 @@ private:
   // Middle stacked pages.
   QStackedLayout *m_stackedLayout = nullptr;
   QGroupBox *m_formatGroupBox = nullptr;
+  QWidget *m_customStylesRow = nullptr;
+  QCheckBox *m_applyCustomizedStylesCheck = nullptr;
+  QPushButton *m_editExportStyleButton = nullptr;
+  std::optional<bool> m_applyCustomizedStyles;
 
   // Source page shared by Markdown, Typst, and MindMap.
   QWidget *m_sourcePage = nullptr;
@@ -105,9 +109,6 @@ private:
   // HTML page.
   QWidget *m_htmlPage = nullptr;
   QFormLayout *m_htmlLayout = nullptr;
-  QCheckBox *m_applyCustomizedStylesCheck = nullptr;
-  QPushButton *m_editExportStyleButton = nullptr;
-  std::optional<bool> m_applyCustomizedStyles;
   QCheckBox *m_embedStylesCheck = nullptr;
   QCheckBox *m_embedImagesCheck = nullptr;
   QCheckBox *m_completePageCheck = nullptr;

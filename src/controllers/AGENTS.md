@@ -629,10 +629,16 @@ Hidden preferences survive switching: only the effective export copy
 suppresses unavailable PDF all-in-one. Custom style placeholders remain usable for native/raw
 input, and all option widgets and scheme actions are disabled while export pumps events.
 
-The HTML page always exposes **Apply custom styles** and **Edit**, including for native
-renderers. The optional `htmlOption.applyCustomizedStyles` value stores only an explicit user
-choice; absence defaults off for Markdown (or any mixed selection containing Markdown) and on
-for other sources. Merely viewing a source's default must not persist it as an override.
+The format options expose one shared **Apply custom styles** and **Edit** row above the
+format-specific controls: for HTML (including native renderers), PDF with any HTML-backend
+source, and Custom with **Use HTML input** enabled. Native-only PDF, raw Custom, source formats
+and empty selections hide the row without changing its saved choice. In mixed PDF batches,
+styles apply only to HTML-backed sources; native Typst PDF remains unchanged.
+The optional `htmlOption.applyCustomizedStyles` value stores only an explicit user choice;
+absence defaults off for Markdown (or any mixed selection containing Markdown) and on for
+other sources. Merely viewing a source's default must not persist it as an override.
+Switching formats or hiding the row preserves explicit choices. No configuration migration
+is needed: the shared row uses the existing setting, defaults and export stylesheet.
 `Exporter::doExportHtml` is the single application point for standalone HTML and PDF/Custom
 HTML intermediates. Native source, raw Custom and native Typst PDF bypass it.
 

@@ -507,24 +507,6 @@ void ExportDialog2::setupUI() {
     m_htmlLayout = layout;
     layout->setContentsMargins(0, 0, 0, 0);
 
-    auto *styleRow = new QHBoxLayout();
-    m_applyCustomizedStylesCheck = WidgetsFactory::createCheckBox(tr("Apply custom styles"), page);
-    m_applyCustomizedStylesCheck->setObjectName(QLatin1String(kApplyCustomizedStylesCheckName));
-    const auto styleTip = tr("Save export.css before exporting. These styles apply to HTML and "
-                             "HTML inputs for PDF and Custom exports, not native Typst PDF");
-    m_applyCustomizedStylesCheck->setToolTip(styleTip);
-    styleRow->addWidget(m_applyCustomizedStylesCheck);
-    m_editExportStyleButton = new QPushButton(tr("Edit"), page);
-    m_editExportStyleButton->setObjectName(QLatin1String(kEditExportStyleButtonName));
-    m_editExportStyleButton->setToolTip(styleTip);
-    styleRow->addWidget(m_editExportStyleButton);
-    styleRow->addStretch();
-    // Shared export styles do not depend on the renderer's legacy HTML controls.
-    layout->addRow(styleRow);
-    connect(m_applyCustomizedStylesCheck, &QCheckBox::toggled, this,
-            [this](bool p_checked) { m_applyCustomizedStyles = p_checked; });
-    connect(m_editExportStyleButton, &QPushButton::clicked, this, &ExportDialog2::editExportStyle);
-
     m_embedStylesCheck = WidgetsFactory::createCheckBox(tr("Embed styles"), page);
     m_embedStylesCheck->setObjectName(QLatin1String(kEmbedStylesCheckName));
     layout->addRow(m_embedStylesCheck);
@@ -764,6 +746,27 @@ void ExportDialog2::setupUI() {
   m_mixedFormatInfo->setObjectName(QLatin1String(kMixedFormatInfoName));
   m_mixedFormatInfo->setWordWrap(true);
   groupBoxLayout->addWidget(m_mixedFormatInfo);
+
+  m_customStylesRow = new QWidget(m_formatGroupBox);
+  auto *styleLayout = new QHBoxLayout(m_customStylesRow);
+  styleLayout->setContentsMargins(0, 0, 0, 0);
+  m_applyCustomizedStylesCheck =
+      WidgetsFactory::createCheckBox(tr("Apply custom styles"), m_customStylesRow);
+  m_applyCustomizedStylesCheck->setObjectName(QLatin1String(kApplyCustomizedStylesCheckName));
+  const auto styleTip = tr("Save export.css before exporting. These styles apply to HTML and "
+                           "HTML inputs for PDF and Custom exports, not native Typst PDF");
+  m_applyCustomizedStylesCheck->setToolTip(styleTip);
+  styleLayout->addWidget(m_applyCustomizedStylesCheck);
+  m_editExportStyleButton = new QPushButton(tr("Edit"), m_customStylesRow);
+  m_editExportStyleButton->setObjectName(QLatin1String(kEditExportStyleButtonName));
+  m_editExportStyleButton->setToolTip(styleTip);
+  styleLayout->addWidget(m_editExportStyleButton);
+  styleLayout->addStretch();
+  groupBoxLayout->addWidget(m_customStylesRow);
+  connect(m_applyCustomizedStylesCheck, &QCheckBox::toggled, this,
+          [this](bool p_checked) { m_applyCustomizedStyles = p_checked; });
+  connect(m_editExportStyleButton, &QPushButton::clicked, this, &ExportDialog2::editExportStyle);
+
   groupBoxLayout->addWidget(stackedScrollWidget);
   mainLayout->addWidget(m_formatGroupBox);
 
@@ -1350,6 +1353,7 @@ void ExportDialog2::updateOptionVisibility() {
   ExportOptionGroups groups;
   ExportOptionGroups sharedGroups;
   bool first = true;
+  bool anyHtmlPdf = false;
   bool allHtmlPdf = pdf && !m_sourceCapabilities.isEmpty();
   for (const auto &capabilities : std::as_const(m_sourceCapabilities)) {
     const auto target = std::find_if(capabilities.targets.cbegin(), capabilities.targets.cend(),
@@ -1363,6 +1367,7 @@ void ExportDialog2::updateOptionVisibility() {
     groups |= target->options;
     sharedGroups = first ? target->options : sharedGroups & target->options;
     first = false;
+    anyHtmlPdf = anyHtmlPdf || (pdf && target->pdfBackend == ExportPdfBackend::Html);
     allHtmlPdf = allHtmlPdf && target->pdfBackend == ExportPdfBackend::Html;
   }
   if (custom && !m_useHtmlInputCheck->isChecked()) {
@@ -1390,6 +1395,7 @@ void ExportDialog2::updateOptionVisibility() {
   }
   m_htmlLayout->setRowVisible(m_useMimeHtmlFormatCheck, false);
   m_embedImagesCheck->setEnabled(m_completePageCheck->isChecked());
+  m_customStylesRow->setVisible(html || anyHtmlPdf || (custom && m_useHtmlInputCheck->isChecked()));
 
   m_pdfLayout->setRowVisible(m_pageLayoutBtn, pdf && groups.testFlag(ExportOptionGroup::PdfLayout));
   m_pdfLayout->setRowVisible(m_addTableOfContentsCheck,
