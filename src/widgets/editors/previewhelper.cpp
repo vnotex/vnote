@@ -342,7 +342,7 @@ void PreviewHelper::codeBlocksUpdated(vte::TimeStamp p_timeStamp,
 }
 
 void PreviewHelper::handleCodeBlocksUpdate() {
-  ++m_codeBlockTimeStamp;
+  const auto timeStamp = ++m_codeBlockTimeStamp;
   m_codeBlockRequestZoomRatio = editorZoomFactor();
   m_codeBlocksData.clear();
 
@@ -434,6 +434,11 @@ void PreviewHelper::handleCodeBlocksUpdate() {
       m_perfRequestMs[request.m_previewId] = perfNowMs();
     }
     inplacePreviewCodeBlock(request.m_previewId);
+    // A ready renderer can synchronously invalidate this batch and queue its replacement.
+    // Do not dispatch another stale ID or clear the replacement's pending blocks.
+    if (timeStamp != m_codeBlockTimeStamp) {
+      return;
+    }
   }
 
   if (perf) {
@@ -675,7 +680,7 @@ void PreviewHelper::mathBlocksUpdated(const QVector<vte::md::MathBlock> &p_mathB
 }
 
 void PreviewHelper::handleMathBlocksUpdate() {
-  ++m_mathBlockTimeStamp;
+  const auto timeStamp = ++m_mathBlockTimeStamp;
   m_mathBlockRequestZoomRatio = editorZoomFactor();
   m_mathBlocksData.clear();
   m_mathBlocksData.reserve(m_pendingMathBlocks.size());
@@ -717,6 +722,10 @@ void PreviewHelper::handleMathBlocksUpdate() {
     if (!cacheHit) {
       m_mathBlocksData[blockPreviewIdx].m_text = mb.m_text;
       inplacePreviewMathBlock(blockPreviewIdx);
+      // Invalidation can clear the range being iterated inside the request's direct slot.
+      if (timeStamp != m_mathBlockTimeStamp) {
+        return;
+      }
     }
   }
 

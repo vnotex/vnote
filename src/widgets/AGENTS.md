@@ -1446,6 +1446,12 @@ caches when the effective renderer changes.
 Snapshot editor zoom/DPR/reference width for jobs; math rasters keep intrinsic formula geometry,
 including when an inactive tab has only provisional layout dimensions.
 
+Renderer readiness can invalidate previews synchronously inside a preview request. Both math
+and diagram dispatch loops must stop immediately when their generation changes, before using
+cleared block data or clearing a replacement batch queued by the readiness callback. Coverage:
+`test_markdownvieweradapter_anchor::previewDispatchSurvivesInvalidation` and
+`test_markdownviewwindow_lazy::mathNoteWithReadyRuntime`.
+
 `editor.markdown_editor.inactiveReaderTimeoutMinutes` defaults to 5; 0 means Never and values
 normalize to 0..1440. The searchable Read setting applies live. A single-shot `inactiveReaderTimer`
 counts whole-window hidden time, not focus loss or preview-pane visibility. A changed timeout

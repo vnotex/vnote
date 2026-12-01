@@ -44,6 +44,8 @@ class TestMarkdownViewerAdapterAnchor : public QObject {
 private slots:
   void previewResultsKeepHighResolutionAtLogicalSize();
   void mathPreviewsFollowDocumentOrder();
+  void previewDispatchSurvivesInvalidation_data();
+  void previewDispatchSurvivesInvalidation();
   void mathPreviewZoomWhileRasterPending_data();
   void mathPreviewZoomWhileRasterPending();
   void graphPreviewCanvas_data();
@@ -729,6 +731,120 @@ Finally $\BigTheta{n^3}$.
                                 QStringLiteral("$\\BigTheta{n^3}$")};
   QTRY_COMPARE_WITH_TIMEOUT(requests.count(), secondOrder.size(), 60000);
   QCOMPARE(requestedTexts(), secondOrder);
+}
+
+void TestMarkdownViewerAdapterAnchor::previewDispatchSurvivesInvalidation_data() {
+  QTest::addColumn<bool>("math");
+  QTest::newRow("math") << true;
+  QTest::newRow("graph") << false;
+}
+
+void TestMarkdownViewerAdapterAnchor::previewDispatchSurvivesInvalidation() {
+  QFETCH(bool, math);
+  auto textConfig = QSharedPointer<vte::TextEditorConfig>::create();
+  auto config = QSharedPointer<vte::MarkdownEditorConfig>::create(textConfig);
+  config->m_autoFoldPreviewedBlocksEnabled = false;
+  vte::VMarkdownEditor editor(config, QSharedPointer<vte::TextEditorParameters>::create());
+  PreviewHelper helper(&editor);
+  QVector<vte::md::MathBlock> mathBlocks;
+  QVector<vte::md::FencedCodeBlock> codeBlocks;
+  if (math) {
+    connect(editor.getHighlighter(), &vte::MarkdownHighlighter::mathBlocksUpdated, &helper,
+            [&](const QVector<vte::md::MathBlock> &p_blocks) {
+              mathBlocks = p_blocks;
+              helper.mathBlocksUpdated(p_blocks);
+            });
+    connect(&helper, &PreviewHelper::inplacePreviewMathBlockUpdated, editor.getPreviewMgr(),
+            &vte::PreviewMgr::updateMathBlocks);
+  } else {
+    connect(editor.getHighlighter(), &vte::MarkdownHighlighter::codeBlocksUpdated, &helper,
+            [&](vte::TimeStamp p_stamp, const QVector<vte::md::FencedCodeBlock> &p_blocks) {
+              codeBlocks = p_blocks;
+              helper.codeBlocksUpdated(p_stamp, p_blocks);
+            });
+    connect(&helper, &PreviewHelper::inplacePreviewCodeBlockUpdated, editor.getPreviewMgr(),
+            &vte::PreviewMgr::updateCodeBlocks);
+  }
+  const auto requestSignal = math ? QMetaMethod::fromSignal(&PreviewHelper::mathPreviewRequested)
+                                  : QMetaMethod::fromSignal(&PreviewHelper::graphPreviewRequested);
+  QSignalSpy requests(&helper, requestSignal);
+  bool invalidated = false;
+  const auto invalidate = [&]() {
+    if (invalidated) {
+      return;
+    }
+    invalidated = true;
+    helper.invalidatePreviews();
+    // Match renderer readiness: immediately replay the current parse into the new generation.
+    if (math) {
+      helper.mathBlocksUpdated(mathBlocks);
+    } else {
+      helper.codeBlocksUpdated(1, codeBlocks);
+    }
+  };
+  connect(&helper, &PreviewHelper::mathPreviewRequested, &helper, invalidate);
+  connect(&helper, &PreviewHelper::graphPreviewRequested, &helper, invalidate);
+  editor.resize(640, 480);
+  editor.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&editor));
+  const auto source = math ? QStringLiteral("$x^2$\n\n$y^2$\n")
+                           : QStringLiteral("```mermaid\ngraph TD; A-->B;\n```\n\n"
+                                            "```mermaid\ngraph TD; C-->D;\n```\n");
+  editor.setText(source);
+  QTRY_COMPARE_WITH_TIMEOUT(requests.size(), 3, 5000);
+  QVERIFY(invalidated);
+  QCOMPARE(requests[0][0].toULongLong(), quint64(0));
+  QCOMPARE(requests[1][0].toULongLong(), quint64(0));
+  QCOMPARE(requests[2][0].toULongLong(), quint64(1));
+  QVERIFY(requests[0][1] != requests[1][1]);
+  QCOMPARE(requests[1][1], requests[2][1]);
+
+  QImage image(24, 16, QImage::Format_ARGB32);
+  image.fill(Qt::green);
+  QByteArray bytes;
+  QBuffer buffer(&bytes);
+  QVERIFY(buffer.open(QIODevice::WriteOnly));
+  QVERIFY(image.save(&buffer, "PNG"));
+  const auto deliver = [&](const QList<QVariant> &p_request, const QSize &p_size) {
+    const MarkdownWebJobController::PreviewData data(p_request[0].toULongLong(),
+                                                     p_request[1].toULongLong(),
+                                                     QStringLiteral("png"), bytes, false, p_size);
+    if (math) {
+      helper.handleMathPreviewData(data);
+    } else {
+      helper.handleGraphPreviewData(data);
+    }
+  };
+  deliver(requests[1], image.size());
+  deliver(requests[2], image.size());
+  // A late result from the interrupted batch must not overwrite the replacement's geometry.
+  deliver(requests[0], QSize(240, 160));
+  const auto previewSource =
+      math ? vte::PreviewData::Source::MathBlock : vte::PreviewData::Source::CodeBlock;
+  const auto renderedImages = [&]() {
+    QVector<const vte::PreviewImageData *> images;
+    for (auto block = editor.document()->begin(); block.isValid(); block = block.next()) {
+      const auto data = vte::BlockPreviewData::get(block);
+      if (!data) {
+        continue;
+      }
+      for (const auto &preview : data->getPreviewData()) {
+        if (preview->source() == previewSource) {
+          images.append(preview->getImageData());
+        }
+      }
+    }
+    return images;
+  };
+  QTRY_COMPARE_WITH_TIMEOUT(renderedImages().size(), 2, 5000);
+  for (const auto *preview : renderedImages()) {
+    QCOMPARE(preview->m_imageSize, image.size());
+    const auto *pixels = editor.findImageFromDocumentResourceMgr(preview->m_imageName);
+    QVERIFY(pixels);
+    // QPixmap may load an opaque PNG as RGB32 rather than the input image's ARGB32.
+    QCOMPARE(pixels->toImage().convertToFormat(image.format()), image);
+  }
+  QCOMPARE(editor.getText(), source);
 }
 
 void TestMarkdownViewerAdapterAnchor::mathPreviewZoomWhileRasterPending_data() {

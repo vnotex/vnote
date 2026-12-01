@@ -288,6 +288,7 @@ private slots:
   void noteLinkOpeningReview_data();
   void noteLinkOpeningReview();
   void assistanceBeforeReader();
+  void mathNoteWithReadyRuntime();
   void endpointChangeReplaysCachedMath();
   void firstReaderUsesCurrentDraft_data();
   void firstReaderUsesCurrentDraft();
@@ -1083,6 +1084,34 @@ void TestMarkdownViewWindowLazy::assistanceBeforeReader() {
   QTRY_VERIFY_WITH_TIMEOUT(editor->getText().contains(QStringLiteral("**converted draft**")),
                            30000);
   QVERIFY(!firstWindow.findChild<MarkdownViewer *>());
+}
+
+void TestMarkdownViewWindowLazy::mathNoteWithReadyRuntime() {
+  auto *session = m_webService->sharedSession();
+  QVERIFY(session);
+  QTRY_VERIFY_WITH_TIMEOUT(session->isReady(), 10000);
+  const int previousViews = webViewCount();
+  const auto source = QByteArrayLiteral("# Warm runtime\n\n$x^2$\n\n$y^2$\n\n$z^2$\n");
+  const auto buffer = openNote(QStringLiteral("warm-math.md"), source);
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  auto *helper = window.findChild<PreviewHelper *>();
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(helper && editor);
+  QVector<QSharedPointer<vte::PreviewItem>> previews;
+  connect(helper, &PreviewHelper::inplacePreviewMathBlockUpdated, &window,
+          [&](const QVector<QSharedPointer<vte::PreviewItem>> &p_items) { previews = p_items; });
+  showWindow(window);
+  QTRY_COMPARE_WITH_TIMEOUT(previews.size(), 3, 10000);
+  for (int i = 0; i < previews.size(); ++i) {
+    QVERIFY(previews[i]);
+    QVERIFY(!previews[i]->m_image.isNull());
+    QCOMPARE(previews[i]->m_blockNumber, 2 + i * 2);
+  }
+  QCOMPARE(editor->getText(), QString::fromUtf8(source));
+  QVERIFY(!window.isModified());
+  QVERIFY(!window.findChild<MarkdownViewer *>());
+  QCOMPARE(webViewCount(), previousViews);
 }
 
 void TestMarkdownViewWindowLazy::endpointChangeReplaysCachedMath() {
