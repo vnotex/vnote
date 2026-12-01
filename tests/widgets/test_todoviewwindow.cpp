@@ -96,6 +96,7 @@
 #include <core/sessionconfig.h>
 #include <core/tododocument.h>
 #include <core/widgetconfig.h>
+#include <gui/services/navigationmodeservice.h>
 #include <gui/services/themeservice.h>
 #include <gui/services/viewwindowfactory.h>
 #include <models/todomodels.h>
@@ -245,6 +246,50 @@ bool openTask(TodoViewWindow *p_window, const QString &p_key) {
     return details && details->isVisible() &&
            p_window->getController()->getSelectedItemKey() == p_key;
   });
+}
+
+QVector<NavigationTarget> navigationTargets(TodoViewWindow *p_window) {
+  QVector<NavigationTarget> targets;
+  p_window->fetchNavigationTargets(
+      [&](QVector<NavigationTarget> p_targets) { targets = std::move(p_targets); });
+  return targets;
+}
+
+NavigationTarget rowTarget(TodoViewWindow *p_window, QListView *p_view, int p_row) {
+  const auto rect =
+      p_view->visualRect(p_view->model()->index(p_row, 0)).intersected(p_view->viewport()->rect());
+  for (auto &target : navigationTargets(p_window)) {
+    if (target.m_widget == p_view->viewport() && target.m_rect == rect) {
+      return target;
+    }
+  }
+  return {};
+}
+
+bool activateTodoHint(QWidget *p_surface, const QRect &p_rect) {
+  // Pane switches post layout requests; collect hints only after the native geometry settles.
+  QCoreApplication::processEvents();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+  auto *focus = QApplication::focusWidget();
+  if (!focus) {
+    return false;
+  }
+  QTest::keyClick(focus, Qt::Key_G, Qt::ControlModifier);
+  QTest::keyClick(focus, Qt::Key_W);
+  QString keys;
+  for (auto *label : p_surface->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) {
+    if (label->isVisible() && label->testAttribute(Qt::WA_TransparentForMouseEvents) &&
+        label->text().size() == 2 && p_rect.contains(label->pos())) {
+      keys = label->text();
+      break;
+    }
+  }
+  if (keys.isEmpty()) {
+    QTest::keyClick(focus, Qt::Key_Escape);
+    return false;
+  }
+  QTest::keyClicks(focus, keys);
+  return true;
 }
 
 double colorLuminance(const QColor &p_color) {
@@ -849,6 +894,12 @@ private slots:
   void dirtyReplacement();
   void readOnlyNavigation_data();
   void readOnlyNavigation();
+  void navigationModeListsAndTasks_data();
+  void navigationModeListsAndTasks();
+  void navigationModeRejectsStaleTargets_data();
+  void navigationModeRejectsStaleTargets();
+  void navigationModeVisibleRows();
+  void navigationModeTitleCommitRetiresTarget();
   void sharedBufferRejectsStaleGestures();
   void foreignReloadAndSameTypeReplacement();
   void noteFontTracksDetailsLabel();
@@ -5487,6 +5538,236 @@ void TestTodoViewWindow::dirtyReplacement() {
   }
   QCOMPARE(readBytes(absolute(QStringLiteral("replace-first.todo"))),
            answer == int(QMessageBox::Save) ? draft.toUtf8() : c_source);
+}
+
+void TestTodoViewWindow::navigationModeListsAndTasks_data() {
+  QTest::addColumn<int>("width");
+  QTest::addColumn<bool>("readOnly");
+  QTest::newRow("wide-edit") << 1400 << false;
+  QTest::newRow("wide-read") << 1400 << true;
+  QTest::newRow("narrow-edit") << 600 << false;
+  QTest::newRow("narrow-read") << 600 << true;
+}
+
+void TestTodoViewWindow::navigationModeListsAndTasks() {
+  QFETCH(int, width);
+  QFETCH(bool, readOnly);
+  createArea();
+  const auto source = c_source + "\n# Projects\n<!-- todo-group: {\"id\":\"projects\"} -->\n\n"
+                                 "## Grouped\n<!-- todo-list: {\"id\":\"grouped\"} -->\n";
+  QVERIFY(openNote(QStringLiteral("navigation.todo"), source).isValid());
+  auto *window = current();
+  QVERIFY(window);
+  if (readOnly) {
+    window->setMode(ViewWindowMode::Read);
+  }
+  m_area->resize(width, 760);
+  auto *editor = window->getTodoEditor();
+  auto *controller = window->getController();
+  auto *lists = control<QListView>(window, "todoLists");
+  auto *tasks = control<QListView>(window, "todoTasks");
+  auto *listsButton = control<QPushButton>(window, "todoListsButton");
+  auto *back = control<QToolButton>(window, "todoBack");
+  auto *details = control<QScrollArea>(window, "todoDetailsScroll");
+  QTRY_COMPARE(editor->width() < 840, width < 840);
+  NavigationModeService navigation(m_config->getCoreConfig(), m_area.get());
+  navigation.registerNavigationTarget(m_area.get());
+  const auto unregister = qScopeGuard([&] { navigation.unregisterNavigationTarget(m_area.get()); });
+  QVERIFY(activate(tasks));
+  const auto revealLists = [&]() {
+    if (width < 840) {
+      QVERIFY(activateTodoHint(listsButton, listsButton->rect()));
+      QTRY_VERIFY(lists->isVisible());
+      for (const auto &target : navigationTargets(window)) {
+        QVERIFY(target.m_widget != tasks->viewport());
+      }
+    }
+  };
+  const auto chooseList = [&](TodoViewKind p_kind, const QString &p_key = QString()) {
+    revealLists();
+    const auto index =
+        controller->getListModel()->index(controller->getListModel()->rowForView(p_kind, p_key));
+    QVERIFY(index.isValid());
+    lists->scrollTo(index);
+    QVERIFY(activateTodoHint(lists->viewport(), lists->visualRect(index)));
+    QTRY_COMPARE(controller->getProjection().m_view, p_kind);
+    if (p_kind == TodoViewKind::List) {
+      QTRY_COMPARE(controller->getProjection().m_listKey, p_key);
+    }
+    QTRY_VERIFY(tasks->hasFocus());
+  };
+  chooseList(TodoViewKind::List, QStringLiteral("id:personal"));
+  const auto gamma = controller->getTaskModel()->index(
+      controller->getTaskModel()->rowForKey(QStringLiteral("id:gamma")));
+  QVERIFY(activateTodoHint(tasks->viewport(), tasks->visualRect(gamma)));
+  QTRY_COMPARE(controller->getSelectedItemKey(), QStringLiteral("id:gamma"));
+  QTRY_VERIFY(details->isVisible());
+  if (width < 840) {
+    QVERIFY(!tasks->isVisible());
+    QVERIFY(activateTodoHint(back, back->rect()));
+    QTRY_VERIFY(tasks->isVisible() && tasks->hasFocus());
+  }
+  chooseList(TodoViewKind::Important);
+  QCOMPARE(taskTitles(window), QStringList{QStringLiteral("Beta")});
+  chooseList(TodoViewKind::List, QStringLiteral("id:work"));
+  auto *model = controller->getTaskModel();
+  const auto section = model->index(model->getActiveCount());
+  QVERIFY(section.data(TodoTaskModel::SectionRole).toBool());
+  QVERIFY(activateTodoHint(tasks->viewport(), tasks->visualRect(section)));
+  QTRY_VERIFY(controller->getProjection().m_completedExpanded);
+  const auto done = model->index(model->rowForKey(QStringLiteral("id:done")));
+  QVERIFY(activateTodoHint(tasks->viewport(), tasks->visualRect(done)));
+  QTRY_COMPARE(controller->getSelectedItemKey(), QStringLiteral("id:done"));
+  QTRY_VERIFY(details->isVisible());
+  if (width < 840) {
+    QVERIFY(activateTodoHint(back, back->rect()));
+    QTRY_VERIFY(tasks->hasFocus());
+  }
+  revealLists();
+  const auto groupKey = QStringLiteral("id:projects");
+  const auto group =
+      controller->getListModel()->index(controller->getListModel()->rowForGroup(groupKey));
+  lists->scrollTo(group);
+  QVERIFY(activateTodoHint(lists->viewport(), lists->visualRect(group)));
+  QTRY_VERIFY(controller->getProjection().m_collapsedGroups.contains(groupKey));
+  QTRY_VERIFY(lists->hasFocus());
+  QVERIFY(activateTodoHint(lists->viewport(), lists->visualRect(group)));
+  QTRY_VERIFY(!controller->getProjection().m_collapsedGroups.contains(groupKey));
+  QCOMPARE(window->getLatestContent().toUtf8(), source);
+  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(controller->getDocument().findItem(QStringLiteral("id:done"))->m_fields.m_checked);
+  QVERIFY(!controller->getDocument().findItem(QStringLiteral("id:gamma"))->m_fields.m_checked);
+}
+
+void TestTodoViewWindow::navigationModeRejectsStaleTargets_data() {
+  QTest::addColumn<QString>("change");
+  for (const auto *change : {"filter", "sort", "source", "collection", "hide", "disable", "mode",
+                             "replacement", "destroy"}) {
+    QTest::newRow(change) << QString::fromLatin1(change);
+  }
+}
+
+void TestTodoViewWindow::navigationModeRejectsStaleTargets() {
+  QFETCH(QString, change);
+  createArea();
+  QVERIFY(openNote(QStringLiteral("stale-navigation.todo")).isValid());
+  QPointer<TodoViewWindow> window(current());
+  QVERIFY(window);
+  QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  auto *controller = window->getController();
+  auto *tasks = control<QListView>(window, "todoTasks");
+  QVERIFY(activate(tasks));
+  const auto target =
+      rowTarget(window, tasks, controller->getTaskModel()->rowForKey(QStringLiteral("id:beta")));
+  QVERIFY(target.m_activate);
+  if (change == QLatin1String("filter")) {
+    controller->setSearch(QStringLiteral("Alpha"));
+  } else if (change == QLatin1String("sort")) {
+    controller->setSortOrder(TodoSortOrder::Importance);
+  } else if (change == QLatin1String("source")) {
+    QVERIFY(controller->renameList(QStringLiteral("id:work"), QStringLiteral("Renamed")));
+  } else if (change == QLatin1String("collection")) {
+    QVERIFY(!navigationTargets(window).isEmpty());
+  } else if (change == QLatin1String("hide")) {
+    window->hide();
+    window->show();
+  } else if (change == QLatin1String("disable")) {
+    window->setEnabled(false);
+  } else if (change == QLatin1String("mode")) {
+    window->setMode(ViewWindowMode::Read);
+  } else if (change == QLatin1String("replacement")) {
+    m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(false);
+    QVERIFY(openNote(QStringLiteral("replacement.todo")).isValid());
+    QCOMPARE(current(), window.data());
+  } else if (change == QLatin1String("destroy")) {
+    const auto id = window->getViewWindowId();
+    QVERIFY(m_area->getController()->closeViewWindow(id, true));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(window.isNull());
+    target.m_activate();
+    QVERIFY(!current());
+    return;
+  }
+  const auto selection = controller->getSelectedItemKey();
+  const auto source = window->getLatestContent();
+  target.m_activate();
+  QCOMPARE(controller->getSelectedItemKey(), selection);
+  QVERIFY(!control<QScrollArea>(window, "todoDetailsScroll")->isVisible());
+  QCOMPARE(window->getLatestContent(), source);
+}
+
+void TestTodoViewWindow::navigationModeVisibleRows() {
+  createArea();
+  auto source = c_source;
+  source += "\n# Projects\n<!-- todo-group: {\"id\":\"projects\"} -->\n\n"
+            "## Grouped\n<!-- todo-list: {\"id\":\"grouped\"} -->\n";
+  for (int i = 0; i < 50; ++i) {
+    source += "\n- [ ] Task " + QByteArray::number(i) + "\n  <!-- todo-item: {\"id\":\"task" +
+              QByteArray::number(i) + "\"} -->\n";
+  }
+  QVERIFY(openNote(QStringLiteral("visible-navigation.todo"), source).isValid());
+  auto *window = current();
+  QVERIFY(window);
+  auto *controller = window->getController();
+  auto *lists = control<QListView>(window, "todoLists");
+  const auto group = QStringLiteral("id:projects");
+  const int row = controller->getListModel()->rowForKey(QStringLiteral("id:grouped"));
+  QVERIFY(activate(lists));
+  lists->scrollTo(controller->getListModel()->index(row));
+  const auto child = rowTarget(window, lists, row);
+  QVERIFY(child.m_activate);
+  controller->setGroupExpanded(group, false);
+  QVERIFY(lists->isRowHidden(row));
+  const auto previousView = controller->getProjection().m_listKey;
+  child.m_activate();
+  QCOMPARE(controller->getProjection().m_listKey, previousView);
+  QVERIFY(controller->getProjection().m_collapsedGroups.contains(group));
+  QVERIFY(!rowTarget(window, lists, row).m_activate);
+  QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:grouped")));
+  auto *tasks = control<QListView>(window, "todoTasks");
+  auto *model = controller->getTaskModel();
+  QVERIFY(activate(tasks));
+  const int first = model->rowForKey(QStringLiteral("id:task0"));
+  const int last = model->rowForKey(QStringLiteral("id:task49"));
+  tasks->scrollToTop();
+  QVERIFY(!rowTarget(window, tasks, last).m_activate);
+  const auto old = rowTarget(window, tasks, first);
+  QVERIFY(old.m_activate);
+  tasks->scrollToBottom();
+  const auto selected = controller->getSelectedItemKey();
+  old.m_activate();
+  QCOMPARE(controller->getSelectedItemKey(), selected);
+  QVERIFY(!control<QScrollArea>(window, "todoDetailsScroll")->isVisible());
+  QVERIFY(!rowTarget(window, tasks, first).m_activate);
+  const auto bottom = rowTarget(window, tasks, last);
+  QVERIFY(bottom.m_activate);
+  bottom.m_activate();
+  QCOMPARE(controller->getSelectedItemKey(), QStringLiteral("id:task49"));
+  QVERIFY(control<QScrollArea>(window, "todoDetailsScroll")->isVisible());
+  QCOMPARE(window->getLatestContent().toUtf8(), source);
+}
+
+void TestTodoViewWindow::navigationModeTitleCommitRetiresTarget() {
+  createArea();
+  QVERIFY(openNote(QStringLiteral("title-navigation.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window);
+  QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  auto *controller = window->getController();
+  auto *title = control<QLineEdit>(window, "todoListTitle");
+  auto *tasks = control<QListView>(window, "todoTasks");
+  QVERIFY(typeText(title, QStringLiteral("Renamed")));
+  const auto target =
+      rowTarget(window, tasks, controller->getTaskModel()->rowForKey(QStringLiteral("id:beta")));
+  QVERIFY(target.m_activate);
+  const auto selected = controller->getSelectedItemKey();
+  target.m_activate();
+  QCOMPARE(controller->getDocument().findList(QStringLiteral("id:work"))->m_title,
+           QStringLiteral("Renamed"));
+  QCOMPARE(controller->getSelectedItemKey(), selected);
+  QVERIFY(!control<QScrollArea>(window, "todoDetailsScroll")->isVisible());
+  window->undo();
+  QCOMPARE(window->getLatestContent().toUtf8(), c_source);
 }
 
 void TestTodoViewWindow::readOnlyNavigation_data() {

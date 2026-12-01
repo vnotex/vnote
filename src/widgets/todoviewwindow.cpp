@@ -618,6 +618,30 @@ bool TodoViewWindow::navigateToSourcePosition(const SourcePosition &p_position) 
   return applied;
 }
 
+void TodoViewWindow::fetchNavigationTargets(NavigationTargetsCallback p_callback) {
+  if (!p_callback) {
+    return;
+  }
+  const QPointer<TodoViewWindow> self(this);
+  const auto current = [self, generation = getBufferGeneration(), mode = m_mode]() {
+    return self && self->isVisible() && self->isEnabled() && self->m_mode == mode &&
+           self->getBufferGeneration() == generation && self->reconcileBufferRevision();
+  };
+  if (!current()) {
+    p_callback({});
+    return;
+  }
+  auto targets = m_todoEditor->getNavigationTargets();
+  for (auto &target : targets) {
+    target.m_activate = [current, activate = std::move(target.m_activate)]() {
+      if (current()) {
+        activate();
+      }
+    };
+  }
+  p_callback(std::move(targets));
+}
+
 void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
   // Replacement needs the TODO default; navigation on an existing tab must
   // retain its explicit Read/Edit choice unless the request forces a mode.

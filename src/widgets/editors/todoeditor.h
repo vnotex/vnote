@@ -26,6 +26,7 @@ class ServiceLocator;
 class SimpleMarkdownEditor;
 class TodoTaskView;
 class TodoViewWindowController;
+struct NavigationTarget;
 
 class TodoEditor : public QWidget {
   Q_OBJECT
@@ -45,6 +46,7 @@ public:
   QString selectedText() const;
   void invalidateGestures();
   void resetForBuffer();
+  QVector<NavigationTarget> getNavigationTargets();
 
 signals:
   void undoRequested();
@@ -168,6 +170,7 @@ private:
   QDate m_addDueDate;
   QPointer<QWidget> m_typingField;
   quint64 m_generation = 0;
+  quint64 m_navigationGeneration = 0;
   quint64 m_typingSession = 0;
   bool m_editable = false;
   bool m_updating = false;

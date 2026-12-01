@@ -30,6 +30,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPersistentModelIndex>
 #include <QPixmap>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -58,6 +59,7 @@
 #include <m3/qt/emoji_line_edit.h>
 #include <models/todomodels.h>
 #include <vtextedit/vtextedit.h>
+#include <widgets/navigationmode.h>
 #include <widgets/plaintextedit.h>
 
 #include "simplemarkdowneditor.h"
@@ -1725,6 +1727,98 @@ void TodoEditor::focusTasks(bool p_restoreTaskSelection) {
   }
 }
 
+QVector<NavigationTarget> TodoEditor::getNavigationTargets() {
+  const auto generation = ++m_navigationGeneration;
+  QVector<NavigationTarget> targets;
+  if (!isVisible() || !isEnabled() || !m_controller || !m_controller->getDocument().isValid() ||
+      m_controller->getSnapshotRevision() < 0) {
+    return targets;
+  }
+
+  const QPointer<TodoEditor> self(this);
+  const auto captured = gesture();
+  const bool sidebarOpen = m_narrow && m_listsButton->isChecked();
+  const auto current = [self, captured, generation, narrow = m_narrow, sidebarOpen]() {
+    return self && self->isVisible() && self->m_navigationGeneration == generation &&
+           self->acceptsNavigation(captured) && self->m_narrow == narrow &&
+           (self->m_narrow && self->m_listsButton->isChecked()) == sidebarOpen;
+  };
+  const auto appendButton = [&](QAbstractButton *p_button) {
+    if (!p_button->isVisible() || !p_button->isEnabled()) {
+      return;
+    }
+    const QPointer<QAbstractButton> button(p_button);
+    const auto rect = button->rect();
+    targets.append({button, rect, [current, button, rect]() {
+                      if (current() && button && button->isVisible() && button->isEnabled() &&
+                          button->rect() == rect) {
+                        button->click();
+                      }
+                    }});
+  };
+  const auto appendRows = [&](QListView *p_view) {
+    if (!p_view->isVisible() || !p_view->isEnabled() || !p_view->model()) {
+      return;
+    }
+    const QPointer<QListView> view(p_view);
+    const auto viewportRect = view->viewport()->rect();
+    const auto origin = view->viewport()->mapTo(this, QPoint());
+    for (int y = viewportRect.top(); y <= viewportRect.bottom();) {
+      const QPersistentModelIndex index = view->indexAt(QPoint(viewportRect.center().x(), y));
+      if (!index.isValid()) {
+        ++y;
+        continue;
+      }
+      const auto rect = view->visualRect(index);
+      y = qMax(y + 1, rect.bottom() + 1);
+      const auto visible = rect.intersected(viewportRect);
+      if (visible.isEmpty() || !(index.flags() & Qt::ItemIsEnabled)) {
+        continue;
+      }
+      const auto valid = [self, current, view, index, rect, viewportRect, origin]() {
+        return current() && view && view->isVisible() && view->isEnabled() && index.isValid() &&
+               index.model() == view->model() && !view->isRowHidden(index.row()) &&
+               (index.flags() & Qt::ItemIsEnabled) && view->visualRect(index) == rect &&
+               view->viewport()->rect() == viewportRect &&
+               view->viewport()->mapTo(self, QPoint()) == origin;
+      };
+      targets.append({view->viewport(), visible, [self, view, index, valid]() {
+                        if (!valid()) {
+                          return;
+                        }
+                        // Leaving a draft list title can commit a rename and reset the models.
+                        view->setFocus(Qt::ShortcutFocusReason);
+                        if (!valid()) {
+                          return;
+                        }
+                        if (view == self->m_lists) {
+                          if (index.data(TodoListModel::GroupRole).toBool()) {
+                            self->toggleGroup(index.data(TodoListModel::GroupIdRole).toString());
+                          } else {
+                            self->selectView(index.row());
+                            self->focusTasks();
+                          }
+                        } else if (index.data(TodoTaskModel::SectionRole).toBool()) {
+                          self->m_controller->setCompletedExpanded(
+                              !index.data(TodoTaskModel::ExpandedRole).toBool());
+                        } else {
+                          self->openTask(index);
+                        }
+                      }});
+    }
+  };
+
+  appendButton(m_listsButton);
+  appendRows(m_lists);
+  if (!sidebarOpen) {
+    appendRows(m_tasks);
+    if (m_narrow) {
+      appendButton(m_back);
+    }
+  }
+  return targets;
+}
+
 void TodoEditor::endTyping() {
   m_typingField.clear();
   ++m_typingSession;
@@ -2868,6 +2962,7 @@ bool TodoEditor::eventFilter(QObject *p_object, QEvent *p_event) {
     endTyping();
   }
   if (p_event->type() == QEvent::Hide && widget == this) {
+    ++m_navigationGeneration;
     setSidebarOpen(false);
     endTyping();
   }

@@ -29,6 +29,7 @@ public:
 
   void setMode(ViewWindowMode p_mode) override;
   bool navigateToSourcePosition(const SourcePosition &p_position) override;
+  void fetchNavigationTargets(NavigationTargetsCallback p_callback) override;
   QString getLatestContent() const override;
   bool supportsBufferReplacement() const override { return true; }
   bool isPrintSupported() const override { return false; }

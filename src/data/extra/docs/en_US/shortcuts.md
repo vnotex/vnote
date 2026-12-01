@@ -236,3 +236,9 @@ Insert two spaces followed by a newline: a Markdown hard line break.
 
 ## Navigation Mode
 `Ctrl+G, W` enters **Navigation Mode**. VNote displays one or two letters on major widgets and navigation targets. Press the displayed letters to jump to the corresponding target.
+
+In the TODO editor, hints switch lists and smart views, expand or collapse groups and Completed,
+and open task details without changing completion. Navigation works in Edit and Read modes.
+Only visible rows receive hints; scroll and enter Navigation Mode again to reach more rows.
+In narrow layouts, use the Lists button hint to reveal the sidebar, or the Close details hint
+to return to tasks, then enter Navigation Mode again to choose a row.
