@@ -1451,6 +1451,10 @@ and diagram dispatch loops must stop immediately when their generation changes, 
 cleared block data or clearing a replacement batch queued by the readiness callback. Coverage:
 `test_markdownvieweradapter_anchor::previewDispatchSurvivesInvalidation` and
 `test_markdownviewwindow_lazy::mathNoteWithReadyRuntime`.
+Display-math highlighting must retain its formula string before initializing external styles:
+style initialization can synchronously refresh the highlighter and replace the borrowed math
+block. `mathNoteWithReadyRuntime` covers both inline previews and display-math source styles,
+with request observation installed before window construction can process events.
 
 `editor.markdown_editor.inactiveReaderTimeoutMinutes` defaults to 5; 0 means Never and values
 normalize to 0..1440. The searchable Read setting applies live. A single-shot `inactiveReaderTimer`

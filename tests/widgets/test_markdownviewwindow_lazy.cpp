@@ -26,6 +26,7 @@
 #include <QRadioButton>
 #include <QScopeGuard>
 #include <QSemaphore>
+#include <QSet>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -288,6 +289,7 @@ private slots:
   void noteLinkOpeningReview_data();
   void noteLinkOpeningReview();
   void assistanceBeforeReader();
+  void mathNoteWithReadyRuntime_data();
   void mathNoteWithReadyRuntime();
   void endpointChangeReplaysCachedMath();
   void firstReaderUsesCurrentDraft_data();
@@ -1086,19 +1088,40 @@ void TestMarkdownViewWindowLazy::assistanceBeforeReader() {
   QVERIFY(!firstWindow.findChild<MarkdownViewer *>());
 }
 
+void TestMarkdownViewWindowLazy::mathNoteWithReadyRuntime_data() {
+  QTest::addColumn<bool>("displayMath");
+  QTest::newRow("inline") << false;
+  QTest::newRow("display") << true;
+}
+
 void TestMarkdownViewWindowLazy::mathNoteWithReadyRuntime() {
+  QFETCH(bool, displayMath);
   auto *session = m_webService->sharedSession();
   QVERIFY(session);
   QTRY_VERIFY_WITH_TIMEOUT(session->isReady(), 10000);
+  // Window construction can process events, including the first display-math request.
+  QSignalSpy requests(session, &WebViewJobSession::jobRequested);
   const int previousViews = webViewCount();
-  const auto source = QByteArrayLiteral("# Warm runtime\n\n$x^2$\n\n$y^2$\n\n$z^2$\n");
+  const QStringList expressions =
+      displayMath
+          ? QStringList{QStringLiteral("\\frac{1}{2}"), QStringLiteral("\\sqrt{4} + \\alpha"),
+                        QStringLiteral("\\sum_{i=1}^{3} i")}
+          : QStringList{QStringLiteral("x^2"), QStringLiteral("y^2"), QStringLiteral("z^2")};
+  QStringList formulas;
+  for (const auto &expression : expressions) {
+    formulas.append(displayMath ? QStringLiteral("$$\n%1\n$$").arg(expression)
+                                : QStringLiteral("$%1$").arg(expression));
+  }
+  const auto source = (QStringLiteral("# Warm runtime\n\n") +
+                       formulas.join(QStringLiteral("\n\n")) + QLatin1Char('\n'))
+                          .toUtf8();
   const auto buffer = openNote(QStringLiteral("warm-math.md"), source);
   QVERIFY(buffer.isValid());
+  QVector<QSharedPointer<vte::PreviewItem>> previews;
   Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
   auto *helper = window.findChild<PreviewHelper *>();
   auto *editor = window.findChild<MarkdownEditor *>();
   QVERIFY(helper && editor);
-  QVector<QSharedPointer<vte::PreviewItem>> previews;
   connect(helper, &PreviewHelper::inplacePreviewMathBlockUpdated, &window,
           [&](const QVector<QSharedPointer<vte::PreviewItem>> &p_items) { previews = p_items; });
   showWindow(window);
@@ -1106,8 +1129,26 @@ void TestMarkdownViewWindowLazy::mathNoteWithReadyRuntime() {
   for (int i = 0; i < previews.size(); ++i) {
     QVERIFY(previews[i]);
     QVERIFY(!previews[i]->m_image.isNull());
-    QCOMPARE(previews[i]->m_blockNumber, 2 + i * 2);
+    QCOMPARE(previews[i]->m_blockNumber, displayMath ? 4 + i * 4 : 2 + i * 2);
+    if (displayMath) {
+      // Observe applied syntax styles, even if a result arrived during construction.
+      const int line = 3 + i * 4;
+      const int braceColumn = expressions[i].indexOf(QLatin1Char('{'));
+      QTRY_VERIFY_WITH_TIMEOUT(sourceTokenColor(editor, line).isValid() &&
+                                   sourceTokenColor(editor, line, braceColumn).isValid() &&
+                                   sourceTokenColor(editor, line) !=
+                                       sourceTokenColor(editor, line, braceColumn),
+                               10000);
+    }
   }
+  QSet<QString> submittedMath;
+  for (const auto &request : requests) {
+    if (request[1].toString() == QStringLiteral("markdown.highlightMath")) {
+      submittedMath.insert(request[2].toJsonObject().value(QStringLiteral("source")).toString());
+    }
+  }
+  QCOMPARE(submittedMath,
+           displayMath ? QSet<QString>(formulas.cbegin(), formulas.cend()) : QSet<QString>());
   QCOMPARE(editor->getText(), QString::fromUtf8(source));
   QVERIFY(!window.isModified());
   QVERIFY(!window.findChild<MarkdownViewer *>());

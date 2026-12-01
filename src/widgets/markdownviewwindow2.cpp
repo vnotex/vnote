@@ -4652,8 +4652,11 @@ bool MarkdownViewWindow2::eventFilter(QObject *p_obj, QEvent *p_event) {
 
 void MarkdownViewWindow2::handleExternalMathHighlightRequest(int p_idx, quint64 p_timeStamp,
                                                              const QString &p_text) {
+  // Style initialization can synchronously rehighlight and replace the caller's math blocks.
+  // Keep the shared string data alive until the request has copied it into its JSON payload.
+  const QString text = p_text;
   ensureExternalHighlightStyles();
-  m_webJobs->highlightMath(p_idx, p_timeStamp, p_text);
+  m_webJobs->highlightMath(p_idx, p_timeStamp, text);
 }
 
 void MarkdownViewWindow2::ensureExternalHighlightStyles() {
