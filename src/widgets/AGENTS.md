@@ -758,8 +758,7 @@ sun immediately left of the importance star in task rows and the details header,
 Its center is filled only for the displayed day's membership. Clicking retains the displayed
 add/remove intent, but an addition uses the local date at execution, even before the minute timer.
 The details mark is checkable, theme-aware and disabled in Read; its tooltip and
-accessible name describe Add/Remove. There is no full-width My Day button. Quick-add due controls
-remain ordinary checkboxes.
+accessible name describe Add/Remove. There is no full-width My Day button.
 Details use 12px outer margins and section gaps, padded title/step inputs and icon actions,
 and a full-width due-date row with 12px padding. Quick-add uses a matching padded input
 and Add button; control heights are minimums, not fixed text-clipping heights. The Markdown
@@ -1007,11 +1006,18 @@ marks, Ctrl+T and context menus use `TodoViewWindowController::setTaskInMyDay()`
 the projection after committing the captured intent. Unfiltered My Day quick-add captures its
 draft and destination, then refreshes to its execution date before insertion so the new task
 remains visible and selected. Explicit date fields in `addTask()` / `updateTask()` stay literal.
-Quick-add due controls appear and apply only in unfiltered Planned; a remembered choice never
-leaks into another view or filtered result. The My Day mark's tooltip and accessible
+Quick-add places icon-only Select List and Add Due Date buttons between the task input and Add,
+with the effective list/date in their tooltips. Their menus change only the draft; the calendar
+requires OK. A chosen date applies in every view; only unfiltered Planned requires one.
+Explicit list/date choices survive view changes and failed adds, and clear after a successful add
+or buffer replacement. The open real list is the implicit destination; smart/search/tag-filter
+views instead use the default Tasks list. The renamed Tasks smart view still combines every list.
+The default list is created only on an add, with its group/task in one undo transaction. Its optional
+`todo-list.default:true` marker survives rename/move but not duplication. Existing default-group
+lists titled Tasks can be adopted on the first default add; opening a file never rewrites it.
+No saved configuration changes or migration are needed. The My Day mark's tooltip and accessible
 description retain the stored date even when it is not today, before a user replaces it. Step
-rows fit the 320px details pane without outer horizontal scrolling. These presentation changes
-reuse existing document fields and require no document or configuration migration.
+rows fit the 320px details pane without outer horizontal scrolling.
 Below 840 logical pixels, a top-leading icon-only Lists toggle uses Lucide's `list_tree.svg`
 and opens the existing sidebar over the task area without resizing it. Its tooltip and accessible
 name remain "Show lists and search"; the icon follows theme changes and the checked/open state.
@@ -1025,9 +1031,10 @@ splitter's leading edge in RTL. Sidebar and list backgrounds use normal widget/t
 without a sidebar-specific palette or background stylesheet. Auto-fill keeps the Native overlay
 opaque without selecting a custom color.
 Task details use a stacked page at narrow widths; the same close icon returns to tasks.
-Clicking the body of the task whose details are already open closes them while retaining selection;
-clicking another task switches details, and clicking a closed task reopens them. Return/Enter always
-opens and focuses details. Row controls do not toggle details. This is transient editor state;
+Clicking the body of the task whose details are already open closes them while retaining selection
+and any search query, including in Search results. Clicking another task switches details, and
+clicking a closed task reopens them. Return/Enter always opens and focuses details. Row controls
+do not toggle details. This is transient editor state;
 no document or configuration migration is needed.
 Task rows omit the redundant group/list location in a specific unfiltered list, including sorted
 and Read views. Smart, search and tag-filter views retain it because they can span lists. Due dates,

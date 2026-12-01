@@ -4,13 +4,12 @@
 #include <QPointer>
 #include <QVector>
 #include <QWidget>
+#include <optional>
 
 #include <core/sessionconfig.h>
 #include <core/tododocument.h>
 
 class QCheckBox;
-class QComboBox;
-class QDateEdit;
 class QLabel;
 class QLineEdit;
 class QListView;
@@ -74,6 +73,10 @@ private:
   void showDueMenu();
   void pickDueDate();
   void refreshQuickAdd();
+  QString quickAddDestination() const;
+  void showQuickAddListMenu();
+  void showQuickAddDueMenu();
+  void pickQuickAddDueDate();
   void updateLayout(bool p_resized = false);
   void updateSidebarGeometry();
   void setSidebarOpen(bool p_open);
@@ -137,9 +140,8 @@ private:
   QLabel *m_description = nullptr;
   QPushButton *m_listMore = nullptr;
   TodoTaskView *m_tasks = nullptr;
-  QComboBox *m_destination = nullptr;
-  QCheckBox *m_addHasDue = nullptr;
-  QDateEdit *m_addDue = nullptr;
+  QToolButton *m_selectList = nullptr;
+  QToolButton *m_addDue = nullptr;
   QLineEdit *m_addTask = nullptr;
   QPushButton *m_addButton = nullptr;
   QToolButton *m_back = nullptr;
@@ -162,7 +164,8 @@ private:
   QLabel *m_createdDate = nullptr;
   QToolButton *m_deleteTask = nullptr;
   QString m_detailsKey;
-  QString m_lastDestination;
+  std::optional<QString> m_addDestination;
+  QDate m_addDueDate;
   QPointer<QWidget> m_typingField;
   quint64 m_generation = 0;
   quint64 m_typingSession = 0;

@@ -7,7 +7,6 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCursor>
-#include <QDateEdit>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDrag>
@@ -667,6 +666,10 @@ void TodoEditor::createUi() {
         IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("list_tree.svg"))));
     m_listMore->setIcon(
         IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("menu.svg"))));
+    m_selectList->setIcon(
+        IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("list_tree.svg"))));
+    m_addDue->setIcon(
+        IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("calendar.svg"))));
     refreshListIcon();
     refreshHeadingFont();
   };
@@ -699,8 +702,6 @@ void TodoEditor::createUi() {
   m_listMore->setIconSize(QSize(24, 24));
   m_listMore->setFlat(true);
   m_listMore->setStyleSheet(QStringLiteral("QPushButton { min-width: 0; padding: 8px; }"));
-  refreshIcons();
-  connect(theme, &ThemeService::themeChanged, this, refreshIcons);
   heading->addWidget(m_listMore, 0, Qt::AlignVCenter);
   tasksLayout->addLayout(heading);
   m_description = named(new QLabel(m_taskPane), "todoListDescription", tr("List description"));
@@ -719,34 +720,29 @@ void TodoEditor::createUi() {
   m_tasks->setDropIndicatorShown(true);
   m_tasks->setContextMenuPolicy(Qt::CustomContextMenu);
   tasksLayout->addWidget(m_tasks, 1);
-  m_destination =
-      named(new QComboBox(m_taskPane), "todoDestination", tr("New task destination list"));
-  m_destination->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-  m_destination->setMinimumContentsLength(8);
-  tasksLayout->addWidget(m_destination);
-  auto *addDate = new QHBoxLayout;
-  addDate->setSpacing(4);
-  m_addHasDue = named(new QCheckBox(tr("Due date"), m_taskPane), "todoAddHasDue",
-                      tr("Choose a due date for the new task"));
-  m_addDue =
-      named(new QDateEdit(QDate::currentDate(), m_taskPane), "todoAddDue", tr("New task due date"));
-  m_addDue->setCalendarPopup(true);
-  m_addDue->setDisplayFormat(QStringLiteral("yyyy-MM-dd"));
-  addDate->addWidget(m_addHasDue);
-  addDate->addWidget(m_addDue);
-  addDate->addStretch();
-  tasksLayout->addLayout(addDate);
   auto *add = new QHBoxLayout;
   add->setSpacing(8);
   m_addTask = named(new QLineEdit(m_taskPane), "todoAddTask", tr("Add a task"));
   m_addTask->setPlaceholderText(tr("Add a task"));
   m_addTask->setStyleSheet(QStringLiteral("QLineEdit { padding: 10px 12px; min-height: 20px; }"));
+  m_selectList = named(new QToolButton(m_taskPane), "todoSelectList", tr("Select List"));
+  m_addDue = named(new QToolButton(m_taskPane), "todoAddDueDate", tr("Add Due Date"));
+  for (auto *button : {m_selectList, m_addDue}) {
+    button->setAutoRaise(true);
+    button->setIconSize(QSize(20, 20));
+    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    button->setStyleSheet(QStringLiteral("QToolButton { padding: 8px; }"));
+  }
   m_addButton = named(new QPushButton(tr("Add"), m_taskPane), "todoAddButton", tr("Add task"));
   m_addButton->setStyleSheet(
       QStringLiteral("QPushButton { padding: 10px 16px; min-height: 20px; min-width: 0; }"));
   add->addWidget(m_addTask, 1);
+  add->addWidget(m_selectList);
+  add->addWidget(m_addDue);
   add->addWidget(m_addButton);
   tasksLayout->addLayout(add);
+  refreshIcons();
+  connect(theme, &ThemeService::themeChanged, this, refreshIcons);
 
   createDetails();
   m_splitter->setStretchFactor(0, 0);
@@ -852,9 +848,8 @@ void TodoEditor::createUi() {
       }
     }
   });
-  connect(m_destination, &QComboBox::activated, this,
-          [this]() { m_lastDestination = m_destination->currentData().toString(); });
-  connect(m_addHasDue, &QCheckBox::toggled, this, [this]() { refreshQuickAdd(); });
+  connect(m_selectList, &QToolButton::clicked, this, &TodoEditor::showQuickAddListMenu);
+  connect(m_addDue, &QToolButton::clicked, this, &TodoEditor::showQuickAddDueMenu);
   connect(m_addTask, &QLineEdit::textChanged, this, [this]() { refreshQuickAdd(); });
   connect(m_addTask, &QLineEdit::returnPressed, this, &TodoEditor::addTask);
   connect(m_addButton, &QPushButton::clicked, this, &TodoEditor::addTask);
@@ -1165,7 +1160,7 @@ void TodoEditor::refresh() {
     m_listIcon->hide();
     m_description->hide();
     m_listMore->hide();
-    m_viewTitle->setText(tr("All Tasks"));
+    m_viewTitle->setText(tr("Tasks"));
     refreshDetails();
     refreshQuickAdd();
     return;
@@ -1224,16 +1219,6 @@ void TodoEditor::refresh() {
   }
   m_tasks->setDragEnabled(writable && m_controller->getTaskModel()->isReorderingEnabled());
   m_tasks->setAcceptDrops(writable && m_controller->getTaskModel()->isReorderingEnabled());
-  const QString destination = m_destination->currentData().toString();
-  m_destination->clear();
-  for (const auto &entry : m_controller->getDocument().m_lists) {
-    m_destination->addItem(qualifiedListName(m_controller->getDocument(), entry), entry.m_key);
-  }
-  int destinationIndex = m_destination->findData(m_lastDestination);
-  if (destinationIndex < 0) {
-    destinationIndex = m_destination->findData(destination);
-  }
-  m_destination->setCurrentIndex(destinationIndex < 0 ? 0 : destinationIndex);
   refreshDetails();
   refreshQuickAdd();
 }
@@ -1371,22 +1356,145 @@ void TodoEditor::refreshSteps(const TodoItem *p_item, bool p_reset) {
 }
 
 void TodoEditor::refreshQuickAdd() {
-  const auto projection = m_controller ? m_controller->getProjection() : TodoProjection();
-  const bool filtered = !projection.m_search.isEmpty() || !projection.m_tag.isEmpty();
-  const bool destination = filtered || projection.m_view != TodoViewKind::List;
-  const bool planned = !filtered && projection.m_view == TodoViewKind::Planned;
-  m_destination->setVisible(destination && m_destination->count() > 0);
-  m_destination->setEnabled(canMutate());
-  m_addTask->setEnabled(canMutate());
-  m_addHasDue->setVisible(planned);
-  m_addDue->setVisible(planned);
-  m_addHasDue->setEnabled(canMutate() && planned);
-  m_addDue->setEnabled(canMutate() && planned && m_addHasDue->isChecked());
-  m_addButton->setEnabled(canMutate() && !m_addTask->text().trimmed().isEmpty() &&
-                          (!planned || m_addHasDue->isChecked()));
-  m_addTask->setToolTip(planned && !m_addHasDue->isChecked()
+  const auto *projection = m_controller ? &m_controller->getProjection() : nullptr;
+  const bool planned = projection && projection->m_search.isEmpty() &&
+                       projection->m_tag.isEmpty() && projection->m_view == TodoViewKind::Planned;
+  const bool writable = canMutate();
+  m_selectList->setEnabled(writable);
+  m_addDue->setEnabled(writable);
+  m_addTask->setEnabled(writable);
+  m_addButton->setEnabled(writable && !m_addTask->text().trimmed().isEmpty() &&
+                          (!planned || m_addDueDate.isValid()));
+  const auto destination = quickAddDestination();
+  const auto *list = !m_controller           ? nullptr
+                     : destination.isEmpty() ? m_controller->getDefaultTaskList()
+                                             : m_controller->getDocument().findList(destination);
+  const auto listName = list ? qualifiedListName(m_controller->getDocument(), *list)
+                        : destination.isEmpty() ? tr("Tasks")
+                                                : tr("List no longer exists");
+  m_selectList->setToolTip(tr("Select List\n%1").arg(listName));
+  m_selectList->setAccessibleDescription(listName);
+  const auto date =
+      m_addDueDate.isValid() ? QLocale().toString(m_addDueDate, QLocale::ShortFormat) : QString();
+  m_addDue->setToolTip(date.isEmpty() ? tr("Add Due Date") : tr("Add Due Date\n%1").arg(date));
+  m_addDue->setAccessibleDescription(date);
+  m_addTask->setToolTip(planned && !m_addDueDate.isValid()
                             ? tr("Choose a due date before adding to Planned")
                             : QString());
+}
+
+QString TodoEditor::quickAddDestination() const {
+  if (m_addDestination) {
+    return *m_addDestination;
+  }
+  if (m_controller) {
+    const auto &projection = m_controller->getProjection();
+    if (projection.m_search.isEmpty() && projection.m_tag.isEmpty() &&
+        projection.m_view == TodoViewKind::List) {
+      return projection.m_listKey;
+    }
+  }
+  return {};
+}
+
+void TodoEditor::showQuickAddListMenu() {
+  if (!canMutate()) {
+    return;
+  }
+  const auto token = gesture();
+  const auto &document = m_controller->getDocument();
+  const auto *defaultList = m_controller->getDefaultTaskList();
+  const auto destination = quickAddDestination();
+  auto *menu = named(new QMenu(this), "todoSelectListMenu", tr("Select List"));
+  menu->setAttribute(Qt::WA_DeleteOnClose);
+  auto *choices = new QActionGroup(menu);
+  const auto addList = [&](const QString &p_label, const QString &p_key, bool p_checked) {
+    auto *action = menu->addAction(p_label);
+    action->setData(p_key);
+    action->setCheckable(true);
+    action->setChecked(p_checked);
+    choices->addAction(action);
+    connect(action, &QAction::triggered, this, [this, token, p_key]() {
+      if (accepts(token)) {
+        m_addDestination = p_key;
+        refreshQuickAdd();
+      }
+    });
+  };
+  const auto defaultName = defaultList ? qualifiedListName(document, *defaultList) : tr("Tasks");
+  addList(tr("%1 (default)").arg(defaultName).replace(QLatin1Char('&'), QLatin1String("&&")), {},
+          destination.isEmpty() || (defaultList && destination == defaultList->m_key));
+  for (const auto &list : document.m_lists) {
+    if (&list != defaultList) {
+      addList(qualifiedListName(document, list).replace(QLatin1Char('&'), QLatin1String("&&")),
+              list.m_key, destination == list.m_key);
+    }
+  }
+  menu->popup(m_selectList->mapToGlobal(QPoint(0, m_selectList->height())));
+}
+
+void TodoEditor::showQuickAddDueMenu() {
+  if (!canMutate()) {
+    return;
+  }
+  const auto token = gesture();
+  const auto today = m_controller->getProjection().m_today;
+  auto *menu = named(new QMenu(this), "todoAddDueMenu", tr("Add Due Date"));
+  menu->setAttribute(Qt::WA_DeleteOnClose);
+  const auto addDate = [&](const QString &p_label, const char *p_name, const QDate &p_date) {
+    auto *action = menu->addAction(p_label);
+    action->setObjectName(QString::fromLatin1(p_name));
+    connect(action, &QAction::triggered, this, [this, token, p_date]() {
+      if (accepts(token)) {
+        m_addDueDate = p_date;
+        refreshQuickAdd();
+      }
+    });
+  };
+  addDate(tr("Today"), "todoAddDueTodayAction", today);
+  addDate(tr("Tomorrow"), "todoAddDueTomorrowAction", today.addDays(1));
+  addDate(tr("Next Week"), "todoAddDueNextWeekAction", today.addDays(7));
+  auto *pick = menu->addAction(tr("Pick A Date"));
+  pick->setObjectName(QStringLiteral("todoPickAddDueDateAction"));
+  connect(pick, &QAction::triggered, this, [this, token]() {
+    if (accepts(token)) {
+      pickQuickAddDueDate();
+    }
+  });
+  if (m_addDueDate.isValid()) {
+    menu->addSeparator();
+    addDate(tr("Remove Due Date"), "todoClearAddDueAction", {});
+  }
+  menu->popup(m_addDue->mapToGlobal(QPoint(0, m_addDue->height())));
+}
+
+void TodoEditor::pickQuickAddDueDate() {
+  if (!canMutate()) {
+    return;
+  }
+  const auto token = gesture();
+  auto *dialog = named(new QDialog(this), "todoAddDueDateDialog", tr("Pick A Date"));
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowTitle(tr("Pick A Date"));
+  auto *layout = new QVBoxLayout(dialog);
+  auto *calendar =
+      named(new QCalendarWidget(dialog), "todoAddDueCalendar", tr("New task due date"));
+  calendar->setSelectedDate(m_addDueDate.isValid() ? m_addDueDate
+                                                   : m_controller->getProjection().m_today);
+  layout->addWidget(calendar);
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+  named(buttons->button(QDialogButtonBox::Ok), "todoAddDueDateAccept", tr("Set due date"));
+  named(buttons->button(QDialogButtonBox::Cancel), "todoAddDueDateCancel", tr("Cancel due date"));
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  connect(dialog, &QDialog::accepted, this, [this, token, calendar]() {
+    if (accepts(token)) {
+      m_addDueDate = calendar->selectedDate();
+      refreshQuickAdd();
+    }
+  });
+  dialog->open();
 }
 
 void TodoEditor::updateLayout(bool p_resized) {
@@ -1665,9 +1773,7 @@ void TodoEditor::addTask() {
   }
   const auto &projection = m_controller->getProjection();
   const bool filtered = !projection.m_search.isEmpty() || !projection.m_tag.isEmpty();
-  QString listKey = !filtered && projection.m_view == TodoViewKind::List
-                        ? projection.m_listKey
-                        : m_destination->currentData().toString();
+  const auto listKey = quickAddDestination();
   TodoTaskFields fields;
   fields.m_title = m_addTask->text().trimmed();
   if (!filtered && projection.m_view == TodoViewKind::MyDay) {
@@ -1676,9 +1782,7 @@ void TodoEditor::addTask() {
   if (!filtered && projection.m_view == TodoViewKind::Important) {
     fields.m_important = true;
   }
-  if (!filtered && projection.m_view == TodoViewKind::Planned && m_addHasDue->isChecked()) {
-    fields.m_due = m_addDue->date();
-  }
+  fields.m_due = m_addDueDate;
   const QPointer<TodoEditor> self(this);
   const QPointer<TodoViewWindowController> controller(m_controller);
   const auto generation = m_generation;
@@ -1694,8 +1798,7 @@ void TodoEditor::addTask() {
       }) &&
       self) {
     if (const auto *added = selectedItem()) {
-      m_lastDestination = added->m_listKey;
-      const auto *list = m_controller->getDocument().findList(m_lastDestination);
+      const auto *list = m_controller->getDocument().findList(added->m_listKey);
       const auto *group = list ? m_controller->getDocument().groupForList(*list) : nullptr;
       if (group) {
         const auto groupKey = group->m_key;
@@ -1703,9 +1806,11 @@ void TodoEditor::addTask() {
         m_controller->setSelectedGroupKey(groupKey);
         m_controller->setGroupExpanded(groupKey, true);
       }
-      m_destination->setCurrentIndex(m_destination->findData(m_lastDestination));
     }
+    m_addDestination.reset();
+    m_addDueDate = {};
     m_addTask->clear();
+    refreshQuickAdd();
     m_addTask->setFocus(Qt::OtherFocusReason);
   }
 }
@@ -2915,13 +3020,12 @@ void TodoEditor::resetForBuffer() {
   m_detailsOpen = false;
   m_groupFocused = false;
   m_detailsKey.clear();
-  m_lastDestination.clear();
+  m_addDestination.reset();
+  m_addDueDate = {};
   {
     QScopedValueRollback<bool> updating(m_updating, true);
     m_addTask->clear();
     m_addStep->clear();
-    m_addHasDue->setChecked(false);
-    m_addDue->setDate(QDate::currentDate());
   }
   refresh();
 }

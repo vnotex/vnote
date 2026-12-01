@@ -35,6 +35,8 @@ public:
   bool archiveCompletedTasks();
 
   const TodoDocument &getDocument() const { return m_snapshot; }
+  // Observational lookup; the returned pointer belongs to the current snapshot.
+  const TodoList *getDefaultTaskList() const;
   TodoListModel *getListModel() const { return m_listModel; }
   TodoTaskModel *getTaskModel() const { return m_taskModel; }
   const QString &getSelectedItemKey() const { return m_selectedItemKey; }

@@ -32,11 +32,13 @@ QString groupBlock(const QString &p_title, const QString &p_id, bool p_default =
          TodoDocument::encodeMetadata(QStringLiteral("todo-group"), properties) + QLatin1Char('\n');
 }
 
-QString listBlock(const QString &p_title, const QString &p_id) {
+QString listBlock(const QString &p_title, const QString &p_id, bool p_default = false) {
+  QJsonObject properties{{QStringLiteral("id"), p_id}};
+  if (p_default) {
+    properties.insert(QStringLiteral("default"), true);
+  }
   return QStringLiteral("## ") + TodoDocument::escapeTitle(p_title) + QLatin1Char('\n') +
-         TodoDocument::encodeMetadata(QStringLiteral("todo-list"),
-                                      QJsonObject{{QStringLiteral("id"), p_id}}) +
-         QLatin1Char('\n');
+         TodoDocument::encodeMetadata(QStringLiteral("todo-list"), properties) + QLatin1Char('\n');
 }
 
 bool singleLine(const QString &p_text) {
@@ -1247,6 +1249,7 @@ bool TodoViewWindowController::duplicateList(const QString &p_listKey, QString *
   const auto id = newId();
   auto properties = list->m_properties;
   properties.insert(QStringLiteral("id"), id);
+  properties.remove(QStringLiteral("default"));
   appendMetadata(copied, QStringLiteral("todo-list"), properties, list->m_metadataRange,
                  list->m_metadataInsertion);
   const auto createdAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
@@ -1329,6 +1332,25 @@ bool TodoViewWindowController::moveList(const QString &p_listId, const QString &
   return moved;
 }
 
+const TodoList *TodoViewWindowController::getDefaultTaskList() const {
+  for (const auto &list : m_snapshot.m_lists) {
+    if (list.m_properties.value(QStringLiteral("default")).toBool()) {
+      return &list;
+    }
+  }
+  const auto *group = m_snapshot.defaultGroup();
+  if (group) {
+    const auto title = tr("Tasks");
+    for (const auto &list : m_snapshot.m_lists) {
+      if ((list.m_title == QLatin1String("Tasks") || list.m_title == title) &&
+          m_snapshot.groupForList(list) == group) {
+        return &list;
+      }
+    }
+  }
+  return nullptr;
+}
+
 bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFields &p_fields) {
   if (!admit()) {
     return false;
@@ -1336,8 +1358,8 @@ bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFi
   if (p_fields.m_title.trimmed().isEmpty() || !singleLine(p_fields.m_title)) {
     return reject(tr("A new task needs a nonempty, single-line title."));
   }
-  const auto *list = m_snapshot.findList(p_listId);
-  if ((!p_listId.isEmpty() && !list) || (p_listId.isEmpty() && !m_snapshot.m_lists.isEmpty())) {
+  const auto *list = p_listId.isEmpty() ? getDefaultTaskList() : m_snapshot.findList(p_listId);
+  if (!p_listId.isEmpty() && !list) {
     return reject(tr("Choose an existing destination list."));
   }
   Change change;
@@ -1346,11 +1368,24 @@ bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFi
   QString block = taskBlock(p_fields, id);
   int position;
   if (list) {
-    ensureListOwners(change, *list);
+    if (p_listId.isEmpty() && !list->m_properties.value(QStringLiteral("default")).toBool()) {
+      ensureGroupIdentity(change, *m_snapshot.groupForList(*list));
+      auto properties = list->m_properties;
+      if (list->m_id.isEmpty()) {
+        const auto listId = newId();
+        properties.insert(QStringLiteral("id"), listId);
+        change.m_keys.insert(list->m_key, runtimeKey(listId));
+      }
+      properties.insert(QStringLiteral("default"), true);
+      appendMetadata(change, QStringLiteral("todo-list"), properties, list->m_metadataRange,
+                     list->m_metadataInsertion);
+    } else {
+      ensureListOwners(change, *list);
+    }
     position = list->m_taskInsertion;
   } else {
     ensureDefaultGroup(change, &position);
-    block.prepend(listBlock(tr("Tasks"), newId()) + QLatin1Char('\n'));
+    block.prepend(listBlock(tr("Tasks"), newId(), true) + QLatin1Char('\n'));
   }
   change.m_selectKey = runtimeKey(id);
   change.m_edits.append(

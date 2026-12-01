@@ -186,7 +186,7 @@ QVariant TodoListModel::data(const QModelIndex &p_index, int p_role) const {
     title = tr("Planned");
     break;
   case TodoViewKind::All:
-    title = tr("All Tasks");
+    title = tr("Tasks");
     break;
   }
   if (p_role == Qt::AccessibleTextRole || p_role == Qt::ToolTipRole) {

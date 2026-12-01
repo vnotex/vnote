@@ -481,6 +481,53 @@ bool chooseButtonMenu(QAbstractButton *p_button, const char *p_actionName) {
   return chooseOpenMenu(p_actionName);
 }
 
+QMenu *openQuickAddListMenu(TodoViewWindow *p_window) {
+  auto *button = control<QToolButton>(p_window, "todoSelectList");
+  if (!button || !button->isEnabled() || !activate(button))
+    return nullptr;
+  QTest::mouseClick(button, Qt::LeftButton);
+  if (!QTest::qWaitFor([] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        return menu && menu->objectName() == QLatin1String("todoSelectListMenu");
+      }))
+    return nullptr;
+  return qobject_cast<QMenu *>(QApplication::activePopupWidget());
+}
+
+QAction *quickAddListAction(QMenu *p_menu, const QString &p_key) {
+  if (p_menu) {
+    for (auto *action : p_menu->actions()) {
+      if (!action->isSeparator() && action->data().toString() == p_key)
+        return action;
+    }
+  }
+  return nullptr;
+}
+
+bool chooseQuickAddList(TodoViewWindow *p_window, const QString &p_key) {
+  auto *menu = openQuickAddListMenu(p_window);
+  auto *action = quickAddListAction(menu, p_key);
+  if (!action || !action->isEnabled()) {
+    if (menu)
+      menu->close();
+    return false;
+  }
+  QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(action).center());
+  return true;
+}
+
+QDialog *openQuickAddDatePicker(TodoViewWindow *p_window) {
+  if (!chooseButtonMenu(control<QToolButton>(p_window, "todoAddDueDate"),
+                        "todoPickAddDueDateAction"))
+    return nullptr;
+  if (!QTest::qWaitFor([] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        return dialog && dialog->objectName() == QLatin1String("todoAddDueDateDialog");
+      }))
+    return nullptr;
+  return qobject_cast<QDialog *>(QApplication::activeModalWidget());
+}
+
 QMenu *openTaskMenu(TodoViewWindow *p_window, const QString &p_key) {
   auto *tasks = control<QListView>(p_window, "todoTasks");
   if (!tasks || !activate(tasks))
@@ -732,6 +779,11 @@ private slots:
   void emptyAndAllTasksQuickAdd();
   void smartQuickAdd_data();
   void smartQuickAdd();
+  void quickAddDestination_data();
+  void quickAddDestination();
+  void quickAddDateMenuAndPicker();
+  void quickAddPopupsRejectStaleOwner_data();
+  void quickAddPopupsRejectStaleOwner();
   void myDayQuickAddBeforeTimer();
   void myDayActionsBeforeTimer_data();
   void myDayActionsBeforeTimer();
@@ -805,7 +857,7 @@ private slots:
   void tasksOnlyNavigation();
   void tasksOnlyFindAndReplace();
   void unavailableSourceIsNotEmpty();
-  void plannedDueDoesNotLeak();
+  void draftDueSurvivesProjections();
   void storedMyDayRemainsVisible();
   void ownPendingSaveKeepsNewerEdits();
   void manualSaveJoinsPriorAutosave_data();
@@ -1243,14 +1295,301 @@ void TestTodoViewWindow::emptyAndAllTasksQuickAdd() {
   QCOMPARE(controller->getDocument().m_lists.size(), 2);
   const auto destinationKey = controller->getProjection().m_listKey;
   QVERIFY(selectView(window, TodoViewKind::All));
-  auto *destination = control<QComboBox>(window, "todoDestination");
+  auto *destination = control<QToolButton>(window, "todoSelectList");
   QVERIFY(destination && destination->isVisible());
-  QVERIFY(chooseCombo(destination, destination->findData(destinationKey)));
-  QVERIFY(quickAdd(window, QStringLiteral("From All Tasks")));
+  QVERIFY(chooseQuickAddList(window, destinationKey));
+  QVERIFY(quickAdd(window, QStringLiteral("From Tasks")));
   QCOMPARE(controller->getDocument().findList(destinationKey)->m_items.last().m_fields.m_title,
-           QStringLiteral("From All Tasks"));
+           QStringLiteral("From Tasks"));
   QVERIFY(taskTitles(window).contains(QStringLiteral("First task")));
-  QVERIFY(taskTitles(window).contains(QStringLiteral("From All Tasks")));
+  QVERIFY(taskTitles(window).contains(QStringLiteral("From Tasks")));
+}
+
+void TestTodoViewWindow::quickAddDestination_data() {
+  QTest::addColumn<QString>("projection");
+  QTest::addColumn<int>("choice");
+  QTest::newRow("follow-real-list") << QStringLiteral("work") << -1;
+  QTest::newRow("follow-aggregate") << QStringLiteral("all") << -1;
+  QTest::newRow("search-uses-default") << QStringLiteral("search") << -1;
+  QTest::newRow("tag-uses-default") << QStringLiteral("tag") << -1;
+  QTest::newRow("explicit-list-in-aggregate") << QStringLiteral("all") << 1;
+  QTest::newRow("explicit-list-survives-list-change") << QStringLiteral("work") << 1;
+  QTest::newRow("pending-default-survives-list-change") << QStringLiteral("work") << 0;
+  QTest::newRow("pending-default-survives-smart-change") << QStringLiteral("myday") << 0;
+}
+
+void TestTodoViewWindow::quickAddDestination() {
+  QFETCH(QString, projection);
+  QFETCH(int, choice);
+  createArea();
+  QVERIFY(openNote(QStringLiteral("quick-destination.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::All));
+  auto *controller = window->getController();
+  auto *input = control<QLineEdit>(window, "todoAddTask");
+  auto *destination = control<QToolButton>(window, "todoSelectList");
+  QVERIFY(input && destination);
+  QVERIFY(!controller->getDefaultTaskList());
+  const auto original = window->getLatestContent();
+  QVERIFY(destination->toolTip().contains(QStringLiteral("Tasks")));
+  QCOMPARE(controller->getListModel()
+               ->index(controller->getListModel()->rowForView(TodoViewKind::All))
+               .data(TodoListModel::TitleRole)
+               .toString(),
+           QStringLiteral("Tasks"));
+  if (choice >= 0)
+    QVERIFY(chooseQuickAddList(window, choice == 0 ? QString() : QStringLiteral("id:personal")));
+  const auto title = QStringLiteral("Destination draft");
+  QVERIFY(typeText(input, title));
+  if (projection == QLatin1String("myday")) {
+    QVERIFY(selectView(window, TodoViewKind::MyDay));
+  } else if (projection != QLatin1String("all")) {
+    QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+    if (projection == QLatin1String("search"))
+      QVERIFY(typeText(control<QLineEdit>(window, "todoSearch"), QStringLiteral("a")));
+    else if (projection == QLatin1String("tag"))
+      controller->setTagFilter(QStringLiteral("work"));
+  }
+  QCOMPARE(input->text(), title);
+  const auto following =
+      projection == QLatin1String("work") ? QStringLiteral("id:work") : QString();
+  const auto expected = choice < 0    ? following
+                        : choice == 0 ? QString()
+                                      : QStringLiteral("id:personal");
+  const auto expectedName = expected.isEmpty()
+                                ? QStringLiteral("Tasks")
+                                : controller->getDocument().findList(expected)->m_title;
+  QVERIFY(destination->toolTip().contains(expectedName));
+  QPointer<QMenu> menu = openQuickAddListMenu(window);
+  const auto closePopup = qScopeGuard([&] {
+    if (menu)
+      menu->close();
+  });
+  QVERIFY(menu);
+  auto *defaultAction = quickAddListAction(menu, QString());
+  auto *selected = quickAddListAction(menu, expected);
+  QVERIFY(defaultAction && selected);
+  QVERIFY(defaultAction->text().contains(QStringLiteral("Tasks")));
+  QVERIFY(selected->isCheckable() && selected->isChecked());
+  int checked = 0;
+  for (auto *action : menu->actions()) {
+    if (!action->isSeparator()) {
+      QVERIFY(action->isCheckable());
+      checked += action->isChecked() ? 1 : 0;
+    }
+  }
+  QCOMPARE(checked, 1);
+  QTest::keyClick(menu, Qt::Key_Escape);
+  QVERIFY(!controller->getDefaultTaskList());
+  QCOMPARE(window->getLatestContent(), original);
+
+  // A rejected empty submission must retain the explicit pending destination.
+  const auto tooltip = destination->toolTip();
+  QVERIFY(typeText(input, QStringLiteral("   ")));
+  QTest::keyClick(input, Qt::Key_Return);
+  QCOMPARE(input->text(), QStringLiteral("   "));
+  QCOMPARE(destination->toolTip(), tooltip);
+  QCOMPARE(window->getLatestContent(), original);
+  QVERIFY(quickAdd(window, title));
+  const auto *createdList = expected.isEmpty() ? controller->getDefaultTaskList()
+                                               : controller->getDocument().findList(expected);
+  QVERIFY(createdList && !createdList->m_items.isEmpty());
+  QCOMPARE(createdList->m_items.last().m_fields.m_title, title);
+  if (!expected.isEmpty())
+    QVERIFY(!controller->getDefaultTaskList());
+
+  // Success clears an override: the next draft follows the still-open projection.
+  const auto nextTitle = QStringLiteral("Following draft");
+  QVERIFY(quickAdd(window, nextTitle));
+  createdList = following.isEmpty() ? controller->getDefaultTaskList()
+                                    : controller->getDocument().findList(following);
+  QVERIFY(createdList && !createdList->m_items.isEmpty());
+  QCOMPARE(createdList->m_items.last().m_fields.m_title, nextTitle);
+  const auto followingName = following.isEmpty() ? QStringLiteral("Tasks") : createdList->m_title;
+  QVERIFY(destination->toolTip().contains(followingName));
+}
+
+void TestTodoViewWindow::quickAddDateMenuAndPicker() {
+  createArea();
+  QVERIFY(openNote(QStringLiteral("quick-date.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::Planned));
+  auto *controller = window->getController();
+  auto *input = control<QLineEdit>(window, "todoAddTask");
+  auto *due = control<QToolButton>(window, "todoAddDueDate");
+  auto *add = control<QPushButton>(window, "todoAddButton");
+  QVERIFY(input && due && add);
+  const auto original = window->getLatestContent();
+  const auto noDateTooltip = due->toolTip();
+  const auto today = QDate::currentDate();
+  QVERIFY(typeText(input, QStringLiteral("Calendar draft")));
+  QVERIFY(!add->isEnabled());
+  for (const auto &entry : QList<QPair<const char *, int>>{{"todoAddDueTodayAction", 0},
+                                                           {"todoAddDueTomorrowAction", 1},
+                                                           {"todoAddDueNextWeekAction", 7}}) {
+    QVERIFY(chooseButtonMenu(due, entry.first));
+    QVERIFY(due->toolTip().contains(
+        QLocale().toString(today.addDays(entry.second), QLocale::ShortFormat)));
+    QVERIFY(add->isEnabled());
+    QCOMPARE(window->getLatestContent(), original);
+  }
+  QVERIFY(chooseButtonMenu(due, "todoClearAddDueAction"));
+  QCOMPARE(due->toolTip(), noDateTooltip);
+  QVERIFY(!add->isEnabled());
+  QVERIFY(activate(input));
+  QTest::keyClick(input, Qt::Key_Return);
+  QCOMPARE(input->text(), QStringLiteral("Calendar draft"));
+  QCOMPARE(window->getLatestContent(), original);
+  QVERIFY(chooseButtonMenu(due, "todoAddDueTodayAction"));
+  const auto todayTooltip = due->toolTip();
+  QPointer<QDialog> dialog = openQuickAddDatePicker(window);
+  const auto closePicker = qScopeGuard([&] {
+    if (dialog)
+      dialog->reject();
+  });
+  QVERIFY(dialog);
+  auto *calendar = control<QCalendarWidget>(dialog, "todoAddDueCalendar");
+  auto *cancel = control<QPushButton>(dialog, "todoAddDueDateCancel");
+  QVERIFY(calendar && cancel);
+  QCOMPARE(calendar->selectedDate(), today);
+  auto *days = calendar->findChild<QAbstractItemView *>();
+  QVERIFY(days && activate(days));
+  QTest::keyClick(days, Qt::Key_Right);
+  QCOMPARE(calendar->selectedDate(), today.addDays(1));
+  QTest::mouseClick(cancel, Qt::LeftButton);
+  QTRY_VERIFY(!dialog || !dialog->isVisible());
+  QCOMPARE(due->toolTip(), todayTooltip);
+  QCOMPARE(input->text(), QStringLiteral("Calendar draft"));
+  QCOMPARE(window->getLatestContent(), original);
+
+  dialog = openQuickAddDatePicker(window);
+  QVERIFY(dialog);
+  calendar = control<QCalendarWidget>(dialog, "todoAddDueCalendar");
+  auto *accept = control<QPushButton>(dialog, "todoAddDueDateAccept");
+  QVERIFY(calendar && accept);
+  QCOMPARE(calendar->selectedDate(), today);
+  days = calendar->findChild<QAbstractItemView *>();
+  QVERIFY(days && activate(days));
+  QTest::keyClick(days, Qt::Key_Right);
+  QCOMPARE(calendar->selectedDate(), today.addDays(1));
+  QTest::mouseClick(accept, Qt::LeftButton);
+  QTRY_VERIFY(!dialog || !dialog->isVisible());
+  QVERIFY(due->toolTip().contains(QLocale().toString(today.addDays(1), QLocale::ShortFormat)));
+  QCOMPARE(window->getLatestContent(), original);
+  QVERIFY(activate(input));
+  QTest::keyClick(input, Qt::Key_Return);
+  QVERIFY(input->text().isEmpty());
+  const auto *created = controller->getDocument().findItem(controller->getSelectedItemKey());
+  QVERIFY(created);
+  QCOMPARE(created->m_fields.m_title, QStringLiteral("Calendar draft"));
+  QCOMPARE(created->m_fields.m_due, today.addDays(1));
+  QCOMPARE(due->toolTip(), noDateTooltip);
+  QVERIFY(!add->isEnabled());
+  QVERIFY(selectView(window, TodoViewKind::All));
+  QVERIFY(quickAdd(window, QStringLiteral("Undated after calendar")));
+  created = controller->getDocument().findItem(controller->getSelectedItemKey());
+  QVERIFY(created && !created->m_fields.m_due.isValid());
+}
+
+void TestTodoViewWindow::quickAddPopupsRejectStaleOwner_data() {
+  QTest::addColumn<QString>("popup");
+  QTest::addColumn<QString>("transition");
+  for (const auto &popup :
+       {QStringLiteral("list"), QStringLiteral("date"), QStringLiteral("calendar")}) {
+    for (const auto &transition :
+         {QStringLiteral("selection"), QStringLiteral("read"), QStringLiteral("reload")}) {
+      QTest::newRow(qPrintable(popup + QLatin1Char('-') + transition)) << popup << transition;
+    }
+  }
+}
+
+void TestTodoViewWindow::quickAddPopupsRejectStaleOwner() {
+  QFETCH(QString, popup);
+  QFETCH(QString, transition);
+  createArea();
+  const auto filename = QStringLiteral("stale-quick-add.todo");
+  QVERIFY(openNote(filename).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::All));
+  auto *controller = window->getController();
+  auto *destination = control<QToolButton>(window, "todoSelectList");
+  auto *due = control<QToolButton>(window, "todoAddDueDate");
+  auto *input = control<QLineEdit>(window, "todoAddTask");
+  QVERIFY(destination && due && input);
+  const auto today = QDate::currentDate();
+  QVERIFY(chooseQuickAddList(window, QStringLiteral("id:personal")));
+  QVERIFY(chooseButtonMenu(due, "todoAddDueTodayAction"));
+  QVERIFY(typeText(input, QStringLiteral("Pending draft")));
+  QPointer<QMenu> menu;
+  QPointer<QAction> action;
+  QPointer<QDialog> dialog;
+  const auto closePopup = qScopeGuard([&] {
+    if (dialog)
+      dialog->reject();
+    if (menu)
+      menu->close();
+  });
+  if (popup == QLatin1String("list")) {
+    menu = openQuickAddListMenu(window);
+    QVERIFY(menu);
+    action = quickAddListAction(menu, QStringLiteral("id:work"));
+    QVERIFY(action && action->isEnabled());
+  } else if (popup == QLatin1String("date")) {
+    QVERIFY(activate(due));
+    QTest::mouseClick(due, Qt::LeftButton);
+    QTRY_VERIFY(qobject_cast<QMenu *>(QApplication::activePopupWidget()));
+    menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    QCOMPARE(menu->objectName(), QStringLiteral("todoAddDueMenu"));
+    action = control<QAction>(menu, "todoAddDueTomorrowAction");
+    QVERIFY(action && action->isEnabled());
+  } else {
+    dialog = openQuickAddDatePicker(window);
+    QVERIFY(dialog);
+    auto *calendar = control<QCalendarWidget>(dialog, "todoAddDueCalendar");
+    QVERIFY(calendar);
+    auto *days = calendar->findChild<QAbstractItemView *>();
+    QVERIFY(days && activate(days));
+    QTest::keyClick(days, Qt::Key_Right);
+    QCOMPARE(calendar->selectedDate(), today.addDays(1));
+  }
+
+  auto expected = c_source;
+  if (transition == QLatin1String("selection")) {
+    controller->setSelectedItemKey(QStringLiteral("id:beta"));
+  } else if (transition == QLatin1String("read")) {
+    window->setMode(ViewWindowMode::Read);
+  } else {
+    expected.replace("Alpha", "Foreign replacement Alpha");
+    QVERIFY(writeBytes(absolute(filename), expected));
+    QVERIFY(window->reload());
+  }
+  const auto destinationTooltip = destination->toolTip();
+  const auto dateTooltip = due->toolTip();
+  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  // A dismissed popup is already safe. If still visible, use its actual stale control.
+  if (dialog && dialog->isVisible()) {
+    auto *accept = control<QPushButton>(dialog, "todoAddDueDateAccept");
+    QVERIFY(accept);
+    QTest::mouseClick(accept, Qt::LeftButton);
+  } else if (menu && menu->isVisible() && action) {
+    QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(action).center());
+  }
+  QCOMPARE(destination->toolTip(), destinationTooltip);
+  QCOMPARE(due->toolTip(), dateTooltip);
+  QCOMPARE(window->getLatestContent().toUtf8(), expected);
+  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+  if (dialog)
+    dialog->reject();
+  if (menu)
+    menu->close();
+  if (transition == QLatin1String("read"))
+    window->setMode(ViewWindowMode::Edit);
+  QCOMPARE(input->text(), QStringLiteral("Pending draft"));
+  QVERIFY(quickAdd(window, QStringLiteral("After stale popup")));
+  const auto *list = controller->getDocument().findList(QStringLiteral("id:personal"));
+  QVERIFY(list && !list->m_items.isEmpty());
+  QCOMPARE(list->m_items.last().m_fields.m_title, QStringLiteral("After stale popup"));
+  QCOMPARE(list->m_items.last().m_fields.m_due, today);
 }
 
 void TestTodoViewWindow::smartQuickAdd_data() {
@@ -1273,24 +1612,22 @@ void TestTodoViewWindow::smartQuickAdd() {
   QVERIFY(selectView(window, static_cast<TodoViewKind>(kind)));
   auto *controller = window->getController();
   const auto today = controller->getProjection().m_today;
-  auto *destination = control<QComboBox>(window, "todoDestination");
+  auto *destination = control<QToolButton>(window, "todoSelectList");
   QVERIFY(destination && destination->isVisible());
-  QVERIFY(chooseCombo(destination, destination->findData(QStringLiteral("id:personal"))));
+  QVERIFY(chooseQuickAddList(window, QStringLiteral("id:personal")));
   if (filtered) {
     QVERIFY(typeText(control<QLineEdit>(window, "todoSearch"), QStringLiteral("no-match")));
   } else if (kind == int(TodoViewKind::Planned)) {
     auto *add = control<QLineEdit>(window, "todoAddTask");
     auto *button = control<QPushButton>(window, "todoAddButton");
-    auto *enabled = control<QCheckBox>(window, "todoAddHasDue");
-    auto *due = control<QDateEdit>(window, "todoAddDue");
-    QVERIFY(add && button && enabled && due);
+    auto *due = control<QToolButton>(window, "todoAddDueDate");
+    QVERIFY(add && button && due);
     QVERIFY(typeText(add, QStringLiteral("Must choose a date")));
     const auto before = window->getLatestContent();
     QTest::keyClick(add, Qt::Key_Return);
     QCOMPARE(window->getLatestContent(), before);
     QVERIFY(!button->isEnabled());
-    due->setDate(today.addDays(7));
-    enabled->setChecked(true);
+    QVERIFY(chooseButtonMenu(due, "todoAddDueNextWeekAction"));
   }
   QVERIFY(quickAdd(window, QStringLiteral("Smart addition")));
   const auto *list = controller->getDocument().findList(QStringLiteral("id:personal"));
@@ -1323,9 +1660,7 @@ void TestTodoViewWindow::myDayQuickAddBeforeTimer() {
   fields.m_myDay = today;
   QVERIFY(controller->updateTask(QStringLiteral("id:beta"), fields));
   QVERIFY(selectView(window, TodoViewKind::MyDay));
-  auto *destination = control<QComboBox>(window, "todoDestination");
-  QVERIFY(destination);
-  QVERIFY(chooseCombo(destination, destination->findData(QStringLiteral("id:personal"))));
+  QVERIFY(chooseQuickAddList(window, QStringLiteral("id:personal")));
   auto *add = control<QLineEdit>(window, "todoAddTask");
   QVERIFY(add && typeText(add, QStringLiteral("After midnight")));
   // Leave focus in quick-add, with yesterday's projection and no timer delivery.
@@ -3730,18 +4065,25 @@ void TestTodoViewWindow::rootListsWideAndNarrow() {
   }
 
   QVERIFY(selectView(window, TodoViewKind::All));
-  auto *destination = control<QComboBox>(window, "todoDestination");
+  QPointer<QMenu> destination = openQuickAddListMenu(window);
+  const auto closeDestination = qScopeGuard([&] {
+    if (destination)
+      destination->close();
+  });
   QVERIFY(destination);
-  QCOMPARE(destination->itemText(destination->findData(QStringLiteral("id:grouped"))),
-           QStringLiteral("Projects / Grouped"));
-  QCOMPARE(destination->itemText(destination->findData(QStringLiteral("id:named"))),
-           QStringLiteral("Default / Named"));
+  auto *grouped = quickAddListAction(destination, QStringLiteral("id:grouped"));
+  auto *named = quickAddListAction(destination, QStringLiteral("id:named"));
+  QVERIFY(grouped && named);
+  QCOMPARE(grouped->text(), QStringLiteral("Projects / Grouped"));
+  QCOMPARE(named->text(), QStringLiteral("Default / Named"));
   if (hasRoots) {
-    QCOMPARE(destination->itemText(destination->findData(QStringLiteral("id:work"))),
-             QStringLiteral("Work"));
-    QCOMPARE(destination->itemText(destination->findData(QStringLiteral("id:personal"))),
-             QStringLiteral("Personal"));
+    auto *work = quickAddListAction(destination, QStringLiteral("id:work"));
+    auto *personal = quickAddListAction(destination, QStringLiteral("id:personal"));
+    QVERIFY(work && personal);
+    QCOMPARE(work->text(), QStringLiteral("Work"));
+    QCOMPARE(personal->text(), QStringLiteral("Personal"));
   }
+  QTest::keyClick(destination, Qt::Key_Escape);
   int rootTasks = 0;
   for (int row = 0; row < taskModel->rowCount(); ++row) {
     const auto index = taskModel->index(row);
@@ -4194,12 +4536,18 @@ void TestTodoViewWindow::nativeGroupsWideAndNarrow() {
   window->redo();
   QCOMPARE(window->getLatestContent(), moved);
   QVERIFY(selectView(window, TodoViewKind::All));
-  auto *destination = control<QComboBox>(window, "todoDestination");
+  QPointer<QMenu> destination = openQuickAddListMenu(window);
+  const auto closeDestination = qScopeGuard([&] {
+    if (destination)
+      destination->close();
+  });
   QVERIFY(destination);
-  QCOMPARE(destination->itemText(destination->findData(QStringLiteral("id:work"))),
-           QStringLiteral("Projects / Work"));
-  QCOMPARE(destination->itemText(destination->findData(referenceList)),
-           QStringLiteral("Reference / Work"));
+  auto *workDestination = quickAddListAction(destination, QStringLiteral("id:work"));
+  auto *referenceDestination = quickAddListAction(destination, referenceList);
+  QVERIFY(workDestination && referenceDestination);
+  QCOMPARE(workDestination->text(), QStringLiteral("Projects / Work"));
+  QCOMPARE(referenceDestination->text(), QStringLiteral("Reference / Work"));
+  QTest::keyClick(destination, Qt::Key_Escape);
 
   editor->focusGroup(projectKey);
   QVERIFY(chooseGroupMenu(window, "todoUngroupListsAction"));
@@ -4733,6 +5081,13 @@ void TestTodoViewWindow::readOnlyNavigation() {
   QVERIFY(title && add && important && note);
   QVERIFY(title->isReadOnly() || !title->isEnabled());
   QVERIFY(add->isReadOnly() || !add->isEnabled());
+  auto *destination = control<QToolButton>(window, "todoSelectList");
+  auto *due = control<QToolButton>(window, "todoAddDueDate");
+  auto *addButton = control<QPushButton>(window, "todoAddButton");
+  QVERIFY(destination && due && addButton);
+  QVERIFY(!destination->isEnabled());
+  QVERIFY(!due->isEnabled());
+  QVERIFY(!addButton->isEnabled());
   QVERIFY(!important->isEnabled());
   QVERIFY(note->isReadOnly());
   auto *newGroup = control<QPushButton>(window, "todoNewGroup");
@@ -5007,12 +5362,16 @@ void TestTodoViewWindow::paneWidthsSurviveLayoutChanges() {
 
 void TestTodoViewWindow::taskClickTogglesDetails_data() {
   QTest::addColumn<bool>("readOnly");
-  QTest::newRow("editable") << false;
-  QTest::newRow("read-only") << true;
+  QTest::addColumn<bool>("filtered");
+  QTest::newRow("editable-list") << false << false;
+  QTest::newRow("read-only-list") << true << false;
+  QTest::newRow("editable-search") << false << true;
+  QTest::newRow("read-only-search") << true << true;
 }
 
 void TestTodoViewWindow::taskClickTogglesDetails() {
   QFETCH(bool, readOnly);
+  QFETCH(bool, filtered);
   createArea();
   m_area->resize(1400, 760);
   QVERIFY(openNote(QStringLiteral("click-details.todo")).isValid());
@@ -5021,6 +5380,10 @@ void TestTodoViewWindow::taskClickTogglesDetails() {
   if (readOnly)
     window->setMode(ViewWindowMode::Read);
   QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  auto *search = control<QLineEdit>(window, "todoSearch");
+  QVERIFY(search);
+  if (filtered)
+    QVERIFY(typeText(search, QStringLiteral("a")));
   auto *tasks = control<QListView>(window, "todoTasks");
   auto *details = control<QScrollArea>(window, "todoDetailsScroll");
   auto *title = control<QLineEdit>(window, "todoTitle");
@@ -5029,13 +5392,22 @@ void TestTodoViewWindow::taskClickTogglesDetails() {
   auto *controller = window->getController();
   auto *model = controller->getTaskModel();
   const auto source = window->getLatestContent();
+  if (filtered) {
+    QCOMPARE(controller->getSelectedItemKey(), QStringLiteral("id:alpha"));
+    QCOMPARE(tasks->currentIndex().row(), model->rowForKey(QStringLiteral("id:alpha")));
+    QVERIFY(model->rowForKey(QStringLiteral("id:beta")) >= 0);
+  }
+  QVERIFY(activate(tasks));
   const auto click = [&](const QString &p_key, bool p_double = false) {
     const auto index = model->index(model->rowForKey(p_key));
     QVERIFY(index.isValid());
-    QVERIFY(activate(tasks));
+    // Keep the real focus transition into details between repeated presses.
     tasks->scrollTo(index);
     const auto point = tasks->visualRect(index).center();
-    QTest::mouseClick(tasks->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+    auto *host = tasks->window();
+    const auto windowPoint = host->mapFromGlobal(tasks->viewport()->mapToGlobal(point));
+    QTest::mousePress(host->windowHandle(), Qt::LeftButton, Qt::NoModifier, windowPoint);
+    QTest::mouseRelease(host->windowHandle(), Qt::LeftButton, Qt::NoModifier, windowPoint);
     if (p_double) {
       QTest::mouseDClick(tasks->viewport(), Qt::LeftButton, Qt::NoModifier, point);
       QTest::mouseRelease(tasks->viewport(), Qt::LeftButton, Qt::NoModifier, point);
@@ -5048,15 +5420,23 @@ void TestTodoViewWindow::taskClickTogglesDetails() {
   click(QStringLiteral("id:alpha"));
   QTRY_VERIFY(!details->isVisible());
   QCOMPARE(controller->getSelectedItemKey(), QStringLiteral("id:alpha"));
+  QCOMPARE(tasks->currentIndex().row(), model->rowForKey(QStringLiteral("id:alpha")));
+  QCOMPARE(search->text(), filtered ? QStringLiteral("a") : QString());
+  QCOMPARE(controller->getProjection().m_search, search->text());
   QVERIFY(tasks->hasFocus());
   click(QStringLiteral("id:alpha"));
   QTRY_VERIFY(details->isVisible());
   QCOMPARE(details->width(), detailsWidth);
+  click(QStringLiteral("id:alpha"));
+  QTRY_VERIFY(!details->isVisible());
+  QCOMPARE(controller->getSelectedItemKey(), QStringLiteral("id:alpha"));
 
   // Selection changes on press, before the body-click signal is delivered.
   click(QStringLiteral("id:beta"));
   QTRY_VERIFY(details->isVisible());
   QCOMPARE(title->text(), QStringLiteral("Beta"));
+  QCOMPARE(controller->getSelectedItemKey(), QStringLiteral("id:beta"));
+  QCOMPARE(search->text(), filtered ? QStringLiteral("a") : QString());
   QVERIFY(openTask(window, QStringLiteral("id:beta")));
   QTRY_VERIFY(title->hasFocus());
   click(QStringLiteral("id:beta"), true);
@@ -5660,16 +6040,17 @@ void TestTodoViewWindow::unavailableSourceIsNotEmpty() {
   QVERIFY(!window.save());
 }
 
-void TestTodoViewWindow::plannedDueDoesNotLeak() {
+void TestTodoViewWindow::draftDueSurvivesProjections() {
   createArea();
   QVERIFY(openNote(QStringLiteral("due-scope.todo")).isValid());
   auto *window = current();
   QVERIFY(window);
   focusTasks(window);
   auto *controller = window->getController();
-  auto *chosen = control<QCheckBox>(window, "todoAddHasDue");
-  auto *date = control<QDateEdit>(window, "todoAddDue");
-  QVERIFY(chosen && date);
+  auto *date = control<QToolButton>(window, "todoAddDueDate");
+  auto *input = control<QLineEdit>(window, "todoAddTask");
+  QVERIFY(date && input);
+  const auto noDateTooltip = date->toolTip();
   struct Destination {
     TodoViewKind view;
     QString search;
@@ -5680,6 +6061,7 @@ void TestTodoViewWindow::plannedDueDoesNotLeak() {
       {TodoViewKind::All, {}, {}},
       {TodoViewKind::MyDay, {}, {}},
       {TodoViewKind::Important, {}, {}},
+      {TodoViewKind::Planned, {}, {}},
       {TodoViewKind::Planned, QStringLiteral("not-matching"), {}},
       {TodoViewKind::Planned, {}, QStringLiteral("work")},
       {TodoViewKind::Planned, QStringLiteral("not-matching"), QStringLiteral("work")}};
@@ -5688,22 +6070,36 @@ void TestTodoViewWindow::plannedDueDoesNotLeak() {
     controller->setSearch({});
     controller->setTagFilter({});
     QVERIFY(selectView(window, TodoViewKind::Planned));
-    QVERIFY(chosen->isVisible() && date->isVisible());
-    chosen->setChecked(true);
-    date->setDate(QDate::currentDate().addDays(9));
-    const auto before = window->getSourceEditor()->toPlainText();
+    QVERIFY(date->isVisible());
+    const auto due = QDate::currentDate().addDays(7);
+    QVERIFY(chooseButtonMenu(date, "todoAddDueNextWeekAction"));
+    const auto title = QStringLiteral("Dated draft %1").arg(++number);
+    QVERIFY(typeText(input, title));
+    const auto before = window->getLatestContent();
     QVERIFY(selectView(window, destination.view,
                        destination.view == TodoViewKind::List ? QStringLiteral("id:personal")
                                                               : QString()));
     controller->setSearch(destination.search);
     controller->setTagFilter(destination.tag);
-    QVERIFY(!chosen->isVisible() && !date->isVisible());
-    QCOMPARE(window->getSourceEditor()->toPlainText(), before);
-    QVERIFY(quickAdd(window, QStringLiteral("No inherited due %1").arg(++number)));
+    QVERIFY(date->isVisible());
+    QVERIFY(date->toolTip().contains(QLocale().toString(due, QLocale::ShortFormat)));
+    QCOMPARE(input->text(), title);
+    QCOMPARE(window->getLatestContent(), before);
+    QVERIFY(activate(input));
+    QTest::keyClick(input, Qt::Key_Return);
+    QVERIFY(input->text().isEmpty());
     const auto *created = controller->getDocument().findItem(controller->getSelectedItemKey());
     QVERIFY(created);
-    QVERIFY(!created->m_fields.m_due.isValid());
+    QCOMPARE(created->m_fields.m_title, title);
+    QCOMPARE(created->m_fields.m_due, due);
     QVERIFY(created->m_fields.m_tags.isEmpty());
+    QCOMPARE(date->toolTip(), noDateTooltip);
+    if (destination.view != TodoViewKind::Planned || !destination.search.isEmpty() ||
+        !destination.tag.isEmpty()) {
+      QVERIFY(quickAdd(window, QStringLiteral("Undated next draft %1").arg(number)));
+      created = controller->getDocument().findItem(controller->getSelectedItemKey());
+      QVERIFY(created && !created->m_fields.m_due.isValid());
+    }
   }
 }
 
