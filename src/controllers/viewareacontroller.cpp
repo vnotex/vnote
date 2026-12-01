@@ -3299,7 +3299,6 @@ void ViewAreaController::onViewWindowClosed(ID p_windowId, const QString &p_buff
               QJsonObject wsConf = wsSvc->getWorkspace(hiddenWsId);
               QJsonArray hiddenBufIds = wsConf.value(QStringLiteral("bufferIds")).toArray();
               QString curBuf = wsConf.value(QStringLiteral("currentBufferId")).toString();
-              m_currentWorkspaceId = hiddenWsId;
               for (int j = 0; j < hiddenBufIds.size(); ++j) {
                 QString bid = hiddenBufIds[j].toString();
                 if (!bid.isEmpty() && bufferSvc) {
@@ -3319,6 +3318,8 @@ void ViewAreaController::onViewWindowClosed(ID p_windowId, const QString &p_buff
               auto *wrapper = m_workspaces.take(p_workspaceId);
               delete wrapper;
             }
+            // Reconcile the restored selection even if focus already activated this workspace.
+            m_currentWorkspaceId.clear();
             setCurrentViewSplit(hiddenWsId, true);
           }
           // Else: no hidden workspaces, single split with empty workspace.
@@ -5005,7 +5006,6 @@ void ViewAreaController::switchWorkspace(const QString &p_currentWorkspaceId,
       qDebug() << "ViewAreaController::switchWorkspace: fresh workspace" << p_targetWorkspaceId
                << "buffers:" << bufferIds << "currentBufferId:" << currentBufferId;
 
-      m_currentWorkspaceId = p_targetWorkspaceId;
       for (int i = 0; i < bufferIds.size(); ++i) {
         QString bufferId = bufferIds[i].toString();
         if (!bufferId.isEmpty()) {
@@ -5024,6 +5024,8 @@ void ViewAreaController::switchWorkspace(const QString &p_currentWorkspaceId,
   }
 
   m_shouldPropagateToCore = wasPropagating;
+  // Reconcile after core propagation resumes, even if focus activated the target during restore.
+  m_currentWorkspaceId.clear();
   setCurrentViewSplit(p_targetWorkspaceId, true);
 }
 

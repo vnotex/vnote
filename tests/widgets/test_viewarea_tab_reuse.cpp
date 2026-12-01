@@ -9937,21 +9937,31 @@ void TestViewAreaTabReuse::workspaceOpenModes_data() {
   QTest::addColumn<bool>("reading");
   QTest::addColumn<QString>("saved");
   QTest::addColumn<bool>("startup");
-  QTest::newRow("uncached-saved-read") << false << QStringLiteral("Read") << false;
-  QTest::newRow("uncached-saved-edit") << true << QStringLiteral("Edit") << false;
-  QTest::newRow("uncached-default-read") << true << QString() << false;
-  QTest::newRow("uncached-default-edit") << false << QString() << false;
-  QTest::newRow("startup-legacy-read") << false << QString() << true;
-  QTest::newRow("startup-saved-edit") << true << QStringLiteral("Edit") << true;
+  QTest::addColumn<bool>("closeLast");
+  QTest::newRow("uncached-saved-read") << false << QStringLiteral("Read") << false << false;
+  QTest::newRow("uncached-saved-edit") << true << QStringLiteral("Edit") << false << false;
+  QTest::newRow("uncached-default-read") << true << QString() << false << false;
+  QTest::newRow("uncached-default-edit") << false << QString() << false << false;
+  QTest::newRow("close-last-saved-read") << false << QStringLiteral("Read") << false << true;
+  QTest::newRow("close-last-saved-edit") << true << QStringLiteral("Edit") << false << true;
+  QTest::newRow("close-last-default-read") << true << QString() << false << true;
+  QTest::newRow("close-last-default-edit") << false << QString() << false << true;
+  QTest::newRow("startup-legacy-read") << false << QString() << true << false;
+  QTest::newRow("startup-saved-edit") << true << QStringLiteral("Edit") << true << false;
 }
 
 void TestViewAreaTabReuse::workspaceOpenModes() {
   QFETCH(bool, reading);
   QFETCH(QString, saved);
   QFETCH(bool, startup);
+  QFETCH(bool, closeLast);
   QVERIFY(f->create(QStringLiteral("restored.md"), "# Restored mode\n"));
   const auto buffer = f->open(QStringLiteral("restored.md"));
   QVERIFY(buffer.isValid());
+  auto *original = f->current();
+  QVERIFY(original);
+  ViewWindow2 *publishedWindow = nullptr;
+  QString publishedWorkspace;
   const auto main = f->workspace();
   QString target = main;
   if (!startup) {
@@ -9960,6 +9970,8 @@ void TestViewAreaTabReuse::workspaceOpenModes() {
     QVERIFY(!target.isEmpty() && target != main);
     f->controller()->switchWorkspace(target, main);
     QCOMPARE(f->workspace(), main);
+    QCOMPARE(f->current(), original);
+    QCOMPARE(f->workspaces->getCurrentWorkspace(), main);
     QVERIFY(f->workspaces->addBuffer(target, buffer.id()));
     QVERIFY(f->workspaces->setCurrentBuffer(target, buffer.id()));
   }
@@ -9982,7 +9994,17 @@ void TestViewAreaTabReuse::workspaceOpenModes() {
     f->area->restoreSession();
   } else {
     QVERIFY(f->area->getViewWindowIdsForWorkspace(target).isEmpty());
-    f->controller()->switchWorkspace(main, target);
+    const auto observer =
+        connect(f->controller(), &ViewAreaController::currentViewWindowChanged, this, [&]() {
+          publishedWindow = f->current();
+          publishedWorkspace = f->workspace();
+        });
+    const auto disconnectObserver = qScopeGuard([observer]() { QObject::disconnect(observer); });
+    if (closeLast) {
+      QVERIFY(f->controller()->closeViewWindow(original->getViewWindowId(), true));
+    } else {
+      f->controller()->switchWorkspace(main, target);
+    }
   }
   QCOMPARE(f->workspace(), target);
   auto *split = f->area->getCurrentViewSplit();
@@ -9991,6 +10013,14 @@ void TestViewAreaTabReuse::workspaceOpenModes() {
   auto *window = split->getCurrentViewWindow();
   QVERIFY(window && window->isVisible());
   QCOMPARE(window->getBuffer().id(), buffer.id());
+  QCOMPARE(f->current(), window);
+  QCOMPARE(f->controller()->getCurrentWindowId(), window->getViewWindowId());
+  QCOMPARE(f->workspaces->getCurrentWorkspace(), target);
+  QCOMPARE(f->coreCurrent(target), buffer.id());
+  if (!startup) {
+    QCOMPARE(publishedWindow, window);
+    QCOMPARE(publishedWorkspace, target);
+  }
   const bool expectedRead = saved.isEmpty() ? (startup || reading) : saved == QLatin1String("Read");
   QCOMPARE(window->getMode(), expectedRead ? ViewWindowMode::Read : ViewWindowMode::Edit);
   auto *editor = window->findChild<MarkdownEditor *>();
