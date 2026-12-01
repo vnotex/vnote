@@ -12419,6 +12419,38 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::UnitedEntryAlias</name>
     <message>
+        <source>Search for files by name in current notebook</source>
+        <translation>현재 노트북에서 이름으로 파일 검색</translation>
+    </message>
+    <message>
+        <source>Search for files by name in all notebooks</source>
+        <translation>모든 노트북에서 이름으로 파일 검색</translation>
+    </message>
+    <message>
+        <source>Search for files by content in current notebook</source>
+        <translation>현재 노트북에서 내용으로 파일 검색</translation>
+    </message>
+    <message>
+        <source>Search for files by content in all notebooks</source>
+        <translation>모든 노트북에서 내용으로 파일 검색</translation>
+    </message>
+    <message>
+        <source>Search for files by content in open buffers</source>
+        <translation>열린 버퍼에서 내용으로 파일 검색</translation>
+    </message>
+    <message>
+        <source>Search for files by name in current folder</source>
+        <translation>현재 폴더에서 이름으로 파일 검색</translation>
+    </message>
+    <message>
+        <source>Search for files by tag in current notebook</source>
+        <translation>현재 노트북에서 태그로 파일 검색</translation>
+    </message>
+    <message>
+        <source>Search for files by tag in all notebooks</source>
+        <translation>모든 노트북에서 태그로 파일 검색</translation>
+    </message>
+    <message>
         <location filename="../../../unitedentry/unitedentryalias.cpp" line="+24"/>
         <source>[Alias] </source>
         <translation>[별칭] </translation>

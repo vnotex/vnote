@@ -8,6 +8,7 @@ add_qt_test(test_findunitedentry
     ${CMAKE_SOURCE_DIR}/src/unitedentry/iunitedentry.cpp
     ${CMAKE_SOURCE_DIR}/src/unitedentry/helpunitedentry.h
     ${CMAKE_SOURCE_DIR}/src/unitedentry/unitedentryalias.h
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/unitedentryalias.cpp
     ${CMAKE_SOURCE_DIR}/src/unitedentry/tasksunitedentry.h
     ${CMAKE_SOURCE_DIR}/src/utils/processutils.cpp
     ${CMAKE_SOURCE_DIR}/src/unitedentry/unitedentrymgr.cpp
@@ -21,6 +22,11 @@ add_qt_test(test_findunitedentry
     vxcore
     Qt6::Widgets
   GUILESS
+)
+
+add_dependencies(test_findunitedentry lrelease)
+target_compile_definitions(test_findunitedentry PRIVATE
+  VNOTE_TRANSLATIONS_DIR="${CMAKE_BINARY_DIR}/src/translations"
 )
 
 if(MSVC)

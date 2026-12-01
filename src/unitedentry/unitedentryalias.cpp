@@ -21,13 +21,14 @@ UnitedEntryAlias::UnitedEntryAlias(const QJsonObject &p_obj, UnitedEntryMgr *p_m
                        p_obj[QStringLiteral("value")].toString(), p_mgr, p_parent) {}
 
 QString UnitedEntryAlias::description() const {
-  return tr("[Alias] ") + IUnitedEntry::description();
+  const auto source = IUnitedEntry::description();
+  return tr("[Alias] ") + (source.isEmpty() ? source : tr(source.toUtf8().constData()));
 }
 
 QJsonObject UnitedEntryAlias::toJson() const {
   QJsonObject obj;
   obj[QStringLiteral("name")] = name();
-  obj[QStringLiteral("description")] = description();
+  obj[QStringLiteral("description")] = IUnitedEntry::description();
   obj[QStringLiteral("value")] = m_value;
   return obj;
 }

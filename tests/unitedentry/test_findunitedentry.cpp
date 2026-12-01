@@ -2,11 +2,14 @@
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QScopeGuard>
+#include <QTranslator>
 
 #include <controllers/searchcontroller.h>
 #include <core/nodeidentifier.h>
 #include <core/servicelocator.h>
 #include <unitedentry/findunitedentry.h>
+#include <unitedentry/unitedentryalias.h>
 #include <unitedentry/unitedentryhelper.h>
 #include <unitedentry/unitedentrymgr.h>
 #include <utils/processutils.h>
@@ -52,6 +55,8 @@ private slots:
   void testFilenameInput();
   void testEntryListInput_data();
   void testEntryListInput();
+  void testAliasTranslation_data();
+  void testAliasTranslation();
 
 private:
   static void setupParser(QCommandLineParser &p_parser);
@@ -400,6 +405,78 @@ void TestFindUnitedEntry::testEntryListInput() {
   QCOMPARE(entry.m_isCommand, isCommand);
   QVERIFY(entry.m_name.isEmpty());
   QVERIFY(entry.m_args.isEmpty());
+}
+
+void TestFindUnitedEntry::testAliasTranslation_data() {
+  QTest::addColumn<QString>("catalog");
+  QTest::addColumn<QString>("prefix");
+  QTest::addColumn<QStringList>("descriptions");
+  QTest::newRow("Chinese") << QStringLiteral("vnote_zh_CN") << QStringLiteral("[别名] ")
+                           << QStringList{QStringLiteral("按名称搜索当前笔记本中的文件"),
+                                          QStringLiteral("按名称搜索所有笔记本中的文件"),
+                                          QStringLiteral("按内容搜索当前笔记本中的文件"),
+                                          QStringLiteral("按内容搜索所有笔记本中的文件"),
+                                          QStringLiteral("按内容搜索已打开缓冲区中的文件"),
+                                          QStringLiteral("按名称搜索当前文件夹中的文件"),
+                                          QStringLiteral("按标签搜索当前笔记本中的文件"),
+                                          QStringLiteral("按标签搜索所有笔记本中的文件")};
+  QTest::newRow("Japanese") << QStringLiteral("vnote_ja") << QStringLiteral("[エイリアス] ")
+                            << QStringList{
+                                   QStringLiteral("現在のノートブック内のファイルを名前で検索"),
+                                   QStringLiteral("すべてのノートブック内のファイルを名前で検索"),
+                                   QStringLiteral("現在のノートブック内のファイルを内容で検索"),
+                                   QStringLiteral("すべてのノートブック内のファイルを内容で検索"),
+                                   QStringLiteral("開いているバッファ内のファイルを内容で検索"),
+                                   QStringLiteral("現在のフォルダー内のファイルを名前で検索"),
+                                   QStringLiteral("現在のノートブック内のファイルをタグで検索"),
+                                   QStringLiteral("すべてのノートブック内のファイルをタグで検索")};
+  QTest::newRow("Korean") << QStringLiteral("vnote_ko") << QStringLiteral("[별칭] ")
+                          << QStringList{QStringLiteral("현재 노트북에서 이름으로 파일 검색"),
+                                         QStringLiteral("모든 노트북에서 이름으로 파일 검색"),
+                                         QStringLiteral("현재 노트북에서 내용으로 파일 검색"),
+                                         QStringLiteral("모든 노트북에서 내용으로 파일 검색"),
+                                         QStringLiteral("열린 버퍼에서 내용으로 파일 검색"),
+                                         QStringLiteral("현재 폴더에서 이름으로 파일 검색"),
+                                         QStringLiteral("현재 노트북에서 태그로 파일 검색"),
+                                         QStringLiteral("모든 노트북에서 태그로 파일 검색")};
+}
+
+void TestFindUnitedEntry::testAliasTranslation() {
+  QFETCH(QString, catalog);
+  QFETCH(QString, prefix);
+  QFETCH(QStringList, descriptions);
+  const QStringList sources{QStringLiteral("Search for files by name in current notebook"),
+                            QStringLiteral("Search for files by name in all notebooks"),
+                            QStringLiteral("Search for files by content in current notebook"),
+                            QStringLiteral("Search for files by content in all notebooks"),
+                            QStringLiteral("Search for files by content in open buffers"),
+                            QStringLiteral("Search for files by name in current folder"),
+                            QStringLiteral("Search for files by tag in current notebook"),
+                            QStringLiteral("Search for files by tag in all notebooks")};
+  QTranslator translator;
+  QVERIFY(translator.load(catalog, QString::fromUtf8(VNOTE_TRANSLATIONS_DIR)));
+  const auto removeTranslator =
+      qScopeGuard([&]() { QCoreApplication::removeTranslator(&translator); });
+  for (qsizetype i = 0; i < sources.size(); ++i) {
+    const QJsonObject json{{QStringLiteral("name"), QStringLiteral("n")},
+                           {QStringLiteral("description"), sources.at(i)},
+                           {QStringLiteral("value"), QStringLiteral("find --scope notebook")}};
+    // The configuration and alias may already exist when translators are installed.
+    UnitedEntryAlias alias(json, nullptr);
+    QCOMPARE(alias.description(), QStringLiteral("[Alias] ") + sources.at(i));
+    QVERIFY(QCoreApplication::installTranslator(&translator));
+    QCOMPARE(alias.description(), prefix + descriptions.at(i));
+    QCOMPARE(alias.toJson(), json);
+    UnitedEntryAlias reloaded(alias.toJson(), nullptr);
+    QCOMPARE(reloaded.description(), prefix + descriptions.at(i));
+    UnitedEntryAlias custom(QStringLiteral("mine"), QStringLiteral("My search 日本語"),
+                            QStringLiteral("history"), nullptr);
+    QCOMPARE(custom.description(), prefix + QStringLiteral("My search 日本語"));
+    UnitedEntryAlias blank(QStringLiteral("blank"), QString(), QStringLiteral("history"), nullptr);
+    QCOMPARE(blank.description(), prefix);
+    QVERIFY(QCoreApplication::removeTranslator(&translator));
+    QCOMPARE(alias.description(), QStringLiteral("[Alias] ") + sources.at(i));
+  }
 }
 
 } // namespace tests

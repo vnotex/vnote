@@ -4,8 +4,8 @@
 #include <core/configmgr2.h>
 #include <core/coreconfig.h>
 #include <core/mainconfig.h>
-#include <core/sessionconfig.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/sessionconfig.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/iconutils.h>
 #include <unitedentry/entrywidgetfactory.h>
@@ -42,36 +42,6 @@ void HelpUnitedEntry::processInternal(
     const QString &, const std::function<void(const QSharedPointer<QWidget> &)> &) {
   emit finished();
 }
-
-UnitedEntryAlias::UnitedEntryAlias(const QString &p_name, const QString &p_description,
-                                   const QString &p_value, UnitedEntryMgr *p_mgr, QObject *p_parent)
-    : IUnitedEntry(p_name, p_description, p_mgr, p_parent), m_value(p_value) {
-  Q_UNUSED(m_value);
-}
-
-UnitedEntryAlias::UnitedEntryAlias(const QJsonObject &, UnitedEntryMgr *p_mgr, QObject *p_parent)
-    : IUnitedEntry(QStringLiteral("alias"), QString(), p_mgr, p_parent) {}
-
-QString UnitedEntryAlias::description() const { return IUnitedEntry::description(); }
-
-QJsonObject UnitedEntryAlias::toJson() const { return QJsonObject(); }
-
-void UnitedEntryAlias::initOnFirstProcess() {}
-
-void UnitedEntryAlias::processInternal(
-    const QString &, const std::function<void(const QSharedPointer<QWidget> &)> &) {
-  emit finished();
-}
-
-bool UnitedEntryAlias::isOngoing() const { return false; }
-
-void UnitedEntryAlias::setOngoing(bool) {}
-
-void UnitedEntryAlias::handleAction(Action) {}
-
-QSharedPointer<QWidget> UnitedEntryAlias::currentPopupWidget() const { return {}; }
-
-bool UnitedEntryAlias::isAliasOf(const IUnitedEntry *) const { return false; }
 
 QString ThemeService::getIconFile(const QString &p_icon) const { return p_icon; }
 

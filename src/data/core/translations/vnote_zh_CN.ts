@@ -13922,6 +13922,38 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::UnitedEntryAlias</name>
     <message>
+        <source>Search for files by name in current notebook</source>
+        <translation>按名称搜索当前笔记本中的文件</translation>
+    </message>
+    <message>
+        <source>Search for files by name in all notebooks</source>
+        <translation>按名称搜索所有笔记本中的文件</translation>
+    </message>
+    <message>
+        <source>Search for files by content in current notebook</source>
+        <translation>按内容搜索当前笔记本中的文件</translation>
+    </message>
+    <message>
+        <source>Search for files by content in all notebooks</source>
+        <translation>按内容搜索所有笔记本中的文件</translation>
+    </message>
+    <message>
+        <source>Search for files by content in open buffers</source>
+        <translation>按内容搜索已打开缓冲区中的文件</translation>
+    </message>
+    <message>
+        <source>Search for files by name in current folder</source>
+        <translation>按名称搜索当前文件夹中的文件</translation>
+    </message>
+    <message>
+        <source>Search for files by tag in current notebook</source>
+        <translation>按标签搜索当前笔记本中的文件</translation>
+    </message>
+    <message>
+        <source>Search for files by tag in all notebooks</source>
+        <translation>按标签搜索所有笔记本中的文件</translation>
+    </message>
+    <message>
         <location filename="../../../unitedentry/unitedentryalias.cpp" line="+24"/>
         <source>[Alias] </source>
         <translation>[别名] </translation>

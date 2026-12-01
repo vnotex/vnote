@@ -86,6 +86,9 @@ private slots:
   void testUnitedEntryMigration_respectsVersionBoundary_data();
   void testUnitedEntryMigration_respectsVersionBoundary();
   void testUnitedEntryMigration_persistsAndDoesNotRepeatOnRestart();
+  void testUnitedEntryDescriptionMigration_data();
+  void testUnitedEntryDescriptionMigration();
+  void testUnitedEntryDescriptionMigration_persistsAndRestarts();
   void testDefaultOpenModeMigration_data();
   void testDefaultOpenModeMigration();
   void testDefaultOpenModeMigration_persistsAndPreservesLaterChoice();
@@ -1194,6 +1197,121 @@ void TestConfigMgr2::testUnitedEntryMigration_persistsAndDoesNotRepeatOnRestart(
     QVERIFY(!restarted.isVersionChanged());
     restarted.initAfterQtAppStarted();
     QCOMPARE(restarted.getCoreConfig().getUnitedEntryAlias(), oldAliases);
+  }
+}
+
+void TestConfigMgr2::testUnitedEntryDescriptionMigration_data() {
+  QTest::addColumn<QString>("previousVersion");
+  QTest::addColumn<bool>("migrates");
+  QTest::newRow("previous-release") << QStringLiteral("4.15.2") << true;
+  QTest::newRow("older-release") << QStringLiteral("4.14.1") << true;
+  QTest::newRow("missing-version") << QString() << true;
+  QTest::newRow("invalid-version") << QStringLiteral("unknown") << true;
+  QTest::newRow("boundary") << QStringLiteral("4.15.3") << false;
+  QTest::newRow("newer-version") << QStringLiteral("4.16.0") << false;
+}
+
+void TestConfigMgr2::testUnitedEntryDescriptionMigration() {
+  QFETCH(QString, previousVersion);
+  QFETCH(bool, migrates);
+  MainConfig config(m_configMgr);
+  auto &core = config.getCoreConfig();
+  const auto defaults = core.getUnitedEntryAlias();
+  QJsonArray aliases;
+  for (const auto &value : defaults) {
+    auto alias = value.toObject();
+    alias.remove(QStringLiteral("description"));
+    aliases.append(alias);
+  }
+  auto lower = aliases.at(0).toObject();
+  lower.insert(QStringLiteral("extra"), QStringLiteral("keep"));
+  aliases[0] = lower;
+  auto customDescription = aliases.at(1).toObject();
+  customDescription.insert(QStringLiteral("description"), QStringLiteral("My search"));
+  aliases[1] = customDescription;
+  auto customCommand = aliases.at(2).toObject();
+  customCommand.insert(QStringLiteral("value"), QStringLiteral("history"));
+  aliases[2] = customCommand;
+  auto blank = aliases.at(3).toObject();
+  blank.insert(QStringLiteral("description"), QString());
+  aliases[3] = blank;
+  auto nullDescription = aliases.at(4).toObject();
+  nullDescription.insert(QStringLiteral("description"), QJsonValue::Null);
+  aliases[4] = nullDescription;
+  aliases.append(QJsonObject{
+      {QStringLiteral("name"), QStringLiteral("B")},
+      {QStringLiteral("value"), QStringLiteral("find --scope buffer --object content")}});
+  auto expected = aliases;
+  if (migrates) {
+    for (const auto index : {0, 5, 6, 7}) {
+      auto alias = expected.at(index).toObject();
+      alias.insert(QStringLiteral("description"),
+                   defaults.at(index).toObject().value(QStringLiteral("description")));
+      expected[index] = alias;
+    }
+  }
+  core.setUnitedEntryAlias(aliases);
+  config.doVersionSpecificOverride(previousVersion);
+  QCOMPARE(core.getUnitedEntryAlias(), expected);
+  config.doVersionSpecificOverride(previousVersion);
+  QCOMPARE(core.getUnitedEntryAlias(), expected);
+  MainConfig reloaded(m_configMgr);
+  reloaded.fromJson(config.toJson());
+  QCOMPARE(reloaded.getCoreConfig().getUnitedEntryAlias(), expected);
+  core.setUnitedEntryAlias(QJsonArray());
+  config.doVersionSpecificOverride(previousVersion);
+  QVERIFY(core.getUnitedEntryAlias().isEmpty());
+}
+
+void TestConfigMgr2::testUnitedEntryDescriptionMigration_persistsAndRestarts() {
+  const auto originalMain = m_configService->getConfigByName(DataLocation::App, "vnotex");
+  const auto originalSession = m_configService->getConfigByName(DataLocation::Local, "session");
+  const auto restore = qScopeGuard([&]() {
+    m_configService->updateConfigByName(DataLocation::App, "vnotex", originalMain);
+    m_configService->updateConfigByName(DataLocation::Local, "session", originalSession);
+  });
+  const QJsonObject legacyAlias{
+      {QStringLiteral("name"), QStringLiteral("n")},
+      {QStringLiteral("value"), QStringLiteral("find --scope notebook --object name")}};
+  const QJsonArray legacy{legacyAlias};
+  auto describedAlias = legacyAlias;
+  describedAlias.insert(QStringLiteral("description"),
+                        QStringLiteral("Search for files by name in current notebook"));
+  const QJsonArray described{describedAlias};
+  const QJsonObject onDisk{
+      {QStringLiteral("metadata"),
+       QJsonObject{{QStringLiteral("version"), QStringLiteral("4.15.1")}}},
+      {QStringLiteral("core"), QJsonObject{{QStringLiteral("unitedEntry"),
+                                            QJsonObject{{QStringLiteral("alias"), legacy}}}}}};
+  QVERIFY(!m_configService->updateConfigByName(DataLocation::App, "vnotex", onDisk));
+  TempDirFixture tmp;
+  QVERIFY(tmp.isValid());
+  const auto fixture = buildExtraDataFixture(tmp);
+  {
+    ConfigMgr2 mgr(m_configService);
+    mgr.setExtraDataSourceRootOverrideForTesting(fixture);
+    mgr.init();
+    QCOMPARE(mgr.getCoreConfig().getUnitedEntryAlias(), legacy);
+    mgr.initAfterQtAppStarted();
+    QCOMPARE(mgr.getCoreConfig().getUnitedEntryAlias(), described);
+  }
+  {
+    ConfigMgr2 restarted(m_configService);
+    restarted.setExtraDataSourceRootOverrideForTesting(fixture);
+    restarted.init();
+    QVERIFY(!restarted.isVersionChanged());
+    restarted.initAfterQtAppStarted();
+    QCOMPARE(restarted.getCoreConfig().getUnitedEntryAlias(), described);
+    describedAlias.insert(QStringLiteral("description"), QString());
+    restarted.getCoreConfig().setUnitedEntryAlias(QJsonArray{describedAlias});
+  }
+  {
+    ConfigMgr2 restarted(m_configService);
+    restarted.setExtraDataSourceRootOverrideForTesting(fixture);
+    restarted.init();
+    QVERIFY(!restarted.isVersionChanged());
+    restarted.initAfterQtAppStarted();
+    QCOMPARE(restarted.getCoreConfig().getUnitedEntryAlias(), QJsonArray{describedAlias});
   }
 }
 

@@ -13922,6 +13922,38 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::UnitedEntryAlias</name>
     <message>
+        <source>Search for files by name in current notebook</source>
+        <translation>現在のノートブック内のファイルを名前で検索</translation>
+    </message>
+    <message>
+        <source>Search for files by name in all notebooks</source>
+        <translation>すべてのノートブック内のファイルを名前で検索</translation>
+    </message>
+    <message>
+        <source>Search for files by content in current notebook</source>
+        <translation>現在のノートブック内のファイルを内容で検索</translation>
+    </message>
+    <message>
+        <source>Search for files by content in all notebooks</source>
+        <translation>すべてのノートブック内のファイルを内容で検索</translation>
+    </message>
+    <message>
+        <source>Search for files by content in open buffers</source>
+        <translation>開いているバッファ内のファイルを内容で検索</translation>
+    </message>
+    <message>
+        <source>Search for files by name in current folder</source>
+        <translation>現在のフォルダー内のファイルを名前で検索</translation>
+    </message>
+    <message>
+        <source>Search for files by tag in current notebook</source>
+        <translation>現在のノートブック内のファイルをタグで検索</translation>
+    </message>
+    <message>
+        <source>Search for files by tag in all notebooks</source>
+        <translation>すべてのノートブック内のファイルをタグで検索</translation>
+    </message>
+    <message>
         <location filename="../../../unitedentry/unitedentryalias.cpp" line="+24"/>
         <source>[Alias] </source>
         <translation>[エイリアス] </translation>

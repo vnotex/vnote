@@ -165,6 +165,14 @@ objects and order, and preserves an empty alias list. Individual deletions in ol
 cannot be distinguished from aliases that those releases never supplied. Same-version launches
 do not migrate; no application version bump is part of this fix.
 
+Default alias descriptions are translation sources, translated by `UnitedEntryAlias` when
+displayed, not during configuration construction (which precedes translator loading).
+The `4.15.3` migration fills only absent descriptions on aliases whose case-sensitive name
+and command still match a bundled default. Custom and explicitly empty descriptions, extra
+fields, ordering, removed aliases and empty lists are preserved. Source descriptions remain
+in saved JSON so changing the interface language after restart works. No version bump is
+included: profiles stamped `4.15.2` migrate on their next version change.
+
 `SessionConfig::doVersionSpecificOverride(previousVersion)` seeds the shared Quick Note default
 when the loaded scheme list is empty and the previous version is below `4.14.2`. Missing legacy
 keys also load as empty; nonempty custom lists are unchanged. Legacy empty lists cannot be
