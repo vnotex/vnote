@@ -1096,6 +1096,14 @@ private slots:
   void init();
   void cleanup();
   void missingPreferenceAndBackgroundOpen();
+  void ordinaryOpenModes_data();
+  void ordinaryOpenModes();
+  void explicitOpenModes_data();
+  void explicitOpenModes();
+  void splitOpenModes_data();
+  void splitOpenModes();
+  void workspaceOpenModes_data();
+  void workspaceOpenModes();
   void warmReaderTabSwitching();
   void sourcePositionEditorViews_data();
   void sourcePositionEditorViews();
@@ -7993,7 +8001,9 @@ void TestViewAreaTabReuse::previewOutsideClickDismissal() {
       "[C](c.md)\n\n[Here](#reader-first-source)\n\n# Reader-first source\n");
   QVERIFY(f->create(QStringLiteral("reader.md"), readerBytes));
   {
-    const auto initial = f->buffers->openBuffer(f->node(QStringLiteral("reader.md")));
+    FileOpenSettings settings;
+    settings.m_mode = ViewWindowMode::Read;
+    const auto initial = f->buffers->openBuffer(f->node(QStringLiteral("reader.md")), settings);
     QVERIFY(initial.isValid());
     const QPointer<ViewWindow2> readerSource(f->current());
     QVERIFY(!readerSource->findChild<MarkdownEditor *>());
@@ -9745,6 +9755,252 @@ void TestViewAreaTabReuse::previewQuitCancellationBeforeSession() {
   QVERIFY(f->controller()->closeAllPreviewWorkspaces());
   QVERIFY(save.accepted());
   QTRY_COMPARE(readBytes(f->absolute(QStringLiteral("b.txt"))), draft.toUtf8());
+}
+
+void TestViewAreaTabReuse::ordinaryOpenModes_data() {
+  QTest::addColumn<bool>("reading");
+  QTest::addColumn<bool>("typst");
+  QTest::addColumn<QString>("route");
+  for (bool reading : {false, true}) {
+    for (bool typst : {false, true}) {
+      for (const auto &route :
+           {QStringLiteral("new"), QStringLiteral("reuse"), QStringLiteral("variant"),
+            QStringLiteral("context"), QStringLiteral("preview"), QStringLiteral("detached")}) {
+        const auto name = (reading ? "read-" : "edit-") +
+                          QByteArray(typst ? "typst-" : "markdown-") + route.toUtf8();
+        QTest::newRow(name.constData()) << reading << typst << route;
+      }
+    }
+  }
+}
+
+void TestViewAreaTabReuse::ordinaryOpenModes() {
+  QFETCH(bool, reading);
+  QFETCH(bool, typst);
+  QFETCH(QString, route);
+  const auto mode = reading ? ViewWindowMode::Read : ViewWindowMode::Edit;
+  const auto previous = reading ? ViewWindowMode::Edit : ViewWindowMode::Read;
+  const auto suffix = typst ? QStringLiteral(".typst") : QStringLiteral(".md");
+  const auto first = QStringLiteral("first") + suffix;
+  const auto next = QStringLiteral("next") + suffix;
+  QVERIFY(f->create(first, typst ? "= First\n" : "# First\n"));
+  QVERIFY(f->create(next, typst ? "= Next\n" : "# Next\n"));
+  f->config->getCoreConfig().setDefaultOpenMode(previous);
+  f->config->getEditorConfig().setLinkPreviewEnabled(true);
+  const auto original = f->buffers->openBuffer(f->node(first));
+  QVERIFY(original.isValid());
+  QPointer<ViewWindow2> source(f->current());
+  QVERIFY(source);
+  QCOMPARE(source->getMode(), previous);
+  const auto main = f->workspace();
+  FileOpenSettings settings;
+  if (route == QLatin1String("variant"))
+    settings = FileOpenSettings::fromVariantMap(QVariantMap());
+  else if (route == QLatin1String("context") || route == QLatin1String("preview"))
+    settings = source->getLinkOpenSettings(route == QLatin1String("context"));
+  else if (route == QLatin1String("detached"))
+    settings.m_detachedView = true;
+  if (route == QLatin1String("reuse"))
+    f->reuse();
+  // Capture the ordinary intent before changing the preference: resolution is at open time.
+  f->config->getCoreConfig().setDefaultOpenMode(mode);
+  const auto buffer = f->buffers->openBuffer(f->node(next), settings);
+  QVERIFY(buffer.isValid());
+  f->controller()->resetCliDetachedBatch();
+  ViewWindow2 *window = f->current();
+  QString destination = f->workspace();
+  if (route == QLatin1String("detached")) {
+    window = nullptr;
+    for (auto *widget : QApplication::topLevelWidgets()) {
+      auto *host = qobject_cast<DetachedWindow *>(widget);
+      if (host && host->getViewSplit()->getCurrentViewWindow()->getBuffer().id() == buffer.id()) {
+        window = host->getViewSplit()->getCurrentViewWindow();
+        destination = host->getWorkspaceId();
+      }
+    }
+  }
+  QVERIFY(window);
+  QCOMPARE(window->getBuffer().id(), buffer.id());
+  QCOMPARE(window->getMode(), mode);
+  QVERIFY(window->isVisible());
+  if (typst) {
+    auto *editor = window->findChild<vte::VTypstEditor *>();
+    QVERIFY(editor);
+    QCOMPARE(editor->mode(),
+             reading ? vte::VTypstEditor::Mode::Read : vte::VTypstEditor::Mode::Edit);
+    QCOMPARE(editor->getTextEditor()->getTextEdit()->isVisible(), !reading);
+  } else {
+    auto *editor = window->findChild<MarkdownEditor *>();
+    if (reading) {
+      QVERIFY(!editor || !editor->isVisible());
+      auto *viewer = window->findChild<MarkdownViewer *>();
+      QTRY_VERIFY(viewer && viewer->isVisible());
+    } else {
+      QVERIFY(editor && editor->isVisible());
+    }
+  }
+  if (route == QLatin1String("reuse")) {
+    QCOMPARE(window, source.data());
+    QCOMPARE(f->tabs(), 1);
+  } else {
+    QVERIFY(source && window != source);
+    QCOMPARE(source->getMode(), previous);
+  }
+  if (route == QLatin1String("preview"))
+    QCOMPARE(destination, f->area->previewWorkspaceForWindow(source->getViewWindowId()));
+  if (route == QLatin1String("detached")) {
+    QCOMPARE(f->workspace(), main);
+    QCOMPARE(f->current(), source.data());
+    // Targeting an existing detached destination must also resolve a fresh ordinary intent.
+    FileOpenSettings targeted;
+    targeted.m_targetWorkspaceId = destination;
+    f->config->getCoreConfig().setDefaultOpenMode(previous);
+    QVERIFY(f->buffers->openBuffer(original.nodeId(), targeted).isValid());
+    for (auto *widget : QApplication::topLevelWidgets()) {
+      auto *host = qobject_cast<DetachedWindow *>(widget);
+      if (host && host->getWorkspaceId() == destination) {
+        QCOMPARE(host->getViewSplit()->getCurrentViewWindow()->getBuffer().id(), original.id());
+        QCOMPARE(host->getViewSplit()->getCurrentViewWindow()->getMode(), previous);
+      }
+    }
+  }
+}
+
+void TestViewAreaTabReuse::explicitOpenModes_data() {
+  QTest::addColumn<bool>("reading");
+  QTest::addColumn<bool>("force");
+  QTest::addColumn<bool>("typst");
+  for (bool reading : {false, true})
+    for (bool force : {false, true})
+      for (bool typst : {false, true}) {
+        const auto name = QByteArray(reading ? "read-" : "edit-") +
+                          (force ? "forced-" : "unforced-") + (typst ? "typst" : "markdown");
+        QTest::newRow(name.constData()) << reading << force << typst;
+      }
+}
+
+void TestViewAreaTabReuse::explicitOpenModes() {
+  QFETCH(bool, reading);
+  QFETCH(bool, force);
+  QFETCH(bool, typst);
+  const auto requested = reading ? ViewWindowMode::Read : ViewWindowMode::Edit;
+  const auto opposite = reading ? ViewWindowMode::Edit : ViewWindowMode::Read;
+  f->config->getCoreConfig().setDefaultOpenMode(opposite);
+  const auto name = typst ? QStringLiteral("explicit.typst") : QStringLiteral("explicit.md");
+  QVERIFY(f->create(name, typst ? "= Explicit mode\n" : "# Explicit mode\n"));
+  FileOpenSettings settings;
+  settings.m_mode = requested;
+  settings.m_forceMode = force;
+  const auto buffer = f->buffers->openBuffer(f->node(name), settings);
+  QVERIFY(buffer.isValid());
+  auto *window = f->current();
+  QVERIFY(window && window->isVisible());
+  QCOMPARE(window->getMode(), requested);
+  settings.m_mode = opposite;
+  QVERIFY(f->buffers->openBuffer(buffer.nodeId(), settings).isValid());
+  QCOMPARE(f->current(), window);
+  QCOMPARE(f->tabs(), 1);
+  QCOMPARE(window->getMode(), force ? opposite : requested);
+  // Unspecified, unforced duplicates never override a user's existing view.
+  f->config->getCoreConfig().setDefaultOpenMode(force ? requested : opposite);
+  QVERIFY(f->buffers->openBuffer(buffer.nodeId()).isValid());
+  QCOMPARE(f->current(), window);
+  QCOMPARE(window->getMode(), force ? opposite : requested);
+}
+
+void TestViewAreaTabReuse::splitOpenModes_data() {
+  QTest::addColumn<bool>("reading");
+  QTest::newRow("read") << true;
+  QTest::newRow("edit") << false;
+}
+
+void TestViewAreaTabReuse::splitOpenModes() {
+  QFETCH(bool, reading);
+  QVERIFY(f->create(QStringLiteral("split.md"), "# Split mode\n"));
+  const auto buffer = f->open(QStringLiteral("split.md"));
+  QVERIFY(buffer.isValid());
+  auto *source = f->current();
+  const auto mode = reading ? ViewWindowMode::Read : ViewWindowMode::Edit;
+  const auto opposite = reading ? ViewWindowMode::Edit : ViewWindowMode::Read;
+  source->setMode(opposite);
+  f->config->getCoreConfig().setDefaultOpenMode(mode);
+  f->controller()->splitViewSplit(f->workspace(), Direction::Right, true);
+  QCOMPARE(f->area->getViewSplitCount(), 2);
+  auto *copy = f->current();
+  QVERIFY(copy && copy != source && copy->isVisible());
+  QCOMPARE(copy->getBuffer().id(), buffer.id());
+  QCOMPARE(copy->getMode(), mode);
+  QCOMPARE(source->getMode(), opposite);
+}
+
+void TestViewAreaTabReuse::workspaceOpenModes_data() {
+  QTest::addColumn<bool>("reading");
+  QTest::addColumn<QString>("saved");
+  QTest::addColumn<bool>("startup");
+  QTest::newRow("uncached-saved-read") << false << QStringLiteral("Read") << false;
+  QTest::newRow("uncached-saved-edit") << true << QStringLiteral("Edit") << false;
+  QTest::newRow("uncached-default-read") << true << QString() << false;
+  QTest::newRow("uncached-default-edit") << false << QString() << false;
+  QTest::newRow("startup-legacy-read") << false << QString() << true;
+  QTest::newRow("startup-saved-edit") << true << QStringLiteral("Edit") << true;
+}
+
+void TestViewAreaTabReuse::workspaceOpenModes() {
+  QFETCH(bool, reading);
+  QFETCH(QString, saved);
+  QFETCH(bool, startup);
+  QVERIFY(f->create(QStringLiteral("restored.md"), "# Restored mode\n"));
+  const auto buffer = f->open(QStringLiteral("restored.md"));
+  QVERIFY(buffer.isValid());
+  const auto main = f->workspace();
+  QString target = main;
+  if (!startup) {
+    f->controller()->newWorkspace(main, QStringLiteral("Uncached"));
+    target = f->workspace();
+    QVERIFY(!target.isEmpty() && target != main);
+    f->controller()->switchWorkspace(target, main);
+    QCOMPARE(f->workspace(), main);
+    QVERIFY(f->workspaces->addBuffer(target, buffer.id()));
+    QVERIFY(f->workspaces->setCurrentBuffer(target, buffer.id()));
+  }
+  QJsonObject metadata;
+  if (!saved.isEmpty())
+    metadata.insert(QStringLiteral("mode"), saved);
+  QVERIFY(f->workspaces->setBufferMetadata(target, buffer.id(), metadata));
+  f->config->getCoreConfig().setDefaultOpenMode(reading ? ViewWindowMode::Read
+                                                        : ViewWindowMode::Edit);
+  if (startup) {
+    const auto layout = f->area->saveLayout();
+    f->controller()->setShouldPropagateToCore(false);
+    f->area.reset();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    f->area = std::make_unique<ViewArea2>(f->services);
+    f->area->resize(1050, 760);
+    f->area->show();
+    QVERIFY(activateNativeHost(f->area.get()));
+    f->area->loadLayoutFromSession(layout);
+    f->area->restoreSession();
+  } else {
+    QVERIFY(f->area->getViewWindowIdsForWorkspace(target).isEmpty());
+    f->controller()->switchWorkspace(main, target);
+  }
+  QCOMPARE(f->workspace(), target);
+  auto *split = f->area->getCurrentViewSplit();
+  QVERIFY(split);
+  QCOMPARE(split->getWorkspaceId(), target);
+  auto *window = split->getCurrentViewWindow();
+  QVERIFY(window && window->isVisible());
+  QCOMPARE(window->getBuffer().id(), buffer.id());
+  const bool expectedRead = saved.isEmpty() ? (startup || reading) : saved == QLatin1String("Read");
+  QCOMPARE(window->getMode(), expectedRead ? ViewWindowMode::Read : ViewWindowMode::Edit);
+  auto *editor = window->findChild<MarkdownEditor *>();
+  if (expectedRead) {
+    QVERIFY(!editor || !editor->isVisible());
+    auto *viewer = window->findChild<MarkdownViewer *>();
+    QVERIFY(viewer && viewer->isVisible());
+  } else {
+    QVERIFY(editor && editor->isVisible());
+  }
 }
 
 void TestViewAreaTabReuse::missingPreferenceAndBackgroundOpen() {

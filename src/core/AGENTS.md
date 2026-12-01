@@ -218,6 +218,14 @@ flag existed and none is migrated. Old user CSS files are not deleted from disk.
 Coverage: `testNativeSyntaxMigration*`, `testNativeSyntaxTheme_sessionPrecedence` in
 `test_configmgr2`, including old load/save/restart, opt-outs, custom content and the version gate.
 
+Ordinary note opens inherit `core.defaultOpenMode`, including links and previews, search,
+history, tags, attachments, command-line paths and dropped files. `FileOpenSettings` and
+file-open hooks carry `ViewWindowMode::Invalid` until `ViewAreaController` resolves the current
+preference; explicit Read/Edit requests remain unchanged. Existing tabs retain their mode
+unless forced. Uncached workspaces restore a saved mode when present and otherwise use the
+preference; startup session restoration retains its legacy Read fallback. This changes opening
+policy only: saved preferences and the configuration schema are unchanged, so no migration is needed.
+
 ### Shared editor input mode
 
 `EditorConfig` owns the portable `editor.core.inputMode` preference in `vnotex.json`

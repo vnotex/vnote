@@ -18,7 +18,6 @@
 #include <functional>
 
 #include <core/configmgr2.h>
-#include <core/coreconfig.h>
 #include <core/events.h>
 #include <core/fileopensettings.h>
 #include <core/logging.h>
@@ -1821,9 +1820,6 @@ void NotebookNodeController::openNodes(const QList<NodeIdentifier> &p_ids, bool 
     }
 
     FileOpenSettings settings;
-    if (configMgr) {
-      settings.m_mode = configMgr->getCoreConfig().getDefaultOpenMode();
-    }
     settings.m_detachedView = p_detached;
     settings.m_alwaysNewWindow = p_alwaysNewWindow || p_detached || p_ids.size() > 1;
     emit nodeActivated(id, settings);

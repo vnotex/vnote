@@ -24,6 +24,7 @@ A maintenance release with steadier TODO planning, improved Markdown editing and
 * **Navigation and interface**
     * Add built-in file-type icons to node explorers using upstream Tabler artwork
     * Restore tree branch connector lines in the Pure theme, retaining its expand/collapse arrows
+    * Respect the configured default open mode across note-opening paths, including links, search, history, dropped files, TODO and Typst notes
 * **Translations**: Simplified Chinese (zh_CN) and Japanese (ja) catalogs updated
 
 ## v4.15.1

@@ -643,11 +643,11 @@ void TodoViewWindow::fetchNavigationTargets(NavigationTargetsCallback p_callback
 }
 
 void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
-  // Replacement needs the TODO default; navigation on an existing tab must
-  // retain its explicit Read/Edit choice unless the request forces a mode.
+  // Replacement applies the resolved open mode; ordinary navigation on an existing
+  // tab retains its Read/Edit choice unless the request forces a mode.
   if (p_settings.m_forceMode || m_bindingBuffer) {
     m_bindingBuffer = false;
-    setMode(p_settings.m_forceMode ? p_settings.m_mode : ViewWindowMode::Edit);
+    setMode(p_settings.m_mode);
   }
   if (p_settings.m_sourcePosition.isValid()) {
     navigateToSourcePosition(p_settings.m_sourcePosition);

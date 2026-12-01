@@ -45,7 +45,7 @@ static const QString c_dangerousPalette = QStringLiteral("widgets#toolbar#icon#d
 
 namespace {
 
-ViewWindowMode resolveOpenMode(QuickAccessOpenMode p_qaMode, const CoreConfig &p_coreConfig) {
+ViewWindowMode resolveOpenMode(QuickAccessOpenMode p_qaMode) {
   switch (p_qaMode) {
   case QuickAccessOpenMode::Read:
     return ViewWindowMode::Read;
@@ -53,7 +53,7 @@ ViewWindowMode resolveOpenMode(QuickAccessOpenMode p_qaMode, const CoreConfig &p
     return ViewWindowMode::Edit;
   case QuickAccessOpenMode::Default:
   default:
-    return p_coreConfig.getDefaultOpenMode();
+    return ViewWindowMode::Invalid;
   }
 }
 
@@ -155,7 +155,6 @@ QToolBar *ToolBarHelper2::setupFileToolBar(QToolBar *p_toolBar) {
       auto *bufferSvc = m_services.get<BufferService>();
       if (bufferSvc) {
         FileOpenSettings settings;
-        settings.m_mode = m_services.get<ConfigMgr2>()->getCoreConfig().getDefaultOpenMode();
         settings.m_alwaysNewWindow = files.size() > 1;
         for (const auto &file : files) {
           NodeIdentifier nodeId;
@@ -566,6 +565,7 @@ void ToolBarHelper2::setupSettingsButton(QToolBar *p_toolBar) {
         nodeId.relativePath = file;
         FileOpenSettings settings;
         settings.m_readOnly = true;
+        settings.m_mode = ViewWindowMode::Read;
         bufferSvc->openBuffer(nodeId, settings);
       }
     } else {
@@ -666,8 +666,7 @@ void ToolBarHelper2::setMutationActionsEnabled(bool p_enabled) {
 
 void ToolBarHelper2::activateQuickAccess(const SessionConfig::QuickAccessItem &p_item) {
   FileOpenSettings settings;
-  settings.m_mode =
-      resolveOpenMode(p_item.m_openMode, m_services.get<ConfigMgr2>()->getCoreConfig());
+  settings.m_mode = resolveOpenMode(p_item.m_openMode);
   settings.m_forceMode = p_item.m_openMode != QuickAccessOpenMode::Default;
 
   // UUID-first: try to open by UUID if available.

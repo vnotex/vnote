@@ -160,7 +160,7 @@ FileOpenEvent FileOpenEvent::fromVariantMap(const QVariantMap &p_args) {
   e.notebookId = p_args.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString();
   e.filePath = p_args.value(QStringLiteral("filePath")).toString();
   e.bufferId = p_args.value(QStringLiteral("bufferId")).toString();
-  e.mode = p_args.value(QStringLiteral("mode")).toInt();
+  e.mode = p_args.value(QStringLiteral("mode"), e.mode).toInt();
   e.forceMode = p_args.value(QStringLiteral("forceMode")).toBool();
   e.useInternalViewer = p_args.value(QStringLiteral("useInternalViewer")).toBool();
   e.focus = p_args.value(QStringLiteral("focus"), true).toBool();

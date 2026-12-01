@@ -313,8 +313,7 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
   showMessage(QString());
   bindBufferResources();
   syncEditorFromBuffer();
-  setMode(m_fileType == QStringLiteral("typst") && !p_settings.m_forceMode ? ViewWindowMode::Edit
-                                                                           : p_settings.m_mode);
+  setMode(p_settings.m_mode);
   applyFileOpenSettings(p_settings);
   if (m_encodingButton) {
     m_encodingButton->setCurrentEncoding(m_buffer.encoding());

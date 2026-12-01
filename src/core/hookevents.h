@@ -83,7 +83,7 @@ struct FileOpenEvent {
   QString notebookId;
   QString filePath;
   QString bufferId; // empty for BeforeOpen, filled for AfterOpen
-  int mode = 0;     // ViewWindowMode enum as int
+  int mode = static_cast<int>(ViewWindowMode::Invalid); // Unspecified until view opening.
   bool forceMode = false;
   bool useInternalViewer = false; // Bypass external-app and system-default dispatch.
   bool focus = true;

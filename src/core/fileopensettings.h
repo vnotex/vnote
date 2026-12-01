@@ -73,7 +73,8 @@ struct SearchHighlightContext {
 // (no Node*, SearchToken, std::function hooks, etc.) and is safe to pass through
 // the service layer and into hook arguments.
 struct FileOpenSettings {
-  ViewWindowMode m_mode = ViewWindowMode::Read;
+  // Invalid inherits the configured default when the view is opened.
+  ViewWindowMode m_mode = ViewWindowMode::Invalid;
 
   // Force to enter m_mode.
   bool m_forceMode = false;

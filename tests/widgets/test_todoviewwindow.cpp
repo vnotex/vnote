@@ -818,6 +818,8 @@ private slots:
   void cleanup();
   void factoryAndDefaultMode_data();
   void factoryAndDefaultMode();
+  void replacementAndActivationModes_data();
+  void replacementAndActivationModes();
   void externalDispatchPrecedence_data();
   void externalDispatchPrecedence();
   void newNoteDialogCreatesTodo();
@@ -1203,45 +1205,111 @@ bool TestTodoViewWindow::quickAdd(TodoViewWindow *p_window, const QString &p_tit
 
 void TestTodoViewWindow::factoryAndDefaultMode_data() {
   QTest::addColumn<bool>("memory");
-  QTest::addColumn<bool>("forcedRead");
-  QTest::newRow("file-default-edit") << false << false;
-  QTest::newRow("file-forced-read") << false << true;
-  QTest::newRow("memory-lowercase-todo-edit") << true << false;
-  QTest::newRow("memory-forced-read") << true << true;
+  QTest::addColumn<bool>("configuredRead");
+  for (const bool memory : {false, true}) {
+    for (const bool configuredRead : {false, true}) {
+      const QByteArray name = QByteArray(memory ? "memory-" : "file-") +
+                              (configuredRead ? "configured-read" : "configured-edit");
+      QTest::newRow(name.constData()) << memory << configuredRead;
+    }
+  }
 }
 
 void TestTodoViewWindow::factoryAndDefaultMode() {
   QFETCH(bool, memory);
-  QFETCH(bool, forcedRead);
+  QFETCH(bool, configuredRead);
   createArea();
+  const auto configuredMode = configuredRead ? ViewWindowMode::Read : ViewWindowMode::Edit;
+  m_config->getCoreConfig().setDefaultOpenMode(configuredMode);
+  m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(true);
   QVERIFY(m_factory->hasCreator(QStringLiteral("TODO")));
-  FileOpenSettings settings;
-  settings.m_mode = ViewWindowMode::Read;
-  settings.m_forceMode = forcedRead;
-  const auto buffer =
-      memory ? m_buffers->openMemoryBuffer(memorySource(QStringLiteral("No path.md")), settings)
-             : openNote(QStringLiteral("planner.ToDo"), c_source, settings);
-  QVERIFY(buffer.isValid());
-  auto *window = current();
-  QVERIFY(window);
-  QCOMPARE(window->getMode(), forcedRead ? ViewWindowMode::Read : ViewWindowMode::Edit);
-  QCOMPARE(window->getLatestContent().toUtf8(), c_source);
-  QTRY_VERIFY(window->getTodoEditor()->isVisible());
-  QVERIFY(!window->isModified());
-  QCOMPARE(window->getController()->getDocument().m_lists.size(), 2);
-  QCOMPARE(window->getController()->getTaskModel()->getActiveCount(), 2);
-  QCOMPARE(buffer.isMemoryBacked(), memory);
-  if (memory) {
-    QVERIFY(buffer.resolvedPath().isEmpty());
-    QVERIFY(!buffer.canSave() && !buffer.canReload());
-    QCOMPARE(buffer.editorType(), QStringLiteral("todo"));
+  // Share the expensive isolated runtime setup, not buffer or viewer identities.
+  for (const auto requestedMode :
+       {ViewWindowMode::Invalid, ViewWindowMode::Read, ViewWindowMode::Edit}) {
+    for (const bool forcedMode : {false, true}) {
+      if (requestedMode == ViewWindowMode::Invalid && forcedMode)
+        continue;
+      FileOpenSettings settings;
+      if (requestedMode != ViewWindowMode::Invalid)
+        settings.m_mode = requestedMode;
+      settings.m_forceMode = forcedMode;
+      const auto name =
+          QStringLiteral("planner-%1-%2.ToDo").arg(int(requestedMode)).arg(forcedMode);
+      const auto buffer = memory ? m_buffers->openMemoryBuffer(memorySource(name), settings)
+                                 : openNote(name, c_source, settings);
+      QVERIFY(buffer.isValid());
+      auto *window = current();
+      QVERIFY(window);
+      QCOMPARE(window->getBuffer().id(), buffer.id());
+      QCOMPARE(window->getMode(),
+               requestedMode == ViewWindowMode::Invalid ? configuredMode : requestedMode);
+      QCOMPARE(window->getLatestContent().toUtf8(), c_source);
+      QTRY_VERIFY(window->getTodoEditor()->isVisible());
+      QVERIFY(!window->isModified());
+      QCOMPARE(window->getController()->getDocument().m_lists.size(), 2);
+      QCOMPARE(window->getController()->getTaskModel()->getActiveCount(), 2);
+      QCOMPARE(buffer.isMemoryBacked(), memory);
+      if (memory) {
+        QVERIFY(buffer.resolvedPath().isEmpty());
+        QVERIFY(!buffer.canSave() && !buffer.canReload());
+        QCOMPARE(buffer.editorType(), QStringLiteral("todo"));
+      }
+    }
   }
+  const auto buffer = current()->getBuffer();
   // The actual factory must also pass its mode, not silently use the constructor default.
   std::unique_ptr<ViewWindow2> direct(m_factory->create(QStringLiteral("TODO"), *m_services, buffer,
                                                         nullptr, ViewWindowMode::Read));
   QVERIFY(qobject_cast<TodoViewWindow *>(direct.get()));
   QCOMPARE(direct->getMode(), ViewWindowMode::Read);
   QVERIFY(direct->aboutToClose(true));
+}
+
+void TestTodoViewWindow::replacementAndActivationModes_data() {
+  QTest::addColumn<bool>("configuredRead");
+  QTest::newRow("read-to-edit") << true;
+  QTest::newRow("edit-to-read") << false;
+}
+
+void TestTodoViewWindow::replacementAndActivationModes() {
+  QFETCH(bool, configuredRead);
+  createArea();
+  auto &config = m_config->getCoreConfig();
+  const auto initialMode = configuredRead ? ViewWindowMode::Read : ViewWindowMode::Edit;
+  const auto replacementMode = configuredRead ? ViewWindowMode::Edit : ViewWindowMode::Read;
+  config.setAlwaysOpenNotesInNewTabs(false);
+  config.setDefaultOpenMode(initialMode);
+  const FileOpenSettings ordinary;
+  QVERIFY(openNote(QStringLiteral("mode-first.todo"), c_source, ordinary).isValid());
+  auto *window = current();
+  QVERIFY(window);
+  QCOMPARE(window->getMode(), initialMode);
+
+  config.setDefaultOpenMode(replacementMode);
+  const QByteArray incoming = "# Default\n\n## Incoming\n\n- [ ] Replacement task\n";
+  const auto replacement = openNote(QStringLiteral("mode-replacement.todo"), incoming, ordinary);
+  QVERIFY(replacement.isValid());
+  QCOMPARE(current(), window);
+  QCOMPARE(m_area->getCurrentViewSplit()->getViewWindowCount(), 1);
+  QCOMPARE(window->getBuffer().id(), replacement.id());
+  QCOMPARE(window->getMode(), replacementMode);
+  QCOMPARE(window->getLatestContent().toUtf8(), incoming);
+  QTRY_VERIFY(window->getTodoEditor()->isVisible());
+  QCOMPARE(window->getController()->getTaskModel()->getActiveCount(), 1);
+  QVERIFY(!window->isModified());
+
+  window->setMode(initialMode);
+  config.setAlwaysOpenNotesInNewTabs(true);
+  QVERIFY(openNote(QStringLiteral("mode-other.todo"), c_source, ordinary).isValid());
+  QVERIFY(current() && current() != window);
+  QCOMPARE(current()->getMode(), replacementMode);
+  QVERIFY(m_buffers->openBuffer(replacement.nodeId(), ordinary).isValid());
+  QCOMPARE(current(), window);
+  QCOMPARE(m_area->getCurrentViewSplit()->getViewWindowCount(), 2);
+  QCOMPARE(window->getMode(), initialMode);
+  QCOMPARE(window->getLatestContent().toUtf8(), incoming);
+  QTRY_VERIFY(window->getTodoEditor()->isVisible());
+  QVERIFY(!window->isModified());
 }
 
 void TestTodoViewWindow::externalDispatchPrecedence_data() {
@@ -8392,16 +8460,27 @@ void TestTodoViewWindow::calendarSelectsStickerDueDate() {
 void TestTodoViewWindow::stickerTaskActivation_data() {
   QTest::addColumn<QString>("action");
   QTest::addColumn<bool>("singleClickStyle");
-  QTest::newRow("double-click") << QStringLiteral("double") << false;
-  QTest::newRow("return") << QStringLiteral("return") << false;
-  QTest::newRow("enter") << QStringLiteral("enter") << false;
-  QTest::newRow("single-click-style") << QStringLiteral("double") << true;
+  QTest::addColumn<bool>("configuredRead");
+  for (const bool configuredRead : {false, true}) {
+    const QByteArray prefix = configuredRead ? "read-" : "edit-";
+    QTest::newRow((prefix + "double-click").constData())
+        << QStringLiteral("double") << false << configuredRead;
+    QTest::newRow((prefix + "return").constData())
+        << QStringLiteral("return") << false << configuredRead;
+    QTest::newRow((prefix + "enter").constData())
+        << QStringLiteral("enter") << false << configuredRead;
+    QTest::newRow((prefix + "single-click-style").constData())
+        << QStringLiteral("double") << true << configuredRead;
+  }
 }
 
 void TestTodoViewWindow::stickerTaskActivation() {
   QFETCH(QString, action);
   QFETCH(bool, singleClickStyle);
+  QFETCH(bool, configuredRead);
   createArea();
+  const auto configuredMode = configuredRead ? ViewWindowMode::Read : ViewWindowMode::Edit;
+  m_config->getCoreConfig().setDefaultOpenMode(configuredMode);
   const auto name = QStringLiteral("activation.todo");
   QVERIFY(!m_notebooks->createFile(m_notebook, {}, name).isEmpty());
   QVERIFY(writeBytes(absolute(name), c_source));
@@ -8445,6 +8524,22 @@ void TestTodoViewWindow::stickerTaskActivation() {
   QCOMPARE(current()->getBuffer().resolvedPath(), absolute(name));
   QCOMPARE(current()->getController()->getProjection().m_listKey, QStringLiteral("id:personal"));
   QCOMPARE(current()->getController()->getSelectedItemKey(), QStringLiteral("id:gamma"));
+  auto *window = current();
+  QCOMPARE(window->getMode(), configuredMode);
+  QCOMPARE(window->getLatestContent().toUtf8(), c_source);
+  QTRY_VERIFY(window->getTodoEditor()->isVisible());
+
+  // The sticker's explicit Edit action must also override an existing Read tab.
+  m_config->getCoreConfig().setDefaultOpenMode(ViewWindowMode::Read);
+  window->setMode(ViewWindowMode::Read);
+  auto *edit = control<QToolButton>(&sticker, "todoStickerEdit");
+  QVERIFY(edit && activate(edit));
+  QTest::mouseClick(edit, Qt::LeftButton);
+  QTRY_COMPARE(current(), window);
+  QCOMPARE(window->getMode(), ViewWindowMode::Edit);
+  QCOMPARE(window->getLatestContent().toUtf8(), c_source);
+  QTRY_VERIFY(window->getTodoEditor()->isVisible());
+  QVERIFY(!window->isModified());
   QCOMPARE(readBytes(absolute(name)), c_source);
 }
 

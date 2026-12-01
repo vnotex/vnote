@@ -2170,6 +2170,14 @@ bool ViewAreaController::openOutlineMindMapPreview(const Buffer2 &p_sourceBuffer
   return true;
 }
 
+ViewWindowMode ViewAreaController::resolveOpenMode(ViewWindowMode p_mode) const {
+  if (p_mode != ViewWindowMode::Invalid) {
+    return p_mode;
+  }
+  const auto *configMgr = m_services.get<ConfigMgr2>();
+  return configMgr ? configMgr->getCoreConfig().getDefaultOpenMode() : ViewWindowMode::Edit;
+}
+
 void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSettings &p_settings) {
   const QPointer<ViewAreaController> guard(this);
   const QString outlineAddress = p_buffer.nodeId().relativePath;
@@ -2221,11 +2229,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
   }
 
   auto settings = p_settings;
-  if (!settings.m_forceMode &&
-      (fileType.compare(QLatin1String("Typst"), Qt::CaseInsensitive) == 0 ||
-       fileType.compare(QLatin1String("TODO"), Qt::CaseInsensitive) == 0)) {
-    settings.m_mode = ViewWindowMode::Edit;
-  }
+  settings.m_mode = resolveOpenMode(settings.m_mode);
 
   // External program dispatch: check if this file suffix has a configured external program.
   if (!settings.m_useInternalViewer && p_buffer.isFileBacked() && !p_buffer.isEncrypted()) {
@@ -5219,14 +5223,22 @@ bool ViewAreaController::openRestoredBuffer(BufferService *p_bufferSvc,
                                             const QString &p_workspaceId, const QString &p_bufferId,
                                             bool p_focus, ViewWindowMode p_mode, int p_lineNumber) {
   auto *wsSvc = m_services.get<WorkspaceCoreService>();
-  const bool readOnly = wsSvc && wsSvc->getBufferMetadata(p_workspaceId, p_bufferId)
-                                     .value(QLatin1String(vxcore::kJsonKeyReadOnly))
-                                     .toBool();
+  const auto metadata = wsSvc ? wsSvc->getBufferMetadata(p_workspaceId, p_bufferId) : QJsonObject();
+  const bool readOnly = metadata.value(QLatin1String(vxcore::kJsonKeyReadOnly)).toBool();
   Buffer2 buf = p_bufferSvc->getBufferHandle(p_bufferId, readOnly);
   if (!buf.isValid()) {
     qWarning() << "    Failed to get buffer handle:" << p_bufferId;
     return false;
   }
+  if (p_mode == ViewWindowMode::Invalid) {
+    const auto savedMode = metadata.value(QStringLiteral("mode")).toString();
+    if (savedMode == QLatin1String("Read")) {
+      p_mode = ViewWindowMode::Read;
+    } else if (savedMode == QLatin1String("Edit")) {
+      p_mode = ViewWindowMode::Edit;
+    }
+  }
+  p_mode = resolveOpenMode(p_mode);
 
   if (buf.isEncrypted() && buf.editorType().isEmpty()) {
     FileOpenSettings settings;
