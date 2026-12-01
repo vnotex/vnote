@@ -791,13 +791,15 @@ including in RTL. The footer displays the immutable creation timestamp as a loca
 local date; legacy tasks show "Creation date unknown" without backfilling metadata. Its trash
 icon reuses task deletion's default-No confirmation and stale-gesture guards. The date wraps
 rather than pushing the icon offscreen; no separator is drawn above the footer.
-Task context menus group My Day, importance and completion toggles; Due today, Due tomorrow
-and Pick a date; Move task to...; then Delete task. Toggle labels reflect the current task,
-with My Day membership determined by the projection's today. An offered My Day add/remove
-keeps that intent across a date rollover; adding resolves the local date when triggered, not
+Task context menus group My Day, importance and completion toggles; Due Today, Due Tomorrow
+and Pick a Date; Go to List (search results only), Move Task to...; then Delete Task. Toggle labels
+reflect the current task, with My Day membership determined by the projection's today. An offered
+My Day add/remove keeps that intent across a date rollover; adding resolves the local date when triggered, not
 when the menu opens. Date actions share the existing picker and source-history commands.
 Lucide icons follow the theme; the trash icon uses the
 error foreground rather than a literal color.
+Go to List clears search/tag filters, reveals the owning list (including collapsed groups and
+completed tasks), and selects the same task with its details open. It is also available in Read mode.
 The move submenu lists every other real list, including empty lists in collapsed groups, using
 escaped qualified names and stable destination keys. It is disabled without a destination or
 in Read mode. There is no move dialog or move footer button; drag and Alt+Up/Down still reorder
@@ -808,8 +810,9 @@ text inputs, the sidebar or modal dialogs. The task list consumes unavailable co
 selection, the Completed header and Read mode. Popup actions retain real widget-scoped shortcuts;
 a local popup handler dispatches them without registering editor/window-wide shortcuts or
 allowing a competing parent binding to run. Menus close before shortcut-triggered dialogs.
-Captured source/binding/selection/group/writability guards apply to every menu action. Formatting-
-only revisions remain admissible; no extra document-revision guard replaces the source token.
+Captured source/binding/selection/group guards apply to every menu action; mutations also require
+writability. Formatting-only revisions remain admissible; no extra document-revision guard replaces
+the source token.
 The central list/smart-view heading uses 1.35 times the editor's current font size, with
 24px leading/options icons and extra vertical spacing. Theme refresh derives that size
 from the editor font rather than repeatedly enlarging the heading; task rows keep their existing

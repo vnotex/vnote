@@ -2605,29 +2605,70 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
       },
       QKeySequence(Qt::CTRL | Qt::Key_T));
   add(menu, icon(QStringLiteral("star.svg")),
-      important ? tr("Remove importance") : tr("Mark as important"), "todoToggleImportantAction",
+      important ? tr("Remove Importance") : tr("Mark as Important"), "todoToggleImportantAction",
       [this]() {
         updateTask([](TodoTaskFields &p_fields) { p_fields.m_important = !p_fields.m_important; });
       });
   add(
       menu, icon(QStringLiteral("circle_check.svg")),
-      completed ? tr("Mark as not completed") : tr("Mark as completed"),
+      completed ? tr("Mark as Not Completed") : tr("Mark as Completed"),
       "todoToggleCompletedAction",
       [this]() {
         updateTask([](TodoTaskFields &p_fields) { p_fields.m_checked = !p_fields.m_checked; });
       },
       QKeySequence(Qt::CTRL | Qt::Key_D));
   menu->addSeparator();
-  add(menu, icon(QStringLiteral("calendar.svg")), tr("Due today"), "todoDueTodayAction",
+  add(menu, icon(QStringLiteral("calendar.svg")), tr("Due Today"), "todoDueTodayAction",
       [this, today]() { updateTask([&](TodoTaskFields &p_fields) { p_fields.m_due = today; }); });
-  add(menu, icon(QStringLiteral("calendar_arrow_right.svg")), tr("Due tomorrow"),
+  add(menu, icon(QStringLiteral("calendar_arrow_right.svg")), tr("Due Tomorrow"),
       "todoDueTomorrowAction", [this, tomorrow = today.addDays(1)]() {
         updateTask([&](TodoTaskFields &p_fields) { p_fields.m_due = tomorrow; });
       });
-  add(menu, icon(QStringLiteral("calendar_days.svg")), tr("Pick a date"), "todoPickDueDateAction",
+  add(menu, icon(QStringLiteral("calendar_days.svg")), tr("Pick a Date"), "todoPickDueDateAction",
       [this]() { pickDueDate(); });
   menu->addSeparator();
-  auto *destinations = menu->addMenu(icon(QStringLiteral("move.svg")), tr("Move task to..."));
+  const auto &projection = controller->getProjection();
+  if (!projection.m_search.isEmpty() || !projection.m_tag.isEmpty()) {
+    auto *goToList =
+        menu->addAction(icon(QStringLiteral("type_unordered_list_editor.svg")), tr("Go to List"));
+    goToList->setObjectName(QStringLiteral("todoGoToListAction"));
+    connect(goToList, &QAction::triggered, this,
+            [this, token, self, controller, p_key, ownerKey, completed]() {
+              if (!acceptsNavigation(token)) {
+                return;
+              }
+              m_groupFocused = false;
+              controller->setView(TodoViewKind::List, ownerKey);
+              if (!self || !controller || m_controller != controller) {
+                return;
+              }
+              controller->setSearch({});
+              if (!self || !controller || m_controller != controller) {
+                return;
+              }
+              controller->setTagFilter({});
+              if (!self || !controller || m_controller != controller) {
+                return;
+              }
+              if (completed) {
+                controller->setCompletedExpanded(true);
+                if (!self || !controller || m_controller != controller) {
+                  return;
+                }
+              }
+              // Clearing filters restores the old selection; retain the menu's task instead.
+              controller->setSelectedItemKey(p_key);
+              if (!self || !controller || m_controller != controller) {
+                return;
+              }
+              focusTasks(true);
+              if (!self || !controller || m_controller != controller) {
+                return;
+              }
+              openTask(m_tasks->currentIndex());
+            });
+  }
+  auto *destinations = menu->addMenu(icon(QStringLiteral("move.svg")), tr("Move Task to..."));
   destinations->menuAction()->setObjectName(QStringLiteral("todoMoveTaskAction"));
   for (const auto &list : m_controller->getDocument().m_lists) {
     if (list.m_key == ownerKey) {
@@ -2651,7 +2692,7 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
           {theme->paletteColor(QStringLiteral("base#error#fg")), QIcon::Normal},
           {theme->paletteColor(QStringLiteral("base#disabled#fg")), QIcon::Disabled}});
   add(
-      menu, deleteIcon, tr("Delete task"), "todoDeleteTaskAction",
+      menu, deleteIcon, tr("Delete Task"), "todoDeleteTaskAction",
       [this, p_key]() { deleteTask(p_key); }, QKeySequence(Qt::Key_Delete));
   menu->popup(p_globalPosition);
 }

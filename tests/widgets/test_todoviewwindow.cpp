@@ -803,6 +803,10 @@ private slots:
   void nativeMoveReorderAndDeletion();
   void taskMenuTogglesAndDueDates();
   void taskMenuMoveOwnershipAndAdmission();
+  void taskMenuGoToList_data();
+  void taskMenuGoToList();
+  void taskMenuNavigationRejectsStaleOwner_data();
+  void taskMenuNavigationRejectsStaleOwner();
   void taskMenuGesturesRejectStaleOwner();
   void taskMenuAndListShortcuts();
   void taskShortcutsStayScoped();
@@ -3016,6 +3020,181 @@ void TestTodoViewWindow::taskMenuMoveOwnershipAndAdmission() {
   QVERIFY(move && !move->isEnabled());
   QCOMPARE(window->getLatestContent().toUtf8(), singleList);
   QVERIFY(!window->isModified());
+}
+
+void TestTodoViewWindow::taskMenuGoToList_data() {
+  QTest::addColumn<bool>("readOnly");
+  QTest::addColumn<bool>("narrow");
+  QTest::addColumn<bool>("completed");
+  QTest::addColumn<bool>("defaultList");
+  QTest::addColumn<bool>("syntheticKey");
+  QTest::addColumn<bool>("tagOnly");
+  QTest::newRow("collapsed-group") << false << false << false << false << false << false;
+  QTest::newRow("completed-read-only") << true << false << true << false << false << false;
+  QTest::newRow("narrow-group") << false << true << false << false << false << false;
+  QTest::newRow("default-list-narrow-read-only") << true << true << true << true << false << false;
+  QTest::newRow("synthetic-key") << false << false << false << false << true << false;
+  QTest::newRow("tag-only") << true << false << false << false << false << true;
+}
+
+void TestTodoViewWindow::taskMenuGoToList() {
+  QFETCH(bool, readOnly);
+  QFETCH(bool, narrow);
+  QFETCH(bool, completed);
+  QFETCH(bool, defaultList);
+  QFETCH(bool, syntheticKey);
+  QFETCH(bool, tagOnly);
+  createArea();
+  m_area->resize(narrow ? 600 : 1400, 760);
+  const auto target = QByteArray("- [") + (completed ? "x" : " ") +
+                      "] Target\n  <!-- todo-item: {" + (syntheticKey ? "" : "\"id\":\"target\",") +
+                      "\"tags\":[\"needle\"],\"important\":" + (completed ? "true" : "false") +
+                      "} -->\n\n";
+  QByteArray source = "# Default\n<!-- todo-group: {\"id\":\"default\",\"default\":true} -->\n\n"
+                      "## Inbox\n<!-- todo-list: {\"id\":\"inbox\",\"default\":true} -->\n\n"
+                      "- [ ] Other task\n  <!-- todo-item: {\"id\":\"other\"} -->\n\n";
+  if (defaultList)
+    source += target;
+  source += "# Projects\n<!-- todo-group: {\"id\":\"projects\"} -->\n\n"
+            "## Destination\n<!-- todo-list: {\"id\":\"destination\"} -->\n\n"
+            "- [ ] Other task\n  <!-- todo-item: {\"id\":\"duplicate\"} -->\n\n";
+  if (!defaultList)
+    source += target;
+  FileOpenSettings settings;
+  settings.m_forceMode = true;
+  settings.m_mode = readOnly ? ViewWindowMode::Read : ViewWindowMode::Edit;
+  QVERIFY(openNote(QStringLiteral("go-to-list.todo"), source, settings).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::Tasks));
+  auto *controller = window->getController();
+  const auto ownerKey = defaultList ? QStringLiteral("id:inbox") : QStringLiteral("id:destination");
+  const auto key = controller->getDocument().findList(ownerKey)->m_items.last().m_key;
+  controller->setSelectedItemKey(QStringLiteral("id:other"));
+  auto *search = control<QLineEdit>(window, "todoSearch");
+  QVERIFY(search);
+  if (!tagOnly) {
+    window->getTodoEditor()->focusSearch();
+    QVERIFY(typeText(search, QStringLiteral("Target")));
+  }
+  controller->setTagFilter(QStringLiteral("needle"));
+  controller->setGroupExpanded(QStringLiteral("id:projects"), false);
+  controller->setCompletedExpanded(true);
+  QPointer<QMenu> menu = openTaskMenu(window, key);
+  const auto closePopup = qScopeGuard([&] {
+    if (menu)
+      menu->close();
+  });
+  QVERIFY(menu);
+  auto *goToList = control<QAction>(menu, "todoGoToListAction");
+  QVERIFY(goToList && goToList->isEnabled());
+  QStringList labels;
+  for (auto *action : menu->actions()) {
+    if (!action->isSeparator())
+      labels.append(action->text());
+  }
+  QCOMPARE(labels, QStringList({QStringLiteral("Add to My Day"),
+                                completed ? QStringLiteral("Remove Importance")
+                                          : QStringLiteral("Mark as Important"),
+                                completed ? QStringLiteral("Mark as Not Completed")
+                                          : QStringLiteral("Mark as Completed"),
+                                QStringLiteral("Due Today"), QStringLiteral("Due Tomorrow"),
+                                QStringLiteral("Pick a Date"), QStringLiteral("Go to List"),
+                                QStringLiteral("Move Task to..."), QStringLiteral("Delete Task")}));
+  const auto actions = menu->actions();
+  QCOMPARE(actions.at(actions.indexOf(goToList) + 1), control<QAction>(menu, "todoMoveTaskAction"));
+  if (completed)
+    controller->setCompletedExpanded(false);
+  QVERIFY(chooseOpenMenu("todoGoToListAction"));
+  QTRY_VERIFY(!menu || !menu->isVisible());
+  const auto &projection = controller->getProjection();
+  QCOMPARE(projection.m_view, defaultList ? TodoViewKind::Tasks : TodoViewKind::List);
+  QCOMPARE(projection.m_listKey, defaultList ? QString() : ownerKey);
+  QVERIFY(projection.m_search.isEmpty());
+  QVERIFY(projection.m_tag.isEmpty());
+  QVERIFY(search->text().isEmpty());
+  if (!defaultList)
+    QVERIFY(!projection.m_collapsedGroups.contains(QStringLiteral("id:projects")));
+  if (completed)
+    QVERIFY(projection.m_completedExpanded);
+  QCOMPARE(controller->getSelectedItemKey(), key);
+  auto *tasks = control<QListView>(window, "todoTasks");
+  auto *lists = control<QListView>(window, "todoLists");
+  auto *details = control<QWidget>(window, "todoDetails");
+  auto *title = control<QLineEdit>(window, "todoTitle");
+  QVERIFY(tasks && lists && details && title);
+  QCOMPARE(tasks->currentIndex().data(TodoTaskModel::IdRole).toString(), key);
+  QCOMPARE(lists->currentIndex().row(), controller->getListModel()->rowForKey(ownerKey));
+  QVERIFY(!lists->isRowHidden(lists->currentIndex().row()));
+  QTRY_VERIFY(details->isVisible());
+  QCOMPARE(title->text(), QStringLiteral("Target"));
+  if (narrow)
+    QVERIFY(title->hasFocus());
+  window->getTodoEditor()->closeDetails();
+  QTRY_VERIFY(tasks->isVisible() && tasks->hasFocus());
+  QVERIFY(tasks->viewport()->rect().intersects(tasks->visualRect(tasks->currentIndex())));
+  QCOMPARE(window->getMode(), settings.m_mode);
+  QCOMPARE(window->getLatestContent().toUtf8(), source);
+  QVERIFY(!window->isModified());
+  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  menu = openTaskMenu(window, key);
+  QVERIFY(menu);
+  QVERIFY(!control<QAction>(menu, "todoGoToListAction"));
+}
+
+void TestTodoViewWindow::taskMenuNavigationRejectsStaleOwner_data() {
+  QTest::addColumn<int>("transition");
+  QTest::newRow("selection") << 0;
+  QTest::newRow("source") << 1;
+  QTest::newRow("binding") << 2;
+  QTest::newRow("group") << 3;
+}
+
+void TestTodoViewWindow::taskMenuNavigationRejectsStaleOwner() {
+  QFETCH(int, transition);
+  createArea();
+  const auto filename = QStringLiteral("stale-navigation.todo");
+  QVERIFY(openNote(filename).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::List, QStringLiteral("id:personal")));
+  auto *controller = window->getController();
+  QVERIFY(typeText(control<QLineEdit>(window, "todoSearch"), QStringLiteral("a")));
+  QPointer<QMenu> menu = openTaskMenu(window, QStringLiteral("id:alpha"));
+  const auto closePopup = qScopeGuard([&] {
+    if (menu)
+      menu->close();
+  });
+  QVERIFY(menu);
+  QPointer<QAction> action = control<QAction>(menu, "todoGoToListAction");
+  QVERIFY(action && action->isEnabled());
+  if (transition == 0) {
+    controller->setSelectedItemKey(QStringLiteral("id:beta"));
+  } else if (transition == 1) {
+    auto fields = controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields;
+    fields.m_title = QStringLiteral("Changed Alpha");
+    QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), fields));
+  } else if (transition == 2) {
+    QVERIFY(window->reload());
+  } else {
+    controller->setSelectedGroupKey(QString());
+  }
+  const auto projection = controller->getProjection();
+  const auto selection = controller->getSelectedItemKey();
+  const auto source = window->getLatestContent();
+  const auto modified = window->isModified();
+  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  const auto sidebarRow = control<QListView>(window, "todoLists")->currentIndex().row();
+  if (action)
+    action->trigger();
+  QCOMPARE(controller->getProjection().m_view, projection.m_view);
+  QCOMPARE(controller->getProjection().m_listKey, projection.m_listKey);
+  QCOMPARE(controller->getProjection().m_search, projection.m_search);
+  QCOMPARE(controller->getProjection().m_tag, projection.m_tag);
+  QCOMPARE(controller->getProjection().m_groupKey, projection.m_groupKey);
+  QCOMPARE(controller->getSelectedItemKey(), selection);
+  QCOMPARE(control<QListView>(window, "todoLists")->currentIndex().row(), sidebarRow);
+  QCOMPARE(window->getLatestContent(), source);
+  QCOMPARE(window->isModified(), modified);
+  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
 }
 
 void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {

@@ -12594,33 +12594,23 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>从我的一天中移除</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>Mark as not completed</source>
-        <translation>标记为未完成</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Mark as completed</source>
-        <translation>标记为已完成</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Due today</source>
+        <location line="+21"/>
+        <source>Due Today</source>
         <translation>今天截止</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>Due tomorrow</source>
+        <source>Due Tomorrow</source>
         <translation>明天截止</translation>
     </message>
     <message>
         <location line="+4"/>
-        <source>Pick a date</source>
+        <source>Pick a Date</source>
         <translation>选择日期</translation>
     </message>
     <message>
         <location line="+3"/>
-        <source>Move task to...</source>
+        <source>Move Task to...</source>
         <translation>将任务移至…</translation>
     </message>
     <message>
@@ -12652,6 +12642,22 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <location line="+17"/>
         <source>Select All</source>
         <translation>选择全部</translation>
+    </message>
+    <message>
+        <source>Remove Importance</source>
+        <translation>取消重要标记</translation>
+    </message>
+    <message>
+        <source>Mark as Important</source>
+        <translation>标记为重要</translation>
+    </message>
+    <message>
+        <source>Delete Task</source>
+        <translation>删除任务</translation>
+    </message>
+    <message>
+        <source>Go to List</source>
+        <translation>转到列表</translation>
     </message>
 </context>
 <context>

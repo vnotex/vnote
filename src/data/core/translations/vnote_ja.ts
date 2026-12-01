@@ -12594,33 +12594,23 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>今日の予定から除外</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>Mark as not completed</source>
-        <translation>未完了にする</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Mark as completed</source>
-        <translation>完了にする</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Due today</source>
+        <location line="+21"/>
+        <source>Due Today</source>
         <translation>期限を今日に設定</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>Due tomorrow</source>
+        <source>Due Tomorrow</source>
         <translation>期限を明日に設定</translation>
     </message>
     <message>
         <location line="+4"/>
-        <source>Pick a date</source>
+        <source>Pick a Date</source>
         <translation>日付を選択</translation>
     </message>
     <message>
         <location line="+3"/>
-        <source>Move task to...</source>
+        <source>Move Task to...</source>
         <translation>タスクの移動先...</translation>
     </message>
     <message>
@@ -12652,6 +12642,22 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <location line="+17"/>
         <source>Select All</source>
         <translation>すべて選択</translation>
+    </message>
+    <message>
+        <source>Remove Importance</source>
+        <translation>重要マークを解除</translation>
+    </message>
+    <message>
+        <source>Mark as Important</source>
+        <translation>重要マークを付ける</translation>
+    </message>
+    <message>
+        <source>Delete Task</source>
+        <translation>タスクを削除</translation>
+    </message>
+    <message>
+        <source>Go to List</source>
+        <translation>リストへ移動</translation>
     </message>
 </context>
 <context>
