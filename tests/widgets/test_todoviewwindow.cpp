@@ -1467,8 +1467,10 @@ void TestTodoViewWindow::quickAddDestination_data() {
   QTest::addColumn<int>("choice");
   QTest::newRow("follow-real-list") << QStringLiteral("work") << -1;
   QTest::newRow("follow-tasks") << QStringLiteral("tasks") << -1;
-  QTest::newRow("search-uses-default") << QStringLiteral("search") << -1;
-  QTest::newRow("tag-uses-default") << QStringLiteral("tag") << -1;
+  QTest::newRow("search-restores-current-list") << QStringLiteral("search") << -1;
+  QTest::newRow("tag-restores-current-list") << QStringLiteral("tag") << -1;
+  QTest::newRow("search-retains-explicit-list") << QStringLiteral("search") << 1;
+  QTest::newRow("tag-retains-explicit-list") << QStringLiteral("tag") << 1;
   QTest::newRow("explicit-list-in-tasks") << QStringLiteral("tasks") << 1;
   QTest::newRow("explicit-list-survives-list-change") << QStringLiteral("work") << 1;
   QTest::newRow("pending-default-survives-list-change") << QStringLiteral("work") << 0;
@@ -1508,8 +1510,23 @@ void TestTodoViewWindow::quickAddDestination() {
       controller->setTagFilter(QStringLiteral("work"));
   }
   QCOMPARE(input->text(), title);
+  if (projection == QLatin1String("search") || projection == QLatin1String("tag")) {
+    auto *due = control<QToolButton>(window, "todoAddDueDate");
+    auto *add = control<QPushButton>(window, "todoAddButton");
+    QVERIFY(due && add);
+    QVERIFY(input->isHidden() && destination->isHidden() && due->isHidden() && add->isHidden());
+    QVERIFY(!input->isEnabled() && !destination->isEnabled() && !due->isEnabled() &&
+            !add->isEnabled());
+    QCOMPARE(window->getLatestContent(), original);
+    controller->setSearch({});
+    controller->setTagFilter({});
+    QVERIFY(input->isVisible() && destination->isVisible() && due->isVisible() && add->isVisible());
+    QCOMPARE(input->text(), title);
+  }
   const auto following =
-      projection == QLatin1String("work") ? QStringLiteral("id:work") : QString();
+      projection == QLatin1String("myday") || projection == QLatin1String("tasks")
+          ? QString()
+          : QStringLiteral("id:work");
   const auto expected = choice < 0    ? following
                         : choice == 0 ? QString()
                                       : QStringLiteral("id:personal");
@@ -1526,7 +1543,7 @@ void TestTodoViewWindow::quickAddDestination() {
   auto *defaultAction = quickAddListAction(menu, QString());
   auto *selected = quickAddListAction(menu, expected);
   QVERIFY(defaultAction && selected);
-  QVERIFY(defaultAction->text().contains(QStringLiteral("Tasks")));
+  QCOMPARE(defaultAction->text(), QStringLiteral("Tasks"));
   QVERIFY(selected->isCheckable() && selected->isChecked());
   int checked = 0;
   for (auto *action : menu->actions()) {
@@ -1773,8 +1790,18 @@ void TestTodoViewWindow::smartQuickAdd() {
   QVERIFY(destination && destination->isVisible());
   QVERIFY(chooseQuickAddList(window, QStringLiteral("id:personal")));
   if (filtered) {
-    QVERIFY(typeText(control<QLineEdit>(window, "todoSearch"), QStringLiteral("no-match")));
-  } else if (kind == int(TodoViewKind::Planned)) {
+    const auto before = window->getLatestContent();
+    auto *search = control<QLineEdit>(window, "todoSearch");
+    QVERIFY(typeText(search, QStringLiteral("no-match")));
+    QVERIFY(destination->isHidden());
+    QVERIFY(control<QLineEdit>(window, "todoAddTask")->isHidden());
+    QVERIFY(control<QToolButton>(window, "todoAddDueDate")->isHidden());
+    QVERIFY(control<QPushButton>(window, "todoAddButton")->isHidden());
+    QCOMPARE(window->getLatestContent(), before);
+    search->clear();
+    QVERIFY(destination->isVisible());
+  }
+  if (kind == int(TodoViewKind::Planned)) {
     auto *add = control<QLineEdit>(window, "todoAddTask");
     auto *button = control<QPushButton>(window, "todoAddButton");
     auto *due = control<QToolButton>(window, "todoAddDueDate");
@@ -1791,13 +1818,11 @@ void TestTodoViewWindow::smartQuickAdd() {
   QVERIFY(list && list->m_items.size() == 2);
   const auto fields = list->m_items.last().m_fields;
   QCOMPARE(fields.m_title, QStringLiteral("Smart addition"));
-  QCOMPARE(fields.m_important, !filtered && kind == int(TodoViewKind::Important));
-  QCOMPARE(fields.m_myDay, !filtered && kind == int(TodoViewKind::MyDay) ? today : QDate());
-  QCOMPARE(fields.m_due,
-           !filtered && kind == int(TodoViewKind::Planned) ? today.addDays(7) : QDate());
+  QCOMPARE(fields.m_important, kind == int(TodoViewKind::Important));
+  QCOMPARE(fields.m_myDay, kind == int(TodoViewKind::MyDay) ? today : QDate());
+  QCOMPARE(fields.m_due, kind == int(TodoViewKind::Planned) ? today.addDays(7) : QDate());
   QVERIFY(fields.m_tags.isEmpty());
-  if (filtered)
-    QVERIFY(taskTitles(window).isEmpty());
+  QVERIFY(taskTitles(window).contains(QStringLiteral("Smart addition")));
   window->undo();
   QCOMPARE(controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size(), 1);
 }
@@ -6329,10 +6354,18 @@ void TestTodoViewWindow::draftDueSurvivesProjections() {
                                                               : QString()));
     controller->setSearch(destination.search);
     controller->setTagFilter(destination.tag);
-    QVERIFY(date->isVisible());
+    const bool filtered = !destination.search.isEmpty() || !destination.tag.isEmpty();
+    QCOMPARE(date->isVisible(), !filtered);
+    QCOMPARE(input->isVisible(), !filtered);
     QVERIFY(date->toolTip().contains(QLocale().toString(due, QLocale::ShortFormat)));
     QCOMPARE(input->text(), title);
     QCOMPARE(window->getLatestContent(), before);
+    controller->setSearch({});
+    QCOMPARE(date->isVisible(), destination.tag.isEmpty());
+    controller->setTagFilter({});
+    QVERIFY(date->isVisible() && input->isVisible());
+    QVERIFY(date->toolTip().contains(QLocale().toString(due, QLocale::ShortFormat)));
+    QCOMPARE(input->text(), title);
     QVERIFY(activate(input));
     QTest::keyClick(input, Qt::Key_Return);
     QVERIFY(input->text().isEmpty());
@@ -6342,8 +6375,7 @@ void TestTodoViewWindow::draftDueSurvivesProjections() {
     QCOMPARE(created->m_fields.m_due, due);
     QVERIFY(created->m_fields.m_tags.isEmpty());
     QCOMPARE(date->toolTip(), noDateTooltip);
-    if (destination.view != TodoViewKind::Planned || !destination.search.isEmpty() ||
-        !destination.tag.isEmpty()) {
+    if (destination.view != TodoViewKind::Planned) {
       QVERIFY(quickAdd(window, QStringLiteral("Undated next draft %1").arg(number)));
       created = controller->getDocument().findItem(controller->getSelectedItemKey());
       QVERIFY(created && !created->m_fields.m_due.isValid());

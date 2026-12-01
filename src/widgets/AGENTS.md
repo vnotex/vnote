@@ -1009,9 +1009,11 @@ remains visible and selected. Explicit date fields in `addTask()` / `updateTask(
 Quick-add places icon-only Select List and Add Due Date buttons between the task input and Add,
 with the effective list/date in their tooltips. Their menus change only the draft; the calendar
 requires OK. A chosen date applies in every view; only unfiltered Planned requires one.
+Search results hide the entire quick-add row, including its action buttons. Clearing search/tag
+filters restores the row without losing its task text, explicit list choice or due date.
 Explicit list/date choices survive view changes and failed adds, and clear after a successful add
-or buffer replacement. The open real list is the implicit destination; smart/search/tag-filter
-views instead use the default Tasks list. The built-in Tasks entry shows only that list and its
+or buffer replacement. The open real list is the implicit destination; smart views instead use
+the default Tasks list. The built-in Tasks entry shows only that list and its
 incomplete count; its backing list is omitted from ordinary sidebar rows. My Day, Important,
 Planned and search remain cross-list, as does the sticker's calendar date projection.
 The default list is created only on an add, with its group/task in one undo transaction. Its optional

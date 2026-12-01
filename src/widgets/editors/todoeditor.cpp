@@ -1363,9 +1363,14 @@ void TodoEditor::refreshSteps(const TodoItem *p_item, bool p_reset) {
 
 void TodoEditor::refreshQuickAdd() {
   const auto *projection = m_controller ? &m_controller->getProjection() : nullptr;
-  const bool planned = projection && projection->m_search.isEmpty() &&
-                       projection->m_tag.isEmpty() && projection->m_view == TodoViewKind::Planned;
-  const bool writable = canMutate();
+  const bool filtered =
+      projection && (!projection->m_search.isEmpty() || !projection->m_tag.isEmpty());
+  const bool planned = projection && !filtered && projection->m_view == TodoViewKind::Planned;
+  m_addTask->setVisible(!filtered);
+  m_selectList->setVisible(!filtered);
+  m_addDue->setVisible(!filtered);
+  m_addButton->setVisible(!filtered);
+  const bool writable = !filtered && canMutate();
   m_selectList->setEnabled(writable);
   m_addDue->setEnabled(writable);
   m_addTask->setEnabled(writable);
@@ -1427,8 +1432,8 @@ void TodoEditor::showQuickAddListMenu() {
       }
     });
   };
-  const auto defaultName = defaultList ? qualifiedListName(document, *defaultList) : tr("Tasks");
-  addList(tr("%1 (default)").arg(defaultName).replace(QLatin1Char('&'), QLatin1String("&&")), {},
+  auto defaultName = defaultList ? qualifiedListName(document, *defaultList) : tr("Tasks");
+  addList(defaultName.replace(QLatin1Char('&'), QLatin1String("&&")), {},
           destination.isEmpty() || (defaultList && destination == defaultList->m_key));
   for (const auto &list : document.m_lists) {
     if (&list != defaultList) {
