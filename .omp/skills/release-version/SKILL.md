@@ -12,6 +12,11 @@ target version (e.g. `4.3.0`) throughout.
 
 - You are on `master` (releases are published from `master`), working tree clean
   except for the release changes.
+- Sync with remote first: run `git fetch origin master`, rebase local `master`
+  onto `origin/master` (`git rebase origin/master`), and update submodules
+  (`git submodule update --init --recursive`) before bumping the version or
+  generating translations/changelogs. If remote advanced after you started,
+  rebase and repeat the release steps on the new tip.
 - Decide `X.Y.Z`. Confirm the previous tag with `git tag | Sort-Object -Descending`.
 - Submodules are already pinned to their intended commits (see root `AGENTS.md`
   § Submodule Push Discipline — push submodules BEFORE the parent).
