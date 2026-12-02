@@ -197,6 +197,12 @@ Worker records can interleave. `elapsed_ms` and `step_ms` have the same inclusiv
 do not sum overlapping scopes. Both categories add logging overhead while enabled.
 The library trace retains no editor/document data and adds no reads or cache sharing.
 
+`syntax.load_catalog` identifies first population after startup or explicit refresh; its
+discovery cost is paid once per catalog generation. Subsequent `syntax.create_repository`
+spans clone immutable metadata into independent repositories without directory scans or XML
+metadata parsing. Ordinary theme switches reuse the catalog. Explicit theme refresh and
+`--watch-themes` refresh callbacks invalidate it; selected theme-file colors remain fresh.
+
 ## Rule Precedence (CANONICAL)
 
 Qt logging rules apply in order; the LAST matching rule wins. `installDefaultLoggingRules()` sets:

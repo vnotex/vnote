@@ -64,6 +64,13 @@ but remain responsible for their own parser/token classes. Missing explicit them
 and use the native default, never a legacy CSS file. Standalone HTML embeds generated native CSS
 or writes it beside the document with relative links.
 
+Native syntax catalog discovery is cached as immutable metadata across editor creation and
+ordinary theme switches. `refreshCurrentTheme()` explicitly invalidates that catalog before
+publishing the refreshed theme; full refresh and the opt-in `--watch-themes` callback use the
+same boundary. Do not invalidate on `switchTheme()` or share live highlighter repositories.
+Existing worker/editor contexts remain owned and valid; new repositories use the refreshed
+catalog. Selected theme colors are still resolved freshly, including same-path replacements.
+
 ### Scrollbar colors
 
 All non-Native bundled themes share `widgets#qscrollbar#handle#bg`,

@@ -22,6 +22,7 @@
 #include <gui/utils/iconutils.h>
 #include <gui/utils/themeutils.h>
 #include <utils/pathutils.h>
+#include <vtextedit/syntaxhighlighting.h>
 
 using namespace vnotex;
 
@@ -298,6 +299,7 @@ void ThemeService::refresh() {
 
 void ThemeService::refreshCurrentTheme() {
   if (m_currentTheme) {
+    vte::SyntaxHighlighting::refreshCatalog();
     loadCurrentTheme(m_currentTheme->name());
   }
 }
