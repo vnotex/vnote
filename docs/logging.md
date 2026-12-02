@@ -169,7 +169,7 @@ All timings use a monotonic clock and milliseconds, including fractional millise
   resolution, base-path extraction, read-only/modified state and revision retrieval.
   Nested `buffer.*` spans distinguish service admission, the `vxcore_buffer_get_content_raw`
   call, owning-byte copying (only `get_raw`), encoding lookup and conversion. The vxcore
-  interval includes any lazy loading; it does not separate internal I/O, locking or parsing.
+  interval includes any lazy loading; enable the backend timings below to separate its phases.
   Detailed read/refresh spans only join an active opening trace; unrelated editing and
   background reads do not start their own detailed traces.
 - `event=async` retains the originating trace/span even after synchronous scope exit.
@@ -208,6 +208,48 @@ the syntax catalog or discover folders. Application theme customization, refresh
 and fresh explicit theme-file colors remain unchanged, including same-path replacements.
 The reusable vtextedit library still supports custom search paths and explicit catalog refresh
 for other embedders; those APIs are not VNote's catalog policy.
+
+### Backend Raw-Content Timings
+
+To investigate a long `vxcore_read_begin` → `vxcore_read_done` interval, close VNote and launch:
+
+```powershell
+$env:VNOTE_LOG_RULES = 'vnote.perf.noteopen.info=true'
+$env:VXCORE_PERF_BUFFER_READ = '1'
+& .\vnote.exe --log-stderr 2> note-open.log
+```
+
+`[bufferread]` records separate lookup and cached access from lazy loading. Ordinary file loads
+report `path_ms`, `exists_ms`, `open_ms` (including the initial seek-to-end), `size_ms`,
+`resize_ms`, `seek_ms`, `read_ms` and `close_ms`. Subsequent phases cover classification,
+`mtime_ms`, bundled-note `hash_ms`, state publication and `logger_ms`.
+
+`logger_ms` wraps the existing successful-load debug statement. Even when DEBUG is disabled,
+the level check acquires vxcore's logger mutex. With DEBUG enabled, formatting, callbacks and
+output are included too; this is not a mutex-only measurement in that mode.
+
+Each completed raw-content call emits one buffered summary, including failures. `read` is a
+process-local call ID; `thread` distinguishes worker tags. These IDs are independent of
+`[noteopen]` IDs; a synchronous call's record appears inside its caller's vxcore interval.
+`result` is the numeric core error code; `cached` records whether bytes were already loaded;
+`protected` records encryption classification. Unknown flags are `-1`. `bytes` appears only
+on successful unprotected reads. No buffer IDs, paths, note contents or content hashes are logged.
+
+Timings use a monotonic clock and locale-independent fractional milliseconds. Only entered
+phases appear; cached reads have no file-load phases. `load_ms`, `provider_ms` and
+`protected_load_ms` include their children: **do not sum parent and child timings**.
+On errors, cleanup is included in the active phase. A call that has not returned has no summary yet.
+
+The opt-in is sampled once on first use and applies to all raw-content calls, not only note opens.
+These records go directly to stderr, bypassing normal logger levels, sinks and callbacks so
+reporting does not reacquire the mutex being measured. `total_ms` excludes summary formatting
+and output; caller timings include that overhead, and stderr itself can block. No saved
+configuration or migration is involved. Remove the overrides afterward and restart:
+
+```powershell
+Remove-Item Env:VXCORE_PERF_BUFFER_READ
+Remove-Item Env:VNOTE_LOG_RULES
+```
 
 ## Rule Precedence (CANONICAL)
 
