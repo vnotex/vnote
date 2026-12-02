@@ -35,7 +35,7 @@ on:
   workflow_dispatch:
 
 env:
-  VNOTE_VER: 4.15.2
+  VNOTE_VER: 4.16.0
   CMAKE_VER: 3.24.3
 
 jobs:
