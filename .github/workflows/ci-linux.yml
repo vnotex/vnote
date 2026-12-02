@@ -315,6 +315,9 @@ jobs:
           pushd fixpackage
           # Extract the AppImage
           ./VNote*.AppImage --appimage-extract
+          # Normalize extracted AppDir permissions so appimagetool's
+          # permission check passes for non-owner users.
+          chmod -R a+rX ./squashfs-root
           # Remove libnss3.so and libnssutil3.so
           rm ./squashfs-root/usr/lib/libnss*.so
           # Remove the bundled libfontconfig so the host's libfontconfig +
