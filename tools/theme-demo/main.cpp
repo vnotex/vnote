@@ -895,7 +895,6 @@ private:
     textEditor->setText(QString::fromUtf8(cppSample));
     textEditor->setSyntax(QStringLiteral("cpp"));
     auto markdownConfig = QSharedPointer<vte::MarkdownEditorConfig>::create(config(true));
-    markdownConfig->m_webCodeBlockHighlighterEnabled = false;
     markdownConfig->m_inplacePreviewSources = vte::MarkdownEditorConfig::NoInplacePreview;
     markdownEditor = new vte::VMarkdownEditor(markdownConfig, parameters, splitter);
     markdownEditor->enableInternalContextMenu();
