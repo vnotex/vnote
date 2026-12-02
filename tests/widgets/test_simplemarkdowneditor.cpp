@@ -131,17 +131,23 @@ private slots:
 
   void themeChangesPreserveEditingState_data() {
     QTest::addColumn<bool>("readOnly");
-    QTest::newRow("editable") << false;
-    QTest::newRow("read-only") << true;
+    QTest::addColumn<bool>("literalSource");
+    QTest::newRow("editable") << false << false;
+    QTest::newRow("read-only") << true << false;
+    QTest::newRow("literal-editable") << false << true;
+    QTest::newRow("literal-read-only") << true << true;
   }
 
   void themeChangesPreserveEditingState() {
     QFETCH(bool, readOnly);
+    QFETCH(bool, literalSource);
     ThemeService theme(m_themeConfig);
     ServiceLocator services;
     services.registerService(&theme);
     services.registerService(m_config.get());
-    SimpleMarkdownEditor editor(services);
+    SimpleMarkdownEditor editor(services, nullptr,
+                                literalSource ? SimpleMarkdownEditor::SourcePolicy::Literal
+                                              : SimpleMarkdownEditor::SourcePolicy::Concealed);
     const auto source = QStringLiteral("# Heading\n\n**bold**\n\nbody");
     editor.setText(source);
     editor.resize(640, 360);
@@ -164,6 +170,12 @@ private slots:
     cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
     edit->setTextCursor(cursor);
     editor.setReadOnly(readOnly);
+    const int bold = source.indexOf(QStringLiteral("**bold**"));
+    const auto markersMatchPolicy = [&]() {
+      const auto width = rangeWidth(editor, bold, bold + 2);
+      return literalSource ? width > 1 : qAbs(width) < 0.1;
+    };
+    QTRY_VERIFY(markersMatchPolicy());
     QVERIFY(doc->isUndoAvailable());
     QVERIFY(doc->isRedoAvailable());
     const auto text = editor.toPlainText();
@@ -196,8 +208,7 @@ private slots:
       QCOMPARE(edit->textCursor().position(), cursor.position());
       QCOMPARE(edit->textCursor().anchor(), cursor.anchor());
       QCOMPARE(editor.isReadOnly(), readOnly);
-      const int bold = source.indexOf(QStringLiteral("**bold**"));
-      QTRY_VERIFY(qAbs(rangeWidth(editor, bold, bold + 2)) < 0.1);
+      QTRY_VERIFY(markersMatchPolicy());
     }
 
     editor.setReadOnly(false);

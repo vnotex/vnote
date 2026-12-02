@@ -182,6 +182,21 @@ All timings use a monotonic clock and milliseconds, including fractional millise
 The category is disabled by default. Disabled spans do not start clocks, allocate IDs,
 fetch extra metadata or schedule work. No saved configuration or migration is involved.
 
+For library-level editor initialization, enable both categories:
+
+```powershell
+$env:VNOTE_LOG_RULES = "vnote.perf.noteopen.info=true`nvte.perf.editorinit.info=true"
+& .\vnote.exe --log-stderr 2> note-open.log
+```
+
+`[editorinit]` separates shared text-widget construction, font metrics and stylesheet
+application, Markdown layout/highlighter/preview setup, syntax repository construction,
+custom search paths, theme lookup/file hashing, and theme style groups. These records use
+independent library `span` IDs plus `thread`; they do not join the `[noteopen]` IDs.
+Worker records can interleave. `elapsed_ms` and `step_ms` have the same inclusive semantics;
+do not sum overlapping scopes. Both categories add logging overhead while enabled.
+The library trace retains no editor/document data and adds no reads or cache sharing.
+
 ## Rule Precedence (CANONICAL)
 
 Qt logging rules apply in order; the LAST matching rule wins. `installDefaultLoggingRules()` sets:

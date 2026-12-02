@@ -251,10 +251,12 @@ theme, updating on theme switch/refresh without reloading source or discarding u
 nonpositive values restore the active theme's size. The override survives theme changes and
 keeps Markdown heading size offsets, font families, colors, source, cursor and undo history.
 Other instances retain their theme defaults; the override is transient, not a saved preference.
-The upstream Aggressive concealment preset is always enabled, independently of document-editor
-preferences; concealment does not strip source markers. Normal input, no line numbers/folding,
-and disabled in-place previews keep embedding independent of resource paths, WebEngine and
-preview helpers. This is a source editor, not the HTML reading view.
+The per-instance `SourcePolicy` defaults to `Concealed` (the upstream Aggressive preset),
+independently of document-editor preferences. `Literal` keeps source markers unconcealed;
+choose it at construction, not through an immediate second `setConfig()`. The policy survives
+theme switch/refresh without changing source or undo history. Normal input, no line
+numbers/folding, and disabled in-place previews keep embedding independent of resource paths,
+WebEngine and preview helpers. This is a source editor, not the HTML reading view.
 
 Editable instances show a compact formatting toolbar; read-only instances hide it, including
 when read-only is changed through the base editor or `getTextEdit()`. It offers local undo/redo,
@@ -740,8 +742,10 @@ and is cleared when the buffer closes. File writes use the existing save queue; 
 memory buffers use their save callback. Read-only and unsavable buffers retain their guards.
 Other editors and saved settings are unchanged; no configuration migration is needed.
 
-One hidden, enabled, non-focusable `SimpleMarkdownEditor` owns the LF-normalized
-`QTextDocument` and its undo history. It is an internal document engine, never a visible fallback.
+One hidden, enabled, non-focusable `SimpleMarkdownEditor` constructed with
+`SourcePolicy::Literal` owns the LF-normalized `QTextDocument` and its undo history. It is an
+internal document engine, never a visible fallback. Its initial and refreshed configuration
+already has the final literal policy; the window must not apply a second configuration pass.
 `TodoEditor` renders `TodoListModel` / `TodoTaskModel`; `TodoViewWindowController` validates
 and applies source commands without widgets or direct storage writes. Projected task notes use a
 separate `SimpleMarkdownEditor` input with local undo disabled and source-history routing.

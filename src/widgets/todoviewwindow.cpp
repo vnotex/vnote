@@ -19,11 +19,7 @@
 #include <core/logging.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
-#include <gui/services/themeservice.h>
-#include <gui/utils/widgetutils.h>
-#include <vtextedit/markdowneditorconfig.h>
 #include <vtextedit/textutils.h>
-#include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
 
 #include "editors/simplemarkdowneditor.h"
@@ -56,7 +52,8 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   m_boundGeneration = getBufferGeneration();
 
   perf.checkpoint("source_editor_begin");
-  m_sourceEditor = new SimpleMarkdownEditor(p_services, this);
+  m_sourceEditor =
+      new SimpleMarkdownEditor(p_services, this, SimpleMarkdownEditor::SourcePolicy::Literal);
   perf.checkpoint("source_editor_done");
   m_sourceEditor->setFocusPolicy(Qt::NoFocus);
   m_sourceEditor->hide();
@@ -64,8 +61,6 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   auto *textEdit = m_sourceEditor->getTextEdit();
   textEdit->setObjectName(QStringLiteral("todoSourceTextEdit"));
   textEdit->setFocusPolicy(Qt::NoFocus);
-  configureLiteralSource();
-  perf.checkpoint("literal_source_config_done");
 
   m_controller = new TodoViewWindowController(p_services, textEdit->document(), p_buffer, this);
   perf.checkpoint("controller_done");
@@ -125,11 +120,6 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
     updateEditability();
   });
 
-  // SimpleMarkdownEditor refreshes its own config first. Restore literal-source
-  // policy afterwards, only for this instance (projected note fields keep theirs).
-  connect(p_services.get<ThemeService>(), &ThemeService::themeChanged, this,
-          [this]() { configureLiteralSource(); });
-
   m_dayTimer = new QTimer(this);
   m_dayTimer->setInterval(60000);
   connect(m_dayTimer, &QTimer::timeout, this, [this]() {
@@ -164,26 +154,6 @@ TodoViewWindow::~TodoViewWindow() {
     m_buffers->unregisterActiveWriter(getBuffer().id(), reinterpret_cast<quintptr>(this));
     m_buffers->revokeSnapshotWriter(m_snapshotWriterToken);
   }
-}
-
-void TodoViewWindow::configureLiteralSource() {
-  if (!m_sourceEditor) {
-    return;
-  }
-  const QScopedValueRollback<bool> loading(m_loading, true);
-  auto *theme = getServices().get<ThemeService>();
-  auto text = QSharedPointer<vte::TextEditorConfig>::create();
-  text->m_theme = vte::Theme::createThemeFromContent(theme->fetchTextEditorStyle());
-  text->m_syntaxTheme = theme->getEditorHighlightTheme();
-  text->m_scaleFactor = WidgetUtils::calculateScaleFactor();
-  text->m_lineNumberType = vte::VTextEditor::LineNumberType::None;
-  text->m_textFoldingEnabled = false;
-  text->m_lineEndingPolicy = vte::LineEndingPolicy::LF;
-  auto markdown = QSharedPointer<vte::MarkdownEditorConfig>::create(text);
-  markdown->m_inplacePreviewSources = vte::MarkdownEditorConfig::NoInplacePreview;
-  markdown->m_concealRules.clear();
-  m_sourceEditor->setConfig(markdown);
-  m_sourceEditor->setInplacePreviewEnabled(false);
 }
 
 void TodoViewWindow::registerSnapshotWriter() {

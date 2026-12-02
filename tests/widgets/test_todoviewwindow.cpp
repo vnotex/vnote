@@ -6303,6 +6303,19 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   QVERIFY(openNote(QStringLiteral("layout.todo")).isValid());
   auto *window = current();
   QVERIFY(window);
+  const auto sourceMarkersVisible = [window]() {
+    auto *doc = window->getSourceEditor()->document();
+    const auto position = doc->toPlainText().indexOf(QStringLiteral("# Default"));
+    if (position < 0) {
+      return false;
+    }
+    const auto block = doc->findBlock(position);
+    doc->documentLayout()->blockBoundingRect(block);
+    const int offset = position - block.position();
+    const auto line = block.layout()->lineForTextPosition(offset);
+    return line.isValid() && line.cursorToX(offset + 2) - line.cursorToX(offset) > 1;
+  };
+  QTRY_VERIFY(sourceMarkersVisible());
   auto *sidebar = control<QWidget>(window, "todoSidebar");
   auto *listsButton = control<QPushButton>(window, "todoListsButton");
   auto *tasks = control<QListView>(window, "todoTasks");
@@ -6405,7 +6418,9 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   const auto light = window->getSourceEditor()->getTextEdit()->palette().color(QPalette::Text);
   m_theme->switchTheme(QStringLiteral("everforest-dark"));
   QTRY_VERIFY(window->getSourceEditor()->getTextEdit()->palette().color(QPalette::Text) != light);
+  QTRY_VERIFY(sourceMarkersVisible());
   m_theme->refreshCurrentTheme();
+  QTRY_VERIFY(sourceMarkersVisible());
   m_area->resize(1000, 760);
   QTRY_VERIFY(sidebar->isVisible() && !listsButton->isVisible());
   QTRY_COMPARE(window->getTodoEditor()->width(), window->contentsRect().width());
@@ -6416,6 +6431,7 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   QTRY_VERIFY2(titleReadable(), qPrintable(selectedTitle.description()));
   // Native's inactive alternate-base can be transparent black; selection must stay readable.
   m_theme->switchTheme(QStringLiteral("native"));
+  QTRY_VERIFY(sourceMarkersVisible());
   QVERIFY(activate(tasks));
   QTRY_VERIFY2(titleReadable(), qPrintable(selectedTitle.description()));
   {
@@ -6429,6 +6445,7 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   QVERIFY(activate(tasks));
   m_theme->switchTheme(QStringLiteral("pure"));
   QTRY_COMPARE(window->getSourceEditor()->getTextEdit()->palette().color(QPalette::Text), light);
+  QTRY_VERIFY(sourceMarkersVisible());
   QCOMPARE(window->getLatestContent(), source);
   QCOMPARE(window->getController()->getSelectedItemKey(), selection);
   QVERIFY(!window->isModified());

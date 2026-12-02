@@ -27,7 +27,8 @@
 using namespace vnotex;
 
 namespace {
-QSharedPointer<vte::MarkdownEditorConfig> createConfig(ServiceLocator &p_services) {
+QSharedPointer<vte::MarkdownEditorConfig>
+createConfig(ServiceLocator &p_services, SimpleMarkdownEditor::SourcePolicy p_sourcePolicy) {
   NoteOpenTrace perf("embedded_markdown.config", true);
   auto *themeService = p_services.get<ThemeService>();
   Q_ASSERT(themeService);
@@ -45,15 +46,20 @@ QSharedPointer<vte::MarkdownEditorConfig> createConfig(ServiceLocator &p_service
 
   auto config = QSharedPointer<vte::MarkdownEditorConfig>::create(textConfig);
   config->m_inplacePreviewSources = vte::MarkdownEditorConfig::NoInplacePreview;
-  config->m_concealRules.setPreset(vte::MarkdownConcealPreset::Aggressive);
+  if (p_sourcePolicy == SimpleMarkdownEditor::SourcePolicy::Literal) {
+    config->m_concealRules.clear();
+  } else {
+    config->m_concealRules.setPreset(vte::MarkdownConcealPreset::Aggressive);
+  }
   return config;
 }
 } // namespace
 
-SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *p_parent)
-    : vte::VMarkdownEditor(createConfig(p_services),
+SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *p_parent,
+                                           SourcePolicy p_sourcePolicy)
+    : vte::VMarkdownEditor(createConfig(p_services, p_sourcePolicy),
                            QSharedPointer<vte::TextEditorParameters>::create(), p_parent),
-      m_services(p_services) {
+      m_services(p_services), m_sourcePolicy(p_sourcePolicy) {
   // The upstream editor base and configuration were constructed before this body.
   NoteOpenTrace perf("embedded_markdown.construct_body", true);
   enableInternalContextMenu();
@@ -67,7 +73,7 @@ SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *
       // setConfig() reloads theme sizes but does not reset the upstream zoom delta.
       zoom(0);
     }
-    setConfig(createConfig(m_services));
+    setConfig(createConfig(m_services, m_sourcePolicy));
     if (m_fontPointSize > 0) {
       setFontPointSize(m_fontPointSize);
     }

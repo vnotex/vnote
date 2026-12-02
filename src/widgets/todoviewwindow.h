@@ -71,7 +71,6 @@ private:
   void updateEditability();
   void updateDiagnostics();
   void updateToday();
-  void configureLiteralSource();
   bool canEditSource() const;
   bool admitMutation();
   bool reconcileBufferRevision() const;

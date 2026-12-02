@@ -14,7 +14,10 @@ class ServiceLocator;
 class SimpleMarkdownEditor : public vte::VMarkdownEditor {
   Q_OBJECT
 public:
-  explicit SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *p_parent = nullptr);
+  enum class SourcePolicy { Concealed, Literal };
+
+  explicit SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *p_parent = nullptr,
+                                SourcePolicy p_sourcePolicy = SourcePolicy::Concealed);
 
   QString toPlainText() const;
 
@@ -38,6 +41,7 @@ private:
   void typeTable();
 
   ServiceLocator &m_services;
+  const SourcePolicy m_sourcePolicy;
   int m_fontPointSize = 0;
   QToolBar *m_toolBar = nullptr;
   QList<QShortcut *> m_formattingShortcuts;
