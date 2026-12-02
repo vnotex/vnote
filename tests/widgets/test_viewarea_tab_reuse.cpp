@@ -3890,7 +3890,6 @@ void TestViewAreaTabReuse::graphToolbars() {
       {QStringLiteral("graph.md"), "# Markdown source\n"},
       {QStringLiteral("graph.mmm"), mindMapBytes(QStringLiteral("Mind map source"))},
       {QStringLiteral("graph.png"), imageBytes(Qt::red)},
-      {QStringLiteral("graph.todo"), QByteArray()},
       {QStringLiteral("graph.typ"), "= Typst source\n"},
       {QStringLiteral("graph.pdf"), pdfBytes(QStringLiteral("PDF source"))}};
   for (const auto &file : files) {
@@ -3916,6 +3915,14 @@ void TestViewAreaTabReuse::graphToolbars() {
     }
     QCOMPARE(readBytes(f->absolute(file.first)), file.second);
   }
+
+  QVERIFY(f->create(QStringLiteral("graph.todo"), QByteArray()));
+  const auto todo = f->open(QStringLiteral("graph.todo"), true);
+  QVERIFY(todo.isValid());
+  auto *todoWindow = f->current();
+  QCOMPARE(todoWindow->getBuffer().id(), todo.id());
+  QVERIFY(!todoWindow->findChild<QToolBar *>(QString(), Qt::FindDirectChildrenOnly));
+  QVERIFY(!graphButton(todoWindow));
 
   const auto memory = f->buffers->openMemoryBuffer(
       memorySource(QStringLiteral("graph-memory.txt"), QStringLiteral("Text"), "Memory"));

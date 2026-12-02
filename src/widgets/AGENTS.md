@@ -8,12 +8,13 @@ Many existing files here carry a `2` suffix (e.g., `MainWindow2`, `NotebookExplo
 
 ## Note graph and source repair
 
-Every file-backed viewer exposes **Graph** (`graph_star_editor.svg`, Lucide graph-star),
-immediately before **Mind Map** where present. Image, TODO and locked-note placeholders use
-the same shared launcher. Unindexed external/raw files cannot open a graph; memory views do
-not show the launcher. `GraphViewWindow` replaces the former Links dock and is a source-bound
-preview, never an ordinary tab or a persisted document. Its memory buffer is read-only and
-has no loader, saver or active writer. Closing/replacing the source retires its preview.
+File-backed viewers except TODO expose **Graph** (`graph_star_editor.svg`, Lucide graph-star),
+immediately before **Mind Map** where present. Image and locked-note placeholders use the same
+shared launcher; TODO has no view-window toolbar or graph launcher. Unindexed external/raw files
+cannot open a graph; memory views do not show the launcher. `GraphViewWindow` replaces the former
+Links dock and is a source-bound preview, never an ordinary tab or a persisted document. Its
+memory buffer is read-only and has no loader, saver or active writer. Closing/replacing the
+source retires its preview.
 
 `GraphViewEditor` uses native balanced placement with hierarchy strokes disabled. There is one
 unlabeled arrow per ordered note pair, regardless of reference count; reciprocal directions

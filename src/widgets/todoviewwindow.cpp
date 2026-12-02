@@ -79,9 +79,6 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   m_todoEditor->bindController(m_controller);
   setCentralWidget(m_todoEditor);
   setFocusProxy(m_todoEditor);
-  auto *toolBar = createToolBar(this);
-  addGraphToolBarAction(toolBar);
-  addToolBar(toolBar);
 
   m_diagnosticBanner = new InlineBanner(this);
   m_diagnosticBanner->setObjectName(QStringLiteral("todoDiagnosticBanner"));
