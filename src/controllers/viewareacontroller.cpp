@@ -2179,6 +2179,7 @@ ViewWindowMode ViewAreaController::resolveOpenMode(ViewWindowMode p_mode) const 
 }
 
 void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSettings &p_settings) {
+  NoteOpenTrace perf("view.route_open");
   const QPointer<ViewAreaController> guard(this);
   const QString outlineAddress = p_buffer.nodeId().relativePath;
   if (m_graphPreviews.contains(outlineAddress)) {
@@ -2230,6 +2231,10 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
 
   auto settings = p_settings;
   settings.m_mode = resolveOpenMode(settings.m_mode);
+  perf.checkpoint("file_type_and_mode_done");
+  qCInfo(lcPerfNoteOpen) << "[noteopen] span=" << NoteOpenTrace::currentContext().m_spanId
+                         << "buffer=" << p_buffer.id() << "mode=" << int(settings.m_mode)
+                         << "new_tab=" << settings.m_alwaysNewWindow;
 
   // External program dispatch: check if this file suffix has a configured external program.
   if (!settings.m_useInternalViewer && p_buffer.isFileBacked() && !p_buffer.isEncrypted()) {
@@ -2265,7 +2270,9 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
   event.bufferId = p_buffer.id();
   event.nodeId = p_buffer.nodeId().relativePath;
   auto *wsSvc = m_services.get<WorkspaceCoreService>();
+  perf.checkpoint("before_view_hook_begin");
   const bool openVetoed = wsSvc && wsSvc->fireViewWindowBeforeOpen(event);
+  perf.checkpoint("before_view_hook_done");
   if (!guard) {
     return;
   }
@@ -2386,7 +2393,9 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     closeUnownedOpenBuffer(p_buffer.id());
     return;
   }
+  perf.checkpoint("workspace_routing_done");
   const auto activateExistingWindow = [&](ID p_windowId) {
+    NoteOpenTrace existingPerf("view.activate_existing");
     if (preview && !(isPreviewRequestCurrent(settings, targetWs) &&
                      isGeneratedPreviewRequestCurrent(p_buffer, settings))) {
       closeUnownedOpenBuffer(p_buffer.id());
@@ -2462,6 +2471,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     return;
   }
   const auto openNewWindow = [&]() {
+    NoteOpenTrace createPerf("view.open_new");
     if (preview && !(isPreviewRequestCurrent(settings, targetWs) &&
                      isGeneratedPreviewRequestCurrent(p_buffer, settings))) {
       closeUnownedOpenBuffer(incomingId);
@@ -2537,7 +2547,9 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
   closeEvent.windowId = oldWindowId;
   closeEvent.bufferId = oldBufferId;
   closeEvent.force = false;
+  perf.checkpoint("reuse_before_close_hook_begin");
   const bool vetoed = wsSvc->fireViewWindowBeforeClose(closeEvent);
+  perf.checkpoint("reuse_before_close_hook_done");
   if (!guard) {
     return;
   }
@@ -2584,7 +2596,9 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
         guard->blockSignals(wereSignalsBlocked);
       }
     });
+    perf.checkpoint("replace_buffer_begin");
     replaced = m_view->replaceViewWindowBuffer(oldWindowId, p_buffer, settings, &closedTab);
+    perf.checkpoint(replaced ? "replace_buffer_done" : "replace_buffer_rejected");
     if (!guard) {
       return;
     }
@@ -2655,11 +2669,13 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
     return;
   }
 
+  perf.checkpoint("reuse_workspace_update_done");
   wsSvc->fireViewWindowAfterClose(closeEvent);
   if (!guard) {
     return;
   }
   wsSvc->fireViewWindowAfterOpen(event);
+  perf.checkpoint("reuse_after_hooks_done");
   if (!guard) {
     return;
   }

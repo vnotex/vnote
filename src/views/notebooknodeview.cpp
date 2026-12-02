@@ -14,6 +14,7 @@
 #include <QUrl>
 
 #include <controllers/notebooknodecontroller.h>
+#include <core/logging.h>
 #include <gui/utils/treeviewutils.h>
 #include <gui/utils/widgetutils.h>
 #include <models/notebooknodemodel.h>
@@ -486,6 +487,7 @@ void NotebookNodeView::mousePressEvent(QMouseEvent *p_event) {
 }
 
 void NotebookNodeView::mouseDoubleClickEvent(QMouseEvent *p_event) {
+  NoteOpenTrace perf("explorer.tree_double_click");
   QModelIndex idx = indexAt(p_event->pos());
   if (!idx.isValid()) {
     QTreeView::mouseDoubleClickEvent(p_event);
@@ -493,6 +495,7 @@ void NotebookNodeView::mouseDoubleClickEvent(QMouseEvent *p_event) {
   }
 
   NodeInfo nodeInfo = nodeInfoFromIndex(idx);
+  perf.checkpoint("node_lookup_done");
   if (nodeInfo.isValid()) {
     // For containers, toggle expand/collapse (default behavior)
     // For content nodes, activate
@@ -1001,6 +1004,7 @@ void NotebookNodeView::selectionChanged(const QItemSelection &p_selected,
 }
 
 void NotebookNodeView::onItemActivated(const QModelIndex &p_index) {
+  NoteOpenTrace perf("explorer.tree_activate");
   NodeInfo nodeInfo = nodeInfoFromIndex(p_index);
   if (nodeInfo.isValid() && !nodeInfo.isFolder) {
     m_controller->openNode(nodeInfo.id);

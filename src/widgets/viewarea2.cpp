@@ -1795,6 +1795,7 @@ void ViewArea2::wireOutlineMindMapSignals(ViewWindow2 *p_window) {
 
 void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
                            const QString &p_workspaceId, const FileOpenSettings &p_settings) {
+  NoteOpenTrace perf("view.create_window");
   if (p_fileType.compare(QLatin1String("GraphView"), Qt::CaseInsensitive) == 0) {
     ID sourceId = 0;
     quint64 generation = 0;
@@ -1838,9 +1839,11 @@ void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
         (p_settings.m_focus && p_workspaceId == m_controller->getCurrentWorkspaceId())) {
       constructionSignals.unblock();
     }
+    perf.checkpoint("factory_begin");
     win = locked ? static_cast<ViewWindow2 *>(
                        new LockedNoteView(m_services, p_buffer, p_settings, split))
                  : factory->create(p_fileType, m_services, p_buffer, split, p_settings.m_mode);
+    perf.checkpoint("factory_done");
     if (!win) {
       qWarning() << "ViewArea2: failed creating view window for type" << p_fileType;
       emit viewWindowCreationFailed(p_fileType, p_buffer.nodeId().relativePath);
@@ -1850,6 +1853,7 @@ void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
     id = m_nextWindowId++;
     registerViewWindow(id, win);
     split->addViewWindow(win);
+    perf.checkpoint("tab_insert_done");
     // addViewWindow explicitly shows even a non-current tab. Preserve the
     // previous selection and keep the background editor hidden.
     if (!p_settings.m_focus && previousWindow && split->indexOf(previousWindow) >= 0) {
@@ -1861,6 +1865,7 @@ void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
           [this, id]() { m_controller->closeViewWindow(id, true); });
   connect(win, &ViewWindow2::exportRequested, this, [this, win]() { emit exportRequested(win); });
   m_controller->onViewWindowOpened(id, p_buffer, p_settings, p_workspaceId);
+  perf.checkpoint("window_registration_done");
 
   if (!win || findWindowIdByBufferId(p_workspaceId, p_buffer.id()) != id) {
     return;
@@ -1874,9 +1879,11 @@ void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
   if (p_settings.m_focus) {
     setCurrentBuffer(p_workspaceId, p_buffer.id(), true);
   }
+  perf.checkpoint("focus_done");
 
   // Apply file open settings (scroll to line, search highlight).
   win->applyFileOpenSettings(p_settings);
+  perf.checkpoint("open_settings_done");
 
   // The Home dashboard is a placeholder for an empty view area: once a real
   // file is open it has served its purpose, so close it. Done AFTER the new
@@ -1885,6 +1892,7 @@ void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
   if (homeId != 0) {
     m_controller->closeViewWindow(homeId, true);
   }
+  perf.checkpoint("home_retirement_done");
 
   updateScreenVisibility();
 }

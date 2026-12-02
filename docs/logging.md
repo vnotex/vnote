@@ -16,6 +16,7 @@ VNote defines the following logging categories:
 | `lcVxBridge` | `vnote.vxbridge` | VxCore library integration and communication |
 | `lcUi` | `vnote.ui` | User interface events and state changes |
 | `lcConfig` | `vnote.config` | Configuration loading and management |
+| `lcPerfNoteOpen` | `vnote.perf.noteopen` | Opt-in note activation, buffer, tab and Markdown setup timings |
 | `lcApiAudit` (API-local) | `vnote.api.audit` | Privacy-safe HTTP access and asynchronous mutation audit records |
 
 ## HTTP API Access Auditing
@@ -107,11 +108,68 @@ These new entries contain opaque identifiers, direction, counts, revisions and s
 only, never paths, filenames, note text, passwords, keys or source hashes. Existing log
 messages may contain paths and underlying error text; review the log before sharing.
 
+## Note Opening Performance Diagnostics
+
+To investigate a delay between double-clicking a note and seeing its window, close VNote,
+then launch the instrumented build from PowerShell with only this diagnostic category enabled:
+
+```powershell
+$env:VNOTE_LOG_RULES = 'vnote.perf.noteopen.info=true'
+& .\vnote.exe --log-stderr 2> note-open.log
+```
+
+Use the executable's directory or adjust its relative path. These opt-in INFO messages work
+in Release builds without `--verbose`; that flag alone does not enable this category.
+Do not pass `--quiet`, which suppresses these messages. Reproduce one slow open, then open a
+second note and reactivate an already-open note for comparison. Record whether VNote reused
+the current tab, the note type, and Read/Edit mode. Share the `[noteopen]` lines; review other
+log entries before sharing the whole log, since existing messages may contain paths.
+These new entries contain no filenames, paths, note text, URLs, credentials or content hashes.
+Remove the environment override afterward:
+
+```powershell
+Remove-Item Env:VNOTE_LOG_RULES
+```
+
+All timings use a monotonic clock and milliseconds, including fractional milliseconds:
+
+- `trace` groups a synchronous activation and its captured asynchronous milestones.
+  `span` identifies one timed scope; `parent` identifies its enclosing scope. IDs are local
+  to one process. Reentrant opens get distinct spans within the active trace.
+- `elapsed_ms` is time since that scope began, `step_ms` is time since its preceding
+  checkpoint, and `total_ms` is time since the root trace began. Durations are inclusive:
+  **do not sum parent and child timings**. Logging itself adds overhead when enabled.
+- `stage=begin` / `stage=end` bracket scope lifetime, including early exits. An `end`
+  does not assert success or that pixels have appeared. The last checkpoint before a long
+  gap identifies the next region to investigate, not necessarily its underlying cause.
+- `explorer.*` starts at double-click event handling (both explorer layouts), activation,
+  or controller entry; it does not measure OS input delivery or the double-click interval.
+  It separates node lookup, automatic import, file preflight and synchronous activation.
+- `buffer.*` separates before-open hooks, core buffer opening, protected-note preparation /
+  migration / IO-gate waits, buffer facts and after-open hooks. The latter includes view creation.
+- `view.*` distinguishes activating an existing tab, creating a new window, and replacing
+  a tab's buffer. Factory construction, tab insertion, registration, focus, open settings,
+  and Home retirement are separate checkpoints. Replacement also reports comment flushing,
+  save/close preparation, resource release, rebinding, content synchronization and mode setup.
+- `markdown.*` separates controller/UI/editor/WebEngine construction, template preparation,
+  buffer-state loading, `setText`, and `processEvents`. Event pumping, modal interaction,
+  and save/comment waits include any unrelated work dispatched during those intervals.
+- `event=async` retains the originating trace/span even after synchronous scope exit.
+  `markdown.shell_ready` is the first accepted reader-shell readiness notification for that
+  binding; `markdown.document_ready` is the first accepted rendered-document completion.
+  These honor the existing source/page/buffer-generation guards. They are not frame-presented
+  timestamps, and neither is expected for an Edit-only open that creates no reader. A failed,
+  cancelled or superseded render may never produce a document-ready entry.
+
+The category is disabled by default. Disabled spans do not start clocks, allocate IDs,
+fetch extra metadata or schedule work. No saved configuration or migration is involved.
+
 ## Rule Precedence (CANONICAL)
 
 Qt logging rules apply in order; the LAST matching rule wins. `installDefaultLoggingRules()` sets:
 ```
 *.debug=false
+vnote.perf.noteopen.info=false
 vnote.web.js.debug=false
 vnote.vim.debug=false
 qt.qpa.*.debug=false

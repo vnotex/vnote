@@ -32,6 +32,7 @@
 
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/logging.h>
 #include <core/nodeidentifier.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
@@ -208,6 +209,7 @@ Buffer2 &ViewWindow2::getBuffer() { return m_buffer; }
 const NodeIdentifier &ViewWindow2::getNodeId() const { return m_buffer.nodeId(); }
 
 bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings &p_settings) {
+  NoteOpenTrace perf("view.replace_buffer");
   if (isOutlineSourceRetirementBlocked() || m_bufferReplacementInProgress ||
       !supportsBufferReplacement() || !m_buffer.isValid() || m_buffer.nodeId().isVirtual() ||
       !p_buffer.isValid() || p_buffer.nodeId().isVirtual() || p_buffer.id() == m_buffer.id()) {
@@ -252,6 +254,7 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     return false;
   }
   prepareBufferReplacement();
+  perf.checkpoint("prepare_replacement_done");
   if (!validTransition()) {
     return false;
   }
@@ -259,9 +262,11 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
   auto *comments = m_services.get<CommentService>();
   CommentService::FlushCheckpoint checkpoint;
   if (comments) {
+    perf.checkpoint("comment_flush_begin");
     const auto result =
         comments->flushAndWaitForIdle(oldNode.notebookId, oldNode.relativePath, false, 5000,
                                       [&]() { return !identityIsCurrent(); });
+    perf.checkpoint("comment_flush_done");
     if (!guard) {
       return false;
     }
@@ -272,9 +277,11 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
       return false;
     }
   }
+  perf.checkpoint("save_and_close_begin");
   if (!validTransition() || !ViewWindow2::aboutToClose(false) || !guard) {
     return false;
   }
+  perf.checkpoint("save_and_close_done");
   if (!validTransition() || (comments && !comments->isFlushCheckpointCurrent(checkpoint))) {
     if (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly()) {
       buffers->registerActiveWriter(oldId, reinterpret_cast<quintptr>(this),
@@ -297,7 +304,9 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
   if (m_attachmentPopup) {
     m_attachmentPopup->close();
   }
+  perf.checkpoint("release_resources_begin");
   releaseBufferResources();
+  perf.checkpoint("release_resources_done");
   if (!guard) {
     return false;
   }
@@ -312,9 +321,13 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
   m_findInfo = {};
   showMessage(QString());
   bindBufferResources();
+  perf.checkpoint("bind_resources_done");
   syncEditorFromBuffer();
+  perf.checkpoint("sync_content_done");
   setMode(p_settings.m_mode);
+  perf.checkpoint("set_mode_done");
   applyFileOpenSettings(p_settings);
+  perf.checkpoint("open_settings_done");
   if (m_encodingButton) {
     m_encodingButton->setCurrentEncoding(m_buffer.encoding());
   }

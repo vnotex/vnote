@@ -1785,11 +1785,13 @@ void NotebookNodeController::openNodes(const QList<NodeIdentifier> &p_ids, bool 
   QList<NodeIdentifier> missingFileIds;
 
   for (const auto &id : p_ids) {
+    NoteOpenTrace perf("explorer.open_node");
     if (!id.isValid()) {
       continue;
     }
 
     NodeInfo nodeInfo = getNodeInfo(id);
+    perf.checkpoint("node_info_done");
     if (nodeInfo.isValid() && nodeInfo.isFolder) {
       ++skipped;
       continue;
@@ -1807,6 +1809,7 @@ void NotebookNodeController::openNodes(const QList<NodeIdentifier> &p_ids, bool 
         }
       }
     }
+    perf.checkpoint("auto_import_done");
 
     // PREFLIGHT: for an INDEXED file (not an external node), verify its content
     // still exists on disk BEFORE activating it. A bundled file whose content
@@ -1817,8 +1820,10 @@ void NotebookNodeController::openNodes(const QList<NodeIdentifier> &p_ids, bool 
         !(nodeInfo.isValid() && nodeInfo.isExternal)) {
       VxCoreError preflightErr = VXCORE_OK;
       notebookService->getFileInfo(id.notebookId, id.relativePath, &preflightErr);
+      perf.checkpoint("file_preflight_done");
       if (preflightErr == VXCORE_ERR_NODE_NOT_EXISTS) {
         missingFileIds.append(id);
+        perf.checkpoint("missing_file");
         continue;
       }
     }
@@ -1826,7 +1831,9 @@ void NotebookNodeController::openNodes(const QList<NodeIdentifier> &p_ids, bool 
     FileOpenSettings settings;
     settings.m_detachedView = p_detached;
     settings.m_alwaysNewWindow = p_alwaysNewWindow || p_detached || p_ids.size() > 1;
+    perf.checkpoint("activation_begin");
     emit nodeActivated(id, settings);
+    perf.checkpoint("activation_returned");
   }
 
   // After the loop, surface the (suppression-filtered) phantom files as ONE

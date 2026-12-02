@@ -29,6 +29,7 @@
 #include <core/fileopensettings.h>
 #include <core/hookevents.h>
 #include <core/hooknames.h>
+#include <core/logging.h>
 #include <core/services/buffersavequeue.h>
 #include <core/services/hookmanager.h>
 #include <core/services/notebookiogate.h>
@@ -1513,6 +1514,7 @@ void BufferService::syncAutoSavePolicy(int p_configPolicy) {
 
 Buffer2 BufferService::openBuffer(const NodeIdentifier &p_nodeId,
                                   const FileOpenSettings &p_settings, VxCoreError *p_outErr) {
+  NoteOpenTrace perf("buffer.open");
   const bool protectedCandidate =
       p_nodeId.relativePath.endsWith(QLatin1String(".vne"), Qt::CaseInsensitive);
   if (replacementAffectsNode(p_nodeId.notebookId, p_nodeId.relativePath, false) &&
@@ -1541,10 +1543,13 @@ Buffer2 BufferService::openBuffer(const NodeIdentifier &p_nodeId,
       emit protectedOpenRequested({event.notebookId, event.filePath}, p_settings);
     }
   });
+  perf.checkpoint("before_open_hook_begin");
   if (m_hookMgr->doAction(HookNames::FileBeforeOpen, event)) {
     qDebug() << "BufferService::openBuffer cancelled by hook";
+    perf.checkpoint("before_open_hook_cancelled");
     return Buffer2(); // Cancelled by plugin.
   }
+  perf.checkpoint("before_open_hook_done");
   if (!m_syncApplyBuffers.isEmpty()) {
     QString notebookId = p_nodeId.notebookId;
     if (notebookId.isEmpty()) {
@@ -1568,6 +1573,7 @@ Buffer2 BufferService::openBuffer(const NodeIdentifier &p_nodeId,
 
   QString bufferId;
   if (protectedCandidate) {
+    NoteOpenTrace protectedPerf("buffer.protected_open");
     if (m_protectedLocking) {
       if (p_outErr) {
         *p_outErr = VXCORE_ERR_ENCRYPTION_LOCKED;
@@ -1628,6 +1634,7 @@ Buffer2 BufferService::openBuffer(const NodeIdentifier &p_nodeId,
                  (m_bufferFlags.value(info.value(QLatin1String(vxcore::kJsonKeyId)).toString()) &
                   ReadOnly);
     }
+    protectedPerf.checkpoint("existing_buffers_done");
     QJsonObject protectionStatus;
     bool needsMigration = false;
     if (!readOnly && !loaded) {
@@ -1647,6 +1654,7 @@ Buffer2 BufferService::openBuffer(const NodeIdentifier &p_nodeId,
         return {};
       needsMigration = protectionStatus.value(QLatin1String(vxcore::kJsonKeyVersion)).toInt() == 1;
     }
+    protectedPerf.checkpoint("protection_probe_done");
     SyncWorkQueueManager::MaintenanceLease maintenance;
     if (needsMigration) {
       if (m_syncWorkQueues) {
@@ -1680,21 +1688,27 @@ Buffer2 BufferService::openBuffer(const NodeIdentifier &p_nodeId,
         }
       }
     }
+    protectedPerf.checkpoint("migration_done");
     if (*p_outErr == VXCORE_OK) {
       // Migration has completed and released the worker gate. Keep maintenance
       // until core load captures its new fingerprint, before any view is exposed.
       NotebookIoGate::ScopedTryLock gate(*m_ioGate, actual.notebookId, 50);
+      protectedPerf.checkpoint("load_gate_done");
       if (!gate.isLocked()) {
         *p_outErr = VXCORE_ERR_SYNC_IN_PROGRESS;
       } else {
         bufferId = BufferCoreService::openBuffer(actual.notebookId, actual.relativePath, p_outErr);
+        protectedPerf.checkpoint("core_open_done");
       }
     }
   } else {
+    perf.checkpoint("core_open_begin");
     bufferId = BufferCoreService::openBuffer(p_nodeId.notebookId, p_nodeId.relativePath, p_outErr);
   }
+  perf.checkpoint("core_open_done");
 
   if (bufferId.isEmpty()) {
+    perf.checkpoint("open_failed");
     if (*p_outErr != VXCORE_ERR_ENCRYPTION_LOCKED)
       qWarning() << "BufferService::openBuffer failed with error:" << *p_outErr;
     return Buffer2(); // Failed to open.
@@ -1749,7 +1763,12 @@ Buffer2 BufferService::openBuffer(const NodeIdentifier &p_nodeId,
     event.notebookId = buffer.nodeId().notebookId;
     event.filePath = buffer.nodeId().relativePath;
   }
+  perf.checkpoint("buffer_facts_done");
+  qCInfo(lcPerfNoteOpen) << "[noteopen] span=" << NoteOpenTrace::currentContext().m_spanId
+                         << "buffer=" << bufferId << "already_known=" << alreadyKnown;
+  perf.checkpoint("after_open_hook_begin");
   m_hookMgr->doAction(HookNames::FileAfterOpen, event);
+  perf.checkpoint("after_open_hook_done");
 
   qDebug() << "BufferService::openBuffer succeeded bufferId:" << bufferId;
   return encrypted ? protectedHandle(bufferId) : Buffer2(this, m_hookMgr, bufferId, p_nodeId);

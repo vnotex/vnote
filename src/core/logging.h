@@ -1,6 +1,7 @@
 #ifndef LOGGING_H
 #define LOGGING_H
 
+#include <QElapsedTimer>
 #include <QLoggingCategory>
 
 Q_DECLARE_LOGGING_CATEGORY(lcSync)
@@ -15,10 +16,39 @@ Q_DECLARE_LOGGING_CATEGORY(lcConfig)
 // MarkdownViewWindow2, MarkdownViewerAdapter and PreviewHelper, which is why it
 // lives here rather than being repeated file-locally.
 Q_DECLARE_LOGGING_CATEGORY(lcPerfPreview)
+Q_DECLARE_LOGGING_CATEGORY(lcPerfNoteOpen)
 
 namespace vnotex {
 
 void installDefaultLoggingRules();
+
+// Stack-only, same-thread spans. Names/stages must be static string literals.
+// Nested durations are inclusive; scope exit does not imply a successful open.
+class NoteOpenTrace {
+public:
+  // Value-only snapshot for generation-guarded asynchronous milestones.
+  struct Context {
+    quint64 m_traceId = 0;
+    quint64 m_spanId = 0;
+    QElapsedTimer m_timer;
+
+    void mark(const char *p_stage) const;
+  };
+
+  explicit NoteOpenTrace(const char *p_scope);
+  ~NoteOpenTrace();
+  Q_DISABLE_COPY_MOVE(NoteOpenTrace)
+
+  void checkpoint(const char *p_stage);
+  static Context currentContext();
+
+private:
+  const char *m_scope;
+  Context m_context;
+  NoteOpenTrace *m_parent = nullptr;
+  qint64 m_startedNs = 0;
+  qint64 m_lastNs = 0;
+};
 
 } // namespace vnotex
 

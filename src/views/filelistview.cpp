@@ -15,6 +15,7 @@
 
 #include <controllers/notebooknodecontroller.h>
 #include <core/global.h>
+#include <core/logging.h>
 #include <models/inodelistmodel.h>
 #include <models/notebooknodeproxymodel.h>
 
@@ -334,6 +335,7 @@ void FileListView::mousePressEvent(QMouseEvent *p_event) {
 }
 
 void FileListView::mouseDoubleClickEvent(QMouseEvent *p_event) {
+  NoteOpenTrace perf("explorer.list_double_click");
   QModelIndex idx = indexAt(p_event->pos());
   if (!idx.isValid()) {
     QListView::mouseDoubleClickEvent(p_event);
@@ -341,6 +343,7 @@ void FileListView::mouseDoubleClickEvent(QMouseEvent *p_event) {
   }
 
   NodeInfo nodeInfo = nodeInfoFromIndex(idx);
+  perf.checkpoint("node_lookup_done");
   if (nodeInfo.isValid()) {
     // For files, activate (open)
     if (!nodeInfo.isFolder && m_controller) {
@@ -768,6 +771,7 @@ void FileListView::selectionChanged(const QItemSelection &p_selected,
 }
 
 void FileListView::onItemActivated(const QModelIndex &p_index) {
+  NoteOpenTrace perf("explorer.list_activate");
   if (!m_controller) {
     return;
   }

@@ -127,6 +127,7 @@ struct MarkdownViewWindow2::ProtectedView {
 MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                          QWidget *p_parent, ViewWindowMode p_initialMode)
     : ViewWindow2(p_services, p_buffer, p_parent) {
+  NoteOpenTrace perf("markdown.construct");
   // Start at Invalid so the first setMode() triggers full initialization.
   m_mode = ViewWindowMode::Invalid;
   m_inactiveReaderTimer = new QTimer(this);
@@ -190,18 +191,25 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
             }
           });
 
+  perf.checkpoint("controllers_done");
   setupOutlineProvider();
+  perf.checkpoint("outline_setup_done");
   setupUI();
+  perf.checkpoint("ui_setup_done");
   setupPreviewHelper();
+  perf.checkpoint("preview_helper_done");
 
   // Trigger initial mode setup directly to the requested mode.
   // Going straight to Edit (Invalid -> Edit) avoids a visible Read -> Edit
   // transition (flash of blank viewer in QSplitter).
   setModeInternal(p_initialMode, true);
+  perf.checkpoint("initial_mode_done");
 
   setupShortcuts();
+  perf.checkpoint("shortcuts_done");
 
   snapshotInitialImages();
+  perf.checkpoint("initial_images_done");
   QTimer::singleShot(0, this, [this]() { updateInactiveReaderTimer(); });
 }
 
@@ -1295,6 +1303,7 @@ void MarkdownViewWindow2::finalizeBufferImages() {
 // ============ setupTextEditor (lazy init) ============
 
 void MarkdownViewWindow2::setupTextEditor() {
+  NoteOpenTrace perf("markdown.setup_editor");
   Q_ASSERT(!m_editor);
 
   auto *configMgr = getServices().get<ConfigMgr2>();
@@ -1319,9 +1328,11 @@ void MarkdownViewWindow2::setupTextEditor() {
       editorConfig, mdConfig, themeContent, syntaxTheme, scaleFactor, maxContentWidth);
   documentConfig->m_documentParseOptions =
       MarkdownHtmlRenderer::parseOptions(nativeRenderOptions());
+  perf.checkpoint("editor_config_done");
   m_editor = new MarkdownEditor(
       getServices(), mdConfig, documentConfig,
       MarkdownEditorController::buildMarkdownEditorParameters(editorConfig, mdConfig), this);
+  perf.checkpoint("editor_constructed");
   updateEditSectionNumberOptions(false);
 
   // Insert at index 0 in splitter (editor always first).
@@ -1362,6 +1373,7 @@ void MarkdownViewWindow2::setupTextEditor() {
   // Apply config.
   updateEditorFromConfig();
   updateNativeDocumentRetention();
+  perf.checkpoint("editor_wiring_and_config_done");
   connect(m_editor->getHighlighter(), &vte::MarkdownHighlighter::documentReady, this,
           [this](quint64 p_generation, const vte::MarkdownDocumentPtr &p_document) {
             if (m_waitingNativeDocument && p_generation == m_renderEditorGeneration &&
@@ -1424,6 +1436,7 @@ void MarkdownViewWindow2::setupTextEditor() {
 }
 
 bool MarkdownViewWindow2::setupViewer() {
+  NoteOpenTrace perf("markdown.setup_viewer");
   Q_ASSERT(!m_viewer);
   if (m_readerResourcesSuspended || m_readerLifecycleClosing) {
     return false;
@@ -1470,6 +1483,7 @@ bool MarkdownViewWindow2::setupViewer() {
   } else {
     htmlTemplateService->updateMarkdownViewerTemplate(mdConfig, themeService->fetchWebStyleSheet());
   }
+  perf.checkpoint("html_template_done");
 
   // Create adapter and viewer.
   auto *adapterObj = new MarkdownViewerAdapter(getServices(), this);
@@ -1481,6 +1495,7 @@ bool MarkdownViewWindow2::setupViewer() {
 
   m_viewer = new MarkdownViewer(adapterObj, this, getServices(), bgColor, zoomFactor, this,
                                 m_protectedView ? m_protectedView->page.profile : nullptr);
+  perf.checkpoint("webengine_constructed");
   if (m_protectedView) {
     auto *profiles = getServices().get<WebEngineProfileService>();
     auto *profile = m_protectedView->page.profile;
@@ -1531,6 +1546,7 @@ bool MarkdownViewWindow2::setupViewer() {
 }
 
 void MarkdownViewWindow2::connectViewerSignals() {
+  const auto openTrace = NoteOpenTrace::currentContext();
   const QPointer<MarkdownViewer> viewer(m_viewer);
   auto *adapterObj = adapter();
   const auto generation = getBufferGeneration();
@@ -1662,29 +1678,35 @@ void MarkdownViewWindow2::connectViewerSignals() {
           });
 
   // Viewer ready signal.
-  connect(adapterObj, &MarkdownViewerAdapter::ready, this, [this, current]() {
-    if (!current() || !m_sourceAvailable || !m_viewerPageInitialized) {
-      return;
-    }
-    m_viewerReady = true;
-    applyReadableWidth();
-    if (isReadMode()) {
-      m_viewer->show();
-    }
-    if (m_mode == ViewWindowMode::Edit && !m_editorImageRequest) {
-      setEditViewMode(m_editViewMode);
-    }
-    if (!m_editorImageRequest && m_protectedView &&
-        !m_protectedView->splitterSizesOnReady.isEmpty()) {
-      // Live-preview readiness distributes panes; preserve a theme reload's ratio afterward.
-      m_splitter->setSizes(m_protectedView->splitterSizesOnReady);
-      m_protectedView->splitterSizesOnReady.clear();
-    }
-    if (m_restoreReaderStatePending && !m_inactiveReaderState.m_splitterSizes.isEmpty()) {
-      m_splitter->setSizes(m_inactiveReaderState.m_splitterSizes);
-    }
-    requestPresentationWhenReady();
-  });
+  connect(adapterObj, &MarkdownViewerAdapter::ready, this,
+          [this, current, openTrace, reported = false]() mutable {
+            if (!current() || !m_sourceAvailable || !m_viewerPageInitialized) {
+              return;
+            }
+            if (!reported) {
+              openTrace.mark("markdown.shell_ready");
+              reported = true;
+            }
+            m_viewerReady = true;
+            applyReadableWidth();
+            if (isReadMode()) {
+              m_viewer->show();
+            }
+            if (m_mode == ViewWindowMode::Edit && !m_editorImageRequest) {
+              setEditViewMode(m_editViewMode);
+            }
+            if (!m_editorImageRequest && m_protectedView &&
+                !m_protectedView->splitterSizesOnReady.isEmpty()) {
+              // Live-preview readiness distributes panes; preserve a theme reload's ratio
+              // afterward.
+              m_splitter->setSizes(m_protectedView->splitterSizesOnReady);
+              m_protectedView->splitterSizesOnReady.clear();
+            }
+            if (m_restoreReaderStatePending && !m_inactiveReaderState.m_splitterSizes.isEmpty()) {
+              m_splitter->setSizes(m_inactiveReaderState.m_splitterSizes);
+            }
+            requestPresentationWhenReady();
+          });
 
   connect(adapterObj, &MarkdownViewerAdapter::workFailed, this,
           [this, current](const QString &p_error) {
@@ -1706,55 +1728,60 @@ void MarkdownViewWindow2::connectViewerSignals() {
   });
 
   // Drain explicit navigation only after the current native document is displayed.
-  connect(adapterObj, &MarkdownViewerAdapter::workFinished, this, [this, current]() {
-    if (!current() || !m_viewerReady || !adapter()->isDocumentReady() || m_nativeLocking ||
-        adapter()->documentGeneration() != m_nativeRenderToken ||
-        !m_nativeRender->isCurrent(adapter()->documentGeneration()) ||
-        !nativeRenderSourceIsCurrent()) {
-      return;
-    }
-    requestPresentationWhenReady();
-    if (m_printPending) {
-      m_printPending = false;
-      if (m_printer && m_printBufferGeneration == getBufferGeneration() && isEnabled() &&
-          isVisible()) {
-        m_viewer->print(m_printer.get());
-      } else {
-        m_printer.reset();
-      }
-    }
-    if (m_restoreReaderStatePending) {
-      m_restoreReaderStatePending = false;
-      auto settings = std::move(m_inactiveReaderFileOpenSettings);
-      m_inactiveReaderFileOpenSettings.reset();
-      const bool explicitPosition =
-          pendingSourcePositionIsCurrent() ||
-          (settings && (settings->m_sourcePosition.isValid() || !settings->m_anchor.isEmpty() ||
-                        settings->m_lineNumber >= 0 ||
-                        (settings->m_searchHighlight.m_isValid &&
-                         settings->m_searchHighlight.m_currentMatchLine >= 0)));
-      if (settings) {
-        applyFileOpenSettings(*settings);
-      }
-      if (!explicitPosition && m_pendingAnchor.isEmpty() &&
-          m_inactiveReaderState.m_topLineNumber >= 0) {
-        adapter()->scrollToPosition(
-            MarkdownViewerAdapter::Position(m_inactiveReaderState.m_topLineNumber, QString()));
-      }
-    }
-    if (m_pendingSourcePosition.isValid()) {
-      const auto position = m_pendingSourcePosition;
-      const bool currentPosition = pendingSourcePositionIsCurrent();
-      m_pendingSourcePosition = {};
-      if (currentPosition) {
-        navigateToSourcePosition(position);
-      }
-    }
-    if (!m_pendingAnchor.isEmpty() && isReadMode() && adapter()) {
-      adapter()->scrollToPosition(MarkdownViewerAdapter::Position(-1, m_pendingAnchor));
-      m_pendingAnchor.clear();
-    }
-  });
+  connect(adapterObj, &MarkdownViewerAdapter::workFinished, this,
+          [this, current, openTrace, reported = false]() mutable {
+            if (!current() || !m_viewerReady || !adapter()->isDocumentReady() || m_nativeLocking ||
+                adapter()->documentGeneration() != m_nativeRenderToken ||
+                !m_nativeRender->isCurrent(adapter()->documentGeneration()) ||
+                !nativeRenderSourceIsCurrent()) {
+              return;
+            }
+            if (!reported) {
+              openTrace.mark("markdown.document_ready");
+              reported = true;
+            }
+            requestPresentationWhenReady();
+            if (m_printPending) {
+              m_printPending = false;
+              if (m_printer && m_printBufferGeneration == getBufferGeneration() && isEnabled() &&
+                  isVisible()) {
+                m_viewer->print(m_printer.get());
+              } else {
+                m_printer.reset();
+              }
+            }
+            if (m_restoreReaderStatePending) {
+              m_restoreReaderStatePending = false;
+              auto settings = std::move(m_inactiveReaderFileOpenSettings);
+              m_inactiveReaderFileOpenSettings.reset();
+              const bool explicitPosition =
+                  pendingSourcePositionIsCurrent() ||
+                  (settings && (settings->m_sourcePosition.isValid() ||
+                                !settings->m_anchor.isEmpty() || settings->m_lineNumber >= 0 ||
+                                (settings->m_searchHighlight.m_isValid &&
+                                 settings->m_searchHighlight.m_currentMatchLine >= 0)));
+              if (settings) {
+                applyFileOpenSettings(*settings);
+              }
+              if (!explicitPosition && m_pendingAnchor.isEmpty() &&
+                  m_inactiveReaderState.m_topLineNumber >= 0) {
+                adapter()->scrollToPosition(MarkdownViewerAdapter::Position(
+                    m_inactiveReaderState.m_topLineNumber, QString()));
+              }
+            }
+            if (m_pendingSourcePosition.isValid()) {
+              const auto position = m_pendingSourcePosition;
+              const bool currentPosition = pendingSourcePositionIsCurrent();
+              m_pendingSourcePosition = {};
+              if (currentPosition) {
+                navigateToSourcePosition(position);
+              }
+            }
+            if (!m_pendingAnchor.isEmpty() && isReadMode() && adapter()) {
+              adapter()->scrollToPosition(MarkdownViewerAdapter::Position(-1, m_pendingAnchor));
+              m_pendingAnchor.clear();
+            }
+          });
 
   // Task list checkbox toggle from the preview.
   connect(adapterObj, &MarkdownViewerAdapter::taskListItemToggleRequested, this,
@@ -3007,6 +3034,9 @@ static void syncEditorPositionFromReadMode(MarkdownEditor *p_editor, int p_lineN
 }
 
 void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuffer) {
+  NoteOpenTrace perf("markdown.set_mode");
+  qCInfo(lcPerfNoteOpen) << "[noteopen] span=" << NoteOpenTrace::currentContext().m_spanId
+                         << "mode=" << int(p_mode) << "sync_buffer=" << p_syncBuffer;
   if (m_readerLifecycleClosing || m_applyingOutlineSourceEdit) {
     return;
   }
@@ -3174,7 +3204,9 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
   }
 
   // Let widgets show before scrolling (processEvents needed for geometry).
+  perf.checkpoint("process_events_begin");
   QCoreApplication::processEvents();
+  perf.checkpoint("process_events_done");
   if (!guard || generation != getBufferGeneration()) {
     return;
   }
@@ -3250,6 +3282,7 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
 
 // Path 1: Buffer -> Editor.
 void MarkdownViewWindow2::syncTextEditorFromBuffer(bool p_syncPositionFromReadMode) {
+  NoteOpenTrace perf("markdown.load_editor");
   if (!m_editor) {
     return;
   }
@@ -3260,6 +3293,7 @@ void MarkdownViewWindow2::syncTextEditorFromBuffer(bool p_syncPositionFromReadMo
 
   auto state = m_sourceAvailable ? MarkdownEditorController::prepareBufferState(getBuffer())
                                  : MarkdownEditorController::BufferState();
+  perf.checkpoint("prepare_buffer_state_done");
   m_sourceAvailable = state.valid;
   if (m_sourceAvailable) {
     m_editor->setReadOnly(state.readOnly);
@@ -3273,7 +3307,9 @@ void MarkdownViewWindow2::syncTextEditorFromBuffer(bool p_syncPositionFromReadMo
     const bool contentChanged =
         m_resetTextEditorForNewBuffer || m_editor->getText() != state.content;
     if (contentChanged) {
+      perf.checkpoint("set_text_begin");
       m_editor->setText(state.content);
+      perf.checkpoint("set_text_done");
     }
     if (m_resetTextEditorForNewBuffer) {
       auto *edit = m_editor->getTextEdit();
@@ -3309,6 +3345,7 @@ void MarkdownViewWindow2::syncTextEditorFromBuffer(bool p_syncPositionFromReadMo
 }
 
 void MarkdownViewWindow2::initializeViewerPage() {
+  NoteOpenTrace perf("markdown.initialize_page");
   Q_ASSERT(m_viewer);
   invalidateNativeRender();
   m_viewerReady = false;
@@ -3499,6 +3536,7 @@ void MarkdownViewWindow2::onNativeProtectedLockingChanged(bool p_locking) {
 
 // Path 2: Buffer -> Viewer. A live editor remains authoritative during refresh.
 void MarkdownViewWindow2::syncViewerFromBuffer(bool p_syncPositionFromEditMode) {
+  NoteOpenTrace perf("markdown.load_viewer");
   cancelEditorImageView();
   if (!m_preparingPresentation) {
     setPresentationMode(false);
@@ -3509,6 +3547,7 @@ void MarkdownViewWindow2::syncViewerFromBuffer(bool p_syncPositionFromEditMode) 
   m_pendingAnchor.clear();
   const auto state = m_sourceAvailable ? MarkdownEditorController::prepareBufferState(getBuffer())
                                        : MarkdownEditorController::BufferState();
+  perf.checkpoint("prepare_buffer_state_done");
   if (!state.valid) {
     m_sourceAvailable = false;
     invalidateNativeRender(true);
@@ -3533,6 +3572,7 @@ void MarkdownViewWindow2::syncViewerFromBuffer(bool p_syncPositionFromEditMode) 
   } else {
     requestNativeRender(content, line);
   }
+  perf.checkpoint("native_render_requested");
   m_viewerBufferRevision = matchesBuffer ? state.revision : -1;
 }
 
