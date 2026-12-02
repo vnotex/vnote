@@ -30,17 +30,7 @@ class ConfigMgr2 : public QObject, public IConfigMgr, private Noncopyable {
   Q_OBJECT
 
 public:
-  enum ConfigDataType {
-    Main,
-    Themes,
-    Tasks,
-    WebStyles,
-    SyntaxHighlighting,
-    Dicts,
-    Templates,
-    Snippets,
-    Web
-  };
+  enum ConfigDataType { Main, Themes, Tasks, WebStyles, Dicts, Templates, Snippets, Web };
 
   // One bundled extra-data folder whose install did not fully succeed during
   // the last ensureExtraData() run. Surfaced to the user by NotificationRouter
@@ -184,9 +174,9 @@ private:
   // this; it is owned by ensureExtraData(), which runs on every launch.
   void upgradeMainConfigOnVersionChange();
 
-  // Install every bundled extra-data folder (themes, tasks,
-  // syntax-highlighting, web, dicts, templates) into the app data folder, one
-  // per-folder version stamp at a time. Called on EVERY launch: a folder that is already
+  // Install every bundled extra-data folder (themes, tasks, web, dicts, templates, docs)
+  // into the app data folder, one per-folder version stamp at a time.
+  // Called on EVERY launch: a folder that is already
   // stamped with the current version is a cheap no-op, and a folder whose copy
   // previously failed (leaving it unstamped) is retried here.
   // @p_force: re-copy even when the stamp already matches.

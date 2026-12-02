@@ -191,17 +191,23 @@ $env:VNOTE_LOG_RULES = "vnote.perf.noteopen.info=true`nvte.perf.editorinit.info=
 
 `[editorinit]` separates shared text-widget construction, font metrics and stylesheet
 application, Markdown layout/highlighter/preview setup, syntax repository construction,
-custom search paths, theme lookup/file hashing, and theme style groups. These records use
-independent library `span` IDs plus `thread`; they do not join the `[noteopen]` IDs.
+theme lookup/file hashing, and theme style groups. The reusable library also traces custom search
+paths, but VNote does not register any. These records use independent library `span` IDs plus
+`thread`; they do not join the `[noteopen]` IDs.
 Worker records can interleave. `elapsed_ms` and `step_ms` have the same inclusive semantics;
 do not sum overlapping scopes. Both categories add logging overhead while enabled.
 The library trace retains no editor/document data and adds no reads or cache sharing.
 
-`syntax.load_catalog` identifies first population after startup or explicit refresh; its
-discovery cost is paid once per catalog generation. Subsequent `syntax.create_repository`
-spans clone immutable metadata into independent repositories without directory scans or XML
-metadata parsing. Ordinary theme switches reuse the catalog. Explicit theme refresh and
-`--watch-themes` refresh callbacks invalidate it; selected theme-file colors remain fresh.
+In VNote, `syntax.load_catalog` identifies first population of the embedded syntax catalog;
+its discovery cost is paid once per process. Subsequent `syntax.create_repository` spans clone
+immutable metadata into independent repositories without directory scans or XML metadata parsing.
+VNote does not install or discover user-added syntax definitions or catalog themes from custom
+or standard data folders. Existing profile `syntax-highlighting` files are left untouched and
+ignored. Theme switches, explicit theme refresh and `--watch-themes` callbacks do not reload
+the syntax catalog or discover folders. Application theme customization, refresh/watch behavior
+and fresh explicit theme-file colors remain unchanged, including same-path replacements.
+The reusable vtextedit library still supports custom search paths and explicit catalog refresh
+for other embedders; those APIs are not VNote's catalog policy.
 
 ## Rule Precedence (CANONICAL)
 

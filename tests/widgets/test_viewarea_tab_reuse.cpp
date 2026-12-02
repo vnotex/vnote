@@ -1258,10 +1258,9 @@ void TestViewAreaTabReuse::init() {
     // This suite must not edit installed assets (including user.css and templates).
     QVERIFY(!userConfigPath.isEmpty());
     QVERIFY(QDir(userConfigPath).removeRecursively());
-    static const QStringList bundledFolders{
-        QStringLiteral("themes"), QStringLiteral("tasks"), QStringLiteral("syntax-highlighting"),
-        QStringLiteral("web"),    QStringLiteral("dicts"), QStringLiteral("templates"),
-        QStringLiteral("docs")};
+    static const QStringList bundledFolders{QStringLiteral("themes"),    QStringLiteral("tasks"),
+                                            QStringLiteral("web"),       QStringLiteral("dicts"),
+                                            QStringLiteral("templates"), QStringLiteral("docs")};
     const QDir appDirectory(appDataPath);
     for (const auto &entry : appDirectory.entryInfoList(QDir::AllEntries | QDir::Hidden |
                                                         QDir::System | QDir::NoDotAndDotDot)) {

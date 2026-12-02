@@ -91,7 +91,6 @@ add_qt_test(test_themeservice
     Qt6::Gui
     Qt6::Widgets
     core_services
-    VTextEdit
   ARGS
     ${_themeservice_report_args}
 )
@@ -215,23 +214,7 @@ add_qt_test(test_notebooknodedelegate_sizehint
     Qt6::Gui
     Qt6::Widgets
     core_services
-    VTextEdit
 )
-if(WIN32)
-  foreach(_theme_test test_themeservice test_notebooknodedelegate_sizehint)
-    add_custom_command(TARGET ${_theme_test} POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:VTextEdit> $<TARGET_FILE_DIR:${_theme_test}>
-    )
-    if(TARGET VTextEditTypst)
-      add_custom_command(TARGET ${_theme_test} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          $<TARGET_FILE:VTextEditTypst> $<TARGET_FILE_DIR:${_theme_test}>
-      )
-    endif()
-  endforeach()
-  unset(_theme_test)
-endif()
 
 
 # TreeViewUtils is header-only (see src/gui/utils/treeviewutils.h), so this

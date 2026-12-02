@@ -55,6 +55,7 @@
 #include <QWebEngineView>
 #include <QWindow>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -63,6 +64,7 @@
 #include <core/theme.h>
 #include <vtextedit/markdowneditorconfig.h>
 #include <vtextedit/markdownhighlighter.h>
+#include <vtextedit/syntaxhighlighting.h>
 #include <vtextedit/texteditorconfig.h>
 #include <vtextedit/theme.h>
 #include <vtextedit/vmarkdowneditor.h>
@@ -156,20 +158,20 @@ void validateSyntaxTheme(const QString &name) {
     requireResolved(QString::fromUtf8(QJsonDocument(object).toJson()), name);
     return;
   }
-  const QDir dir(sourceRoot + QStringLiteral("/src/data/extra/syntax-highlighting/themes"));
-  for (const auto &file : dir.entryList({QStringLiteral("*.theme")}, QDir::Files)) {
-    const auto path = dir.filePath(file);
-    const auto object = parseObject(readRequired(path), path);
-    if (object.value(QStringLiteral("metadata"))
-            .toObject()
-            .value(QStringLiteral("name"))
-            .toString() == name) {
-      require(!object.value(QStringLiteral("text-styles")).toObject().isEmpty(),
-              QStringLiteral("Missing syntax text-styles: %1").arg(path));
-      return;
-    }
-  }
-  require(false, QStringLiteral("Unknown source syntax theme: %1").arg(name));
+  const auto themes = vte::SyntaxHighlighting::themes();
+  require(std::any_of(themes.cbegin(), themes.cend(),
+                      [&](const auto &entry) { return entry.second == name; }),
+          QStringLiteral("Unknown built-in syntax theme: %1").arg(name));
+  const auto snapshot = vte::SyntaxHighlighting::resolveTheme(name);
+  require(snapshot.isValid() && snapshot.name == name,
+          QStringLiteral("Cannot resolve requested syntax theme: %1").arg(name));
+  requireResolved(snapshot.css, name);
+  vte::SyntaxHighlighting highlighter(snapshot);
+  const auto highlighted =
+      highlighter.highlight(QStringLiteral("int main() { return 0; }"), QStringLiteral("cpp"));
+  require(highlighted.error.isEmpty() && !highlighted.styles.isEmpty(),
+          QStringLiteral("Missing syntax text-styles: %1").arg(name));
+  requireResolved(highlighted.css, name);
 }
 
 QString localUrl(const QString &path) {
@@ -1523,8 +1525,6 @@ int main(int argc, char *argv[]) {
     return 2;
   }
   try {
-    vte::VTextEditor::addSyntaxCustomSearchPaths(
-        {sourceRoot + QStringLiteral("/src/data/extra/syntax-highlighting")});
     DemoWindow window;
     const bool capture = parser.isSet(captureOption);
     const QString directory =

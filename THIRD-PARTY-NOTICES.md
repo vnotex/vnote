@@ -17,7 +17,7 @@ It does **not** restate licenses that already ship next to the code they cover:
 | [KaTeX 0.16.22](https://github.com/KaTeX/KaTeX/releases/tag/v0.16.22), including its WOFF2 / WOFF / TTF fonts (MIT) | `src/data/extra/web/js/katex/LICENSE` |
 | [html-to-image 1.11.13](https://github.com/bubkoo/html-to-image/tree/v1.11.13), used for KaTeX previews and raster exports (MIT) | `src/data/extra/web/js/html-to-image/LICENSE` |
 | [reveal.js 6.0.2](https://github.com/hakimel/reveal.js/tree/6.0.2) core, black theme and white palette (MIT), including embedded Source Sans Pro fonts (SIL OFL 1.1) | `src/data/extra/web/js/reveal/LICENSE` and `LICENSE.font` |
-| KSyntaxHighlighting 6.30.0 syntax definitions and highlighting themes | `src/data/extra/syntax-highlighting/LICENSES/`; per-file license and copyright metadata are retained |
+| KSyntaxHighlighting 6.30.0 syntax definitions and highlighting themes | `libs/vtextedit/libs/syntax-highlighting/LICENSES/`; upstream license texts are embedded at `licenses/syntax-highlighting/` in `vnote_extra.rcc` |
 | `libs/vxcore`, `libs/vtextedit`, `libs/QHotkey`, `libs/qwindowkit`, and the cmark fork they vendor | each submodule's own repository |
 
 The KaTeX and html-to-image runtime files are unmodified upstream distribution files.
@@ -30,14 +30,7 @@ are unmodified upstream distribution assets. `web/css/presentation.css` applies 
 6.0.2 white palette as scoped variable overrides, sharing the black theme’s fonts and layout.
 Both license files ship in `vnote_extra.rcc`.
 
-The syntax-highlighting bundle follows `libs/vtextedit/libs/syntax-highlighting` commit
-`3e0d1682c1f609976e21f5a07f88cceb90840193`: all checked-in syntax XMLs plus Jinja
-outputs generated with the base-language list and generator in `data/CMakeLists.txt`.
-Upstream themes retain metadata, token styles and custom styles; only unused
-`editor-colors` are omitted. Bundled palettes use upstream `Catppuccin Latte`,
-`Breeze Dark` and `VSCodium Dark` as fallback names; UI theme-local highlighting
-files still take precedence. The upstream license texts ship in `vnote_extra.rcc`
-alongside these resources.
+The built-in syntax-highlighting resources are built from the pinned `libs/vtextedit` submodule, including generated Jinja grammars produced by its generator and base-language list. Bundled fallback themes retain the named `Catppuccin Latte`, `Breeze Dark` and `VSCodium Dark` themes; application theme-local highlighting files take precedence. Eight upstream license texts are embedded at `licenses/syntax-highlighting/` in `vnote_extra.rcc`.
 
 Icon provenance below was established by comparing SVG path data against upstream, not
 by assuming from file names. Where that failed, the file says so — see

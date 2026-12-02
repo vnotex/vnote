@@ -72,7 +72,6 @@
 #include <utils/docsutils.h>
 #include <vtextedit/spellchecker.h>
 #include <vtextedit/typstruntime.h>
-#include <vtextedit/vtexteditor.h>
 #include <vxcore/vxcore.h>
 #include <widgets/editors/markdownwebjobhost.h>
 #include <widgets/mainwindow2.h>
@@ -748,11 +747,6 @@ int main(int argc, char *argv[]) {
     QObject::connect(
         &webViewService, &QObject::destroyed, &hookManager,
         [&hookManager, webViewConfigHook]() { hookManager.removeAction(webViewConfigHook); });
-
-    // Initialize syntax highlighting repository (must happen before any TextEditor is created).
-    // Legacy equivalent: VNoteX::initThemeMgr() -> ThemeMgr::addSyntaxHighlightingSearchPaths().
-    vte::VTextEditor::addSyntaxCustomSearchPaths(
-        QStringList() << configMgr.getConfigDataFolder(ConfigMgr2::SyntaxHighlighting));
 
     // Initialize spell check dictionary search paths.
     // Legacy equivalent: MainWindow::setupSpellCheck().

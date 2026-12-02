@@ -468,8 +468,7 @@ void TestNotificationRouter::test_bufferSavedRetiresBufferIncidents() {
 
 QString TestNotificationRouter::buildExtraDataFixture(TempDirFixture &p_tmp) const {
   const QString root = p_tmp.createDir("extra");
-  for (const char *folder :
-       {"themes", "tasks", "syntax-highlighting", "web", "dicts", "templates", "docs"}) {
+  for (const char *folder : {"themes", "tasks", "web", "dicts", "templates", "docs"}) {
     const QString name = QString::fromLatin1(folder);
     p_tmp.createDir(QStringLiteral("extra/") + name);
     p_tmp.createTextFile(QStringLiteral("extra/%1/marker.txt").arg(name),
@@ -480,8 +479,8 @@ QString TestNotificationRouter::buildExtraDataFixture(TempDirFixture &p_tmp) con
 
 void TestNotificationRouter::resetInstalledExtraData() const {
   for (auto type : {ConfigMgr2::ConfigDataType::Themes, ConfigMgr2::ConfigDataType::Tasks,
-                    ConfigMgr2::ConfigDataType::SyntaxHighlighting, ConfigMgr2::ConfigDataType::Web,
-                    ConfigMgr2::ConfigDataType::Dicts, ConfigMgr2::ConfigDataType::Templates}) {
+                    ConfigMgr2::ConfigDataType::Web, ConfigMgr2::ConfigDataType::Dicts,
+                    ConfigMgr2::ConfigDataType::Templates}) {
     QDir(m_configMgr->getConfigDataFolder(type)).removeRecursively();
   }
   QDir(m_configMgr->getFileFromConfigFolder(QStringLiteral("docs"))).removeRecursively();

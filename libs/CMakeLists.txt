@@ -27,6 +27,9 @@ add_subdirectory(QHotkey)
 set(VTEXTEDIT_ENABLE_TYPST ON CACHE BOOL "Build the required native Typst editor" FORCE)
 set(VTEXTEDIT_BUILD_DEMOS OFF CACHE BOOL "Disable vtextedit demo applications" FORCE)
 set(VTEXTEDIT_BUILD_TESTS ${VNOTE_BUILD_TESTS} CACHE BOOL "Build vtextedit tests with VNote tests" FORCE)
+# VNote uses the embedded catalog only, independent of user/system KDE data folders.
+set(QRC_SYNTAX ON CACHE BOOL "Embed VNote syntax definitions" FORCE)
+set(NO_STANDARD_PATHS ON CACHE BOOL "Use only VNote's built-in syntax catalog" FORCE)
 add_subdirectory(vtextedit)
 
 # vxcore - VNote core library (notebook management, tags, search)

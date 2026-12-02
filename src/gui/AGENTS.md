@@ -56,7 +56,7 @@ offscreen runs cannot verify it. Restore the system scheme and palette between t
 
 Markdown source, preview and read mode share the native syntax selector exposed by ThemeService;
 the reusable vtextedit catalog owns language/theme resolution. Export's syntax picker enumerates
-registered KSyntax themes plus an empty follow-current value; page rendering CSS is independent.
+built-in KSyntax themes plus an empty follow-current value; page rendering CSS is independent.
 Capture the effective native theme before export begins. All intermediate documents retain that
 snapshot, and custom `%4` receives their generated CSS union in an owned temporary workspace
 that survives until the external process exits. Raw-Markdown converters receive native base CSS
@@ -64,12 +64,15 @@ but remain responsible for their own parser/token classes. Missing explicit them
 and use the native default, never a legacy CSS file. Standalone HTML embeds generated native CSS
 or writes it beside the document with relative links.
 
-Native syntax catalog discovery is cached as immutable metadata across editor creation and
-ordinary theme switches. `refreshCurrentTheme()` explicitly invalidates that catalog before
-publishing the refreshed theme; full refresh and the opt-in `--watch-themes` callback use the
-same boundary. Do not invalidate on `switchTheme()` or share live highlighter repositories.
-Existing worker/editor contexts remain owned and valid; new repositories use the refreshed
-catalog. Selected theme colors are still resolved freshly, including same-path replacements.
+VNote uses only the embedded native syntax catalog: user-added definitions and catalog themes
+are not installed or discovered from custom or standard data folders. Existing profile
+`syntax-highlighting` files are ignored, never deleted or changed. Catalog metadata remains
+immutable throughout the process; theme switches, `refreshCurrentTheme()`, full refresh and
+the opt-in `--watch-themes` callback do not discover folders or reload the syntax catalog.
+Application theme customization and refresh/watch behavior remain supported. Explicit theme-file
+colors are resolved freshly, including same-path replacements. Keep worker/editor repositories
+independent. The reusable vtextedit library's custom-path and catalog-refresh APIs remain
+available to other embedders; this built-in-only policy belongs to VNote.
 
 ### Scrollbar colors
 

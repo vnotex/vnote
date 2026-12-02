@@ -31,8 +31,6 @@
 #include <gui/utils/themeutils.h>
 #include <models/searchresultmodel.h>
 #include <views/searchresultdelegate.h>
-#include <vtextedit/syntaxhighlighting.h>
-#include <vtextedit/vtexteditor.h>
 
 namespace tests {
 
@@ -48,7 +46,6 @@ private slots:
 
   void getWebStyles_returnsOnlyWebCss();
   void markdownSyntaxTheme_followsCurrentTheme();
-  void syntaxCatalogRefreshIsExplicit();
   void getWebStyles_includesCurrentThemeWebCss();
   void styleCounts_matchThemesShippingThatFile();
   void styleEntries_haveDisplayNameAndExistingFile();
@@ -76,7 +73,6 @@ private slots:
 
 private:
   QString m_themeFolder;
-  QTemporaryDir m_tmp;
   QString m_originalStyleSheet;
   QPalette m_originalPalette;
 
@@ -136,12 +132,8 @@ vnotex::ThemeServiceConfig TestThemeService::makeConfig() const {
 void TestThemeService::initTestCase() {
   m_originalStyleSheet = qApp->styleSheet();
   m_originalPalette = qApp->palette();
-  QVERIFY(m_tmp.isValid());
   m_themeFolder = findPureTheme();
   QVERIFY2(!m_themeFolder.isEmpty(), "pure theme fixture not found");
-  const auto syntaxFolder = m_tmp.filePath(QStringLiteral("syntax-highlighting"));
-  QVERIFY(QDir().mkpath(syntaxFolder + QStringLiteral("/themes")));
-  vte::VTextEditor::addSyntaxCustomSearchPaths({syntaxFolder});
 }
 
 void TestThemeService::cleanup() {
@@ -302,46 +294,6 @@ void TestThemeService::standardContextMenuIconsFollowThemeChanges() {
 #else
   QSKIP("Qt color-scheme overrides require Qt 6.8");
 #endif
-}
-
-void TestThemeService::syntaxCatalogRefreshIsExplicit() {
-  const QString name = QStringLiteral("VNote Catalog Refresh Fixture");
-  const auto path =
-      m_tmp.filePath(QStringLiteral("syntax-highlighting/themes/catalog-refresh.theme"));
-  const auto cleanup = qScopeGuard([&]() {
-    QFile::remove(path);
-    vte::SyntaxHighlighting::refreshCatalog();
-  });
-  const auto containsFixture = [&]() {
-    const auto themes = vte::SyntaxHighlighting::themes();
-    return std::any_of(themes.cbegin(), themes.cend(),
-                       [&](const auto &entry) { return entry.second == name; });
-  };
-
-  vnotex::ThemeService service(makeConfig());
-  QVERIFY(!containsFixture());
-  QFile file(path);
-  QVERIFY(file.open(QIODevice::WriteOnly));
-  const QByteArray contents = R"({
-    "metadata": {"name": "VNote Catalog Refresh Fixture", "revision": 1},
-    "text-styles": {"Normal": {"text-color": "#101010"}},
-    "editor-colors": {"BackgroundColor": "#ffffff", "TextSelection": "#eeeeee"}
-  })";
-  QCOMPARE(file.write(contents), qint64(contents.size()));
-  file.close();
-
-  // Switching colors must not rescan newly installed catalog entries.
-  service.switchTheme(QStringLiteral("everforest-dark"));
-  QVERIFY(!containsFixture());
-  // Manual refresh and the --watch-themes callback use this same refresh boundary.
-  service.refreshCurrentTheme();
-  QVERIFY(containsFixture());
-
-  QVERIFY(QFile::remove(path));
-  service.switchTheme(QStringLiteral("pure"));
-  QVERIFY(containsFixture());
-  service.refresh();
-  QVERIFY(!containsFixture());
 }
 
 void TestThemeService::getWebStyles_returnsOnlyWebCss() {

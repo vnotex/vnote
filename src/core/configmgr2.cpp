@@ -318,9 +318,6 @@ QString ConfigMgr2::getConfigDataFolder(ConfigDataType p_type) const {
   case ConfigDataType::WebStyles:
     folderName = QStringLiteral("web/css");
     break;
-  case ConfigDataType::SyntaxHighlighting:
-    folderName = QStringLiteral("syntax-highlighting");
-    break;
   case ConfigDataType::Dicts:
     folderName = QStringLiteral("dicts");
     break;
@@ -540,9 +537,6 @@ void ConfigMgr2::ensureExtraData(bool p_force) {
   folders.append(FolderSpec{QStringLiteral("themes"), getConfigDataFolder(ConfigDataType::Themes),
                             QSet<QString>()});
   folders.append(FolderSpec{QStringLiteral("tasks"), getConfigDataFolder(ConfigDataType::Tasks),
-                            QSet<QString>()});
-  folders.append(FolderSpec{QStringLiteral("syntax-highlighting"),
-                            getConfigDataFolder(ConfigDataType::SyntaxHighlighting),
                             QSet<QString>()});
   // Reader and export CSS are user-owned. Seed absent files, but preserve customized
   // and intentionally empty stylesheets across upgrades and recovery attempts.

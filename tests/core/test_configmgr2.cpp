@@ -68,6 +68,7 @@ private slots:
 
   // Extra-data install / recovery.
   void testExtraData_cleanRunInstallsEveryFolderAndStamps();
+  void testExtraData_ignoresLegacySyntaxFolderAcrossRestarts();
   void testExtraData_failureIsReportedThenHealsOnRetry();
   void testExtraData_successfulRetryOnTheSameInstanceClearsTheFailureList();
   void testExtraData_missingBundleFailsEveryFolderAndInstallsNothing();
@@ -697,16 +698,12 @@ void TestConfigMgr2::testVersionUpgrade() {
 // =============================================================================
 
 // The folders ensureExtraData() installs, in bundle order.
-static const char *const kExtraFolders[] = {
-    "themes", "tasks", "syntax-highlighting", "web", "dicts", "templates", "docs"};
+static const char *const kExtraFolders[] = {"themes", "tasks", "web", "dicts", "templates", "docs"};
 
 // The typed extra-data folders; docs uses getFileFromConfigFolder().
 static const ConfigMgr2::ConfigDataType kExtraTypes[] = {
-    ConfigMgr2::ConfigDataType::Themes,
-    ConfigMgr2::ConfigDataType::Tasks,
-    ConfigMgr2::ConfigDataType::SyntaxHighlighting,
-    ConfigMgr2::ConfigDataType::Web,
-    ConfigMgr2::ConfigDataType::Dicts,
+    ConfigMgr2::ConfigDataType::Themes, ConfigMgr2::ConfigDataType::Tasks,
+    ConfigMgr2::ConfigDataType::Web, ConfigMgr2::ConfigDataType::Dicts,
     ConfigMgr2::ConfigDataType::Templates};
 
 // Content of the bundled note template shipped in templates/.
@@ -783,6 +780,52 @@ void TestConfigMgr2::testExtraData_cleanRunInstallsEveryFolderAndStamps() {
                   .filePath(QStringLiteral("title.md")));
   QVERIFY2(title.open(QIODevice::ReadOnly), "templates/title.md was not installed");
   QCOMPARE(title.readAll(), QByteArray(kBundledTemplateContent));
+}
+
+void TestConfigMgr2::testExtraData_ignoresLegacySyntaxFolderAcrossRestarts() {
+  resetInstalledExtraData();
+
+  TempDirFixture tmp;
+  QVERIFY(tmp.isValid());
+  const QString fixture = buildExtraDataFixture(tmp);
+  tmp.createDir(QStringLiteral("extra/syntax-highlighting"));
+  tmp.createTextFile(QStringLiteral("extra/syntax-highlighting/marker.txt"),
+                     QStringLiteral("old bundled syntax"));
+
+  const QString legacyFolder =
+      m_configMgr->getFileFromConfigFolder(QStringLiteral("syntax-highlighting"));
+  // Previous test runs may have installed the now-retired bundle in the test profile.
+  QVERIFY(QDir(legacyFolder).removeRecursively());
+  const auto cleanup = qScopeGuard([&]() { QDir(legacyFolder).removeRecursively(); });
+  {
+    ConfigMgr2 fresh(m_configService);
+    fresh.setExtraDataSourceRootOverrideForTesting(fixture);
+    fresh.init();
+    fresh.initAfterQtAppStarted();
+    QVERIFY(fresh.extraDataCopyFailures().isEmpty());
+    QVERIFY(!QFileInfo::exists(legacyFolder));
+  }
+
+  QVERIFY(QDir().mkpath(legacyFolder));
+  const QString customPath = QDir(legacyFolder).filePath(QStringLiteral("marker.txt"));
+  const QByteArray customContent("user-customized syntax");
+  {
+    QFile custom(customPath);
+    QVERIFY(custom.open(QIODevice::WriteOnly));
+    QCOMPARE(custom.write(customContent), qint64(customContent.size()));
+  }
+  for (int launch = 0; launch < 2; ++launch) {
+    ConfigMgr2 reloaded(m_configService);
+    reloaded.setExtraDataSourceRootOverrideForTesting(fixture);
+    reloaded.init();
+    reloaded.initAfterQtAppStarted();
+    QVERIFY(reloaded.extraDataCopyFailures().isEmpty());
+    QFile custom(customPath);
+    QVERIFY(custom.open(QIODevice::ReadOnly));
+    QCOMPARE(custom.readAll(), customContent);
+    QVERIFY(!QFileInfo::exists(
+        QDir(legacyFolder).filePath(QLatin1String(FileUtils2::c_versionStampFileName))));
+  }
 }
 
 void TestConfigMgr2::testExtraData_failureIsReportedThenHealsOnRetry() {
