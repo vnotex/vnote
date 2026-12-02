@@ -283,10 +283,14 @@ QMenu *NotebookNodeController::createExternalNodeContextMenu(const NodeIdentifie
 
   // Import to Index action
   auto *importAction = menu->addAction(tr("&Import to Index"));
-  importAction->setToolTip(tr("Add this external item to the notebook index"));
-  connect(importAction, &QAction::triggered, this,
-          [this, p_nodeId]() { importExternalNode(p_nodeId); });
-  importAction->setEnabled(isSingleEffectiveSelection(p_nodeId) && !readOnly);
+  importAction->setToolTip(tr("Add selected external items to the notebook index"));
+  connect(importAction, &QAction::triggered, this, [this, p_nodeId]() {
+    const auto selection = resolveSelection(p_nodeId);
+    for (const auto &nodeId : selection) {
+      importExternalNode(nodeId);
+    }
+  });
+  importAction->setEnabled(!isSelectionReadOnly(resolveSelection(p_nodeId)));
 
   menu->addSeparator();
 

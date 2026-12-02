@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* **Node explorer**
+    * Import multiple selected external files and folders into the notebook index with one context-menu action
+
 * **Syntax highlighting**
     * Unify Markdown source, reading view and HTML/PDF export on KSyntaxHighlighting with shared native language and theme resolution
     * Highlight LaTeX and Typst display-math source without starting a browser helper

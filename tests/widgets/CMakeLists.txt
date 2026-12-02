@@ -575,18 +575,47 @@ add_qt_test(test_notebookexplorer2_fs_suppression
   GUILESS
 )
 
-# T11: NotebookExplorer2 multi-select smoke (currently QSKIP — see test source
-# and .sisyphus/notepads/notebookexplorer2-multiselect-fix/issues.md for the
-# construction blocker). Registered so the slot exists for future expansion.
-# NOT GUILESS — QWidget needs QApplication.
+# Exercise batch external-node imports through the production explorer and menu.
 add_qt_test(test_notebookexplorer2_multiselect
   SOURCES
     test_notebookexplorer2_multiselect.cpp
+    ${CMAKE_SOURCE_DIR}/src/views/inodeexplorer.h
+    ${CMAKE_SOURCE_DIR}/src/views/combinednodeexplorer.cpp
+    ${CMAKE_SOURCE_DIR}/src/views/notebooknodeview.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/treehorizontalscrollhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/views/notebooknodedelegate.cpp
+    ${CMAKE_SOURCE_DIR}/src/views/nodeiconhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/notebooknodemodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/notebooknodeproxymodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/notebooknodecontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/notebooknodecontroller_shareseam.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/notebooknodecontroller_tagseam.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/notebooknodecontroller_reorder.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/navigationmodeviewwrapper.h
+    ${CMAKE_SOURCE_DIR}/src/widgets/navigationmode.h
+    ${CMAKE_SOURCE_DIR}/src/widgets/navigationmode.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/messageboxhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/propertydefs.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/services/themeservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/commentcolorswatch.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/widgetutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/externallinkconfirmation.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/iconutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/themeutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/processutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/stringutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/strnatcmp.c
   LINKS
     core_services
+    core_configs
     vxcore
     VTextEdit
     Qt6::Widgets
+  ARGS -nocrashhandler
+)
+target_include_directories(test_notebookexplorer2_multiselect PRIVATE
+  ${CMAKE_SOURCE_DIR}/src/gui
 )
 
 # ImportFolderDialog2 two-mode UI test (import-shared-folder-bundle).
