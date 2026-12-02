@@ -24,8 +24,8 @@ thread_local NoteOpenTrace *s_noteOpenTrace = nullptr;
 std::atomic<quint64> s_noteOpenSpanId{0};
 } // namespace
 
-NoteOpenTrace::NoteOpenTrace(const char *p_scope) : m_scope(p_scope) {
-  if (!lcPerfNoteOpen().isInfoEnabled()) {
+NoteOpenTrace::NoteOpenTrace(const char *p_scope, bool p_onlyIfNested) : m_scope(p_scope) {
+  if (!lcPerfNoteOpen().isInfoEnabled() || (p_onlyIfNested && !s_noteOpenTrace)) {
     return;
   }
   m_parent = s_noteOpenTrace;

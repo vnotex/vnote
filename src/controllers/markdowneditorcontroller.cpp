@@ -18,6 +18,7 @@
 #include <core/coreconfig.h>
 #include <core/editorconfig.h>
 #include <core/hooknames.h>
+#include <core/logging.h>
 #include <core/markdowneditorconfig.h>
 #include <core/nodeidentifier.h>
 #include <core/servicelocator.h>
@@ -425,26 +426,37 @@ MarkdownEditorController::currentEditorConfig() const {
 
 MarkdownEditorController::BufferState
 MarkdownEditorController::prepareBufferState(const Buffer2 &p_buffer) {
+  NoteOpenTrace perf("markdown.prepare_buffer_state", true);
   BufferState state;
 
   if (p_buffer.isValid()) {
     if (p_buffer.isEncrypted()) {
       VxCoreError error = VXCORE_OK;
       const auto content = p_buffer.peekContentRaw(&error);
+      perf.checkpoint("peek_raw_done");
       if (error != VXCORE_OK) {
         return state;
       }
       state.content = p_buffer.decode(content);
+      perf.checkpoint("decode_done");
       // Protected previews have no filesystem base, even for relative links.
     } else {
-      state.content = p_buffer.decode(p_buffer.peekContentRaw());
+      const auto content = p_buffer.peekContentRaw();
+      perf.checkpoint("peek_raw_done");
+      state.content = p_buffer.decode(content);
+      perf.checkpoint("decode_done");
       auto resolved = p_buffer.resolvedPath();
+      perf.checkpoint("resolved_path_done");
       state.basePath = resolved.isEmpty() ? QString() : QFileInfo(resolved).path();
+      perf.checkpoint("base_path_done");
     }
     state.readOnly = p_buffer.isReadOnly();
+    perf.checkpoint("readonly_done");
     state.modified = p_buffer.isModified();
+    perf.checkpoint("modified_state_done");
     state.valid = true;
     state.revision = p_buffer.getRevision();
+    perf.checkpoint("revision_done");
   } else {
     state.valid = false;
     state.revision = 0;

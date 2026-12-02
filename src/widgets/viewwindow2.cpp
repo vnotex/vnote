@@ -104,10 +104,13 @@ ViewWindow2 *viewWindowForFocus(QWidget *p_widget) {
 
 ViewWindow2::ViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent)
     : QFrame(p_parent), m_services(p_services), m_buffer(p_buffer) {
+  NoteOpenTrace perf("view.base_construct", true);
   setupUI();
+  perf.checkpoint("base_ui_done");
 
   // Initialize revision from buffer.
   m_lastKnownRevision = m_buffer.getRevision();
+  perf.checkpoint("initial_revision_done");
 
   // Track the nearest editor, not every ancestor of an interactive preview.
   installEventFilter(this);
@@ -152,6 +155,7 @@ ViewWindow2::ViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer, QW
     connect(bufferService->asQObject(), SIGNAL(saveRejectedReadOnly(QString)), this,
             SLOT(onSaveRejectedReadOnly(QString)));
   }
+  perf.checkpoint("buffer_signal_wiring_done");
 
   // Refresh toolbar icons when the theme changes.
   auto *themeService = m_services.get<ThemeService>();

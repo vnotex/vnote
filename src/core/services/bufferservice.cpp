@@ -2122,11 +2122,15 @@ QByteArray BufferService::encodeContent(const QString &p_bufferId, const QString
 }
 
 QString BufferService::decodeContent(const QString &p_bufferId, const QByteArrayView &p_raw) const {
+  NoteOpenTrace perf("buffer.decode_content", true);
   auto it = m_bufferEncodings.constFind(p_bufferId);
+  perf.checkpoint("encoding_lookup_done");
   if (it == m_bufferEncodings.constEnd()) {
     return QString::fromUtf8(p_raw);
   }
-  return resolveCodec(it.value())->toUnicode(p_raw.data(), static_cast<int>(p_raw.size()));
+  const auto *codec = resolveCodec(it.value());
+  perf.checkpoint("codec_lookup_done");
+  return codec->toUnicode(p_raw.data(), static_cast<int>(p_raw.size()));
 }
 
 // ============ Buffer Handle ============
@@ -2476,16 +2480,19 @@ QJsonObject BufferService::getContent(const Buffer2 &p_buffer, VxCoreError *p_er
 }
 
 QByteArray BufferService::getContentRaw(const Buffer2 &p_buffer, VxCoreError *p_error) const {
+  NoteOpenTrace perf("buffer.get_raw", true);
   if (!p_buffer.isEncrypted() && ordinarySaveBusy(p_buffer.id())) {
     if (p_error)
       *p_error = VXCORE_ERR_INVALID_STATE;
     return {};
   }
+  perf.checkpoint("save_admission_done");
   if (!p_buffer.isEncrypted()) {
     return BufferCoreService::getContentRaw(p_buffer.m_bufferId, p_error);
   }
   QByteArray result;
   const auto error = withProtectedBuffer(p_buffer, false, [&]() {
+    perf.checkpoint("protected_admission_done");
     VxCoreError status;
     result = BufferCoreService::getContentRaw(p_buffer.m_bufferId, &status);
     return status;
@@ -2497,16 +2504,19 @@ QByteArray BufferService::getContentRaw(const Buffer2 &p_buffer, VxCoreError *p_
 }
 
 QByteArrayView BufferService::peekContentRaw(const Buffer2 &p_buffer, VxCoreError *p_error) const {
+  NoteOpenTrace perf("buffer.peek_raw", true);
   if (!p_buffer.isEncrypted() && ordinarySaveBusy(p_buffer.id())) {
     if (p_error)
       *p_error = VXCORE_ERR_INVALID_STATE;
     return {};
   }
+  perf.checkpoint("save_admission_done");
   if (!p_buffer.isEncrypted()) {
     return BufferCoreService::peekContentRaw(p_buffer.m_bufferId, p_error);
   }
   QByteArrayView result;
   const auto error = withProtectedBuffer(p_buffer, false, [&]() {
+    perf.checkpoint("protected_admission_done");
     // A borrowed view cannot outlive a concurrently mutating worker. Ordinary
     // callers keep their existing pointer path; protected callers retry when idle.
     if (m_saveQueue->isProtectedBusy(p_buffer.m_bufferId)) {

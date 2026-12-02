@@ -14,6 +14,7 @@
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
 
+#include <core/logging.h>
 #include <core/servicelocator.h>
 #include <gui/services/themeservice.h>
 #include <utils/widgetutils.h>
@@ -27,12 +28,18 @@ using namespace vnotex;
 
 namespace {
 QSharedPointer<vte::MarkdownEditorConfig> createConfig(ServiceLocator &p_services) {
+  NoteOpenTrace perf("embedded_markdown.config", true);
   auto *themeService = p_services.get<ThemeService>();
   Q_ASSERT(themeService);
   auto textConfig = QSharedPointer<vte::TextEditorConfig>::create();
-  textConfig->m_theme = vte::Theme::createThemeFromContent(themeService->fetchTextEditorStyle());
+  const auto themeContent = themeService->fetchTextEditorStyle();
+  perf.checkpoint("theme_style_fetch_done");
+  textConfig->m_theme = vte::Theme::createThemeFromContent(themeContent);
+  perf.checkpoint("theme_parse_done");
   textConfig->m_syntaxTheme = themeService->getEditorHighlightTheme();
+  perf.checkpoint("highlight_theme_done");
   textConfig->m_scaleFactor = WidgetUtils::calculateScaleFactor();
+  perf.checkpoint("scale_factor_done");
   textConfig->m_lineNumberType = vte::VTextEditor::LineNumberType::None;
   textConfig->m_textFoldingEnabled = false;
 
@@ -47,9 +54,13 @@ SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *
     : vte::VMarkdownEditor(createConfig(p_services),
                            QSharedPointer<vte::TextEditorParameters>::create(), p_parent),
       m_services(p_services) {
+  // The upstream editor base and configuration were constructed before this body.
+  NoteOpenTrace perf("embedded_markdown.construct_body", true);
   enableInternalContextMenu();
   setInplacePreviewEnabled(false);
+  perf.checkpoint("preview_policy_done");
   setupToolBar();
+  perf.checkpoint("toolbar_done");
   connect(getTextEdit(), &QTextEdit::textChanged, this, &SimpleMarkdownEditor::textChanged);
   connect(m_services.get<ThemeService>(), &ThemeService::themeChanged, this, [this]() {
     if (m_fontPointSize > 0) {
@@ -74,6 +85,7 @@ void SimpleMarkdownEditor::setFontPointSize(int p_pointSize) {
 }
 
 void SimpleMarkdownEditor::setupToolBar() {
+  NoteOpenTrace perf("embedded_markdown.toolbar", true);
   m_toolBar = new QToolBar(this);
   m_toolBar->setObjectName(QStringLiteral("simpleMarkdownToolBar"));
   m_toolBar->setMovable(false);
@@ -139,6 +151,7 @@ void SimpleMarkdownEditor::setupToolBar() {
     }
   });
   m_toolBar->addSeparator();
+  perf.checkpoint("layout_and_undo_done");
 
   auto *heading = addTypeAction(Helper::TypeHeading, vte::TypeAction::TypeHeading, 1);
   connect(heading->menu(), &QMenu::triggered, this, [this](QAction *p_action) {
@@ -163,6 +176,7 @@ void SimpleMarkdownEditor::setupToolBar() {
   connect(Helper::addFormattingAction(m_toolBar, Helper::TypeTable, m_services, this),
           &QAction::triggered, this, &SimpleMarkdownEditor::typeTable);
   m_formattingShortcuts = findChildren<QShortcut *>(QString(), Qt::FindDirectChildrenOnly);
+  perf.checkpoint("formatting_actions_done");
 
   for (auto *button : m_toolBar->findChildren<QToolButton *>()) {
     button->setFocusPolicy(Qt::NoFocus);
@@ -172,6 +186,7 @@ void SimpleMarkdownEditor::setupToolBar() {
   for (auto *shortcut : m_formattingShortcuts) {
     shortcut->setEnabled(!isReadOnly());
   }
+  perf.checkpoint("toolbar_policy_done");
   refreshToolBarIcons();
 }
 

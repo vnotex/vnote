@@ -16,6 +16,7 @@
 #include <stdexcept>
 
 #include <controllers/todoviewwindowcontroller.h>
+#include <core/logging.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <gui/services/themeservice.h>
@@ -46,6 +47,7 @@ QListView *taskView(TodoEditor *p_editor) {
 TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                QWidget *p_parent, ViewWindowMode p_mode)
     : ViewWindow2(p_services, p_buffer, p_parent) {
+  NoteOpenTrace perf("todo.construct", true);
   setObjectName(QStringLiteral("todoViewWindow"));
   setLayoutMode(ViewWindowLayoutMode::FullWidth);
   m_mode = p_mode;
@@ -53,7 +55,9 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   m_boundBufferId = p_buffer.id();
   m_boundGeneration = getBufferGeneration();
 
+  perf.checkpoint("source_editor_begin");
   m_sourceEditor = new SimpleMarkdownEditor(p_services, this);
+  perf.checkpoint("source_editor_done");
   m_sourceEditor->setFocusPolicy(Qt::NoFocus);
   m_sourceEditor->hide();
   m_sourceEditor->setObjectName(QStringLiteral("todoSourceEditor"));
@@ -61,8 +65,10 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   textEdit->setObjectName(QStringLiteral("todoSourceTextEdit"));
   textEdit->setFocusPolicy(Qt::NoFocus);
   configureLiteralSource();
+  perf.checkpoint("literal_source_config_done");
 
   m_controller = new TodoViewWindowController(p_services, textEdit->document(), p_buffer, this);
+  perf.checkpoint("controller_done");
   m_controller->setMutationGuard([this]() { return admitMutation(); });
   m_controller->setArchiveContext(reinterpret_cast<quintptr>(this), [this](const QString &p_text) {
     QString text = p_text;
@@ -74,9 +80,12 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
     auto *codec = QTextCodec::codecForName(encoding.toUtf8());
     return codec ? codec->fromUnicode(text) : text.toUtf8();
   });
+  perf.checkpoint("planner_begin");
   m_todoEditor = new TodoEditor(p_services, this);
+  perf.checkpoint("planner_done");
   m_todoEditor->setObjectName(QStringLiteral("todoEditor"));
   m_todoEditor->bindController(m_controller);
+  perf.checkpoint("bind_controller_done");
   setCentralWidget(m_todoEditor);
   setFocusProxy(m_todoEditor);
 
@@ -136,9 +145,13 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
             SLOT(handleBufferPublicationChanged(QString)));
     registerSnapshotWriter();
   }
+  perf.checkpoint("wiring_and_snapshot_writer_done");
   m_controller->setBuffer(p_buffer);
+  perf.checkpoint("set_buffer_done");
   syncEditorFromBuffer();
+  perf.checkpoint("source_sync_done");
   setupShortcuts();
+  perf.checkpoint("shortcuts_done");
   qApp->installEventFilter(this);
 }
 
@@ -236,9 +249,11 @@ void TodoViewWindow::handleBufferPublicationChanged(const QString &p_bufferId) {
 }
 
 void TodoViewWindow::syncEditorFromBuffer() {
+  NoteOpenTrace perf("todo.load_source", true);
   if (!m_buffers)
     return;
   const auto before = m_buffers->snapshotPublication(m_boundBufferId, m_snapshotWriterToken);
+  perf.checkpoint("publication_snapshot_done");
   // Focus can return after our worker publishes but before its GUI notifications.
   // An admitted own publication must not reload the document or retire its undo history.
   if (reconcileBufferRevision()) {
@@ -246,6 +261,7 @@ void TodoViewWindow::syncEditorFromBuffer() {
     updateEditability();
     return;
   }
+  perf.checkpoint("revision_reconciliation_done");
   if (before.live && before.busy) {
     m_waitingForSource = true;
     m_refreshPending = true;
@@ -269,8 +285,11 @@ void TodoViewWindow::syncEditorFromBuffer() {
   m_refreshPending = false;
 
   VxCoreError error = VXCORE_ERR_INVALID_STATE;
+  perf.checkpoint("read_raw_begin");
   const auto raw = before.live ? getBuffer().getContentRaw(&error) : QByteArray();
+  perf.checkpoint("read_raw_done");
   const auto after = m_buffers->snapshotPublication(m_boundBufferId, m_snapshotWriterToken);
+  perf.checkpoint("publication_recheck_done");
   if (after.live && (after.busy || after.bufferEpoch != before.bufferEpoch)) {
     m_waitingForSource = true;
     m_loading = false;
@@ -281,10 +300,14 @@ void TodoViewWindow::syncEditorFromBuffer() {
   }
   m_sourceAvailable = getBuffer().isValid() && after.live && error == VXCORE_OK;
   m_originalSource = m_sourceAvailable ? getBuffer().decode(raw) : QString();
+  perf.checkpoint("decode_done");
   m_originalNormalizedSource = normalizedSource(m_originalSource);
+  perf.checkpoint("normalize_endings_done");
   m_lineEnding = m_originalSource.isEmpty() ? vte::LineEnding::LF
                                             : vte::TextUtils::detectLineEnding(m_originalSource);
+  perf.checkpoint("detect_endings_done");
   m_sourceEditor->setPlainText(m_originalNormalizedSource);
+  perf.checkpoint("set_text_done");
   m_sourceEditor->getTextEdit()->document()->clearUndoRedoStacks();
   m_sourceEditor->setModified(m_sourceAvailable && getBuffer().isModified());
   if (m_sourceAvailable) {
@@ -294,10 +317,14 @@ void TodoViewWindow::syncEditorFromBuffer() {
   }
   m_lastKnownRevision = m_sourceBufferRevision;
   m_editorDirty = false;
+  perf.checkpoint("source_projection_begin");
   m_controller->setSourceRefreshEnabled(true);
+  perf.checkpoint("source_projection_done");
   m_loading = false;
   updateToday();
+  perf.checkpoint("today_done");
   updateDiagnostics();
+  perf.checkpoint("diagnostics_done");
   updateEditability();
 }
 

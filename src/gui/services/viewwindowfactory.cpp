@@ -3,6 +3,8 @@
 #include <QDebug>
 #include <QtGlobal>
 
+#include <core/logging.h>
+
 #include <widgets/graphviewwindow.h>
 #include <widgets/imageviewwindow.h>
 #include <widgets/markdownviewwindow2.h>
@@ -99,14 +101,21 @@ bool ViewWindowFactory::hasCreator(const QString &p_fileType) const {
 ViewWindow2 *ViewWindowFactory::create(const QString &p_fileType, ServiceLocator &p_services,
                                        const Buffer2 &p_buffer, QWidget *p_parent,
                                        ViewWindowMode p_mode) const {
+  NoteOpenTrace perf("view.factory");
+  qCInfo(lcPerfNoteOpen) << "[noteopen] span=" << NoteOpenTrace::currentContext().m_spanId
+                         << "viewer_type=" << p_fileType << "mode=" << int(p_mode);
   auto it = m_creators.find(p_fileType.toLower());
+  perf.checkpoint("creator_lookup_done");
   if (it == m_creators.end()) {
     qWarning() << "ViewWindowFactory: no creator for file type" << p_fileType;
     return nullptr;
   }
+  perf.checkpoint("creator_begin");
   auto *window = it.value()(p_services, p_buffer, p_parent, p_mode);
+  perf.checkpoint("creator_returned");
   if (window) {
     window->setFileType(p_fileType.toLower());
+    perf.checkpoint("file_type_assignment_done");
   }
   return window;
 }

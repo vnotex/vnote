@@ -12,6 +12,7 @@
 #include <limits>
 #include <new>
 
+#include <core/logging.h>
 #include <vxcore/notebook_json_keys.h>
 
 using namespace vnotex;
@@ -244,6 +245,7 @@ bool BufferCoreService::setContent(const QString &p_bufferId, const QString &p_c
 }
 
 QByteArray BufferCoreService::getContentRaw(const QString &p_bufferId, VxCoreError *p_error) const {
+  NoteOpenTrace perf("buffer.core_get_raw", true);
   if (p_error) {
     *p_error = VXCORE_ERR_NOT_INITIALIZED;
   }
@@ -253,8 +255,10 @@ QByteArray BufferCoreService::getContentRaw(const QString &p_bufferId, VxCoreErr
 
   const void *data = nullptr;
   size_t size = 0;
+  perf.checkpoint("vxcore_read_begin");
   VxCoreError err =
       vxcore_buffer_get_content_raw(m_context, p_bufferId.toUtf8().constData(), &data, &size);
+  perf.checkpoint("vxcore_read_done");
   if (p_error) {
     *p_error = err;
   }
@@ -263,11 +267,13 @@ QByteArray BufferCoreService::getContentRaw(const QString &p_bufferId, VxCoreErr
     return QByteArray();
   }
   // Copy data into QByteArray since the internal pointer is only valid until buffer is modified.
+  perf.checkpoint("copy_raw_begin");
   return QByteArray(static_cast<const char *>(data), static_cast<int>(size));
 }
 
 QByteArrayView BufferCoreService::peekContentRaw(const QString &p_bufferId,
                                                  VxCoreError *p_error) const {
+  NoteOpenTrace perf("buffer.core_peek_raw", true);
   if (p_error) {
     *p_error = VXCORE_ERR_NOT_INITIALIZED;
   }
@@ -277,8 +283,10 @@ QByteArrayView BufferCoreService::peekContentRaw(const QString &p_bufferId,
 
   const void *data = nullptr;
   size_t size = 0;
+  perf.checkpoint("vxcore_read_begin");
   VxCoreError err =
       vxcore_buffer_get_content_raw(m_context, p_bufferId.toUtf8().constData(), &data, &size);
+  perf.checkpoint("vxcore_read_done");
   if (p_error) {
     *p_error = err;
   }

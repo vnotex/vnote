@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <utility>
 
+#include <core/logging.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
@@ -205,6 +206,7 @@ TodoViewWindowController::TodoViewWindowController(ServiceLocator &p_services,
       m_buffers(p_services.get<BufferService>()), m_buffer(p_buffer),
       m_listModel(new TodoListModel(p_services, this)),
       m_taskModel(new TodoTaskModel(p_services, this)) {
+  NoteOpenTrace perf("todo.controller_construct", true);
   m_projection.m_today = QDate::currentDate();
   if (m_document) {
     connect(m_document, &QTextDocument::contentsChanged, this, [this]() {
@@ -282,6 +284,7 @@ TodoViewWindowController::TodoViewWindowController(ServiceLocator &p_services,
           });
   connect(m_taskModel, &TodoTaskModel::completedExpansionRequested, this,
           &TodoViewWindowController::setCompletedExpanded);
+  perf.checkpoint("controller_wiring_done");
   refreshFromSource();
 }
 
@@ -479,10 +482,12 @@ bool TodoViewWindowController::admitModelIntent(int p_revision, int p_publishedR
 }
 
 void TodoViewWindowController::refreshFromSource() {
+  NoteOpenTrace perf("todo.refresh_source", true);
   if (!m_document || m_applying) {
     return;
   }
   const auto source = m_document->toPlainText();
+  perf.checkpoint("plain_text_done");
   if (m_initialized && source == m_snapshot.m_source) {
     const bool changedRevision = m_revision != m_document->revision();
     m_revision = m_document->revision();
@@ -496,7 +501,9 @@ void TodoViewWindowController::refreshFromSource() {
   endCoalescing();
   const auto previousSelection = m_selectedItemKey;
   const int row = m_taskModel->rowForKey(previousSelection);
+  perf.checkpoint("parse_begin");
   auto document = TodoDocument::parse(source);
+  perf.checkpoint("parse_done");
   QString selection = previousSelection;
   QString listKey = m_projection.m_listKey;
   // QTextDocument source edits provide no owner mapping. Persisted IDs survive;
@@ -527,11 +534,13 @@ void TodoViewWindowController::refreshFromSource() {
     listKey = document.m_lists.isEmpty() ? QString() : document.m_lists.first().m_key;
     m_initialized = true;
   }
+  perf.checkpoint("selection_reconciliation_done");
   publishSnapshot(std::move(document), selection, listKey, row);
 }
 
 void TodoViewWindowController::publishSnapshot(TodoDocument p_document, const QString &p_selection,
                                                const QString &p_listKey, int p_nearestRow) {
+  NoteOpenTrace perf("todo.publish_snapshot", true);
   const auto oldSelection = m_selectedItemKey;
   m_snapshot = std::move(p_document);
   m_selectedItemKey = p_selection;
@@ -566,17 +575,24 @@ void TodoViewWindowController::publishSnapshot(TodoDocument p_document, const QS
       ++it;
     }
   }
+  perf.checkpoint("snapshot_selection_done");
   refreshModels(p_nearestRow, true);
+  perf.checkpoint("refresh_models_done");
   emit documentChanged();
+  perf.checkpoint("document_changed_delivery_done");
   if (oldSelection != m_selectedItemKey) {
     emit selectionChanged();
   }
 }
 
 void TodoViewWindowController::refreshModels(int p_nearestRow, bool p_preserveHiddenSelection) {
+  NoteOpenTrace perf("todo.refresh_models", true);
   const bool editable = !m_archiving && m_editable && snapshotIsCurrent() && bufferIsWritable();
+  perf.checkpoint("model_editability_done");
   m_listModel->setSnapshot(m_snapshot, m_projection, editable, m_revision);
+  perf.checkpoint("list_model_done");
   m_taskModel->setSnapshot(m_snapshot, m_projection, editable, m_revision);
+  perf.checkpoint("task_model_done");
   if (p_preserveHiddenSelection && m_snapshot.findItem(m_selectedItemKey)) {
     emit projectionChanged();
     return;
@@ -596,6 +612,7 @@ void TodoViewWindowController::refreshModels(int p_nearestRow, bool p_preserveHi
       }
     }
   }
+  perf.checkpoint("model_selection_done");
   emit projectionChanged();
 }
 

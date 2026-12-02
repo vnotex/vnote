@@ -51,6 +51,7 @@
 #include <controllers/todoviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/logging.h>
 #include <core/servicelocator.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/iconutils.h>
@@ -564,8 +565,10 @@ private:
 TodoEditor::TodoEditor(ServiceLocator &p_services, QWidget *p_parent)
     : QWidget(p_parent), m_services(p_services),
       m_paneLayout(p_services.get<ConfigMgr2>()->getSessionConfig().getTodoEditorLayout()) {
+  NoteOpenTrace perf("todo.planner_construct", true);
   named(this, "todoEditor", tr("TODO planner"));
   createUi();
+  perf.checkpoint("planner_ui_done");
   connect(m_services.get<ConfigMgr2>(), &ConfigMgr2::mainConfigChanged, this,
           &TodoEditor::applySortOrder);
   qApp->installEventFilter(this);
@@ -575,6 +578,7 @@ TodoEditor::TodoEditor(ServiceLocator &p_services, QWidget *p_parent)
 TodoEditor::~TodoEditor() { qApp->removeEventFilter(this); }
 
 void TodoEditor::createUi() {
+  NoteOpenTrace perf("todo.create_ui", true);
   auto *root = new QVBoxLayout(this);
   spacing(root);
   root->setContentsMargins(4, 4, 4, 4);
@@ -592,6 +596,7 @@ void TodoEditor::createUi() {
   navigation->addStretch();
   connect(m_listsButton, &QPushButton::clicked, this, &TodoEditor::setSidebarOpen);
   root->addWidget(m_navigation);
+  perf.checkpoint("navigation_done");
 
   m_splitter = named(new QSplitter(Qt::Horizontal, this), "todoSplitter", tr("Planner panes"));
   m_splitter->setChildrenCollapsible(false);
@@ -656,6 +661,7 @@ void TodoEditor::createUi() {
   creation->addWidget(m_newGroup);
   creation->addWidget(m_archiveCompleted);
   sidebar->addWidget(creationWidget);
+  perf.checkpoint("sidebar_done");
   const auto refreshIcons = [this, theme, searchAction]() {
     searchAction->setIcon(IconUtils::fetchIcon(theme->getIconFile(QStringLiteral("search.svg"))));
     m_newList->setIcon(
@@ -714,8 +720,10 @@ void TodoEditor::createUi() {
   m_description->setMinimumWidth(0);
   m_description->setMaximumHeight(104);
   tasksLayout->addWidget(m_description);
+  perf.checkpoint("task_view_begin");
   m_tasks = named(new TodoTaskView(m_services, m_taskPane), "todoTasks",
                   tr("Tasks; Enter opens details, Space completes"));
+  perf.checkpoint("task_view_done");
   m_tasks->setDragDropMode(QAbstractItemView::InternalMove);
   m_tasks->setDefaultDropAction(Qt::MoveAction);
   m_tasks->setDragDropOverwriteMode(false);
@@ -743,10 +751,13 @@ void TodoEditor::createUi() {
   add->addWidget(m_addDue);
   add->addWidget(m_addButton);
   tasksLayout->addLayout(add);
+  perf.checkpoint("task_controls_done");
   refreshIcons();
+  perf.checkpoint("icons_done");
   connect(theme, &ThemeService::themeChanged, this, refreshIcons);
 
   createDetails();
+  perf.checkpoint("details_done");
   m_splitter->setStretchFactor(0, 0);
   m_splitter->setStretchFactor(1, 1);
   m_splitter->setStretchFactor(2, 0);
@@ -764,6 +775,7 @@ void TodoEditor::createUi() {
     m_services.get<ConfigMgr2>()->getSessionConfig().setTodoEditorLayout(m_paneLayout);
   });
   m_navigation->hide();
+  perf.checkpoint("splitter_setup_done");
 
   connect(m_search, &QLineEdit::textChanged, this, [this](const QString &p_text) {
     if (!m_updating && m_controller) {
@@ -870,6 +882,7 @@ void TodoEditor::refreshHeadingFont() {
 }
 
 void TodoEditor::createDetails() {
+  NoteOpenTrace perf("todo.create_details", true);
   m_detailsScroll = named(new QScrollArea(m_splitter), "todoDetailsScroll", tr("Task details"));
   m_detailsScroll->setWidgetResizable(true);
   m_detailsScroll->setFrameShape(QFrame::NoFrame);
@@ -942,8 +955,10 @@ void TodoEditor::createDetails() {
       QStringLiteral("QPushButton { text-align: left; padding: 12px; min-height: 20px; "
                      "min-width: 0; }"));
   layout->addWidget(m_due);
+  perf.checkpoint("note_editor_begin");
   m_note = named(new SimpleMarkdownEditor(m_services, m_details), "todoNote",
                  tr("Task note in Markdown"));
+  perf.checkpoint("note_editor_done");
   named(m_note->getTextEdit(), "todoNoteTextEdit", tr("Task note in Markdown"));
   m_note->getTextEdit()->setPlaceholderText(tr("Add note (markdown supported)"));
   m_note->getTextEdit()->setUndoRedoEnabled(false);
@@ -958,8 +973,10 @@ void TodoEditor::createDetails() {
   m_createdDate->setWordWrap(true);
   m_createdDate->setMinimumWidth(0);
   m_createdDate->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  perf.checkpoint("font_polish_begin");
   m_createdDate->ensurePolished();
   m_note->setFontPointSize(QFontInfo(m_createdDate->font()).pointSize());
+  perf.checkpoint("font_polish_done");
   m_deleteTask = named(new QToolButton(m_details), "todoDeleteTask", tr("Delete task"));
   m_deleteTask->setAutoRaise(true);
   m_deleteTask->setIconSize(QSize(20, 20));
@@ -1027,7 +1044,9 @@ void TodoEditor::createDetails() {
       row.m_more->setIcon(more);
     }
   };
+  perf.checkpoint("detail_controls_done");
   refreshIcons();
+  perf.checkpoint("detail_icons_done");
   connect(theme, &ThemeService::themeChanged, this, refreshIcons);
   connect(m_back, &QToolButton::clicked, this, &TodoEditor::closeDetails);
   connect(m_deleteTask, &QToolButton::clicked, this, [this]() { deleteTask(m_detailsKey); });
@@ -1067,6 +1086,7 @@ void TodoEditor::createDetails() {
 }
 
 void TodoEditor::bindController(TodoViewWindowController *p_controller) {
+  NoteOpenTrace perf("todo.bind_controller", true);
   if (m_controller == p_controller) {
     return;
   }
@@ -1081,6 +1101,7 @@ void TodoEditor::bindController(TodoViewWindowController *p_controller) {
   ++m_generation;
   m_lists->setModel(p_controller ? p_controller->getListModel() : nullptr);
   m_tasks->setModel(p_controller ? p_controller->getTaskModel() : nullptr);
+  perf.checkpoint("models_bound");
   if (p_controller) {
     connect(p_controller, &TodoViewWindowController::documentChanged, this,
             &TodoEditor::applySortOrder);
@@ -1108,6 +1129,7 @@ void TodoEditor::bindController(TodoViewWindowController *p_controller) {
             });
   }
   applySortOrder();
+  perf.checkpoint("sort_order_done");
   resetForBuffer();
 }
 
@@ -1141,6 +1163,7 @@ bool TodoEditor::preservesField(QWidget *p_field) const {
 }
 
 void TodoEditor::refresh() {
+  NoteOpenTrace perf("todo.refresh_ui", true);
   if (m_updating) {
     return;
   }
@@ -1157,6 +1180,7 @@ void TodoEditor::refresh() {
   m_lists->setDragEnabled(writable);
   m_lists->setAcceptDrops(writable);
   m_listTitle->setReadOnly(!writable);
+  perf.checkpoint("editability_done");
   if (!m_controller) {
     m_listTitle->hide();
     m_listIcon->hide();
@@ -1164,6 +1188,7 @@ void TodoEditor::refresh() {
     m_listMore->hide();
     m_viewTitle->setText(tr("Tasks"));
     refreshDetails();
+    perf.checkpoint("empty_details_done");
     refreshQuickAdd();
     return;
   }
@@ -1192,6 +1217,7 @@ void TodoEditor::refresh() {
   const int selectedRow =
       (m_groupFocused || (row >= 0 && m_lists->isRowHidden(row))) && groupRow >= 0 ? groupRow : row;
   m_lists->setCurrentIndex(listModel->index(selectedRow, 0));
+  perf.checkpoint("list_selection_done");
   if (m_search->text() != projection.m_search) {
     m_search->setText(projection.m_search);
   }
@@ -1227,7 +1253,9 @@ void TodoEditor::refresh() {
   }
   m_tasks->setDragEnabled(writable && m_controller->getTaskModel()->isReorderingEnabled());
   m_tasks->setAcceptDrops(writable && m_controller->getTaskModel()->isReorderingEnabled());
+  perf.checkpoint("task_selection_done");
   refreshDetails();
+  perf.checkpoint("details_refresh_done");
   refreshQuickAdd();
 }
 

@@ -154,6 +154,24 @@ All timings use a monotonic clock and milliseconds, including fractional millise
 - `markdown.*` separates controller/UI/editor/WebEngine construction, template preparation,
   buffer-state loading, `setText`, and `processEvents`. Event pumping, modal interaction,
   and save/comment waits include any unrelated work dispatched during those intervals.
+- `view.factory` records the selected viewer type and separates creator lookup, creation,
+  and type assignment. `view.base_construct` covers shared window UI, initial revision,
+  and signal wiring before the concrete viewer's constructor body.
+- `todo.*` separates the hidden source editor, planner UI, details-note editor, controller
+  binding, raw loading, decoding, newline normalization, source installation, parsing,
+  list/task model rebuilds, and synchronous UI refresh triggered by their signals.
+- `embedded_markdown.*` breaks down theme/style preparation and toolbar construction for
+  TODO's two embedded editors. `markdown.editor_init` separates shortcuts, signal wiring,
+  table helper, and configuration application. Scopes ending in `construct_body` begin
+  **after** upstream base/member initialization: the preceding gap in the outer creation
+  span also includes argument evaluation and allocation, not just the base constructor.
+- `markdown.prepare_buffer_state` separates borrowed content retrieval, decoding, path
+  resolution, base-path extraction, read-only/modified state and revision retrieval.
+  Nested `buffer.*` spans distinguish service admission, the `vxcore_buffer_get_content_raw`
+  call, owning-byte copying (only `get_raw`), encoding lookup and conversion. The vxcore
+  interval includes any lazy loading; it does not separate internal I/O, locking or parsing.
+  Detailed read/refresh spans only join an active opening trace; unrelated editing and
+  background reads do not start their own detailed traces.
 - `event=async` retains the originating trace/span even after synchronous scope exit.
   `markdown.shell_ready` is the first accepted reader-shell readiness notification for that
   binding; `markdown.document_ready` is the first accepted rendered-document completion.

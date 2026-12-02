@@ -48,6 +48,7 @@
 #include <core/clipboarddata.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/logging.h>
 #include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
@@ -97,11 +98,15 @@ MarkdownEditor::MarkdownEditor(ServiceLocator &p_services, const MarkdownEditorC
                                QWidget *p_parent)
     : vte::VMarkdownEditor(p_editorConfig, p_editorParas, p_parent), m_config(p_config),
       m_services(p_services) {
+  // This begins after the vte::VMarkdownEditor base/member initializers.
+  NoteOpenTrace perf("markdown.editor_construct_body", true);
   init();
 }
 
 void MarkdownEditor::init() {
+  NoteOpenTrace perf("markdown.editor_init", true);
   setupShortcuts();
+  perf.checkpoint("editor_shortcuts_done");
 
   connect(m_textEdit, &vte::VTextEdit::canInsertFromMimeDataRequested, this,
           &MarkdownEditor::handleCanInsertFromMimeData);
@@ -123,7 +128,9 @@ void MarkdownEditor::init() {
   connect(this, &vte::VMarkdownEditor::imageInsertionRequested, this,
           &MarkdownEditor::showImageInsertDialog);
 
+  perf.checkpoint("editor_signal_wiring_done");
   setupTableHelper();
+  perf.checkpoint("table_helper_done");
 
   m_headingTimer = new QTimer(this);
   m_headingTimer->setInterval(500);
@@ -132,6 +139,7 @@ void MarkdownEditor::init() {
   connect(m_textEdit, &vte::VTextEdit::cursorLineChanged, m_headingTimer,
           QOverload<>::of(&QTimer::start));
 
+  perf.checkpoint("heading_timer_done");
   updateFromConfig(false);
 }
 

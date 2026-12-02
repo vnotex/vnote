@@ -35,7 +35,8 @@ public:
     void mark(const char *p_stage) const;
   };
 
-  explicit NoteOpenTrace(const char *p_scope);
+  // Detailed hot-path spans may join an open without tracing unrelated reads/edits.
+  explicit NoteOpenTrace(const char *p_scope, bool p_onlyIfNested = false);
   ~NoteOpenTrace();
   Q_DISABLE_COPY_MOVE(NoteOpenTrace)
 
