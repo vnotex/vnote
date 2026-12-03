@@ -55,25 +55,64 @@ class Utils {
     }
 
     static loadScripts(p_srcs, p_callback) {
+        if (!p_srcs || p_srcs.length == 0) {
+            if (p_callback) {
+                p_callback();
+            }
+            return;
+        }
         if (p_srcs.length == 1) {
             this.loadScript(p_srcs[0], p_callback);
             return;
         }
 
-        let func = (function() {
-            let scriptsToLoad = p_srcs.length;
-            let callback = p_callback;
-            return function() {
-                --scriptsToLoad;
-                if (scriptsToLoad == 0) {
-                    callback();
+        let idx = 0;
+        const loadNext = () => {
+            if (idx >= p_srcs.length) {
+                if (p_callback) {
+                    p_callback();
+                }
+                return;
+            }
+            const src = p_srcs[idx++];
+            this.loadScript(src, loadNext);
+        };
+        loadNext();
+    }
+
+    static loadScriptsAsync(p_srcs) {
+        return new Promise((resolve) => {
+            this.loadScripts(p_srcs, resolve);
+        });
+    }
+
+    static loadStyle(p_href, p_attrs = null) {
+        return new Promise((resolve, reject) => {
+            const link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.type = 'text/css';
+            if (p_attrs) {
+                for (const [key, value] of Object.entries(p_attrs)) {
+                    link.setAttribute(key, value);
+                }
+            }
+            let done = false;
+            link.onload = () => {
+                if (!done) {
+                    done = true;
+                    resolve(link);
                 }
             };
-        })();
-
-        let scriptsToLoad = p_srcs.length;
-        p_srcs.forEach((p_src) => {
-            this.loadScript(p_src, func);
+            link.onerror = () => {
+                if (!done) {
+                    done = true;
+                    link.remove();
+                    console.error('failed to load stylesheet', p_href);
+                    reject(new Error('Failed to load stylesheet: ' + p_href));
+                }
+            };
+            link.href = p_href;
+            document.head.appendChild(link);
         });
     }
 

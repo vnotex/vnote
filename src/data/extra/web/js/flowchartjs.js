@@ -1,4 +1,3 @@
-// Does not support dynamically libraries loading.
 class FlowchartJs extends GraphRenderer {
     constructor() {
         super();
@@ -6,6 +5,9 @@ class FlowchartJs extends GraphRenderer {
         this.name = 'flowchartjs';
 
         this.graphDivClass = 'vx-flowchartjs-graph';
+
+        this.extraScripts = [this.scriptFolderPath + '/flowchart.js/raphael.min.js',
+                             this.scriptFolderPath + '/flowchart.js/flowchart.min.js'];
 
         this.langs = ['flow', 'flowchart'];
 
@@ -15,6 +17,12 @@ class FlowchartJs extends GraphRenderer {
         this.concurrencyLimit = 8;
     }
 
+    initializeRenderer() {
+        if (typeof Raphael === 'undefined' || typeof flowchart === 'undefined'
+            || typeof flowchart.parse !== 'function') {
+            throw new Error('Flowchart.js library is not available');
+        }
+    }
     // Render @p_node as Flowchart.js graph.
     // Return true on success.
     renderOne(p_node, p_idx) {

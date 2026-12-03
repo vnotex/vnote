@@ -2,6 +2,8 @@
 (() => {
     let previewer = null;
     let turndown = null;
+    let turndownLoadPromise = null;
+    const scriptFolderPath = document.currentScript ? Utils.parentFolder(document.currentScript.src) : '';
     const jobs = window.vxWebJobs;
     const core = () => window.vxcore;
     const preview = () => {
@@ -39,7 +41,31 @@
     jobs.registerHandler('markdown.previewMath', (args, context) =>
         mathPreview(args, context, false));
 
-    jobs.registerHandler('markdown.htmlToMarkdown', (args) => {
+    const ensureTurndownLoaded = async () => {
+        if (typeof TurndownService !== 'undefined' && typeof turndownPluginGfm !== 'undefined') {
+            return;
+        }
+        if (!scriptFolderPath) {
+            throw new Error('Turndown library is unavailable');
+        }
+        if (!turndownLoadPromise) {
+            turndownLoadPromise = Utils.loadScriptsAsync([
+                scriptFolderPath + '/turndown/turndown.js',
+                scriptFolderPath + '/turndown/turndown-plugin-gfm.js'
+            ]);
+        }
+        await turndownLoadPromise;
+        if (typeof TurndownService === 'undefined' || typeof turndownPluginGfm === 'undefined') {
+            turndownLoadPromise = null;
+            throw new Error('Turndown library is unavailable');
+        }
+    };
+
+    jobs.registerHandler('markdown.htmlToMarkdown', async (args, context) => {
+        await ensureTurndownLoaded();
+        if (context.cancelled) {
+            throw new Error('Conversion cancelled');
+        }
         if (!turndown) {
             turndown = new TurndownConverter(core());
         }

@@ -79,18 +79,13 @@ const QStringList &scripts() {
                                     QStringLiteral("codeblockhighlighter.js"),
                                     QStringLiteral("codeblockactions.js"),
                                     QStringLiteral("mermaid.js"),
-                                    QStringLiteral("flowchart.js/raphael.min.js"),
-                                    QStringLiteral("flowchart.js/flowchart.min.js"),
                                     QStringLiteral("flowchartjs.js"),
                                     QStringLiteral("wavedrom.js"),
                                     QStringLiteral("mathjax.js"),
                                     QStringLiteral("typst.js"),
                                     QStringLiteral("plantuml.js"),
                                     QStringLiteral("graphviz.js"),
-                                    QStringLiteral("turndown/turndown.js"),
-                                    QStringLiteral("turndown/turndown-plugin-gfm.js"),
                                     QStringLiteral("turndown.js"),
-                                    QStringLiteral("mark.js/mark.min.js"),
                                     QStringLiteral("markjs.js"),
                                     QStringLiteral("markdownwebjobs.js")};
   return files;

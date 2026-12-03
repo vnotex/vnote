@@ -21,8 +21,8 @@
 using namespace vnotex;
 
 namespace {
-const QStringList c_presentationScripts = {QStringLiteral("web/js/reveal/reveal.js"),
-                                           QStringLiteral("web/js/presentation.js")};
+const QStringList c_presentationScripts = {QStringLiteral("web/js/presentation.js")};
+const QStringList c_presentationLazyScripts = {QStringLiteral("web/js/reveal/reveal.js")};
 const QStringList c_presentationStyles = {
     QStringLiteral("web/js/reveal/reset.css"), QStringLiteral("web/js/reveal/reveal.css"),
     QStringLiteral("web/js/reveal/black.css"), QStringLiteral("web/css/presentation.css")};
@@ -337,15 +337,7 @@ void HtmlTemplateService::updateMarkdownViewerTemplate(const MarkdownEditorConfi
   // The bridge exists before the viewer's channel handshake; handlers follow its workers.
   m_markdownViewerTemplate.m_template.replace(scriptPlaceholder,
                                               jobBridge + scriptPlaceholder + scripts);
-  const auto stylePlaceholder = QStringLiteral("<!-- VX_STYLES_PLACEHOLDER -->");
-  QString styles;
-  for (const auto &path : c_presentationStyles) {
-    auto tag = fillStyleTag(resolveConfigFile(path));
-    tag.replace(QStringLiteral("<link "),
-                QStringLiteral("<link data-vx-presentation-style media=\"not all\" "));
-    styles += tag;
-  }
-  m_markdownViewerTemplate.m_template.replace(stylePlaceholder, stylePlaceholder + styles);
+  // Presentation styles and reveal.js are loaded on demand by presentation.js.
   fillResources(m_markdownViewerTemplate.m_template, viewerResource);
 }
 
@@ -450,35 +442,37 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
                          QStringLiteral("web/js/codeblockhighlighter.js"),
                          QStringLiteral("web/js/codeblockactions.js"),
                          QStringLiteral("web/js/mermaid.js"),
-                         QStringLiteral("web/js/flowchart.js/raphael.min.js"),
-                         QStringLiteral("web/js/flowchart.js/flowchart.min.js"),
                          QStringLiteral("web/js/flowchartjs.js"),
                          QStringLiteral("web/js/wavedrom.js"),
                          QStringLiteral("web/js/mathjax.js"),
                          QStringLiteral("web/js/plantuml.js"),
                          QStringLiteral("web/js/graphviz.js"),
-                         QStringLiteral("web/js/turndown/turndown.js"),
-                         QStringLiteral("web/js/turndown/turndown-plugin-gfm.js"),
                          QStringLiteral("web/js/turndown.js"),
-                         QStringLiteral("web/js/mark.js/mark.min.js"),
                          QStringLiteral("web/js/markjs.js"),
                          QStringLiteral("web/js/typst.js"),
                          QStringLiteral("web/js/markdownwebjobs.js")};
   scripts += c_presentationScripts;
-  const QStringList lazyScripts = {QStringLiteral("web/js/katex/katex.min.js"),
-                                   QStringLiteral("web/js/mermaid/mermaid.min.js"),
-                                   QStringLiteral("web/js/wavedrom/theme-default.js"),
-                                   QStringLiteral("web/js/wavedrom/wavedrom.min.js"),
-                                   QStringLiteral("web/js/viz.js/viz.js"),
-                                   QStringLiteral("web/js/viz.js/full.render.js")};
-  QStringList styles = {QStringLiteral("web/css/globalstyles.css"), webStylePath,
+  QStringList lazyScripts = {QStringLiteral("web/js/katex/katex.min.js"),
+                             QStringLiteral("web/js/mermaid/mermaid.min.js"),
+                             QStringLiteral("web/js/flowchart.js/raphael.min.js"),
+                             QStringLiteral("web/js/flowchart.js/flowchart.min.js"),
+                             QStringLiteral("web/js/wavedrom/theme-default.js"),
+                             QStringLiteral("web/js/wavedrom/wavedrom.min.js"),
+                             QStringLiteral("web/js/viz.js/viz.js"),
+                             QStringLiteral("web/js/viz.js/full.render.js"),
+                             QStringLiteral("web/js/turndown/turndown.js"),
+                             QStringLiteral("web/js/turndown/turndown-plugin-gfm.js"),
+                             QStringLiteral("web/js/mark.js/mark.min.js")};
+  lazyScripts += c_presentationLazyScripts;
+  QStringList styles = {QStringLiteral("web/css/globalstyles.css"),
+                        webStylePath,
                         QStringLiteral("web/css/imageviewer.css"),
                         QStringLiteral("web/css/markdowndocument.css"),
-                        QStringLiteral("web/css/codeblockactions.css")};
-  styles += c_presentationStyles;
-  styles.append(QStringLiteral("web/js/katex/katex.min.css"));
+                        QStringLiteral("web/css/codeblockactions.css"),
+                        QStringLiteral("web/js/katex/katex.min.css")};
+  const QStringList lazyStyles = c_presentationStyles;
   QHash<QString, QByteArray> resources;
-  for (const auto &path : scripts + lazyScripts + styles) {
+  for (const auto &path : scripts + lazyScripts + styles + lazyStyles) {
     auto bytes = path == webStylePath ? webStyle : readBundled(path);
     if (bytes.isEmpty()) {
       return QString();
@@ -546,12 +540,7 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
   }
   QString styleTags;
   for (const auto &path : styles) {
-    auto tag = fillStyleTagForUrl(origin + QStringLiteral("/app/") + path);
-    if (c_presentationStyles.contains(path)) {
-      tag.replace(QStringLiteral("<link "),
-                  QStringLiteral("<link data-vx-presentation-style media=\"not all\" "));
-    }
-    styleTags += tag;
+    styleTags += fillStyleTagForUrl(origin + QStringLiteral("/app/") + path);
   }
 
   MarkdownWebGlobalOptions options;

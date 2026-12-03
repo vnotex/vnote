@@ -403,6 +403,8 @@ private slots:
   void testPresentation_groupingAndRestoration();
   void testPresentation_pinnedHeaderScrolling();
   void testPresentation_cancellationRenderAndExport();
+  void testPresentation_lazyLoadAndCancellationDuringLoad();
+  void testMarkJs_lazyLoadCoalescingAndClear();
   void testNavigation_visibleRectangles_data();
   void testNavigation_visibleRectangles();
   void testNavigation_staleSnapshots();
@@ -429,6 +431,7 @@ private slots:
   void testInstall_onlyOnce();
   void testStartup_jointDomChannelBarrier_data();
   void testStartup_jointDomChannelBarrier();
+  void testStartup_initializesOnDomContentLoadedBeforeWindowLoad();
   void testClick_forwardsLineAndState();
   void testClick_noSourceLineReverts();
   void testReject_revertsCheckbox();
@@ -1562,6 +1565,246 @@ return {finished: vxcore.numOfOngoingWorkers === 0,
   QVERIFY(result.value(QStringLiteral("replacement")).toBool());
   QVERIFY(result.value(QStringLiteral("noOldContent")).toBool());
   QVERIFY(result.value(QStringLiteral("inactive")).toBool());
+}
+
+void TestMarkdownViewerJs::testPresentation_lazyLoadAndCancellationDuringLoad() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page, false);
+  renderNavigationDocument(page, QStringLiteral("## Slide One\n\nBody text"),
+                           QStringLiteral("lazy-pres-1"));
+  const auto jsDirUrl =
+      QUrl::fromLocalFile(webDir() + QStringLiteral("/js/presentation.js")).toString();
+  QString error;
+  const auto revealSource = readFile(webDir() + QStringLiteral("/js/reveal/reveal.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  const auto presSource = readFile(webDir() + QStringLiteral("/js/presentation.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+
+  QJsonObject result;
+  const QJsonObject payload{{QStringLiteral("scriptUrl"), jsDirUrl},
+                            {QStringLiteral("revealSource"), revealSource},
+                            {QStringLiteral("presSource"), presSource}};
+  evaluateNavigation(
+      page,
+      QStringLiteral(R"JS(
+const payload = %1;
+window.__presentationReports = [];
+window.vxMarkdownAdapter.setPresentationState = function(active, error) {
+  __presentationReports.push({active, error});
+};
+window.__pendingScripts = [];
+window.__pendingStyles = [];
+Utils.loadScript = function(src, cb) { window.__pendingScripts.push({src, cb}); };
+Utils.loadStyle = function(href, attrs) {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) { link.setAttribute(k, v); }
+  }
+  document.head.appendChild(link);
+  return new Promise(resolve => window.__pendingStyles.push({href, resolve, link}));
+};
+// Simulate presentation.js loaded with a real script src URL.
+Object.defineProperty(document, 'currentScript', {
+  configurable: true,
+  get() { return { src: payload.scriptUrl }; }
+});
+const s = document.createElement('script');
+s.textContent = payload.presSource;
+document.head.appendChild(s);
+s.remove();
+delete document.currentScript;
+
+// Enter -> Reveal resolves while CSS is still pending -> cancel -> re-enter.
+vxPresentation.setActive(true, true);
+const loadingAfterFirst = !!vxPresentation.session && vxPresentation.session.loadingAssets;
+const revealTag = document.createElement('script');
+revealTag.textContent = payload.revealSource;
+document.head.appendChild(revealTag);
+revealTag.remove();
+__pendingScripts[0].cb();
+vxPresentation.setActive(false);
+const clearedOnCancel = vxPresentation.session === null;
+vxPresentation.setActive(true, true);
+const singleAssetLoad = __pendingScripts.length === 1 && __pendingStyles.length === 4;
+const stillWaitingOnStyles = !!vxPresentation.session && vxPresentation.session.loadingAssets
+  && !document.getElementById('vx-presentation');
+
+// Now resolve styles.
+for (const entry of __pendingStyles) { entry.resolve(entry.link); }
+return {loadingAfterFirst, clearedOnCancel, singleAssetLoad, stillWaitingOnStyles};
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact))),
+      result);
+  QVERIFY(result.value(QStringLiteral("loadingAfterFirst")).toBool());
+  QVERIFY(result.value(QStringLiteral("clearedOnCancel")).toBool());
+  QVERIFY(result.value(QStringLiteral("singleAssetLoad")).toBool());
+  QVERIFY(result.value(QStringLiteral("stillWaitingOnStyles")).toBool());
+
+  // The re-entered request should now become active once Reveal initializes.
+  const auto active = [&]() {
+    evaluateNavigation(page, QStringLiteral(R"JS(
+return {active: vxPresentation.isActive(), ready: !!document.querySelector('#vx-presentation.ready')};
+)JS"),
+                       result);
+    return result.value(QStringLiteral("active")).toBool() &&
+           result.value(QStringLiteral("ready")).toBool();
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(active(), 10000);
+  setPresentationActive(page, false);
+
+  // Partial stylesheet load failure (1 rejects while 3 stay pending) must clean up all
+  // pending and late-settling links and require a full reload on retry.
+  evaluateNavigation(page, QStringLiteral(R"JS(
+for (const el of document.querySelectorAll('[data-vx-presentation-style]')) { el.remove(); }
+vxPresentation.assetsLoaded = false;
+vxPresentation.assetsPromise = null;
+window.__partialStyles = [];
+Utils.loadStyle = function(href, attrs) {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) { link.setAttribute(k, v); }
+  }
+  document.head.appendChild(link);
+  return new Promise((resolve, reject) => {
+    window.__partialStyles.push({href, link, resolve, reject});
+  });
+};
+vxPresentation.setActive(true, true);
+const fourPending = window.__partialStyles.length === 4;
+// Reject the first stylesheet while the other 3 are still pending.
+window.__partialStyles[0].link.remove();
+window.__partialStyles[0].reject(new Error('CSS load failed: ' + window.__partialStyles[0].href));
+return {fourPending};
+)JS"),
+                     result);
+  QVERIFY(result.value(QStringLiteral("fourPending")).toBool());
+  const auto failed = [&]() {
+    evaluateNavigation(page, QStringLiteral(R"JS(
+const last = __presentationReports[__presentationReports.length - 1] || {};
+return {
+  failed: last.active === false && typeof last.error === 'string' && last.error.includes('CSS load failed'),
+  settled: vxPresentation.session === null,
+  notLoaded: !vxPresentation.assetsLoaded,
+  noLinks: document.querySelectorAll('[data-vx-presentation-style]').length === 0
+};
+)JS"),
+                       result);
+    return result.value(QStringLiteral("failed")).toBool();
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(failed(), 10000);
+  QVERIFY(result.value(QStringLiteral("settled")).toBool());
+  QVERIFY(result.value(QStringLiteral("notLoaded")).toBool());
+  QVERIFY(result.value(QStringLiteral("noLinks")).toBool());
+
+  // Settle the 3 previously pending stylesheets late; they must not remain attached or mark ready,
+  // and re-entering must reload all 4 stylesheets before activating.
+  evaluateNavigation(page, QStringLiteral(R"JS(
+for (let i = 1; i < window.__partialStyles.length; ++i) {
+  window.__partialStyles[i].resolve(window.__partialStyles[i].link);
+}
+window.__retryStyles = [];
+Utils.loadStyle = function(href, attrs) {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) { link.setAttribute(k, v); }
+  }
+  document.head.appendChild(link);
+  return new Promise((resolve) => window.__retryStyles.push({href, link, resolve}));
+};
+vxPresentation.setActive(true, true);
+const reloadedAllFour = window.__retryStyles.length === 4;
+const waitingOnRetry = !!vxPresentation.session && vxPresentation.session.loadingAssets
+  && !document.getElementById('vx-presentation');
+for (const entry of window.__retryStyles) { entry.resolve(entry.link); }
+return {reloadedAllFour, waitingOnRetry};
+)JS"),
+                     result);
+  QVERIFY(result.value(QStringLiteral("reloadedAllFour")).toBool());
+  QVERIFY(result.value(QStringLiteral("waitingOnRetry")).toBool());
+  QTRY_VERIFY_WITH_TIMEOUT(active(), 10000);
+  setPresentationActive(page, false);
+}
+
+void TestMarkdownViewerJs::testMarkJs_lazyLoadCoalescingAndClear() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page, false);
+  renderNavigationDocument(page, QStringLiteral("alpha beta gamma alpha"),
+                           QStringLiteral("lazy-mark-1"));
+  const auto markJsUrl = QUrl::fromLocalFile(webDir() + QStringLiteral("/js/markjs.js")).toString();
+  QString error;
+  const auto markJsSource = readFile(webDir() + QStringLiteral("/js/markjs.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  const auto markLibSource = readFile(webDir() + QStringLiteral("/js/mark.js/mark.min.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+
+  QJsonObject result;
+  const QJsonObject payload{{QStringLiteral("scriptUrl"), markJsUrl},
+                            {QStringLiteral("markJsSource"), markJsSource},
+                            {QStringLiteral("markLibSource"), markLibSource}};
+  evaluateNavigation(
+      page,
+      QStringLiteral(R"JS(
+const payload = %1;
+window.__findResults = [];
+window.__loadCalls = [];
+Utils.loadScript = function(src, cb) { window.__loadCalls.push({src, cb}); };
+vxcore.showFindResult = function(texts, total, idx) {
+  __findResults.push({texts, total, idx});
+};
+Object.defineProperty(document, 'currentScript', {
+  configurable: true,
+  get() { return { src: payload.scriptUrl }; }
+});
+const s = document.createElement('script');
+s.textContent = payload.markJsSource;
+document.head.appendChild(s);
+s.remove();
+delete document.currentScript;
+
+const searcher = new MarkJs(vxcore, vxcore.contentContainer);
+// Empty find must not load mark.min.js.
+searcher.findText([], {}, -1);
+const loadsAfterEmpty = __loadCalls.length;
+
+// Case 1: find(A) -> find(B) while loading executes B, not A.
+searcher.findText(['alpha'], {caseSensitive: false, wholeWordOnly: false, regularExpression: false, findBackward: false}, -1);
+searcher.findText(['beta'], {caseSensitive: false, wholeWordOnly: false, regularExpression: false, findBackward: false}, -1);
+const loadsCoalesced = __loadCalls.length === 1;
+
+// Case 2: clearCache() then find(gamma) before load finishes executes gamma.
+searcher.clearCache();
+searcher.findText(['gamma'], {caseSensitive: false, wholeWordOnly: false, regularExpression: false, findBackward: false}, -1);
+const stillOneLoad = __loadCalls.length === 1;
+
+// Install real mark.min.js and complete the script load.
+const lib = document.createElement('script');
+lib.textContent = payload.markLibSource;
+document.head.appendChild(lib);
+lib.remove();
+__loadCalls[0].cb();
+
+return {
+  loadsAfterEmpty,
+  loadsCoalesced,
+  stillOneLoad,
+  findResults: __findResults
+};
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact))),
+      result);
+  QCOMPARE(result.value(QStringLiteral("loadsAfterEmpty")).toInt(), 0);
+  QVERIFY(result.value(QStringLiteral("loadsCoalesced")).toBool());
+  QVERIFY(result.value(QStringLiteral("stillOneLoad")).toBool());
+  const auto results = result.value(QStringLiteral("findResults")).toArray();
+  QCOMPARE(results.size(), 1);
+  QCOMPARE(results.at(0).toObject().value(QStringLiteral("texts")).toArray(),
+           QJsonArray({QStringLiteral("gamma")}));
+  QCOMPARE(results.at(0).toObject().value(QStringLiteral("total")).toInt(), 1);
 }
 
 void TestMarkdownViewerJs::testNavigation_visibleRectangles_data() {
@@ -2788,7 +3031,7 @@ function QWebChannel(transport, callback) {
       headings: __headingReports.length,
       targets: __targetReports.length,
       ready: __nativeReadyCount,
-      windowLoaded: vxcore.windowLoaded,
+      domReady: vxcore.domReady,
       adapter: !!window.vxMarkdownAdapter
     };
   };
@@ -2797,7 +3040,7 @@ function QWebChannel(transport, callback) {
     deliver();
     observeFirstPrerequisite();
   } else {
-    window.addEventListener('load', () => {
+    document.addEventListener('DOMContentLoaded', () => {
       observeFirstPrerequisite();
       setTimeout(deliver, 0);
     }, {once: true});
@@ -2874,7 +3117,7 @@ return {errors: __startupErrors, first: __firstPrerequisite, atReady: __atNative
   QCOMPARE(first.value(QStringLiteral("headings")).toInt(), 0);
   QCOMPARE(first.value(QStringLiteral("targets")).toInt(), 0);
   QCOMPARE(first.value(QStringLiteral("ready")).toInt(), 0);
-  QCOMPARE(first.value(QStringLiteral("windowLoaded")).toBool(), !channelBeforeLoad);
+  QCOMPARE(first.value(QStringLiteral("domReady")).toBool(), !channelBeforeLoad);
   QCOMPARE(first.value(QStringLiteral("adapter")).toBool(), channelBeforeLoad);
   const auto atReady = result.value(QStringLiteral("atReady")).toObject();
   for (const auto *key : {"initialized", "helpers", "jobsBound", "signalsConnected"}) {
@@ -2914,6 +3157,71 @@ return {errors: __startupErrors, first: __firstPrerequisite, atReady: __atNative
   QCOMPARE(result.value(QStringLiteral("heading")).toString(), QStringLiteral("Startup heading"));
   QCOMPARE(result.value(QStringLiteral("code")).toString(),
            QStringLiteral("one\ntwo\nthree\nfour\n"));
+}
+
+void TestMarkdownViewerJs::testStartup_initializesOnDomContentLoadedBeforeWindowLoad() {
+  QString error;
+  QString source = QStringLiteral(R"JS(
+window.__events = [];
+window.__readyBeforeLoad = false;
+window.__windowLoadFired = false;
+window.addEventListener('load', () => {
+  window.__windowLoadFired = true;
+  window.__events.push('window.load');
+});
+)JS");
+  for (const auto *name : {"eventemitter.js", "vxcore.js"}) {
+    source += readFile(webDir() + QStringLiteral("/js/") + QLatin1String(name), &error) +
+              QLatin1Char('\n');
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+  }
+  source += QStringLiteral(R"JS(
+window.__core = new VXCore();
+window.__core.on('ready', () => {
+  window.__readyBeforeLoad = !window.__windowLoadFired;
+  window.__events.push('vxcore.ready');
+});
+document.addEventListener('DOMContentLoaded', () => {
+  window.__readyStateAtDcl = document.readyState;
+  window.__coreInteractive = new VXCore();
+  window.__interactiveDomReady = window.__coreInteractive.domReady;
+});
+)JS");
+  const auto frameHtml =
+      QStringLiteral("<!doctype html><html><head><script "
+                     "src='data:text/javascript;base64,%1'></script></head><body></body></html>")
+          .arg(QString::fromLatin1(source.toUtf8().toBase64()));
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  QSignalSpy loaded(&page, &QWebEnginePage::loadFinished);
+  page.setHtml(QStringLiteral("<!doctype html><html><body><iframe width='320' height='240' "
+                              "srcdoc=\"%1\"></iframe></body></html>")
+                   .arg(frameHtml.toHtmlEscaped()));
+  QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 10000);
+  QVERIFY(loaded.at(0).at(0).toBool());
+
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+return {
+  initialized: window.__core.initialized,
+  domReady: window.__core.domReady,
+  readyBeforeLoad: window.__readyBeforeLoad,
+  windowLoadFired: window.__windowLoadFired,
+  readyStateAtDcl: window.__readyStateAtDcl,
+  interactiveDomReady: window.__interactiveDomReady,
+  events: window.__events
+};
+)JS"),
+                     result);
+  QVERIFY(result.value(QStringLiteral("initialized")).toBool());
+  QVERIFY(result.value(QStringLiteral("domReady")).toBool());
+  QVERIFY(result.value(QStringLiteral("readyBeforeLoad")).toBool());
+  QVERIFY(result.value(QStringLiteral("windowLoadFired")).toBool());
+  QCOMPARE(result.value(QStringLiteral("readyStateAtDcl")).toString(),
+           QStringLiteral("interactive"));
+  QVERIFY(result.value(QStringLiteral("interactiveDomReady")).toBool());
+  QCOMPARE(result.value(QStringLiteral("events")).toArray(),
+           QJsonArray({QStringLiteral("vxcore.ready"), QStringLiteral("window.load")}));
 }
 
 void TestMarkdownViewerJs::testInstall_loadBeforeChannel() {

@@ -53,6 +53,25 @@ void migrateDocumentResources(WebResource &p_resource) {
     }
   }
 }
+
+void migrateLazyViewerLibraries(WebResource &p_resource) {
+  // Bundled runtime libraries for Flowchart, Turndown, and Mark.js are now
+  // loaded on demand by their wrappers. Strip only those exact shipped paths
+  // when the corresponding wrapper script is present in the same group.
+  for (auto &resource : p_resource.m_resources) {
+    if (resource.m_scripts.contains(QStringLiteral("web/js/flowchartjs.js"))) {
+      resource.m_scripts.removeAll(QStringLiteral("web/js/flowchart.js/raphael.min.js"));
+      resource.m_scripts.removeAll(QStringLiteral("web/js/flowchart.js/flowchart.min.js"));
+    }
+    if (resource.m_scripts.contains(QStringLiteral("web/js/turndown.js"))) {
+      resource.m_scripts.removeAll(QStringLiteral("web/js/turndown/turndown.js"));
+      resource.m_scripts.removeAll(QStringLiteral("web/js/turndown/turndown-plugin-gfm.js"));
+    }
+    if (resource.m_scripts.contains(QStringLiteral("web/js/markjs.js"))) {
+      resource.m_scripts.removeAll(QStringLiteral("web/js/mark.js/mark.min.js"));
+    }
+  }
+}
 } // namespace
 
 #define READSTR(key) readString(p_jobj, (key))
@@ -204,6 +223,7 @@ void MarkdownEditorConfig::loadViewerResource(const QJsonObject &p_jobj) {
   const QString name(QStringLiteral("viewerResource"));
   m_viewerResource.init(p_jobj.value(name).toObject());
   migrateDocumentResources(m_viewerResource);
+  migrateLazyViewerLibraries(m_viewerResource);
 }
 
 QJsonObject MarkdownEditorConfig::saveViewerResource() const { return m_viewerResource.toJson(); }
@@ -657,9 +677,7 @@ WebResource MarkdownEditorConfig::defaultViewerResource() {
     WebResource::Resource r;
     r.m_name = QStringLiteral("flowchart.js");
     r.m_enabled = true;
-    r.m_scripts = QStringList{QStringLiteral("web/js/flowchart.js/raphael.min.js"),
-                              QStringLiteral("web/js/flowchart.js/flowchart.min.js"),
-                              QStringLiteral("web/js/flowchartjs.js")};
+    r.m_scripts = QStringList{QStringLiteral("web/js/flowchartjs.js")};
     res.m_resources.append(r);
   }
 
@@ -704,9 +722,7 @@ WebResource MarkdownEditorConfig::defaultViewerResource() {
     WebResource::Resource r;
     r.m_name = QStringLiteral("turndown");
     r.m_enabled = true;
-    r.m_scripts = QStringList{QStringLiteral("web/js/turndown/turndown.js"),
-                              QStringLiteral("web/js/turndown/turndown-plugin-gfm.js"),
-                              QStringLiteral("web/js/turndown.js")};
+    r.m_scripts = QStringList{QStringLiteral("web/js/turndown.js")};
     res.m_resources.append(r);
   }
 
@@ -715,8 +731,7 @@ WebResource MarkdownEditorConfig::defaultViewerResource() {
     WebResource::Resource r;
     r.m_name = QStringLiteral("mark.js");
     r.m_enabled = true;
-    r.m_scripts = QStringList{QStringLiteral("web/js/mark.js/mark.min.js"),
-                              QStringLiteral("web/js/markjs.js")};
+    r.m_scripts = QStringList{QStringLiteral("web/js/markjs.js")};
     res.m_resources.append(r);
   }
 

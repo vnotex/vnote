@@ -319,6 +319,9 @@ class GraphPreviewer {
             if (name) {
                 const worker = this.vxcore.getWorker(name);
                 await this.initializeGraphWorker(worker);
+                if (p_context.cancelled) {
+                    throw new Error('Preview cancelled');
+                }
                 const [graph] = await this.renderCallback(callback =>
                     worker.renderText(request.container, p_args.source, request.domId, callback),
                     name === 'flowchartjs');
@@ -347,6 +350,9 @@ class GraphPreviewer {
                 throw new Error('Unsupported graph language');
             }
             await this.initializeGraphWorker(graphviz);
+            if (p_context.cancelled) {
+                throw new Error('Preview cancelled');
+            }
             const [svg] = await this.renderCallback(callback =>
                 graphviz.renderText(p_args.source, engine, callback));
             if (!svg) {

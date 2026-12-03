@@ -257,6 +257,21 @@ void TestHtmlTemplateService::testProtectedTemplate_bundledAllowlist() {
   QVERIFY(resources.contains(QStringLiteral("/app/web/js/codeblockhighlighter.js")));
   QVERIFY(!resources.contains(QStringLiteral("/app/web/js/prism.js")));
   QVERIFY(!resources.contains(QStringLiteral("/app/web/js/prism/prism.min.js")));
+  // Lazy-loaded libraries remain in the bundled resource allowlist but have no eager head tags.
+  for (const auto *lazyPath :
+       {"/app/web/js/reveal/reveal.js", "/app/web/js/reveal/reset.css",
+        "/app/web/js/reveal/reveal.css", "/app/web/js/reveal/black.css",
+        "/app/web/css/presentation.css", "/app/web/js/flowchart.js/raphael.min.js",
+        "/app/web/js/flowchart.js/flowchart.min.js", "/app/web/js/turndown/turndown.js",
+        "/app/web/js/turndown/turndown-plugin-gfm.js", "/app/web/js/mark.js/mark.min.js"}) {
+    QVERIFY2(resources.contains(QLatin1String(lazyPath)), lazyPath);
+    QVERIFY2(
+        !html.contains(QStringLiteral("src=\"vxnote://%1%2\"").arg(token, QLatin1String(lazyPath))),
+        lazyPath);
+    QVERIFY2(!html.contains(
+                 QStringLiteral("href=\"vxnote://%1%2\"").arg(token, QLatin1String(lazyPath))),
+             lazyPath);
+  }
   QVERIFY(!resources.contains(QStringLiteral("/app/themes/pure/highlight.css")));
   QVERIFY(!policy.contains(QStringLiteral("unsafe-eval")));
   static const QRegularExpression resourceTag(

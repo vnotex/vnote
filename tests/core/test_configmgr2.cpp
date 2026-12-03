@@ -100,6 +100,7 @@ private slots:
   void testNativeSyntaxMigration_data();
   void testNativeSyntaxMigration();
   void testNativeSyntaxMigration_persistenceAndRestart();
+  void testLazyViewerLibsMigration();
   void testNativeSyntaxTheme_sessionPrecedence();
   void testPdfToolOptions_defaultsAndRoundTrips();
 
@@ -1442,6 +1443,82 @@ void TestConfigMgr2::testNativeSyntaxMigration() {
     }
   }
   QCOMPARE(nativeGroups, 1);
+}
+
+void TestConfigMgr2::testLazyViewerLibsMigration() {
+  const QJsonArray groups{
+      QJsonObject{
+          {"name", "flowchart.js"},
+          {"enabled", false},
+          {"scripts", QJsonArray{"custom-flow.js", "web/js/flowchart.js/raphael.min.js",
+                                 "web/js/flowchart.js/flowchart.min.js", "web/js/flowchartjs.js"}},
+          {"styles", QJsonArray{}}},
+      QJsonObject{{"name", "turndown"},
+                  {"enabled", true},
+                  {"scripts", QJsonArray{"web/js/turndown/turndown.js",
+                                         "web/js/turndown/turndown-plugin-gfm.js",
+                                         "web/js/turndown.js", "custom-td.js"}},
+                  {"styles", QJsonArray{}}},
+      QJsonObject{{"name", "mark.js"},
+                  {"enabled", true},
+                  {"scripts", QJsonArray{"web/js/mark.js/mark.min.js", "web/js/markjs.js"}},
+                  {"styles", QJsonArray{}}},
+      QJsonObject{{"name", "standalone-custom"},
+                  {"enabled", true},
+                  {"scripts", QJsonArray{"web/js/mark.js/mark.min.js"}},
+                  {"styles", QJsonArray{}}}};
+
+  // Existing profiles (including same-version 4.16.0) strip the bundled lazy libraries on load.
+  MainConfig config(m_configMgr);
+  auto json = config.toJson();
+  auto meta = json["metadata"].toObject();
+  meta["version"] = ConfigMgr2::getApplicationVersion();
+  json["metadata"] = meta;
+  auto editor = json["editor"].toObject();
+  auto markdown = editor["markdown_editor"].toObject();
+  auto viewer = markdown["viewerResource"].toObject();
+  viewer["resources"] = groups;
+  markdown["viewerResource"] = viewer;
+  editor["markdown_editor"] = markdown;
+  json["editor"] = editor;
+  config.fromJson(json);
+
+  const auto result = config.getEditorConfig()
+                          .getMarkdownEditorConfig()
+                          .getViewerResource()
+                          .toJson()["resources"]
+                          .toArray();
+  QCOMPARE(result.size(), groups.size());
+  QCOMPARE(result.at(0).toObject()["enabled"].toBool(), false);
+  QCOMPARE(result.at(0).toObject()["scripts"].toArray(),
+           QJsonArray({"custom-flow.js", "web/js/flowchartjs.js"}));
+  QCOMPARE(result.at(1).toObject()["scripts"].toArray(),
+           QJsonArray({"web/js/turndown.js", "custom-td.js"}));
+  QCOMPARE(result.at(2).toObject()["scripts"].toArray(), QJsonArray({"web/js/markjs.js"}));
+  // Without the wrapper script present, custom usage is untouched.
+  QCOMPARE(result.at(3), groups.at(3));
+
+  // Idempotent on re-load.
+  const auto persisted = config.toJson();
+  MainConfig reloaded(m_configMgr);
+  reloaded.fromJson(persisted);
+  QCOMPARE(reloaded.toJson(), persisted);
+
+  // Fresh defaults omit the lazy-loaded library scripts.
+  MainConfig fresh(m_configMgr);
+  QStringList freshScripts;
+  for (const auto &group :
+       fresh.getEditorConfig().getMarkdownEditorConfig().getViewerResource().m_resources) {
+    freshScripts += group.m_scripts;
+  }
+  QVERIFY(freshScripts.contains(QStringLiteral("web/js/flowchartjs.js")));
+  QVERIFY(freshScripts.contains(QStringLiteral("web/js/turndown.js")));
+  QVERIFY(freshScripts.contains(QStringLiteral("web/js/markjs.js")));
+  QVERIFY(!freshScripts.contains(QStringLiteral("web/js/flowchart.js/raphael.min.js")));
+  QVERIFY(!freshScripts.contains(QStringLiteral("web/js/flowchart.js/flowchart.min.js")));
+  QVERIFY(!freshScripts.contains(QStringLiteral("web/js/turndown/turndown.js")));
+  QVERIFY(!freshScripts.contains(QStringLiteral("web/js/turndown/turndown-plugin-gfm.js")));
+  QVERIFY(!freshScripts.contains(QStringLiteral("web/js/mark.js/mark.min.js")));
 }
 
 void TestConfigMgr2::testNativeSyntaxTheme_sessionPrecedence() {

@@ -1,6 +1,8 @@
 // A reversible view of the rendered reader DOM, not a second Markdown renderer.
 (function() {
     'use strict';
+    const scriptFolder = document.currentScript ? Utils.parentFolder(document.currentScript.src) : '';
+    const webFolder = scriptFolder ? Utils.parentFolder(scriptFolder) : '';
 
     class Presentation {
         constructor() {
@@ -8,6 +10,8 @@
             this.darkTheme = true;
             this.generation = 0;
             this.session = null;
+            this.assetsPromise = null;
+            this.assetsLoaded = false;
             window.vxcore.on('fullMarkdownRendered', () => {
                 // Let document completion listeners and pending HTML delivery settle first.
                 Promise.resolve().then(() => this.start());
@@ -46,6 +50,80 @@
             this.start();
         }
 
+        hasBundledAssets() {
+            if (this.assetsPromise) {
+                return false;
+            }
+            return typeof window.Reveal === 'function'
+                && (this.assetsLoaded
+                    || document.querySelectorAll('[data-vx-presentation-style]').length > 0);
+        }
+
+        ensureAssets() {
+            if (this.hasBundledAssets()) {
+                return Promise.resolve();
+            }
+            if (!scriptFolder) {
+                return Promise.reject(new Error('The bundled Reveal runtime is unavailable'));
+            }
+            if (!this.assetsPromise) {
+                const styleUrls = [
+                    scriptFolder + '/reveal/reset.css',
+                    scriptFolder + '/reveal/reveal.css',
+                    scriptFolder + '/reveal/black.css',
+                    webFolder + '/css/presentation.css'
+                ];
+                const tasks = [];
+                let failed = false;
+                const insertedLinks = new Set();
+                const loadStyleGroup = !this.assetsLoaded
+                    && document.querySelectorAll('[data-vx-presentation-style]').length === 0;
+                if (loadStyleGroup) {
+                    for (const href of styleUrls) {
+                        const before = new Set(document.querySelectorAll('[data-vx-presentation-style]'));
+                        const promise = Utils.loadStyle(href, {
+                            'data-vx-presentation-style': '',
+                            'media': 'not all'
+                        });
+                        for (const el of document.querySelectorAll('[data-vx-presentation-style]')) {
+                            if (!before.has(el)) {
+                                insertedLinks.add(el);
+                            }
+                        }
+                        tasks.push(promise.then((link) => {
+                            if (failed) {
+                                if (link && link.isConnected) {
+                                    link.remove();
+                                }
+                            } else if (link) {
+                                insertedLinks.add(link);
+                            }
+                            return link;
+                        }));
+                    }
+                }
+                if (typeof window.Reveal !== 'function') {
+                    tasks.push(Utils.loadScriptsAsync([scriptFolder + '/reveal/reveal.js']));
+                }
+                this.assetsPromise = Promise.all(tasks).then(() => {
+                    if (typeof window.Reveal !== 'function') {
+                        throw new Error('The bundled Reveal runtime is unavailable');
+                    }
+                    this.assetsLoaded = true;
+                    this.assetsPromise = null;
+                }).catch((error) => {
+                    failed = true;
+                    for (const link of insertedLinks) {
+                        link.remove();
+                    }
+                    insertedLinks.clear();
+                    this.assetsPromise = null;
+                    throw error;
+                });
+            }
+            return this.assetsPromise;
+        }
+
         start() {
             const core = window.vxcore;
             if (!this.requested || this.session || !core.initialized
@@ -57,6 +135,7 @@
                 root: null,
                 deck: null,
                 ready: false,
+                loadingAssets: false,
                 restored: false,
                 moves: [],
                 sections: [],
@@ -69,12 +148,40 @@
                 focus: document.activeElement
             };
             this.session = session;
+            if (this.hasBundledAssets()) {
+                this.launchDeck(session, core);
+                return;
+            }
+            if (!scriptFolder) {
+                session.ready = true;
+                this.fail(session, new Error('The bundled Reveal runtime is unavailable'));
+                return;
+            }
+            session.loadingAssets = true;
+            this.ensureAssets().then(() => {
+                session.loadingAssets = false;
+                if (!this.requested || session.generation !== this.generation || session.restored
+                    || !core.initialized || core.numOfOngoingWorkers > 0
+                    || core.pendingData.document !== null) {
+                    session.ready = true;
+                    this.restore(session);
+                    this.start();
+                    return;
+                }
+                this.launchDeck(session, core);
+            }).catch(error => {
+                session.loadingAssets = false;
+                this.fail(session, error);
+            });
+        }
+
+        launchDeck(p_session, p_core) {
             try {
                 if (typeof window.Reveal !== 'function') {
                     throw new Error('The bundled Reveal runtime is unavailable');
                 }
-                this.build(session, core.contentContainer);
-                session.deck = new window.Reveal(session.root, {
+                this.build(p_session, p_core.contentContainer);
+                p_session.deck = new window.Reveal(p_session.root, {
                     embedded: true,
                     view: null,
                     scrollActivationWidth: null,
@@ -106,26 +213,25 @@
                     transition: 'none',
                     backgroundTransition: 'none'
                 });
-                Promise.resolve(session.deck.initialize()).then(() => {
-                    session.ready = true;
-                    if (!this.requested || session.generation !== this.generation
-                        || session.restored) {
-                        this.restore(session);
+                Promise.resolve(p_session.deck.initialize()).then(() => {
+                    p_session.ready = true;
+                    if (!this.requested || p_session.generation !== this.generation
+                        || p_session.restored) {
+                        this.restore(p_session);
                         this.start();
                         return;
                     }
-                    session.keydown = event => this.keydown(event);
-                    document.addEventListener('keydown', session.keydown, true);
+                    p_session.keydown = event => this.keydown(event);
+                    document.addEventListener('keydown', p_session.keydown, true);
                     this.layout();
                     this.report(true);
-                }).catch(error => this.fail(session, error));
+                }).catch(error => this.fail(p_session, error));
             } catch (error) {
                 // A synchronous initialize failure has no pending ready callback.
-                session.ready = true;
-                this.fail(session, error);
+                p_session.ready = true;
+                this.fail(p_session, error);
             }
         }
-
         fail(p_session, p_error) {
             const current = p_session.generation === this.generation && this.requested;
             p_session.ready = true;
@@ -429,7 +535,7 @@
                 }
                 window.scrollTo(p_session.x, p_session.y);
             }
-            if (p_session.ready && this.session === p_session) {
+            if ((p_session.ready || p_session.loadingAssets) && this.session === p_session) {
                 this.session = null;
             }
         }

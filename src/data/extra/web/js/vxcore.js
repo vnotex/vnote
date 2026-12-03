@@ -15,16 +15,18 @@ class VXCore extends EventEmitter {
 
         this.initialized = false;
         this.initializing = false;
-        this.windowLoaded = document.readyState === 'complete';
+        this.domReady = document.readyState !== 'loading';
 
         this.os = VXCore.detectOS();
 
-        window.addEventListener('load', () => {
-            console.log('window load finished');
+        if (!this.domReady) {
+            document.addEventListener('DOMContentLoaded', () => {
+                console.log('DOMContentLoaded finished');
 
-            this.windowLoaded = true;
-            this.tryInitialize();
-        });
+                this.domReady = true;
+                this.tryInitialize();
+            }, {once: true});
+        }
     }
 
     // Subclasses may require a transport as well as the loaded DOM. Both
@@ -34,7 +36,7 @@ class VXCore extends EventEmitter {
     }
 
     tryInitialize() {
-        if (this.initialized || this.initializing || !this.windowLoaded || !this.canInitialize()) {
+        if (this.initialized || this.initializing || !this.domReady || !this.canInitialize()) {
             return;
         }
         this.initializing = true;

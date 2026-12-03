@@ -219,6 +219,7 @@ private slots:
   void protectedMathReadingAndLivePreview();
   void protectedTypstMath_data();
   void protectedTypstMath();
+  void protectedLazyLoadedFeaturesUnderCsp();
 };
 
 void TestWebEngineProfileService::profileStorageStaysUnderConfiguredRoot() {
@@ -963,6 +964,138 @@ void TestWebEngineProfileService::protectedTypstMath() {
     const auto bytes = file.readAll();
     QVERIFY2(!bytes.contains(marker) && !bytes.contains(utf16Marker), qPrintable(file.fileName()));
   }
+}
+
+void TestWebEngineProfileService::protectedLazyLoadedFeaturesUnderCsp() {
+  QTemporaryDir temp;
+  QVERIFY(temp.isValid());
+  const QString rcc = QStringLiteral(VNOTE_TEST_EXTRA_RCC);
+  QVERIFY2(QFileInfo::exists(rcc), qPrintable(rcc));
+  const auto appSearchPaths = QDir::searchPaths(QStringLiteral("app"));
+  QDir::setSearchPaths(QStringLiteral("app"), {QFileInfo(rcc).absolutePath()});
+  const auto restoreSearchPaths =
+      qScopeGuard([&]() { QDir::setSearchPaths(QStringLiteral("app"), appSearchPaths); });
+
+  vxcore_set_test_mode(1);
+  VxCoreContextHandle context = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &context), VXCORE_OK);
+  const auto destroyContext = qScopeGuard([&]() { vxcore_context_destroy(context); });
+  SyncWorkQueueManager queues;
+  NotebookIoGate gate;
+  HookManager hooks;
+  NotebookCoreService notebooks(context);
+  notebooks.setHookManager(&hooks);
+  notebooks.setNotebookIoGate(&gate);
+  const auto notebook = notebooks.createNotebook(temp.filePath(QStringLiteral("notebook")),
+                                                 QStringLiteral("{\"name\":\"Protected lazy\"}"),
+                                                 NotebookType::Bundled);
+  QVERIFY(!notebook.isEmpty());
+  BufferService buffers(context, &hooks, &gate, AutoSavePolicy::None);
+  const auto closeNotebook = qScopeGuard([&]() { notebooks.closeNotebook(notebook); });
+  const QByteArray password("protected-lazy-test-password");
+  const QByteArray noteText(
+      "## Lazy Title\n\n```flowchart\nst=>start: Start\ne=>end: End\nst->e\n```\n");
+  QString noteId;
+  QCOMPARE(QtConcurrent::run([&]() -> VxCoreError {
+             auto setup = notebooks.prepareNotebookEncryption(notebook, QString(), password);
+             if (!setup.isValid()) {
+               return setup.m_error;
+             }
+             auto maintenance = queues.tryAcquireMaintenance({notebook});
+             if (!maintenance.isValid()) {
+               return VXCORE_ERR_INVALID_STATE;
+             }
+             NotebookIoGate::ScopedLock lock(gate, notebook);
+             const auto error = notebooks.commitNotebookEncryption(setup);
+             return error == VXCORE_OK ? notebooks.createEncryptedNote(
+                                             notebook, QString(), QStringLiteral("lazy.md"),
+                                             QStringLiteral("markdown"), noteText, &noteId)
+                                       : error;
+           }).result(),
+           VXCORE_OK);
+  QCOMPARE(notebooks.lockAllEncryption(), VXCORE_OK);
+  QCOMPARE(QtConcurrent::run([&]() {
+             return notebooks.unlockNoteEncryption(notebook, QStringLiteral("lazy.md.vne"),
+                                                   password);
+           }).result(),
+           VXCORE_OK);
+  auto note = buffers.openBufferByNodeId(noteId);
+  QVERIFY(note.isValid());
+  QVERIFY(note.isEncrypted());
+  const auto closeNote = qScopeGuard([&]() {
+    buffers.closeBuffer(note.id());
+    notebooks.lockAllEncryption();
+  });
+
+  ServiceLocator services;
+  services.registerService(&buffers);
+  HtmlTemplateService templates(nullptr);
+  WebEngineProfileService service(temp.filePath(QStringLiteral("profile")), nullptr, nullptr);
+  const auto protectedPage = service.createProtectedProfile(note);
+  QVERIFY(protectedPage.profile);
+  std::unique_ptr<QWebEngineProfile> profile(protectedPage.profile);
+  QWebEnginePage page(profile.get());
+  QWebChannel channel;
+  MarkdownViewerAdapter adapter(services);
+  adapter.setProtectedView(true);
+  adapter.setProtectedSyntaxContext(note, protectedPage.isAuthorized);
+  channel.registerObject(QStringLiteral("vxAdapter"), &adapter);
+  page.setWebChannel(&channel);
+  WebViewJobSession jobs(&page, &channel);
+  QSignalSpy rendered(&adapter, &MarkdownViewerAdapter::workFinished);
+  const auto revoke = qScopeGuard([&]() { service.revokeProtectedProfile(profile.get()); });
+
+  QHash<QString, QByteArray> resources;
+  const auto html = templates.protectedMarkdownViewerTemplate(
+      protectedPage.token, protectedPage.nonce, QStringLiteral("pure"), false,
+      QStringLiteral("katex"), resources);
+  QVERIFY(!html.isEmpty());
+  QVERIFY(service.setProtectedDocument(profile.get(), html, resources));
+  page.load(protectedPage.url);
+  QTRY_VERIFY_WITH_TIMEOUT(jobs.isReady() && adapter.isReady(), 30000);
+
+  // 1. Flowchart lazy-loads raphael.min.js + flowchart.min.js via the nonce loader.
+  const auto mdResult = MarkdownHtmlRenderer::render(noteText, {});
+  QVERIFY2(mdResult.error.isEmpty(), qPrintable(mdResult.error));
+  adapter.setRenderedHtml(QStringLiteral("protected-lazy-1"), mdResult.html);
+  QTRY_COMPARE_WITH_TIMEOUT(rendered.count(), 1, 15000);
+  QVERIFY(evaluateJavaScript(page, QStringLiteral(R"JS((() => {
+    const root = document.getElementById('vx-content');
+    return root.querySelectorAll('.vx-flowchartjs-graph svg').length === 1;
+  })())JS"))
+              .toBool());
+
+  // 2. Mark.js lazy-loads mark.min.js via the nonce loader on first findText.
+  QSignalSpy found(&adapter, &MarkdownViewerAdapter::findTextReady);
+  adapter.findText({QStringLiteral("Lazy")}, {}, -1);
+  QTRY_COMPARE_WITH_TIMEOUT(found.count(), 1, 10000);
+  QCOMPARE(found.first().at(1).toInt(), 1);
+
+  // 3. Presentation lazy-loads reveal.js + 4 stylesheets under the protected CSP.
+  QSignalSpy presState(&adapter, &MarkdownViewerAdapter::presentationStateChanged);
+  adapter.setPresentationMode(true, false);
+  QTRY_COMPARE_WITH_TIMEOUT(presState.count(), 1, 10000);
+  QVERIFY2(presState.first().at(0).toBool(), qPrintable(presState.first().at(1).toString()));
+  QVERIFY(evaluateJavaScript(page, QStringLiteral(R"JS((() => {
+    const links = Array.from(document.querySelectorAll('[data-vx-presentation-style]'));
+    return links.length === 4 && links.every(l => l.media === 'all' && l.sheet && l.sheet.cssRules.length > 0);
+  })())JS"))
+              .toBool());
+  adapter.setPresentationMode(false, false);
+  QTRY_COMPARE_WITH_TIMEOUT(presState.count(), 2, 10000);
+  QVERIFY(!presState.last().at(0).toBool());
+
+  // 4. Turndown lazy-loads turndown.js + turndown-plugin-gfm.js via the nonce loader.
+  const auto tdResult = std::make_shared<std::pair<bool, WebViewJobResult>>();
+  jobs.submit(QStringLiteral("markdown.htmlToMarkdown"),
+              {{QStringLiteral("source"), QStringLiteral("<p>Hello <strong>world</strong></p>")}},
+              &adapter, [tdResult](const WebViewJobResult &r) {
+                tdResult->first = true;
+                tdResult->second = r;
+              });
+  QTRY_VERIFY_WITH_TIMEOUT(tdResult->first, 10000);
+  QCOMPARE(tdResult->second.status, WebViewJobResult::Status::Success);
+  QCOMPARE(tdResult->second.value.toString(), QStringLiteral("Hello **world**"));
 }
 
 } // namespace tests

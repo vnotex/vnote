@@ -1,3 +1,5 @@
+const c_markJsScriptFolder = document.currentScript ? Utils.parentFolder(document.currentScript.src) : '';
+
 class MarkJs {
     constructor(p_adapter, p_container) {
         this.className = 'vx-search-match';
@@ -7,6 +9,8 @@ class MarkJs {
         this.markjs = null;
         this.cache = null;
         this.matchedNodes = null;
+        this.loading = false;
+        this.pendingFind = null;
         this.currentMatchedNodes = null;
 
         this.adapter.on('basicMarkdownRendered', () => {
@@ -25,14 +29,44 @@ class MarkJs {
     //     regularExpression
     // }
     findText(p_texts, p_options, p_currentMatchLine) {
-        if (!this.markjs) {
-            this.markjs = new Mark(this.container);
-        }
-
         if (!p_texts || p_texts.length == 0) {
-            // Clear the cache and highlight.
+            // Clear the cache and highlight without loading mark.min.js.
             this.clearCache();
             return;
+        }
+
+        if (typeof Mark === 'undefined') {
+            this.pendingFind = {
+                texts: p_texts,
+                options: p_options,
+                currentMatchLine: p_currentMatchLine
+            };
+            if (!this.loading) {
+                if (!c_markJsScriptFolder) {
+                    this.pendingFind = null;
+                    this.adapter.showFindResult(p_texts, 0, 0);
+                    return;
+                }
+                this.loading = true;
+                Utils.loadScript(c_markJsScriptFolder + '/mark.js/mark.min.js', () => {
+                    this.loading = false;
+                    const pending = this.pendingFind;
+                    this.pendingFind = null;
+                    if (!pending) {
+                        return;
+                    }
+                    if (typeof Mark === 'undefined') {
+                        this.adapter.showFindResult(pending.texts, 0, 0);
+                        return;
+                    }
+                    this.findText(pending.texts, pending.options, pending.currentMatchLine);
+                });
+            }
+            return;
+        }
+
+        if (!this.markjs) {
+            this.markjs = new Mark(this.container);
         }
 
         if (this.findInCache(p_texts, p_options, p_currentMatchLine)) {
@@ -125,6 +159,7 @@ class MarkJs {
     }
 
     clearCache() {
+        this.pendingFind = null;
         if (!this.markjs) {
             return;
         }
