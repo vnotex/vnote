@@ -286,6 +286,7 @@ private:
   void clearObsoleteImages();
 
   void finalizeBufferImages();
+  void finalizeBufferNoteLinks();
 
   // Whether @p_url points at an image host rather than a notebook asset.
   static bool isRemoteImageUrl(const QString &p_url);

@@ -2719,8 +2719,12 @@ QVector<NoteLinkRow> NotebookCoreService::queryNoteLinks(const QString &p_nodeId
   const std::unique_ptr<VxCoreNoteLinkQueryResult, decltype(&vxcore_note_link_query_result_free)>
       owner(raw, vxcore_note_link_query_result_free);
   if (error != VXCORE_OK) {
-    if (p_error)
-      *p_error = QString::fromUtf8(vxcore_error_message(error));
+    if (p_error) {
+      *p_error = error == VXCORE_ERR_DATABASE
+                     ? tr("Failed to query the links database. Please rebuild the notebook "
+                          "database from JSON metadata.")
+                     : QString::fromUtf8(vxcore_error_message(error));
+    }
     return {};
   }
   QVector<NoteLinkRow> result;
@@ -2837,4 +2841,28 @@ QVector<NoteLinkBinding> NotebookCoreService::bindNoteLinkSnapshot(
   for (size_t i = 0; i < view->count; ++i)
     result.append({noteLinkText(view->bindings[i].url), noteLinkText(view->bindings[i].target_id)});
   return result;
+}
+
+bool NotebookCoreService::syncNoteLinks(const NodeIdentifier &p_source, const QString &p_sourceId,
+                                        const QByteArray &p_utf8, const QByteArray &p_knownBindings,
+                                        bool p_draftIsComplete, bool *p_changed,
+                                        QString *p_error) const {
+  if (p_changed)
+    *p_changed = false;
+  if (p_error)
+    p_error->clear();
+  int changed = 0;
+  const auto error = vxcore_note_links_sync_file(
+      m_context, p_source.notebookId.toUtf8().constData(),
+      p_source.relativePath.toUtf8().constData(), p_sourceId.toUtf8().constData(),
+      p_utf8.constData(), static_cast<size_t>(p_utf8.size()), p_knownBindings.constData(),
+      p_draftIsComplete ? 1 : 0, &changed);
+  if (error != VXCORE_OK) {
+    if (p_error)
+      *p_error = QString::fromUtf8(vxcore_error_message(error));
+    return false;
+  }
+  if (p_changed)
+    *p_changed = changed != 0;
+  return true;
 }

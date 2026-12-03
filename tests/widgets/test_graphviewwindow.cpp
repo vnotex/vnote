@@ -615,6 +615,8 @@ void TestGraphViewWindow::traversalFailureAndRefreshKeepExploration() {
   controller->expandNode(foreignId);
   QCOMPARE(messages.size(), beforeRetry + 1); // Terminal failure cannot leave the ID stuck pending.
   QCOMPARE(m_notebooks->openNotebook(foreignPath), foreignNotebook);
+  QCOMPARE(vxcore_notebook_rebuild_cache(m_context, foreignNotebook.toUtf8().constData()),
+           VXCORE_OK);
   QTRY_VERIFY(controller->isTraversedNode(foreignId));
   QCOMPARE(editor()->outline().size(), 4);
   QVERIFY(hasTraversalMarker(foreignId, true) && hasTraversalMarker(childId, false));
@@ -1830,6 +1832,8 @@ void TestGraphViewWindow::pendingMoveResumeUsesDurableTransaction() {
     QCOMPARE(editor()->outline().size(), 1);
     QVERIFY(hasTraversalMarker(pinnedId, false));
     QCOMPARE(m_notebooks->openNotebook(pinnedPath), pinnedNotebook);
+    QCOMPARE(vxcore_notebook_rebuild_cache(m_context, pinnedNotebook.toUtf8().constData()),
+             VXCORE_OK);
     QTRY_VERIFY(controller->queryError().isEmpty());
     QCOMPARE(editor()->outline().size(), 3);
     QVERIFY(hasTraversalMarker(nodeId(m_source), true));

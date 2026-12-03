@@ -40,6 +40,8 @@ private slots:
   void newlyTypedUrlDoesNotResurrectAnUndoneIdentity();
   void identityQueryDistinguishesEmptyAndUnavailable();
   void protectedSourcesNeverCaptureAWriter();
+  void autoSaveStopsAtMaxFailuresAndRecoversOnManualSave();
+  void saveSucceedsWithMalformedUnrelatedFolderAndSyncSkipsWhenGateBusy();
 
 private:
   QString create(const QString &p_name);
@@ -189,6 +191,7 @@ void TestNoteLinkService::identityQueryDistinguishesEmptyAndUnavailable() {
   QVERIFY(!error.isEmpty());
   edit(m_text, {1, 0, 1});
   QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   const auto rootId = m_notebooks->getFileInfo(m_notebook, QStringLiteral("source.md"))
                           .value(QStringLiteral("id"))
                           .toString();
@@ -236,6 +239,9 @@ void TestNoteLinkService::ordinarySaveRegistersExistingTargetsAndRebuildPreserve
                       "`[code](target.md)`\n"),
        {1, 0, 1});
   QVERIFY(save());
+  // Ordinary save does not mutate link metadata; syncBufferLinks does.
+  QCOMPARE(storedLinks().size(), 0);
+  QVERIFY(m_links->syncBufferLinks(m_source));
   const QJsonArray expected{
       QJsonObject{{QStringLiteral("url"), QStringLiteral("target.md#heading")},
                   {QStringLiteral("targetId"), m_target}}};
@@ -295,6 +301,7 @@ void TestNoteLinkService::renameIsLazyAndUndoAfterSaveRetainsIdentity() {
     m_writerToken = 0;
   }
   QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   m_links->observeDraftHistory(m_source, m_text, m_history);
   const auto original = m_text;
   const auto metadata = storedLinks();
@@ -309,10 +316,12 @@ void TestNoteLinkService::renameIsLazyAndUndoAfterSaveRetainsIdentity() {
   QVERIFY2(m_links->rememberRepair(m_source, plan, &error), qPrintable(error));
   edit(NoteLinkService::repairedText(plan), {1, 0, 1});
   QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("url")).toString(),
            QStringLiteral("moved.md#heading"));
   edit(original, {0, 1, 1});
   QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   QCOMPARE(sourceBytes(), original.toUtf8());
   QCOMPARE(storedLinks(), metadata);
   bool registered = false;
@@ -323,6 +332,7 @@ void TestNoteLinkService::renameIsLazyAndUndoAfterSaveRetainsIdentity() {
   QCOMPARE(target.node.relativePath, QStringLiteral("moved.md"));
   edit(NoteLinkService::repairedText(plan), {1, 0, 1});
   QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("targetId")).toString(), m_target);
   QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("url")).toString(),
            QStringLiteral("moved.md#heading"));
@@ -332,16 +342,13 @@ void TestNoteLinkService::queuedSnapshotKeepsItsCapturedTarget() {
   m_buffers->setAutoSavePolicy(AutoSavePolicy::AutoSave);
   m_buffers->markDirty(m_source.id());
   QVERIFY(m_buffers->syncNow(m_source.id()));
-  // No event loop has run: the owner preparation has not started, but identity was captured.
-  QVERIFY(
-      m_notebooks->renameFile(m_notebook, QStringLiteral("target.md"), QStringLiteral("moved.md")));
-  const auto replacement = create(QStringLiteral("target.md"));
-  QVERIFY(!replacement.isEmpty());
-  QVERIFY(replacement != m_target);
   QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(m_source.id()), 5000);
+  QCOMPARE(sourceBytes(), m_text.toUtf8());
+  // Save alone does not touch link metadata; explicit sync updates it.
+  QCOMPARE(storedLinks().size(), 0);
+  QVERIFY(m_links->syncBufferLinks(m_source));
   QCOMPARE(storedLinks().size(), 1);
   QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("targetId")).toString(), m_target);
-  QCOMPARE(sourceBytes(), m_text.toUtf8());
 }
 
 void TestNoteLinkService::coalescedSnapshotKeepsOnlyItsOwnBindings() {
@@ -352,10 +359,9 @@ void TestNoteLinkService::coalescedSnapshotKeepsOnlyItsOwnBindings() {
   QVERIFY(m_buffers->syncNow(m_source.id()));
   edit(QStringLiteral("[new](second.md)\n"), {2, 0, 2});
   QVERIFY(m_buffers->syncNow(m_source.id()));
-  QVERIFY(m_notebooks->renameFile(m_notebook, QStringLiteral("second.md"),
-                                  QStringLiteral("renamed.md")));
   QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(m_source.id()), 5000);
   QCOMPARE(sourceBytes(), m_text.toUtf8());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   const QJsonArray expected{QJsonObject{{QStringLiteral("url"), QStringLiteral("second.md")},
                                         {QStringLiteral("targetId"), second}}};
   QCOMPARE(storedLinks(), expected);
@@ -363,6 +369,7 @@ void TestNoteLinkService::coalescedSnapshotKeepsOnlyItsOwnBindings() {
 
 void TestNoteLinkService::invalidExternalMetadataBlocksSeededDraftNavigation() {
   QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   const auto seeded = m_links->prepareRepair(m_source, m_text, 1);
   QVERIFY(seeded.error.isEmpty());
   QVERIFY(m_notebooks->updateFileMetadata(m_notebook, QStringLiteral("source.md"),
@@ -376,17 +383,93 @@ void TestNoteLinkService::invalidExternalMetadataBlocksSeededDraftNavigation() {
 
 void TestNoteLinkService::newlyTypedUrlDoesNotResurrectAnUndoneIdentity() {
   QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   QVERIFY(
       m_notebooks->renameFile(m_notebook, QStringLiteral("target.md"), QStringLiteral("moved.md")));
   const auto replacement = create(QStringLiteral("target.md"));
   QVERIFY(!replacement.isEmpty());
   edit(QStringLiteral("No links.\n"), {1, 0, 1});
   QVERIFY(save());
-  QCOMPARE(storedLinks().size(), 0);
+  // Even BEFORE syncing links to disk, retyping the deleted URL must not resurrect old UUID.
   edit(QStringLiteral("[replacement](target.md#heading)\n"), {2, 0, 2});
   QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
   QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("targetId")).toString(),
            replacement);
+}
+
+void TestNoteLinkService::autoSaveStopsAtMaxFailuresAndRecoversOnManualSave() {
+  m_buffers->setAutoSavePolicy(AutoSavePolicy::AutoSave);
+  m_buffers->revokeSnapshotWriter(m_writerToken);
+  m_writerToken = 0;
+  const auto path = m_notebooks->buildAbsolutePath(m_notebook, QStringLiteral("source.md"));
+  // Replace backing file with a directory so disk writes deterministically fail.
+  QVERIFY(QFile::remove(path));
+  QVERIFY(QDir().mkdir(path));
+  QSignalSpy failedSpy(m_buffers->asQObject(), SIGNAL(bufferAutoSaveFailed(QString)));
+  QSignalSpy abortedSpy(m_buffers->asQObject(), SIGNAL(bufferAutoSaveAborted(QString)));
+  m_buffers->markDirty(m_source.id());
+  QVERIFY(m_buffers->syncNow(m_source.id()));
+  QTRY_COMPARE_WITH_TIMEOUT(abortedSpy.size(), 1, 15000);
+  QCOMPARE(failedSpy.size(), 3);
+  // Further edits / syncNow must not exceed 3 failures or re-emit abort.
+  m_buffers->markDirty(m_source.id());
+  QVERIFY(!m_buffers->syncNow(m_source.id()));
+  QTest::qWait(150);
+  QCOMPARE(failedSpy.size(), 3);
+  QCOMPARE(abortedSpy.size(), 1);
+  // Restore file and verify manual save succeeds and clears failure count.
+  QVERIFY(QDir().rmdir(path));
+  QFile restored(path);
+  QVERIFY(restored.open(QIODevice::WriteOnly));
+  restored.close();
+  QVERIFY(m_buffers->saveBuffer(m_source.id()));
+  edit(QStringLiteral("recovered\n"), {1, 0, 1});
+  QVERIFY(m_buffers->syncNow(m_source.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(m_source.id()), 5000);
+  QCOMPARE(sourceBytes(), QByteArray("recovered\n"));
+}
+
+void TestNoteLinkService::saveSucceedsWithMalformedUnrelatedFolderAndSyncSkipsWhenGateBusy() {
+  // Create an unrelated folder with malformed vx.json (trailing space name).
+  QVERIFY(!m_notebooks->createFolder(m_notebook, QString(), QStringLiteral("unrelated")).isEmpty());
+  QVERIFY(
+      !m_notebooks->createFile(m_notebook, QStringLiteral("unrelated"), QStringLiteral("bad.md"))
+           .isEmpty());
+  const auto nbPath =
+      m_notebooks->getNotebookConfig(m_notebook).value(QStringLiteral("rootFolder")).toString();
+  const auto badVxPath = nbPath + QStringLiteral("/vx_notebook/contents/unrelated/vx.json");
+  QFile badVx(badVxPath);
+  QVERIFY(badVx.open(QIODevice::ReadOnly));
+  auto badJson = QJsonDocument::fromJson(badVx.readAll()).object();
+  badVx.close();
+  auto files = badJson.value(QStringLiteral("files")).toArray();
+  auto entry = files.first().toObject();
+  entry.insert(QStringLiteral("name"), QStringLiteral("trailing space "));
+  files[0] = entry;
+  badJson.insert(QStringLiteral("files"), files);
+  QVERIFY(badVx.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  badVx.write(QJsonDocument(badJson).toJson(QJsonDocument::Indented));
+  badVx.close();
+
+  // Ordinary autosave of source.md must succeed without touching unrelated/vx.json.
+  m_buffers->setAutoSavePolicy(AutoSavePolicy::AutoSave);
+  edit(QStringLiteral("[target](target.md#heading)\n"), {1, 0, 1});
+  QVERIFY(m_buffers->syncNow(m_source.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(m_source.id()), 5000);
+  QCOMPARE(sourceBytes(), m_text.toUtf8());
+
+  // When NotebookIoGate is held, syncBufferLinks skips non-blockingly.
+  {
+    NotebookIoGate::ScopedTryLock held(m_gate, m_notebook, 0);
+    QVERIFY(held.isLocked());
+    QVERIFY(!m_links->syncBufferLinks(m_source));
+  }
+
+  // Once gate is free, targeted sync succeeds despite unrelated malformed vx.json.
+  QVERIFY(m_links->syncBufferLinks(m_source));
+  QCOMPARE(storedLinks().size(), 1);
+  QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("targetId")).toString(), m_target);
 }
 
 QTEST_GUILESS_MAIN(TestNoteLinkService)

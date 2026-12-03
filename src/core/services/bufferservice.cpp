@@ -610,9 +610,10 @@ void BufferService::setNoteLinkService(NoteLinkService *p_service) {
 }
 
 bool BufferService::supportsPreparedSnapshots(const QString &p_bufferId) const {
-  return m_noteLinkService && QThread::currentThread() == thread() &&
-         m_noteLinkService->supports(
-             const_cast<BufferService *>(this)->getBufferHandle(p_bufferId));
+  Q_UNUSED(p_bufferId);
+  // Bidirectional links are synchronized best-effort on buffer close/replacement
+  // and Graph View open, never coupled to ordinary save/autosave.
+  return false;
 }
 
 bool BufferService::isContentReplacementActive(const QString &p_bufferId) const {
@@ -3354,10 +3355,10 @@ bool BufferService::saveOrdinaryBuffer(const QString &p_bufferId, VxCoreError *p
       QMutexLocker lock(&m_snapshotProvenance->mutex);
       notebookId = m_snapshotProvenance->buffers.value(p_bufferId).notebookId;
     }
-    // Tracked Markdown editors may have an active writer without the optional
-    // snapshot descriptor. Their manual save still needs the draft's link history.
+    // Registered snapshot writers or busy queues capture editor snapshots;
+    // tokenless raw/binary callers persist immutable core bytes unless dirty.
     if (pending.busy || activeToken != 0 ||
-        (activeKey != 0 && supportsPreparedSnapshots(p_bufferId))) {
+        (activeKey != 0 && m_dirtyBuffers.contains(p_bufferId))) {
       QString text;
       if (!captureWriterSnapshot(p_bufferId, &text, &requested))
         return false;
@@ -3416,6 +3417,7 @@ bool BufferService::saveOrdinaryBuffer(const QString &p_bufferId, VxCoreError *p
     markRevisionSaved(p_bufferId, revision);
     // Raw-only callers can have revision zero and no editor revision record.
     m_dirtyBuffers.remove(p_bufferId);
+    m_saveFailureCounts.remove(p_bufferId);
     if (m_dirtyBuffers.isEmpty())
       m_autoSaveTimer->stop();
     m_failedReplacements.remove(p_bufferId);
@@ -4598,6 +4600,19 @@ bool BufferService::executeSyncForBuffer(const QString &p_bufferId, bool *p_snap
   }
 
   case AutoSavePolicy::AutoSave: {
+    if (m_saveFailureCounts.value(p_bufferId, 0) >= c_maxSaveFailures) {
+      if (p_snapshotOk)
+        *p_snapshotOk = false;
+      return false;
+    }
+    // Avoid admitting a new automatic attempt while a prior attempt is already
+    // in flight and at the failure cap boundary (failCount + 1 >= c_maxSaveFailures).
+    if (ordinaryBusy && m_saveFailureCounts.value(p_bufferId, 0) + 1 >= c_maxSaveFailures) {
+      m_dirtyBuffers.insert(p_bufferId);
+      if (p_snapshotOk)
+        *p_snapshotOk = false;
+      return false;
+    }
     QString notebookId;
     {
       QMutexLocker lock(&m_snapshotProvenance->mutex);
@@ -4605,7 +4620,9 @@ bool BufferService::executeSyncForBuffer(const QString &p_bufferId, bool *p_snap
     }
     if (!m_saveQueue->enqueue(notebookId, p_bufferId, prepareTextForSave(p_bufferId, content),
                               capturedRev, m_bufferEncodings.value(p_bufferId), snapshot)) {
-      m_dirtyBuffers.insert(p_bufferId);
+      // enqueueOrdinary() already queued snapshotFinished(saved=false), so
+      // onSaveFinished() owns incrementing m_saveFailureCounts and re-marking
+      // dirty iff failCount < c_maxSaveFailures.
       if (p_snapshotOk)
         *p_snapshotOk = false;
       return false;
@@ -4626,6 +4643,11 @@ bool BufferService::executeSyncForBuffer(const QString &p_bufferId, bool *p_snap
     emit bufferContentSynced(p_bufferId);
     emit bufferModifiedChanged(p_bufferId);
 
+    if (m_saveFailureCounts.value(p_bufferId, 0) >= c_maxSaveFailures) {
+      if (p_snapshotOk)
+        *p_snapshotOk = false;
+      return false;
+    }
     if (ordinarySaveBusy(p_bufferId)) {
       m_dirtyBuffers.insert(p_bufferId);
       if (p_snapshotOk)

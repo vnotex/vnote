@@ -6,6 +6,7 @@
 #include <QMap>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QVector>
 
@@ -141,6 +142,10 @@ public:
   QByteArray draftBindings(const Buffer2 &p_buffer, const QString &p_text,
                            QString *p_error = nullptr, bool p_useEditorHistory = true);
   void didSave(const Buffer2 &p_buffer);
+  // Best-effort synchronization of a single note's metadata.links in its parent
+  // vx.json and SQLite cache. Called on buffer close/replacement and before
+  // opening Graph View. Never blocks if the notebook IO gate is busy.
+  bool syncBufferLinks(const Buffer2 &p_buffer, QString *p_error = nullptr);
   void didReload(const QString &p_bufferId);
   void forgetBuffer(const QString &p_bufferId);
 
@@ -178,6 +183,7 @@ private:
     QMap<int, DraftVersion> versions;
     QByteArray repairFingerprint;
     QHash<QString, QString> repairBindings;
+    QSet<QString> removedUrls;
   };
   struct RefreshTask;
 

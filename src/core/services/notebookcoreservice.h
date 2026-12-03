@@ -592,6 +592,10 @@ public:
                                                 const QString &p_sourceId, const QByteArray &p_utf8,
                                                 const QByteArray &p_knownBindings,
                                                 QString *p_error = nullptr) const;
+  bool syncNoteLinks(const NodeIdentifier &p_source, const QString &p_sourceId,
+                     const QByteArray &p_utf8, const QByteArray &p_knownBindings,
+                     bool p_draftIsComplete, bool *p_changed = nullptr,
+                     QString *p_error = nullptr) const;
   NoteLinkLocation resolveNoteLink(const QString &p_targetId) const;
   QVector<NoteLinkRow> queryNoteLinks(const QString &p_nodeId, bool p_incoming,
                                       QString *p_error = nullptr) const;

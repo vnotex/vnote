@@ -51,6 +51,7 @@
 #include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <core/services/workspacecoreservice.h>
 #include <core/sessionconfig.h>
@@ -1914,6 +1915,10 @@ bool ViewAreaController::openGraphViewPreview(const Buffer2 &p_sourceBuffer, ID 
           .toString();
   if (rootId.isEmpty()) {
     return fail(tr("Links graph requires an indexed note in an open notebook"));
+  }
+  if (auto *links = m_services.get<NoteLinkService>()) {
+    // Best-effort sync of the source note's links before opening Graph View.
+    links->syncBufferLinks(p_sourceBuffer);
   }
   const QString address = QStringLiteral("vx://note-links-graph/%1/%2/%3")
                               .arg(rootId)

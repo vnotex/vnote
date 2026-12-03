@@ -851,26 +851,17 @@ Expanded-row activation and Resume derive the owning query UUID from the row's d
 from the window root; deep actions also freshly validate that original root. Preserve cached
 neighborhood memberships and current canonical row facts without automatically traversing leaves.
 
-Capture the full URL-to-UUID map at queue admission, alongside the exact text snapshot, not from
-a newer editor state when the job starts or finishes. Editor history is selected through the
-active writer/history provider even when its optional snapshot token is zero. Raw byte callers
-without an editor retain the raw path. Manual saves of tracked Markdown capture an active editor
-without requiring that optional token. Accepted repair transitions and their inverses must survive
-save/autosave so undo cannot resolve an old URL against a different file at its previous path.
-
-Prepared ordinary saves are selected/prepared on the owning thread after the predecessor's
-completion, executed on a worker under `NotebookIoGate`, then completed on the owner before the
-next per-buffer job. No worker waits for the GUI while holding the gate. Shutdown drains admitted
-queue continuations without pumping user input. Only actual `snapshotFinished` receipts establish
-body/config durability; coalesced `saveFinished` settlement is not a write. Backup-only saves do not
-publish bindings. Completion advances the service's authoritative baseline without erasing undo
-history; explicit reload/retirement resets the appropriate draft state.
-
-Propagate `VXCORE_ERR_NOTE_LINK_RECOVERY_REQUIRED` distinctly from generic invalid state. A
-validated committed journal may remain as deferred housekeeping and must not poison later saves;
-opening retains it, while authorized save execution attempts safe cleanup. Prepared/foreign-file
-conflicts preserve their journal for guarded recovery rather than guessing or overwriting data.
-
+Ordinary Markdown saves and autosaves are completely decoupled from note-link metadata:
+`BufferService::supportsPreparedSnapshots()` is disabled and `BufferManager::SaveBuffer()`
+writes note bodies directly without scanning notebooks or mutating `vx.json`. Bidirectional
+links are synchronized best-effort via `NoteLinkService::syncBufferLinks()` on buffer
+close/replacement (`MarkdownViewWindow2::finalizeBufferNoteLinks()`) and before opening Graph
+View (`ViewAreaController::openGraphViewPreview()`). Synchronization acquires
+`NotebookIoGate::ScopedTryLock(..., 0)` so it never blocks UI close or graph open when the
+notebook gate is busy, skips dirty/unsaved/read-only/protected buffers, and uses O(1) DB-first
+lookups with non-recursive single-folder `vx.json` fallback. Accepted repair transitions and
+deletions are tracked in `DraftState` so undo/redo and delete-then-retype preserve expected
+link identity before close-time sync.
 Opening/declining repair writes neither text nor metadata. Explicit Refresh link metadata uses
 prepared worker/owner phases and skips dirty/busy sources. Do not relay every buffer publication
 as a graph mutation: observational snippet reads can open/close private buffers and otherwise

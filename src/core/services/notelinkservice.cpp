@@ -310,6 +310,10 @@ NoteLinkLocation NoteLinkService::resolveLink(const Buffer2 &p_buffer, const QSt
         *p_registered = true;
       return resolve(*target);
     }
+    if (draft->removedUrls.contains(p_url)) {
+      // User deleted this URL in the current session before syncing metadata.
+      return {};
+    }
   }
   for (const auto &binding : persisted) {
     if (binding.url == p_url) {
@@ -383,6 +387,16 @@ void NoteLinkService::unregisterDraftHistory(const QString &p_bufferId, QObject 
 
 void NoteLinkService::observeDraftHistory(const Buffer2 &p_buffer, const QString &p_text,
                                           const NoteLinkHistory &p_history) {
+  // Only track draft history when a draft/repair session is active or the note
+  // already has persisted links (avoiding parsing/IO on every keystroke for
+  // ordinary notes with no registered links).
+  if (!m_drafts.contains(p_buffer.id())) {
+    auto *state = draftState(p_buffer, nullptr);
+    if (!state || state->currentBindings.isEmpty()) {
+      m_drafts.remove(p_buffer.id());
+      return;
+    }
+  }
   updateDraft(p_buffer, p_text, &p_history, nullptr);
 }
 
@@ -440,8 +454,14 @@ bool NoteLinkService::updateDraft(const Buffer2 &p_buffer, const QString &p_text
     state->repairBindings.clear();
   }
   for (const auto &binding : persisted) {
-    if (!present.contains(binding.url))
+    if (!present.contains(binding.url)) {
+      state->removedUrls.insert(binding.url);
       continue;
+    }
+    if (state->removedUrls.contains(binding.url) && !current.contains(binding.url)) {
+      // Deleted earlier in this session and now freshly retyped; do not resurrect old UUID.
+      continue;
+    }
     if (current.contains(binding.url) && current.value(binding.url) != binding.targetId) {
       if (p_error)
         *p_error =
@@ -449,6 +469,7 @@ bool NoteLinkService::updateDraft(const Buffer2 &p_buffer, const QString &p_text
       return false;
     }
     current.insert(binding.url, binding.targetId);
+    state->removedUrls.remove(binding.url);
   }
   for (auto it = current.begin(); it != current.end();) {
     if (!present.contains(it.key()))
@@ -538,8 +559,97 @@ void NoteLinkService::didSave(const Buffer2 &p_buffer) {
     const auto current = metadataFingerprint(p_buffer, &error);
     if (error.isEmpty())
       state->authoritativeFingerprint = current;
+    state->removedUrls.clear();
   }
   QMetaObject::invokeMethod(this, [this]() { emit linksChanged(); }, Qt::QueuedConnection);
+}
+
+bool NoteLinkService::syncBufferLinks(const Buffer2 &p_buffer, QString *p_error) {
+  if (p_error)
+    p_error->clear();
+  auto *buffers = m_services.get<BufferService>();
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  auto *gate = m_services.get<NotebookIoGate>();
+  if (!buffers || !notebooks || !gate || !supports(p_buffer) || p_buffer.isReadOnly()) {
+    return false;
+  }
+  const auto bufferId = p_buffer.id();
+  if (buffers->isDirty(bufferId) || buffers->isSaveQueueBusy(bufferId) || p_buffer.isModified()) {
+    return false;
+  }
+  QString text;
+  bool readOnly = false;
+  QString error;
+  if (!buffers->readTextSnapshot(p_buffer.nodeId(), &text, &readOnly, &error) || readOnly) {
+    if (p_error && !error.isEmpty())
+      *p_error = error;
+    return false;
+  }
+  const auto id = sourceId(notebooks, p_buffer, &error);
+  if (id.isEmpty()) {
+    if (p_error && !error.isEmpty())
+      *p_error = error;
+    return false;
+  }
+  QByteArray knownBindings = QByteArrayLiteral("[]");
+  bool draftIsComplete = false;
+  const auto publication = buffers->snapshotPublication(bufferId);
+  auto stateIt = m_drafts.find(bufferId);
+  if (stateIt != m_drafts.end() && stateIt->epoch == publication.bufferEpoch) {
+    // Refresh draft bindings against the durable text so undo/repair/deletion
+    // state is reflected accurately.
+    if (updateDraft(p_buffer, text, nullptr, nullptr)) {
+      knownBindings = serializeBindings(stateIt->currentBindings);
+      draftIsComplete = !stateIt->removedUrls.isEmpty();
+    } else {
+      knownBindings = serializeBindings(stateIt->currentBindings);
+    }
+  } else {
+    const auto persisted = bindings(p_buffer, &error);
+    if (!error.isEmpty()) {
+      qWarning() << "NoteLinkService::syncBufferLinks: failed to read bindings for"
+                 << p_buffer.nodeId().relativePath << ":" << error;
+      if (p_error)
+        *p_error = error;
+      return false;
+    }
+    QHash<QString, QString> map;
+    for (const auto &b : persisted)
+      map.insert(b.url, b.targetId);
+    knownBindings = serializeBindings(map);
+  }
+
+  bool changed = false;
+  bool ok = false;
+  {
+    NotebookIoGate::ScopedTryLock lock(*gate, p_buffer.nodeId().notebookId, 0);
+    if (!lock.isLocked()) {
+      qDebug() << "NoteLinkService::syncBufferLinks: skipped while notebook IO gate is busy for"
+               << p_buffer.nodeId().relativePath;
+      return false;
+    }
+    ok = notebooks->syncNoteLinks(p_buffer.nodeId(), id, text.toUtf8(), knownBindings,
+                                  draftIsComplete, &changed, &error);
+  }
+  if (!ok) {
+    qWarning() << "NoteLinkService::syncBufferLinks: best-effort sync failed for"
+               << p_buffer.nodeId().relativePath << ":" << error;
+    if (p_error)
+      *p_error = error;
+    return false;
+  }
+  stateIt = m_drafts.find(bufferId);
+  if (stateIt != m_drafts.end()) {
+    QString fpError;
+    const auto current = metadataFingerprint(p_buffer, &fpError);
+    if (fpError.isEmpty())
+      stateIt->authoritativeFingerprint = current;
+    stateIt->removedUrls.clear();
+  }
+  if (changed) {
+    QMetaObject::invokeMethod(this, [this]() { emit linksChanged(); }, Qt::QueuedConnection);
+  }
+  return true;
 }
 
 void NoteLinkService::didReload(const QString &p_bufferId) {

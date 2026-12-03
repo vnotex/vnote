@@ -3570,6 +3570,7 @@ void TestMarkdownViewWindowLazy::noteLinkOpeningReview() {
     QTRY_COMPARE(m_buffers->lastSavedRevision(buffer.id()), repairedRevision);
     QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
     QCOMPARE(editor->getText(), repaired);
+    QVERIFY(m_links->syncBufferLinks(buffer));
     auto committed = m_notebooks->getFileMetadata(m_notebookId, QStringLiteral("repair.md"));
     QCOMPARE(committed.value(QStringLiteral("links")).toArray(), newBindings);
     receipts.clear();
@@ -3585,6 +3586,7 @@ void TestMarkdownViewWindowLazy::noteLinkOpeningReview() {
     QTRY_COMPARE(m_buffers->lastSavedRevision(buffer.id()), undoRevision);
     QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
     QCOMPARE(editor->getText(), original);
+    QVERIFY(m_links->syncBufferLinks(buffer));
     committed = m_notebooks->getFileMetadata(m_notebookId, QStringLiteral("repair.md"));
     QCOMPARE(committed.value(QStringLiteral("links")).toArray(), oldBindings);
     receipts.clear();
@@ -3600,6 +3602,7 @@ void TestMarkdownViewWindowLazy::noteLinkOpeningReview() {
     QTRY_COMPARE(m_buffers->lastSavedRevision(buffer.id()), redoRevision);
     QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
     QCOMPARE(editor->getText(), repaired);
+    QVERIFY(m_links->syncBufferLinks(buffer));
     committed = m_notebooks->getFileMetadata(m_notebookId, QStringLiteral("repair.md"));
     QCOMPARE(committed.value(QStringLiteral("links")).toArray(), newBindings);
   } else {

@@ -668,6 +668,7 @@ void MarkdownViewWindow2::releaseBufferResources() {
     menu->close();
   }
   finalizeBufferImages();
+  finalizeBufferNoteLinks();
   if (getBuffer().isEncrypted()) {
     retireReader();
   }
@@ -1277,6 +1278,7 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
     return true;
   }
   finalizeBufferImages();
+  finalizeBufferNoteLinks();
 
   return true;
 }
@@ -1297,6 +1299,15 @@ void MarkdownViewWindow2::finalizeBufferImages() {
                                         bufferSvc->isSaveQueueBusy(bufferId));
     }
     m_pendingLegacyMigration.clear();
+  }
+}
+
+void MarkdownViewWindow2::finalizeBufferNoteLinks() {
+  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
+    return;
+  }
+  if (auto *links = getServices().get<NoteLinkService>()) {
+    links->syncBufferLinks(getBuffer());
   }
 }
 
