@@ -873,7 +873,7 @@ QAction *ViewWindow2::addGraphToolBarAction(QToolBar *p_toolBar) {
     action->setVisible(m_buffer.isFileBacked());
     const bool available = eligible();
     action->setEnabled(available);
-    action->setToolTip(available ? tr("View links graph")
+    action->setToolTip(available ? tr("Links Graph")
                                  : tr("Links graph requires an indexed note in an open notebook"));
   };
   connect(this, &ViewWindow2::statusChanged, action, refresh);

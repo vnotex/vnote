@@ -15289,8 +15289,8 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="-472"/>
-        <source>View links graph</source>
-        <translation>リンクグラフを表示</translation>
+        <source>Links Graph</source>
+        <translation>リンクグラフ</translation>
     </message>
     <message>
         <location line="+1"/>

@@ -15289,8 +15289,8 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="-472"/>
-        <source>View links graph</source>
-        <translation>查看链接关系图</translation>
+        <source>Links Graph</source>
+        <translation>链接关系图</translation>
     </message>
     <message>
         <location line="+1"/>
