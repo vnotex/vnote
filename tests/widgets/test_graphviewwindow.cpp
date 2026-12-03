@@ -93,6 +93,7 @@ private slots:
   void incidentLinksFollowSelectionAndTheme();
   void toolbarUsesThemedIconsAndSharedZoom();
   void findAndReadableWidthKeepGraphReadonly();
+  void lazySnippetLoadingDefersSourceReadsAndHandlesReentrancy();
 
 private:
   void openGraph(const Buffer2 &p_root);
@@ -384,9 +385,6 @@ void TestGraphViewWindow::selectionExpandsOneHopWithTraversalMarkers() {
   QCOMPARE(rootReads, 0); // No BFS or root-neighborhood reload while expanding C.
   QCOMPARE(editor()->outline().size(), 5);
   QVERIFY(hasTraversalMarker(childId, true) && hasTraversalMarker(tailId, false));
-  const auto *backRow = controller->occurrence(back.first());
-  QVERIFY(backRow && backRow->incoming);
-  QVERIFY(backRow->row.context.contains(QStringLiteral("[BACK]")));
   QCOMPARE(controller->occurrencesForLink(originalEdge), originalRows);
   QVector<FileOpenEvent> opened;
   const auto hook = m_hooks->addAction<FileOpenEvent>(
@@ -395,6 +393,9 @@ void TestGraphViewWindow::selectionExpandsOneHopWithTraversalMarkers() {
   const auto remove = qScopeGuard([&]() { m_hooks->removeAction(hook); });
   QVERIFY(editor()->selectLink(linkId(childId, targetId)));
   QTRY_VERIFY(details() && details()->count() == 1);
+  const auto *backRow = controller->occurrence(details()->item(0)->data(Qt::UserRole).toString());
+  QVERIFY(backRow && backRow->incoming);
+  QVERIFY(backRow->row.context.contains(QStringLiteral("[BACK]")));
   QTest::keyClick(details(), Qt::Key_Return);
   QCOMPARE(opened.size(), 1);
   QCOMPARE(opened.last().filePath, QStringLiteral("child.md"));
@@ -549,8 +550,13 @@ void TestGraphViewWindow::traversalQueriesAreAtomic() {
   auto *controller = m_graph->findChild<GraphViewWindowController *>();
   QTRY_VERIFY(controller->isTraversedNode(rootId));
   QCOMPARE(editor()->outline().size(), 3);
+  // With lazy snippet loading, expanding targetId queries SQLite edges only unless a link
+  // arrow is selected. Select source->target so its re-query on invalidation exercises the
+  // source-capture reentrancy boundary while expanding targetId.
+  QVERIFY(editor()->selectLink(linkId(rootId, targetId)));
+  QTRY_VERIFY(details() && details()->count() == 3);
   int captures = 0;
-  m_buffers->registerActiveWriter(m_target.id(), 998, [&]() {
+  m_buffers->registerActiveWriter(m_source.id(), 998, [&]() {
     if (++captures == 1) {
       controller->expandNode(otherId);
       if (interrupt == QLatin1String("invalidate"))
@@ -558,10 +564,10 @@ void TestGraphViewWindow::traversalQueriesAreAtomic() {
       else if (interrupt == QLatin1String("hide"))
         m_graph->hide();
     }
-    return QStringLiteral("[child](child.md)\n");
+    return QString::fromUtf8(rootText);
   });
   const auto unregister =
-      qScopeGuard([&]() { m_buffers->unregisterActiveWriter(m_target.id(), 998); });
+      qScopeGuard([&]() { m_buffers->unregisterActiveWriter(m_source.id(), 998); });
   QSignalSpy published(controller, &GraphViewWindowController::graphChanged);
   controller->expandNode(targetId);
   if (interrupt == QLatin1String("hide")) {
@@ -802,15 +808,15 @@ void TestGraphViewWindow::directedRepeatedReciprocalAndSelfLinks() {
     const auto edge = value.toObject();
     QVERIFY(edge.value(QStringLiteral("directed")).toBool());
     ids.insert(edge.value(QStringLiteral("id")).toString());
-    const auto occurrenceIds =
-        controller->occurrencesForLink(edge.value(QStringLiteral("id")).toString());
-    QVERIFY(!occurrenceIds.isEmpty());
-    QVERIFY(!controller->occurrence(edge.value(QStringLiteral("id")).toString()));
-    QVERIFY(edge.value(QStringLiteral("topic")).toString().isEmpty());
+    const auto edgeId = edge.value(QStringLiteral("id")).toString();
     const auto style = edge.value(QStringLiteral("style")).toObject();
     QVERIFY(!style.contains(QStringLiteral("vnoteOccurrence")));
     const auto snapshots = style.value(QStringLiteral("vnoteOccurrences")).toArray();
-    QCOMPARE(snapshots.size(), occurrenceIds.size());
+    QVERIFY(!snapshots.isEmpty());
+    const auto occurrenceIds = controller->occurrencesForLink(edgeId);
+    QVERIFY(!occurrenceIds.isEmpty());
+    QVERIFY(!controller->occurrence(edgeId));
+    QVERIFY(edge.value(QStringLiteral("topic")).toString().isEmpty());
     int previousStart = -1;
     for (int index = 0; index < occurrenceIds.size(); ++index) {
       const auto *occurrence = controller->occurrence(occurrenceIds.at(index));
@@ -818,17 +824,6 @@ void TestGraphViewWindow::directedRepeatedReciprocalAndSelfLinks() {
       QVERIFY(!occurrence->row.needsRefresh);
       QVERIFY(occurrence->row.sourceStart > previousStart);
       previousStart = occurrence->row.sourceStart;
-      const auto data = snapshots.at(index).toObject();
-      QCOMPARE(data.value(QStringLiteral("id")).toString(), occurrenceIds.at(index));
-      QCOMPARE(data.value(QStringLiteral("sourceStart")).toInt(), occurrence->row.sourceStart);
-      QCOMPARE(data.value(QStringLiteral("sourceEnd")).toInt(), occurrence->row.sourceEnd);
-      QCOMPARE(data.value(QStringLiteral("url")).toString(), occurrence->row.url);
-      QCOMPARE(data.value(QStringLiteral("context")).toString(), occurrence->row.context);
-      QCOMPARE(data.value(QStringLiteral("incoming")).toBool(), occurrence->incoming);
-      QCOMPARE(data.value(QStringLiteral("status")).toInt(),
-               static_cast<int>(occurrence->row.target.status));
-      QCOMPARE(data.value(QStringLiteral("pendingTransferId")).toString(),
-               occurrence->row.target.pendingTransferId);
       ++occurrenceCount;
     }
     const auto source = edge.value(QStringLiteral("source")).toString();
@@ -1909,17 +1904,22 @@ void TestGraphViewWindow::invalidationDuringSourceReadIsNotLost() {
   QTRY_VERIFY_WITH_TIMEOUT(!controller->projection().isEmpty(), 2000);
   QVERIFY2(editor()->lastError().isEmpty(), qPrintable(editor()->lastError()));
   QCOMPARE(editor()->outline().size(), 2);
-  QVERIFY(captures >= 2);
-  QCOMPARE(changed.size(), 1); // The invalidated first snapshot was never published.
+  QCOMPARE(captures, 0); // Initial graph build queries SQLite edges only.
+  QCOMPARE(changed.size(), 1);
+  // Selecting the link triggers lazy source read; the first capture emits linksChanged()
+  // which invalidates and rebuilds the selected link without losing the update.
   QVERIFY(editor()->selectLink(linkId(nodeId(m_source), nodeId(m_target))));
+  QTRY_VERIFY_WITH_TIMEOUT(captures >= 2 && changed.size() >= 2, 2000);
   QTRY_VERIFY(details() && details()->count() == 3);
   QVERIFY(details()->item(0)->text().contains(QStringLiteral("Updated First")));
   const auto occurrenceId = details()->item(0)->data(Qt::UserRole).toString();
+  const int changedBefore = changed.size();
   prefix = QStringLiteral("Changed "); // Same lengths, topology, occurrence IDs and positions.
   emit m_links->linksChanged();
-  QTRY_COMPARE_WITH_TIMEOUT(changed.size(), 2, 2000);
+  QTRY_COMPARE_WITH_TIMEOUT(changed.size(), changedBefore + 1, 2000);
   QVERIFY2(editor()->lastError().isEmpty(), qPrintable(editor()->lastError()));
-  QTRY_VERIFY(details() && details()->item(0)->text().contains(QStringLiteral("Changed First")));
+  QTRY_VERIFY(details() && details()->count() == 3);
+  QVERIFY(details()->item(0)->text().contains(QStringLiteral("Changed First")));
   QCOMPARE(details()->item(0)->data(Qt::UserRole).toString(), occurrenceId);
   const auto edges = QJsonDocument::fromJson(editor()->toJson())
                          .object()
@@ -2359,6 +2359,83 @@ void TestGraphViewWindow::incidentLinksFollowSelectionAndTheme() {
   QVERIFY(!editor()->canUndo());
   QCOMPARE(m_source.getContentRaw(), sourceText);
   QCOMPARE(m_target.getContentRaw(), targetText);
+}
+
+void TestGraphViewWindow::lazySnippetLoadingDefersSourceReadsAndHandlesReentrancy() {
+  const auto sourceId = nodeId(m_source);
+  const auto targetId = nodeId(m_target);
+  const QByteArray targetText = "Backlink [source](source.md).\n";
+  QCOMPARE(m_target.getContentRaw(), QByteArray());
+  QVERIFY(m_target.setContentRaw(targetText));
+  QVERIFY(setBindings(m_target,
+                      QJsonArray{QJsonObject{{QStringLiteral("url"), QStringLiteral("source.md")},
+                                             {QStringLiteral("targetId"), sourceId}}}));
+  int sourceReads = 0;
+  int targetReads = 0;
+  m_buffers->registerActiveWriter(m_source.id(), 997, [&]() {
+    ++sourceReads;
+    return QString::fromUtf8(m_text);
+  });
+  m_buffers->registerActiveWriter(m_target.id(), 998, [&]() {
+    ++targetReads;
+    return QString::fromUtf8(targetText);
+  });
+  const auto unregister = qScopeGuard([&]() {
+    m_buffers->unregisterActiveWriter(m_source.id(), 997);
+    m_buffers->unregisterActiveWriter(m_target.id(), 998);
+  });
+  m_graph->show();
+  m_graph->activateWindow();
+  QVERIFY(QTest::qWaitForWindowExposed(m_graph.get()));
+  auto *controller = m_graph->findChild<GraphViewWindowController *>();
+  QTRY_VERIFY(controller->isTraversedNode(sourceId));
+  // Opening Graph View must not read any source file text.
+  QCOMPARE(sourceReads, 0);
+  QCOMPARE(targetReads, 0);
+
+  // Expanding target node must also not read any source file text.
+  QVERIFY(editor()->selectNode(targetId));
+  QTRY_VERIFY(controller->isTraversedNode(targetId));
+  QCOMPARE(sourceReads, 0);
+  QCOMPARE(targetReads, 0);
+
+  // Selecting source->target arrow reads only source.md, not target.md.
+  const auto forwardEdge = linkId(sourceId, targetId);
+  const auto backEdge = linkId(targetId, sourceId);
+  QVERIFY(!forwardEdge.isEmpty() && !backEdge.isEmpty());
+  QVERIFY(editor()->selectLink(forwardEdge));
+  QTRY_VERIFY(details() && details()->count() == 3);
+  QCOMPARE(sourceReads, 1);
+  QCOMPARE(targetReads, 0);
+
+  // Reentrant selection switch during lazy capture of backEdge must not cross-contaminate edges.
+  bool switched = false;
+  m_buffers->unregisterActiveWriter(m_target.id(), 998);
+  m_buffers->registerActiveWriter(m_target.id(), 998, [&]() {
+    ++targetReads;
+    if (!switched) {
+      switched = true;
+      editor()->selectLink(forwardEdge);
+    }
+    return QString::fromUtf8(targetText);
+  });
+  editor()->selectLink(backEdge);
+  QVERIFY(switched);
+  QCOMPARE(editor()->selectedLinkId(), forwardEdge);
+  QTRY_VERIFY(details() && details()->count() == 3);
+  for (int i = 0; i < details()->count(); ++i)
+    QVERIFY(!details()->item(i)->text().contains(QStringLiteral("Backlink")));
+
+  // Reentrant destruction of GraphViewWindow during lazy capture must not crash.
+  emit m_links->linksChanged();
+  QTest::qWait(50);
+  m_buffers->unregisterActiveWriter(m_target.id(), 998);
+  m_buffers->registerActiveWriter(m_target.id(), 998, [&]() {
+    m_graph.reset();
+    return QString::fromUtf8(targetText);
+  });
+  editor()->selectLink(backEdge);
+  QVERIFY(!m_graph);
 }
 
 int main(int argc, char **argv) {

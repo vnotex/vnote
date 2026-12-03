@@ -39,6 +39,7 @@ public:
   void invalidate();
   void expandNode(const QString &p_id);
   bool isTraversedNode(const QString &p_id) const;
+  void setSelectedLink(const QString &p_linkId);
   void selectOccurrence(const QString &p_id);
   void activateNode(const QString &p_id);
   void activateOccurrence(const QString &p_id);
@@ -58,9 +59,13 @@ signals:
   void message(const QString &p_text, bool p_error);
 
 private:
+  struct EdgeEntry {
+    NoteLinkRow row;
+    bool incoming = false;
+  };
   struct Neighborhood {
-    QStringList outgoing;
-    QStringList incoming;
+    QVector<EdgeEntry> outgoing;
+    QVector<EdgeEntry> incoming;
   };
   struct KnownNode {
     QString id;
@@ -70,6 +75,7 @@ private:
   bool validateRoot(NoteLinkService &p_service);
   void scheduleRebuild();
   void rebuild();
+  void ensureLinkLoaded(const QString &p_linkId) const;
   QString notebookLabel(const QString &p_id) const;
 
   ServiceLocator &m_services;
@@ -78,24 +84,28 @@ private:
   QString m_rootLabel;
   QString m_queryError;
   QByteArray m_projection;
-  QHash<QString, Occurrence> m_occurrences;
+  mutable QHash<QString, Occurrence> m_occurrences;
   QVector<KnownNode> m_nodes;
   QHash<QString, qsizetype> m_nodeIndexes;
   QStringList m_requestedNodes;
   QSet<QString> m_pendingNodes;
   QHash<QString, Neighborhood> m_neighborhoods;
-  QHash<QString, QStringList> m_linkOccurrences;
+  QHash<QString, QVector<EdgeEntry>> m_linkEdges;
+  QHash<QString, QPair<QString, QString>> m_linkEndpoints;
+  mutable QHash<QString, QStringList> m_linkOccurrences;
+  mutable QSet<QString> m_loadedLinks;
+  QString m_selectedLink;
   QString m_selectedOccurrence;
   QString m_refreshNotebookId;
   QVector<int> m_hooks;
   quint64 m_generation = 0;
   quint64 m_invalidation = 0;
+  mutable quint64 m_cacheRevision = 0;
   quint64 m_refreshContextGeneration = 0;
   bool m_visible = false;
   bool m_dirty = true;
   bool m_queued = false;
   bool m_building = false;
 };
-
 } // namespace vnotex
 #endif // GRAPHVIEWWINDOWCONTROLLER_H

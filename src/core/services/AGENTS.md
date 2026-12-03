@@ -844,13 +844,16 @@ may query their own one-hop neighborhoods. It never registers a writer or indexe
 displaying links. Unavailable/ambiguous pinned roots report errors rather than a valid
 empty graph; protected source bodies are never read. Keep each canonical occurrence and the
 query-populated pending-transfer mapping: explicit Resume move needs that durable transaction.
-The graph groups references by ordered endpoint UUIDs and stores each group's snapshots in
-native cross-link `style.vnoteOccurrences`; native links reject arbitrary top-level fields.
+The graph groups references by ordered endpoint UUIDs and queries SQLite edges only
+(`NoteLinkService::linkEdges()`) when opening or expanding nodes, deferring source-file reads and
+Markdown parsing (`NoteLinkService::expandOccurrences()`) until a specific link arrow is selected
+(or its occurrences are requested). Each group's snapshots are stored in native cross-link
+`style.vnoteOccurrences` (lightweight edge facts while unloaded, full occurrence snippets once
+loaded for the selected link); native links reject arbitrary top-level fields.
 This opaque array invalidates unchanged-topology displays when snippet/status data changes.
 Expanded-row activation and Resume derive the owning query UUID from the row's direction, not
 from the window root; deep actions also freshly validate that original root. Preserve cached
 neighborhood memberships and current canonical row facts without automatically traversing leaves.
-
 Ordinary Markdown saves and autosaves are completely decoupled from note-link metadata:
 `BufferService::supportsPreparedSnapshots()` is disabled and `BufferManager::SaveBuffer()`
 writes note bodies directly without scanning notebooks or mutating `vx.json`. Bidirectional

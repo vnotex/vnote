@@ -52,6 +52,41 @@ QJsonObject occurrenceData(const NoteLinkRow &p_row) {
           {QStringLiteral("pendingTransferId"), p_row.target.pendingTransferId},
           {QStringLiteral("needsRefresh"), p_row.needsRefresh}};
 }
+
+QJsonObject edgeData(const NoteLinkRow &p_row, bool p_incoming) {
+  return {{QStringLiteral("sourceId"), p_row.sourceId},
+          {QStringLiteral("targetId"), p_row.targetId},
+          {QStringLiteral("url"), p_row.url},
+          {QStringLiteral("incoming"), p_incoming},
+          {QStringLiteral("status"), static_cast<int>(p_row.target.status)},
+          {QStringLiteral("error"), p_row.target.error},
+          {QStringLiteral("pendingTransferId"), p_row.target.pendingTransferId},
+          {QStringLiteral("lazy"), true}};
+}
+
+QString edgeKey(const NoteLinkRow &p_row) {
+  const QJsonArray identity{p_row.sourceId, p_row.targetId, p_row.url};
+  return QString::fromLatin1(
+      QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
+                               QCryptographicHash::Sha256)
+          .toHex());
+}
+
+void sortOccurrences(QStringList &p_ids,
+                     const QHash<QString, GraphViewWindowController::Occurrence> &p_occurrences) {
+  std::sort(p_ids.begin(), p_ids.end(),
+            [&p_occurrences](const QString &first, const QString &second) {
+              const auto &a = p_occurrences.constFind(first)->row;
+              const auto &b = p_occurrences.constFind(second)->row;
+              if ((a.sourceStart >= 0) != (b.sourceStart >= 0))
+                return a.sourceStart >= 0;
+              if (a.sourceStart >= 0 && a.sourceStart != b.sourceStart)
+                return a.sourceStart < b.sourceStart;
+              if (a.url != b.url)
+                return a.url < b.url;
+              return first < second;
+            });
+}
 } // namespace
 
 GraphViewWindowController::GraphViewWindowController(ServiceLocator &p_services,
@@ -173,6 +208,8 @@ void GraphViewWindowController::rebuild() {
   const auto pending = m_pendingNodes;
   auto neighborhoods = m_neighborhoods;
   auto occurrences = m_occurrences;
+  auto linkOccurrences = m_linkOccurrences;
+  auto loadedLinks = m_loadedLinks;
   auto knownNodes = m_nodes;
   auto nodeIndexes = m_nodeIndexes;
   auto *service = m_services.get<NoteLinkService>();
@@ -212,23 +249,18 @@ void GraphViewWindowController::rebuild() {
     nodeIndexes.insert(id, knownNodes.size());
     knownNodes.append({id, topic.isEmpty() ? id : topic, parent});
   };
-  const auto absorb = [&](QVector<NoteLinkRow> &rows, bool incoming, const QString &queryId,
-                          QStringList &members) {
+  const auto absorbEdges = [&](QVector<NoteLinkRow> &rows, bool incoming, const QString &queryId,
+                               QVector<EdgeEntry> &members) {
     members.reserve(rows.size());
     for (auto &row : rows) {
-      const auto id = occurrenceId(row);
+      const auto key = edgeKey(row);
       const auto source =
-          row.sourceId.isEmpty() ? QStringLiteral("unresolved-") + id : row.sourceId;
+          row.sourceId.isEmpty() ? QStringLiteral("unresolved-") + key : row.sourceId;
       const auto target =
-          row.targetId.isEmpty() ? QStringLiteral("unresolved-") + id : row.targetId;
+          row.targetId.isEmpty() ? QStringLiteral("unresolved-") + key : row.targetId;
       rememberNode(source, row.source, queryId);
       rememberNode(target, row.target.node, queryId);
-      auto existing = occurrences.find(id);
-      if (existing == occurrences.end())
-        occurrences.insert(id, {std::move(row), incoming});
-      else
-        existing->row = std::move(row); // Keep direction, never freeze old snippet/status facts.
-      members.append(id);
+      members.append({std::move(row), incoming});
     }
   };
   const auto interrupted = [&]() { return invalidation != m_invalidation || !m_visible; };
@@ -239,14 +271,14 @@ void GraphViewWindowController::rebuild() {
       if (!pending.contains(queryId))
         continue;
       QString queryError;
-      auto outgoing = service->links(queryId, false, &queryError);
+      auto outgoing = service->linkEdges(queryId, false, &queryError);
       if (!guard)
         return;
       if (interrupted())
         break;
       QVector<NoteLinkRow> incoming;
       if (queryError.isEmpty())
-        incoming = service->links(queryId, true, &queryError);
+        incoming = service->linkEdges(queryId, true, &queryError);
       if (!guard)
         return;
       if (interrupted())
@@ -263,8 +295,8 @@ void GraphViewWindowController::rebuild() {
         continue;
       }
       Neighborhood neighborhood;
-      absorb(outgoing, false, queryId, neighborhood.outgoing);
-      absorb(incoming, true, queryId, neighborhood.incoming);
+      absorbEdges(outgoing, false, queryId, neighborhood.outgoing);
+      absorbEdges(incoming, true, queryId, neighborhood.incoming);
       if (outgoing.isEmpty() && incoming.isEmpty() && queryId != rootId)
         rememberNode(queryId, service->resolve(queryId).node, queryId);
       neighborhoods.insert(queryId, std::move(neighborhood)); // Empty success is traversed too.
@@ -279,27 +311,29 @@ void GraphViewWindowController::rebuild() {
 
   QJsonArray nodes;
   QJsonArray edges;
-  QHash<QString, QStringList> linkOccurrences;
+  QHash<QString, QVector<EdgeEntry>> linkEdges;
+  QHash<QString, QPair<QString, QString>> linkEndpoints;
   if (error.isEmpty()) {
     struct LinkGroup {
       QString id;
       QPair<QString, QString> endpoints;
-      QStringList occurrences;
+      QVector<EdgeEntry> entries;
     };
     QVector<LinkGroup> groups;
     QHash<QPair<QString, QString>, qsizetype> groupIndexes;
-    QHash<QString, int> directions;
-    const auto append = [&](const QStringList &members, bool incoming) {
-      for (const auto &id : members) {
-        auto &mask = directions[id];
+    QHash<QString, int> edgeDirections;
+    const auto append = [&](const QVector<EdgeEntry> &members, bool incoming) {
+      for (const auto &entry : members) {
+        const auto key = edgeKey(entry.row);
+        auto &mask = edgeDirections[key];
         const bool first = mask == 0;
         mask |= incoming ? 2 : 1;
         if (!first)
           continue;
-        const auto &row = occurrences.constFind(id)->row;
         const QPair<QString, QString> endpoints{
-            row.sourceId.isEmpty() ? QStringLiteral("unresolved-") + id : row.sourceId,
-            row.targetId.isEmpty() ? QStringLiteral("unresolved-") + id : row.targetId};
+            entry.row.sourceId.isEmpty() ? QStringLiteral("unresolved-") + key : entry.row.sourceId,
+            entry.row.targetId.isEmpty() ? QStringLiteral("unresolved-") + key
+                                         : entry.row.targetId};
         auto group = groupIndexes.constFind(endpoints);
         qsizetype index;
         if (group == groupIndexes.cend()) {
@@ -309,7 +343,7 @@ void GraphViewWindowController::rebuild() {
         } else {
           index = group.value();
         }
-        groups[index].occurrences.append(id);
+        groups[index].entries.append({entry.row, incoming});
       }
     };
     for (const auto &id : requested) {
@@ -319,36 +353,87 @@ void GraphViewWindowController::rebuild() {
       append(neighborhood->outgoing, false);
       append(neighborhood->incoming, true);
     }
-    for (auto it = occurrences.begin(); it != occurrences.end();) {
-      const auto mask = directions.value(it.key());
-      if (!mask) {
-        it = occurrences.erase(it);
-        continue;
+    for (auto &group : groups) {
+      std::sort(group.entries.begin(), group.entries.end(),
+                [](const EdgeEntry &a, const EdgeEntry &b) { return a.row.url < b.row.url; });
+      linkEndpoints.insert(group.id, group.endpoints);
+      linkEdges.insert(group.id, group.entries);
+    }
+    // Invalidate lazy occurrence caches for links that disappeared or whose endpoints were
+    // re-queried.
+    for (auto it = loadedLinks.begin(); it != loadedLinks.end();) {
+      const auto ep = linkEndpoints.constFind(*it);
+      if (ep == linkEndpoints.cend() || processed.contains(ep->first) ||
+          processed.contains(ep->second)) {
+        for (const auto &occId : linkOccurrences.take(*it))
+          occurrences.remove(occId);
+        it = loadedLinks.erase(it);
+      } else {
+        ++it;
       }
-      if (!(mask & (it->incoming ? 2 : 1)))
-        it->incoming = (mask & 2) != 0;
-      ++it;
+    }
+    // If a link popup is currently selected and its occurrences were invalidated, refresh only
+    // that single link so the open popup reflects current source passages immediately.
+    const QString selectedLinkCopy = m_selectedLink;
+    if (!selectedLinkCopy.isEmpty() && linkEdges.contains(selectedLinkCopy) &&
+        !loadedLinks.contains(selectedLinkCopy)) {
+      const auto selectedEntries = linkEdges.value(selectedLinkCopy);
+      QVector<NoteLinkRow> rawRows;
+      QHash<QString, bool> dirByUrl;
+      rawRows.reserve(selectedEntries.size());
+      for (const auto &entry : selectedEntries) {
+        rawRows.append(entry.row);
+        dirByUrl.insert(entry.row.url, entry.incoming);
+      }
+      const auto cacheRevisionBefore = m_cacheRevision;
+      auto expanded = service->expandOccurrences(rawRows);
+      if (!guard)
+        return;
+      if (interrupted() || m_selectedLink != selectedLinkCopy ||
+          m_cacheRevision != cacheRevisionBefore) {
+        m_dirty = true;
+        m_building = false;
+        scheduleRebuild();
+        return;
+      }
+      QStringList ids;
+      ids.reserve(expanded.size());
+      for (auto &row : expanded) {
+        const auto occId = occurrenceId(row);
+        const bool incoming = dirByUrl.value(row.url, false);
+        occurrences.insert(occId, {std::move(row), incoming});
+        ids.append(occId);
+      }
+      sortOccurrences(ids, occurrences);
+      linkOccurrences.insert(selectedLinkCopy, std::move(ids));
+      loadedLinks.insert(selectedLinkCopy);
+    }
+    // Prune any orphaned occurrence entries not referenced by loadedLinks.
+    QSet<QString> liveOccIds;
+    for (const auto &lid : loadedLinks) {
+      for (const auto &occId : linkOccurrences.value(lid))
+        liveOccIds.insert(occId);
+    }
+    for (auto it = occurrences.begin(); it != occurrences.end();) {
+      if (!liveOccIds.contains(it.key()))
+        it = occurrences.erase(it);
+      else
+        ++it;
     }
     for (auto &group : groups) {
-      std::sort(group.occurrences.begin(), group.occurrences.end(),
-                [&occurrences](const QString &first, const QString &second) {
-                  const auto &a = occurrences.constFind(first)->row;
-                  const auto &b = occurrences.constFind(second)->row;
-                  if ((a.sourceStart >= 0) != (b.sourceStart >= 0))
-                    return a.sourceStart >= 0;
-                  if (a.sourceStart >= 0 && a.sourceStart != b.sourceStart)
-                    return a.sourceStart < b.sourceStart;
-                  if (a.url != b.url)
-                    return a.url < b.url;
-                  return first < second;
-                });
       QJsonArray snapshots;
-      for (const auto &id : group.occurrences) {
-        const auto &entry = occurrences.constFind(id).value();
-        auto data = occurrenceData(entry.row);
-        data.insert(QStringLiteral("id"), id);
-        data.insert(QStringLiteral("incoming"), entry.incoming);
-        snapshots.append(data);
+      if (loadedLinks.contains(group.id)) {
+        const auto ids = linkOccurrences.value(group.id);
+        for (const auto &id : ids) {
+          const auto &entry = occurrences.constFind(id).value();
+          auto data = occurrenceData(entry.row);
+          data.insert(QStringLiteral("id"), id);
+          data.insert(QStringLiteral("incoming"), entry.incoming);
+          snapshots.append(data);
+        }
+      } else {
+        for (const auto &entry : group.entries)
+          snapshots.append(edgeData(entry.row, entry.incoming));
       }
       edges.append(QJsonObject{
           {QStringLiteral("id"), group.id},
@@ -357,7 +442,6 @@ void GraphViewWindowController::rebuild() {
           {QStringLiteral("directed"), true},
           {QStringLiteral("topic"), QString()},
           {QStringLiteral("style"), QJsonObject{{QStringLiteral("vnoteOccurrences"), snapshots}}}});
-      linkOccurrences.insert(group.id, std::move(group.occurrences));
     }
     QVector<QJsonArray> children(knownNodes.size());
     for (qsizetype i = 1; i < knownNodes.size(); ++i)
@@ -377,6 +461,9 @@ void GraphViewWindowController::rebuild() {
     // Error display is not the retained exploration. Keep other caches and layout parents.
     neighborhoods.remove(rootId);
     processed.insert(rootId);
+    loadedLinks.clear();
+    linkOccurrences.clear();
+    occurrences.clear();
     nodes.append(QJsonObject{{QStringLiteral("id"), graphRoot},
                              {QStringLiteral("topic"), rootTopic},
                              {QStringLiteral("icons"), QJsonArray{QStringLiteral("\u25cb")}},
@@ -395,10 +482,16 @@ void GraphViewWindowController::rebuild() {
   m_nodes = std::move(knownNodes);
   m_nodeIndexes = std::move(nodeIndexes);
   m_neighborhoods = std::move(neighborhoods);
+  m_linkEdges = std::move(linkEdges);
+  m_linkEndpoints = std::move(linkEndpoints);
   m_linkOccurrences = std::move(linkOccurrences);
+  m_loadedLinks = std::move(loadedLinks);
+  ++m_cacheRevision;
   for (const auto &id : processed)
     m_pendingNodes.remove(id);
   m_dirty = error.isEmpty() && !m_pendingNodes.isEmpty();
+  if (!error.isEmpty() || !m_linkEdges.contains(m_selectedLink))
+    m_selectedLink.clear();
   if (!error.isEmpty() || !m_occurrences.contains(m_selectedOccurrence))
     m_selectedOccurrence.clear();
   m_building = false;
@@ -418,6 +511,46 @@ void GraphViewWindowController::rebuild() {
     scheduleRebuild();
 }
 
+void GraphViewWindowController::ensureLinkLoaded(const QString &p_linkId) const {
+  const QString linkIdCopy = p_linkId;
+  if (!m_queryError.isEmpty() || linkIdCopy.isEmpty() || m_loadedLinks.contains(linkIdCopy))
+    return;
+  const auto edgeIt = m_linkEdges.constFind(linkIdCopy);
+  if (edgeIt == m_linkEdges.cend())
+    return;
+  auto *service = m_services.get<NoteLinkService>();
+  if (!service)
+    return;
+  const auto entriesCopy = edgeIt.value();
+  const auto invalidation = m_invalidation;
+  const auto cacheRevision = m_cacheRevision;
+  const QPointer<const GraphViewWindowController> guard(this);
+  QVector<NoteLinkRow> rawRows;
+  QHash<QString, bool> dirByUrl;
+  rawRows.reserve(entriesCopy.size());
+  for (const auto &entry : entriesCopy) {
+    rawRows.append(entry.row);
+    dirByUrl.insert(entry.row.url, entry.incoming);
+  }
+  auto expanded = service->expandOccurrences(rawRows);
+  if (!guard || invalidation != m_invalidation || cacheRevision != m_cacheRevision)
+    return;
+  for (const auto &oldId : m_linkOccurrences.take(linkIdCopy))
+    m_occurrences.remove(oldId);
+  QStringList ids;
+  ids.reserve(expanded.size());
+  for (auto &row : expanded) {
+    const auto occId = occurrenceId(row);
+    const bool incoming = dirByUrl.value(row.url, false);
+    m_occurrences.insert(occId, {std::move(row), incoming});
+    ids.append(occId);
+  }
+  sortOccurrences(ids, m_occurrences);
+  m_linkOccurrences.insert(linkIdCopy, std::move(ids));
+  m_loadedLinks.insert(linkIdCopy);
+  ++m_cacheRevision;
+}
+
 const GraphViewWindowController::Occurrence *
 GraphViewWindowController::occurrence(const QString &p_id) const {
   if (!m_queryError.isEmpty())
@@ -427,7 +560,15 @@ GraphViewWindowController::occurrence(const QString &p_id) const {
 }
 
 QStringList GraphViewWindowController::occurrencesForLink(const QString &p_linkId) const {
-  return m_linkOccurrences.value(p_linkId);
+  const QString linkIdCopy = p_linkId;
+  const QPointer<const GraphViewWindowController> guard(this);
+  if (m_queryError.isEmpty() && m_linkEdges.contains(linkIdCopy) &&
+      !m_loadedLinks.contains(linkIdCopy)) {
+    ensureLinkLoaded(linkIdCopy);
+    if (!guard)
+      return {};
+  }
+  return m_linkOccurrences.value(linkIdCopy);
 }
 
 QString GraphViewWindowController::occurrenceText(const QString &p_id) const {
@@ -443,6 +584,14 @@ QString GraphViewWindowController::occurrenceText(const QString &p_id) const {
   if (!row.target.error.isEmpty())
     text += QLatin1Char('\n') + row.target.error;
   return text;
+}
+
+void GraphViewWindowController::setSelectedLink(const QString &p_linkId) {
+  const QString linkIdCopy = p_linkId;
+  m_selectedLink =
+      m_queryError.isEmpty() && m_linkEdges.contains(linkIdCopy) ? linkIdCopy : QString();
+  if (!m_selectedLink.isEmpty())
+    ensureLinkLoaded(m_selectedLink);
 }
 
 void GraphViewWindowController::selectOccurrence(const QString &p_id) {
@@ -510,7 +659,18 @@ void GraphViewWindowController::resumeMove() {
     return;
   const QPointer<GraphViewWindowController> guard(this);
   QString error;
-  const auto current = service->links(rootId, captured.incoming, &error);
+  const auto edges = service->linkEdges(rootId, captured.incoming, &error);
+  QVector<NoteLinkRow> matching;
+  if (error.isEmpty()) {
+    for (const auto &edge : edges) {
+      if (edge.sourceId == captured.row.sourceId && edge.targetId == captured.row.targetId &&
+          edge.url == captured.row.url) {
+        matching.append(edge);
+      }
+    }
+  }
+  const auto current =
+      error.isEmpty() ? service->expandOccurrences(matching) : QVector<NoteLinkRow>();
   if (!guard)
     return;
   bool unchanged = false;

@@ -835,8 +835,8 @@ void NoteLinkService::forgetBuffer(const QString &p_bufferId) {
   m_historyProviders.remove(p_bufferId);
 }
 
-QVector<NoteLinkRow> NoteLinkService::links(const QString &p_rootId, bool p_incoming,
-                                            QString *p_error) const {
+QVector<NoteLinkRow> NoteLinkService::linkEdges(const QString &p_rootId, bool p_incoming,
+                                                QString *p_error) const {
   if (p_error)
     p_error->clear();
   auto *notebooks = m_services.get<NotebookCoreService>();
@@ -854,6 +854,20 @@ QVector<NoteLinkRow> NoteLinkService::links(const QString &p_rootId, bool p_inco
     return {};
   }
   auto edges = notebooks->queryNoteLinks(p_rootId, p_incoming, p_error);
+  for (const auto &edge : edges) {
+    if (!edge.target.pendingTransferId.isEmpty())
+      m_pendingMoves.insert(edge.target.pendingTransferId,
+                            {edge.target.node.notebookId, edge.targetId});
+  }
+  return edges;
+}
+
+QVector<NoteLinkRow> NoteLinkService::expandOccurrences(const QVector<NoteLinkRow> &p_edges) const {
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  auto *buffers = m_services.get<BufferService>();
+  if (!notebooks || !buffers || p_edges.isEmpty()) {
+    return {};
+  }
   struct SourceSnapshot {
     QString text;
     QVector<NoteLinkOccurrence> occurrences;
@@ -861,8 +875,8 @@ QVector<NoteLinkRow> NoteLinkService::links(const QString &p_rootId, bool p_inco
   };
   QHash<NodeIdentifier, SourceSnapshot> snapshots;
   QVector<NoteLinkRow> result;
-  result.reserve(edges.size());
-  for (auto &edge : edges) {
+  result.reserve(p_edges.size());
+  for (const auto &edge : p_edges) {
     if (!edge.target.pendingTransferId.isEmpty())
       m_pendingMoves.insert(edge.target.pendingTransferId,
                             {edge.target.node.notebookId, edge.targetId});
@@ -912,11 +926,20 @@ QVector<NoteLinkRow> NoteLinkService::links(const QString &p_rootId, bool p_inco
       }
     }
     if (!found) {
-      edge.needsRefresh = true;
-      result.append(std::move(edge));
+      auto stale = edge;
+      stale.needsRefresh = true;
+      result.append(std::move(stale));
     }
   }
   return result;
+}
+
+QVector<NoteLinkRow> NoteLinkService::links(const QString &p_rootId, bool p_incoming,
+                                            QString *p_error) const {
+  const auto edges = linkEdges(p_rootId, p_incoming, p_error);
+  if (edges.isEmpty())
+    return {};
+  return expandOccurrences(edges);
 }
 
 void NoteLinkService::refreshNotebook(const QString &p_notebookId) {

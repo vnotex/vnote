@@ -197,10 +197,13 @@ GraphViewEditor::GraphViewEditor(ServiceLocator &p_services,
     cancelExpansion();
   });
   connect(this, &m3::qt::MindMapEditor::selectionChanged, this, [this]() {
+    const QPointer<GraphViewEditor> guard(this);
     ++m_selectionGeneration;
     cancelExpansion();
     if (!m_loadingProjection) {
       syncLocationState();
+      if (!guard)
+        return;
       scheduleExpansion();
     }
   });
@@ -311,18 +314,29 @@ bool GraphViewEditor::loadProjection(const QByteArray &p_json) {
   if (!guard)
     return false;
   syncLocationState();
+  if (!guard)
+    return false;
   m_loaded = true;
   return true;
 }
 
 void GraphViewEditor::syncLocationState() {
+  const QPointer<GraphViewEditor> guard(this);
+  const auto selectionGeneration = m_selectionGeneration;
   const auto link = selectedLinkId();
   if (link != m_locationId) {
     m_locationId = link;
     m_scrollOccurrence.clear();
     m_scrollOffset = 0;
   }
+  if (m_controller) {
+    m_controller->setSelectedLink(link);
+    if (!guard || selectionGeneration != m_selectionGeneration)
+      return;
+  }
   const auto ids = m_controller ? m_controller->occurrencesForLink(link) : QStringList();
+  if (!guard || selectionGeneration != m_selectionGeneration)
+    return;
   // Resolve before native factory publication and before the Window copies recovery state.
   // Node, group and empty selection have no occurrence or recovery authority.
   if (!ids.contains(m_selectedOccurrence))
@@ -334,18 +348,21 @@ void GraphViewEditor::syncLocationState() {
 }
 
 QWidget *GraphViewEditor::createLinkWidget(const QString &p_linkId) {
+  const QPointer<GraphViewEditor> guard(this);
+  const auto selectionGeneration = m_selectionGeneration;
   if (!m_controller || !m_controller->queryError().isEmpty())
     return nullptr;
   const auto ids = m_controller->occurrencesForLink(p_linkId);
+  if (!guard || !m_controller || !m_controller->queryError().isEmpty() ||
+      selectionGeneration != m_selectionGeneration || selectedLinkId() != p_linkId)
+    return nullptr;
   if (ids.isEmpty())
     return nullptr;
   auto *list = new GraphLocationsWidget;
-  list->setObjectName(QStringLiteral("graphLinkLocations"));
   list->setPalette(palette());
   list->viewport()->setPalette(palette());
   const auto controllerGeneration = m_controller->generation();
   const auto nativeGeneration = m_nativeGeneration;
-  const auto selectionGeneration = m_selectionGeneration;
   const QPointer<GraphViewEditor> editor(this);
   const QPointer<GraphLocationsWidget> widget(list);
   const auto current = [editor, widget, p_linkId, controllerGeneration, nativeGeneration,

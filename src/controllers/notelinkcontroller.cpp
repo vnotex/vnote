@@ -152,10 +152,18 @@ void NoteLinkController::activate(const QString &p_rootId, const NoteLinkRow &p_
     settings.m_anchor.clear();
     settings.m_searchHighlight = {};
     settings.m_sourcePosition = {};
-    // Re-query the selected relationship's current source passages before a normal open.
+    // Re-query only the selected relationship's current source passages before a normal open.
     // Never jump to a cached line that now belongs to a different occurrence.
     const QPointer<NoteLinkController> guard(this);
-    const auto fresh = links->links(p_rootId, true);
+    const auto edges = links->linkEdges(p_rootId, true);
+    QVector<NoteLinkRow> matching;
+    for (const auto &edge : edges) {
+      if (edge.sourceId == p_row.sourceId && edge.url == p_row.url &&
+          edge.targetId == p_row.targetId) {
+        matching.append(edge);
+      }
+    }
+    const auto fresh = links->expandOccurrences(matching);
     if (!guard)
       return;
     for (const auto &row : fresh) {

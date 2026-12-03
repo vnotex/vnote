@@ -149,7 +149,14 @@ public:
   void didReload(const QString &p_bufferId);
   void forgetBuffer(const QString &p_bufferId);
 
-  // Stable root identity; observational only, including canonical source snippets.
+  // Stable root identity; observational only.
+  // linkEdges() queries SQLite only without reading source note files.
+  QVector<NoteLinkRow> linkEdges(const QString &p_rootId, bool p_incoming,
+                                 QString *p_error = nullptr) const;
+  // Expand DB edges into canonical source occurrences by reading/parsing only
+  // the source files referenced by p_edges.
+  QVector<NoteLinkRow> expandOccurrences(const QVector<NoteLinkRow> &p_edges) const;
+  // Convenience wrapper combining linkEdges() and expandOccurrences().
   QVector<NoteLinkRow> links(const QString &p_rootId, bool p_incoming,
                              QString *p_error = nullptr) const;
   void refreshNotebook(const QString &p_notebookId);

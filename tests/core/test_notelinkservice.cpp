@@ -42,6 +42,7 @@ private slots:
   void protectedSourcesNeverCaptureAWriter();
   void autoSaveStopsAtMaxFailuresAndRecoversOnManualSave();
   void saveSucceedsWithMalformedUnrelatedFolderAndSyncSkipsWhenGateBusy();
+  void linkEdgesReadsNoSourceFilesUntilExpandOccurrences();
 
 private:
   QString create(const QString &p_name);
@@ -470,6 +471,36 @@ void TestNoteLinkService::saveSucceedsWithMalformedUnrelatedFolderAndSyncSkipsWh
   QVERIFY(m_links->syncBufferLinks(m_source));
   QCOMPARE(storedLinks().size(), 1);
   QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("targetId")).toString(), m_target);
+}
+
+void TestNoteLinkService::linkEdgesReadsNoSourceFilesUntilExpandOccurrences() {
+  edit(QStringLiteral("[one](target.md#a) [two](target.md#a)\n"), {1, 0, 1});
+  QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
+  const auto rootId = m_notebooks->getFileInfo(m_notebook, QStringLiteral("source.md"))
+                          .value(QStringLiteral("id"))
+                          .toString();
+  int captures = 0;
+  m_buffers->registerActiveWriter(m_source.id(), 1, [&]() {
+    ++captures;
+    return m_text;
+  });
+  const auto restore = qScopeGuard(
+      [&]() { m_buffers->registerActiveWriter(m_source.id(), 1, [this]() { return m_text; }); });
+  QString error;
+  const auto edges = m_links->linkEdges(rootId, false, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(edges.size(), 1);
+  QCOMPARE(captures, 0);
+  QVERIFY(edges.first().context.isEmpty());
+  QCOMPARE(edges.first().sourceStart, -1);
+
+  const auto expanded = m_links->expandOccurrences(edges);
+  QCOMPARE(captures, 1);
+  QCOMPARE(expanded.size(), 2);
+  QCOMPARE(expanded.first().context, m_text.trimmed());
+  QVERIFY(expanded.first().sourceStart >= 0);
+  QVERIFY(expanded.last().sourceStart > expanded.first().sourceStart);
 }
 
 QTEST_GUILESS_MAIN(TestNoteLinkService)
