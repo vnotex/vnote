@@ -105,6 +105,21 @@ new QWebChannel(qt.webChannelTransport,
             window.vxcore.setRenderedHtml(p_html, p_generation);
         });
 
+        if (adapter.baseUrlUpdated) {
+            adapter.baseUrlUpdated.connect(function(p_baseUrl) {
+                window.vxcore.setBaseUrl(p_baseUrl);
+            });
+        }
+
+        if (adapter.sectionNumberOptionsPushed) {
+            adapter.sectionNumberOptionsPushed.connect(function(p_options) {
+                const worker = window.vxcore.getWorker('sectionnumber');
+                if (worker && typeof worker.setPushedOptions === 'function') {
+                    worker.setPushedOptions(p_options);
+                }
+            });
+        }
+
         adapter.editLineNumberUpdated.connect(function(p_lineNumber) {
             window.vxcore.scrollToLine(p_lineNumber);
         });

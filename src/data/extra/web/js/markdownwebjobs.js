@@ -3,7 +3,9 @@
     let previewer = null;
     let turndown = null;
     let turndownLoadPromise = null;
-    const scriptFolderPath = document.currentScript ? Utils.parentFolder(document.currentScript.src) : '';
+    const scriptFolderPath = (document.currentScript && document.currentScript.src)
+        ? Utils.parentFolder(document.currentScript.src)
+        : (window.vxScriptFolderUrl || '');
     const jobs = window.vxWebJobs;
     const core = () => window.vxcore;
     const preview = () => {

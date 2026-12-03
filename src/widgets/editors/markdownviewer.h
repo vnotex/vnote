@@ -31,6 +31,8 @@ public:
 
   void setController(MarkdownViewWindowController *p_controller);
 
+  void setViewWindow(const ViewWindow2 *p_viewWindow2);
+
   MarkdownViewerContextInfo populateContextInfo() const;
 
   WebViewJobSession *jobSession() const;

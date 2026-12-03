@@ -54,7 +54,9 @@ class GraphRenderer extends VxWorker {
         this.initPendingForPass = false;
 
         // Used for loading scripts dynamically.
-        this.scriptFolderPath = Utils.parentFolder(document.currentScript.src);
+        this.scriptFolderPath = (document.currentScript && document.currentScript.src)
+            ? Utils.parentFolder(document.currentScript.src)
+            : (window.vxScriptFolderUrl || '');
 
         // Extra scripts that need to load dynamically.
         this.extraScripts = [];

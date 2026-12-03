@@ -26,6 +26,16 @@ const QStringList c_presentationLazyScripts = {QStringLiteral("web/js/reveal/rev
 const QStringList c_presentationStyles = {
     QStringLiteral("web/js/reveal/reset.css"), QStringLiteral("web/js/reveal/reveal.css"),
     QStringLiteral("web/js/reveal/black.css"), QStringLiteral("web/css/presentation.css")};
+// QWebEnginePage::setHtml() encodes HTML into a data: URL capped at 2 MiB - 30 bytes
+// after percent-encoding. Leave comfortable headroom for base tags and wrapper overhead.
+constexpr qsizetype c_maxSetHtmlEncodedBytes = (2 * 1024 * 1024) - 64 * 1024;
+
+bool isUnreservedDataUriByte(unsigned char p_byte) {
+  // Matches QByteArray::toPercentEncoding() (RFC 3986 unreserved set: ALPHA / DIGIT / - . _ ~).
+  return (p_byte >= 'A' && p_byte <= 'Z') || (p_byte >= 'a' && p_byte <= 'z') ||
+         (p_byte >= '0' && p_byte <= '9') || p_byte == '-' || p_byte == '.' || p_byte == '_' ||
+         p_byte == '~';
+}
 // Theme web.css uses flat, global scrollbar rules. Reuse those without importing
 // Markdown's body, typography or layout into the PDF viewer.
 QString pdfScrollBarStyles(QString p_webStyleContent) {
@@ -88,6 +98,39 @@ QString HtmlTemplateService::fillScriptTag(const QString &p_scriptFile) {
   auto url = PathUtils::pathToUrl(p_scriptFile);
   return QStringLiteral("<script type=\"text/javascript\" src=\"%1\"></script>\n")
       .arg(url.toString());
+}
+
+qsizetype HtmlTemplateService::percentEncodedUtf8Size(const QString &p_text) {
+  const QByteArray utf8 = p_text.toUtf8();
+  qsizetype total = 0;
+  for (const char ch : utf8) {
+    total += isUnreservedDataUriByte(static_cast<unsigned char>(ch)) ? 1 : 3;
+  }
+  return total;
+}
+
+QString HtmlTemplateService::fillScriptTagOrInline(const QString &p_scriptFile,
+                                                   qsizetype &p_remainingBudget) const {
+  if (p_scriptFile.isEmpty()) {
+    return QString();
+  }
+  const auto externalTag = fillScriptTag(p_scriptFile);
+  const auto content = readFile(p_scriptFile);
+  if (content.isEmpty() || content.contains(QStringLiteral("</script"), Qt::CaseInsensitive)) {
+    p_remainingBudget -= percentEncodedUtf8Size(externalTag);
+    return externalTag;
+  }
+  const auto url = QString::fromLatin1(PathUtils::pathToUrl(p_scriptFile).toEncoded());
+  const QString inlineTag =
+      QStringLiteral("<script type=\"text/javascript\">\n%1\n//# sourceURL=%2\n</script>\n")
+          .arg(content, url);
+  const qsizetype encodedSize = percentEncodedUtf8Size(inlineTag);
+  if (encodedSize <= p_remainingBudget) {
+    p_remainingBudget -= encodedSize;
+    return inlineTag;
+  }
+  p_remainingBudget -= percentEncodedUtf8Size(externalTag);
+  return externalTag;
 }
 
 void HtmlTemplateService::fillThemeStylesWithContent(QString &p_template,
@@ -287,11 +330,13 @@ void HtmlTemplateService::generatePdfViewerTemplate(const PdfViewerConfig &p_con
 void HtmlTemplateService::updateMarkdownViewerTemplate(const MarkdownEditorConfig &p_config,
                                                        const QString &p_webStyleContent,
                                                        bool p_force) {
-  if (!p_force && p_config.revision() == m_markdownViewerTemplate.m_revision) {
+  if (!p_force && p_config.revision() == m_markdownViewerTemplate.m_revision &&
+      p_webStyleContent == m_markdownViewerWebStyleContent) {
     return;
   }
 
   m_markdownViewerTemplate.m_revision = p_config.revision();
+  m_markdownViewerWebStyleContent = p_webStyleContent;
 
   const auto &viewerResource = p_config.getViewerResource();
   auto templateFile = resolveConfigFile(viewerResource.m_template);
@@ -321,24 +366,69 @@ void HtmlTemplateService::updateMarkdownViewerTemplate(const MarkdownEditorConfi
     opts.m_indentFirstLineEnabled = p_config.getIndentFirstLineEnabled();
     opts.m_codeBlockLineNumberEnabled = p_config.getCodeBlockLineNumberEnabled();
     opts.m_codeBlockLineWrapEnabled = p_config.getCodeBlockLineWrapEnabled();
+    QString optionsJs = opts.toJavascriptObject();
+    const auto vxcoreFile = resolveConfigFile(QStringLiteral("web/js/vxcore.js"));
+    if (!vxcoreFile.isEmpty()) {
+      auto scriptUrl = PathUtils::pathToUrl(vxcoreFile).toString();
+      const auto slash = scriptUrl.lastIndexOf(QLatin1Char('/'));
+      if (slash > 0) {
+        const auto folderUrl = scriptUrl.left(slash);
+        const auto encoded =
+            QString::fromUtf8(QJsonDocument(QJsonArray{folderUrl}).toJson(QJsonDocument::Compact));
+        optionsJs += QStringLiteral("\nwindow.vxScriptFolderUrl = %1[0];\n").arg(encoded);
+      }
+    }
     m_markdownViewerTemplate.m_template.replace(
-        QStringLiteral("/* VX_GLOBAL_OPTIONS_PLACEHOLDER */"), opts.toJavascriptObject());
+        QStringLiteral("/* VX_GLOBAL_OPTIONS_PLACEHOLDER */"), optionsJs);
+  }
+
+  // Budget inline scripts so the final HTML stays well under QWebEnginePage::setHtml()'s
+  // 2 MiB percent-encoded limit.
+  qsizetype remainingBudget =
+      c_maxSetHtmlEncodedBytes - percentEncodedUtf8Size(m_markdownViewerTemplate.m_template);
+
+  QString styles;
+  QString resourceScripts;
+  for (const auto &ele : viewerResource.m_resources) {
+    if (ele.m_enabled && !ele.isGlobal()) {
+      for (const auto &style : ele.m_styles) {
+        const auto tag = fillStyleTag(resolveConfigFile(style));
+        remainingBudget -= percentEncodedUtf8Size(tag);
+        styles += tag;
+      }
+    }
   }
 
   // Required viewer features, after configured dependencies even for older resource lists.
-  const auto scriptPlaceholder = QStringLiteral("<!-- VX_SCRIPTS_PLACEHOLDER -->");
-  const auto jobBridge = fillScriptTag(resolveConfigFile(QStringLiteral("web/js/webviewjobs.js")));
-  QString scripts = fillScriptTag(resolveConfigFile(QStringLiteral("web/js/typst.js")));
-  scripts += fillScriptTag(resolveConfigFile(QStringLiteral("web/js/markdownwebjobs.js")));
-  scripts += fillScriptTag(resolveConfigFile(QStringLiteral("web/js/sectionnumber.js")));
-  for (const auto &path : c_presentationScripts) {
-    scripts += fillScriptTag(resolveConfigFile(path));
-  }
   // The bridge exists before the viewer's channel handshake; handlers follow its workers.
-  m_markdownViewerTemplate.m_template.replace(scriptPlaceholder,
-                                              jobBridge + scriptPlaceholder + scripts);
-  // Presentation styles and reveal.js are loaded on demand by presentation.js.
-  fillResources(m_markdownViewerTemplate.m_template, viewerResource);
+  QString scripts = fillScriptTagOrInline(
+      resolveConfigFile(QStringLiteral("web/js/webviewjobs.js")), remainingBudget);
+  for (const auto &ele : viewerResource.m_resources) {
+    if (ele.m_enabled && !ele.isGlobal()) {
+      for (const auto &script : ele.m_scripts) {
+        resourceScripts += fillScriptTagOrInline(resolveConfigFile(script), remainingBudget);
+      }
+    }
+  }
+  scripts += resourceScripts;
+  scripts +=
+      fillScriptTagOrInline(resolveConfigFile(QStringLiteral("web/js/typst.js")), remainingBudget);
+  scripts += fillScriptTagOrInline(resolveConfigFile(QStringLiteral("web/js/markdownwebjobs.js")),
+                                   remainingBudget);
+  scripts += fillScriptTagOrInline(resolveConfigFile(QStringLiteral("web/js/sectionnumber.js")),
+                                   remainingBudget);
+  for (const auto &path : c_presentationScripts) {
+    scripts += fillScriptTagOrInline(resolveConfigFile(path), remainingBudget);
+  }
+
+  if (!styles.isEmpty()) {
+    m_markdownViewerTemplate.m_template.replace(QStringLiteral("<!-- VX_STYLES_PLACEHOLDER -->"),
+                                                styles);
+  }
+  if (!scripts.isEmpty()) {
+    m_markdownViewerTemplate.m_template.replace(QStringLiteral("<!-- VX_SCRIPTS_PLACEHOLDER -->"),
+                                                scripts);
+  }
 }
 
 const QString &HtmlTemplateService::getMarkdownViewerTemplate() const {

@@ -224,6 +224,20 @@ class MarkdownViewerCore extends VXCore {
         window.vxMarkdownAdapter.setReady(true);
     }
 
+    setBaseUrl(p_baseUrl) {
+        if (!document.head || typeof p_baseUrl !== 'string' || !p_baseUrl) {
+            return;
+        }
+        let base = document.head.querySelector('base');
+        if (!base) {
+            base = document.createElement('base');
+            document.head.insertBefore(base, document.head.firstChild);
+        }
+        base.setAttribute('href', p_baseUrl);
+        this.pendingData.lineNumber = -1;
+        this.pendingData.anchor = null;
+    }
+
     setRenderedHtml(p_html, p_generation) {
         // The producer token is opaque. Never derive document identity from a
         // source revision, an editor generation or a JavaScript counter.

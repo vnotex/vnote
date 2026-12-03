@@ -119,6 +119,14 @@ private:
   // Generate script tag for a file path.
   static QString fillScriptTag(const QString &p_scriptFile);
 
+  // Generate an inline script tag if content is safe and fits within @p_remainingBudget
+  // (measured in percent-encoded UTF-8 bytes for QWebEnginePage::setHtml's 2 MiB limit).
+  // Falls back to an external <script src="..."> tag otherwise.
+  QString fillScriptTagOrInline(const QString &p_scriptFile, qsizetype &p_remainingBudget) const;
+
+  // Estimate the percent-encoded UTF-8 byte length of @p_text (for setHtml budget).
+  static qsizetype percentEncodedUtf8Size(const QString &p_text);
+
   // Style/script tags for an already-built URL. @p_module emits type="module".
   static QString fillStyleTagForUrl(const QString &p_url);
 
@@ -137,6 +145,7 @@ private:
   QString m_pdfViewerWebStyleContent;
 
   Template m_markdownViewerTemplate;
+  QString m_markdownViewerWebStyleContent;
 };
 
 } // namespace vnotex

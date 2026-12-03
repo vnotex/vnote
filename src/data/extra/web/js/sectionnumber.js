@@ -3,22 +3,50 @@ class AutoSectionNumber extends VxWorker {
         super();
         this.name = 'sectionnumber';
         this.optionsBound = false;
+        this.pushedOptions = null;
+    }
+
+    setPushedOptions(p_options) {
+        this.pushedOptions = p_options || null;
+        if (this.vxcore && this.vxcore.contentContainer && this.vxcore.documentGeneration !== null) {
+            this.apply(this.vxcore.contentContainer, this.effectiveOptions());
+            if (this.vxcore.nodeLineMapper) {
+                this.vxcore.nodeLineMapper.updateHeadingNodes();
+            }
+        }
+    }
+
+    effectiveOptions() {
+        if (this.pushedOptions) {
+            return this.pushedOptions;
+        }
+        const adapter = window.vxMarkdownAdapter;
+        return adapter && adapter.sectionNumberOptions;
+    }
+
+    bindOptionsChanged() {
+        const adapter = window.vxMarkdownAdapter;
+        if (!this.optionsBound && adapter && adapter.sectionNumberOptionsChanged) {
+            adapter.sectionNumberOptionsChanged.connect(() => {
+                this.pushedOptions = null;
+                if (this.vxcore && this.vxcore.contentContainer
+                    && this.vxcore.documentGeneration !== null) {
+                    this.apply(this.vxcore.contentContainer, this.effectiveOptions());
+                    if (this.vxcore.nodeLineMapper) {
+                        this.vxcore.nodeLineMapper.updateHeadingNodes();
+                    }
+                }
+            });
+            this.optionsBound = true;
+        }
     }
 
     registerInternal() {
+        this.vxcore.on('ready', () => this.bindOptionsChanged());
         this.vxcore.on('basicMarkdownRendered', () => {
             try {
-                const adapter = window.vxMarkdownAdapter;
-                if (!this.optionsBound && adapter && adapter.sectionNumberOptionsChanged) {
-                    adapter.sectionNumberOptionsChanged.connect(() => {
-                        this.apply(this.vxcore.contentContainer, adapter.sectionNumberOptions);
-                        if (this.vxcore.contentContainer && this.vxcore.nodeLineMapper) {
-                            this.vxcore.nodeLineMapper.updateHeadingNodes();
-                        }
-                    });
-                    this.optionsBound = true;
-                }
-                this.apply(this.vxcore.contentContainer, adapter && adapter.sectionNumberOptions);
+                this.bindOptionsChanged();
+                this.apply(this.vxcore.contentContainer, this.effectiveOptions());
             } finally {
                 // Let the mapper publish decorated names before workFinished/anchor scrolling.
                 Promise.resolve().then(() => this.finishWork());

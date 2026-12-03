@@ -73,6 +73,7 @@
 #include <vtextedit/spellchecker.h>
 #include <vtextedit/typstruntime.h>
 #include <vxcore/vxcore.h>
+#include <widgets/editors/markdownviewerpool.h>
 #include <widgets/editors/markdownwebjobhost.h>
 #include <widgets/mainwindow2.h>
 #include <widgets/messageboxhelper.h>
@@ -748,6 +749,21 @@ int main(int argc, char *argv[]) {
         &webViewService, &QObject::destroyed, &hookManager,
         [&hookManager, webViewConfigHook]() { hookManager.removeAction(webViewConfigHook); });
 
+    // 1-slot warm MarkdownViewer pool for ordinary notes, destroyed before its borrowed profile.
+    MarkdownViewerPool markdownViewerPool(serviceLocator);
+    serviceLocator.registerService<MarkdownViewerPool>(&markdownViewerPool);
+    QObject::connect(&themeService, &ThemeService::themeChanged, &markdownViewerPool,
+                     [&markdownViewerPool]() { markdownViewerPool.invalidate(true); });
+    const auto viewerPoolConfigHook = hookManager.addAction(
+        HookNames::ConfigEditorChanged,
+        [&markdownViewerPool](HookContext &, const QVariantMap &) {
+          markdownViewerPool.invalidate(true);
+        },
+        0);
+    QObject::connect(
+        &markdownViewerPool, &QObject::destroyed, &hookManager,
+        [&hookManager, viewerPoolConfigHook]() { hookManager.removeAction(viewerPoolConfigHook); });
+
     // Initialize spell check dictionary search paths.
     // Legacy equivalent: MainWindow::setupSpellCheck().
     vte::SpellChecker::addDictionaryCustomSearchPaths(
@@ -906,6 +922,8 @@ int main(int argc, char *argv[]) {
     mainWindow.kickOffPostInit(cmdOptions.m_pathsToOpen, cmdOptions.m_detachedView,
                                cmdOptions.m_mode);
 
+    QObject::connect(&mainWindow, &MainWindow2::postInitFinished, &markdownViewerPool,
+                     [&markdownViewerPool]() { markdownViewerPool.scheduleWarmUp(); });
     // Register the native Service provider only now: the startup flow is
     // installed, so a request arriving immediately is queued by MainWindow2
     // until post-init completes. No-op off macOS.

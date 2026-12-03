@@ -1,7 +1,9 @@
 // A reversible view of the rendered reader DOM, not a second Markdown renderer.
 (function() {
     'use strict';
-    const scriptFolder = document.currentScript ? Utils.parentFolder(document.currentScript.src) : '';
+    const scriptFolder = (document.currentScript && document.currentScript.src)
+        ? Utils.parentFolder(document.currentScript.src)
+        : (window.vxScriptFolderUrl || '');
     const webFolder = scriptFolder ? Utils.parentFolder(scriptFolder) : '';
 
     class Presentation {

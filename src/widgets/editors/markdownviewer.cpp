@@ -150,6 +150,15 @@ void MarkdownViewer::setController(MarkdownViewWindowController *p_controller) {
   m_controller = p_controller;
 }
 
+void MarkdownViewer::setViewWindow(const ViewWindow2 *p_viewWindow2) {
+  Q_ASSERT(!m_protectedView);
+  m_viewWindow2 = p_viewWindow2;
+  if (m_jobSession) {
+    m_jobSession->setProperty("markdownJobBufferId",
+                              p_viewWindow2 ? p_viewWindow2->getBuffer().id() : QString());
+  }
+}
+
 MarkdownViewerContextInfo MarkdownViewer::populateContextInfo() const {
   MarkdownViewerContextInfo info;
   info.hasSelection = hasSelection();

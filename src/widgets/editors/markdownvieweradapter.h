@@ -88,6 +88,13 @@ public:
   const QString &documentGeneration() const { return m_generation; }
   bool isDocumentReady() const;
 
+  // Update <base href> on a warm viewer shell before HTML dispatch (ordered via pending actions).
+  void setBaseUrl(const QString &p_baseUrl);
+
+  // Push section-number options immediately via signal (bypasses QWebChannel's 50ms property
+  // batching).
+  void pushSectionNumberOptions();
+
   void scrollToPosition(const Position &p_pos);
 
   bool navigateToSourcePosition(const SourcePosition &p_position);
@@ -220,6 +227,10 @@ signals:
   // The toggle of the task list item at 0-based source line @p_lineNumber was
   // rejected; the web side should restore the checkbox state.
   void taskListToggleRejected(const QString &p_generation, int p_lineNumber);
+
+  void baseUrlUpdated(const QString &p_baseUrl);
+
+  void sectionNumberOptionsPushed(const QJsonObject &p_options);
 
   // Signals to be connected at cpp side.
 signals:

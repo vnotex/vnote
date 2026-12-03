@@ -89,6 +89,7 @@
 #include <widgets/editors/markdowneditor.h>
 #include <widgets/editors/markdownviewer.h>
 #include <widgets/editors/markdownvieweradapter.h>
+#include <widgets/editors/markdownviewerpool.h>
 #include <widgets/editors/markdownwebjobhost.h>
 #include <widgets/editors/previewhelper.h>
 #include <widgets/editors/statusbar.h>
@@ -375,6 +376,7 @@ private slots:
   void inactiveReadUnavailableActions();
   void inactiveProtectedResources();
   void printAfterReaderRestoration();
+  void warmViewerPoolAdoptionAndIsolation();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source);
@@ -3615,6 +3617,89 @@ void TestMarkdownViewWindowLazy::noteLinkOpeningReview() {
   QCoreApplication::processEvents();
   QCOMPARE(prompts, 1);
   driver.stop();
+}
+
+void TestMarkdownViewWindowLazy::warmViewerPoolAdoptionAndIsolation() {
+  auto pool = std::make_unique<MarkdownViewerPool>(m_services);
+  m_services.registerService(pool.get());
+  const auto unregisterPool = qScopeGuard([&]() {
+    m_services.registerService<MarkdownViewerPool>(nullptr);
+    pool.reset();
+  });
+
+  // 1. Warm up a spare shell and wait until it is ready.
+  pool->scheduleWarmUp(0);
+  QTRY_VERIFY_WITH_TIMEOUT(pool->isSpareReady(), 15000);
+  // Capture a JS sentinel on the warm spare to prove adoption reuses the exact shell without
+  // reload.
+  auto *readSpare = pool->spareForTesting();
+  QVERIFY(readSpare);
+  QCOMPARE(evaluate(readSpare->page(), QStringLiteral("window.__poolSentinel = 'read-warm';"))
+               .toString(),
+           QStringLiteral("read-warm"));
+
+  // 2. Opening an ordinary Read-mode note claims the exact warm spare, retargets <base href>
+  //    to the note's directory, and renders without reloading the shell.
+  auto note = openNote(QStringLiteral("pooled-read.md"), "# Pooled Heading\n\nBody text\n");
+  Window readWindow(m_services, note, nullptr, ViewWindowMode::Read);
+  showWindow(readWindow);
+  auto *viewer = readWindow.findChild<MarkdownViewer *>();
+  QCOMPARE(viewer, readSpare);
+  QTRY_VERIFY_WITH_TIMEOUT(viewer->adapter()->isDocumentReady(), 15000);
+  QVERIFY(viewer->isVisible());
+  const auto baseResult = evaluate(viewer->page(), QStringLiteral(R"JS(
+    ({ baseURI: document.baseURI, sentinel: window.__poolSentinel,
+       text: document.getElementById('vx-content').textContent.trim() })
+  )JS"))
+                              .toMap();
+  QCOMPARE(baseResult.value(QStringLiteral("sentinel")).toString(), QStringLiteral("read-warm"));
+  QVERIFY2(baseResult.value(QStringLiteral("baseURI"))
+               .toString()
+               .endsWith(QStringLiteral("/pooled-read.md")),
+           qPrintable(baseResult.value(QStringLiteral("baseURI")).toString()));
+  QVERIFY(baseResult.value(QStringLiteral("text"))
+              .toString()
+              .contains(QStringLiteral("Pooled Heading")));
+
+  // 3. EditOnly -> EditPreview: update config first, then warm a compatible spare so
+  //    handleEditorConfigChange() claims the warm shell instead of falling back to cold creation.
+  auto editNote = openNote(QStringLiteral("pooled-edit.md"), "# Edit Preview\n\nContent\n");
+  Window editWindow(m_services, editNote, nullptr, ViewWindowMode::Edit);
+  showWindow(editWindow);
+  markdownConfig().setEditViewMode(MarkdownEditorConfig::EditPreview);
+  pool->invalidate(true);
+  QTRY_VERIFY_WITH_TIMEOUT(pool->isSpareReady(), 15000);
+  auto *editSpare = pool->spareForTesting();
+  QVERIFY(editSpare);
+  QCOMPARE(evaluate(editSpare->page(), QStringLiteral("window.__poolSentinel = 'edit-warm';"))
+               .toString(),
+           QStringLiteral("edit-warm"));
+  editWindow.handleEditorConfigChange();
+  auto *previewViewer = editWindow.findChild<MarkdownViewer *>();
+  QCOMPARE(previewViewer, editSpare);
+  QTRY_VERIFY_WITH_TIMEOUT(previewViewer->adapter()->isDocumentReady(), 15000);
+  const auto editResult = evaluate(previewViewer->page(), QStringLiteral(R"JS(
+    ({ baseURI: document.baseURI, sentinel: window.__poolSentinel })
+  )JS"))
+                              .toMap();
+  QCOMPARE(editResult.value(QStringLiteral("sentinel")).toString(), QStringLiteral("edit-warm"));
+  QVERIFY2(editResult.value(QStringLiteral("baseURI"))
+               .toString()
+               .endsWith(QStringLiteral("/pooled-edit.md")),
+           qPrintable(editResult.value(QStringLiteral("baseURI")).toString()));
+
+  // 4. Encrypted/protected notes NEVER claim from the ordinary pool.
+  QTRY_VERIFY_WITH_TIMEOUT(pool->isSpareReady(), 15000);
+  auto *protectedCheckSpare = pool->spareForTesting();
+  QVERIFY(protectedCheckSpare);
+  auto secret = openProtectedNote("# Protected\n");
+  Window secretWindow(m_services, secret, nullptr, ViewWindowMode::Read);
+  showWindow(secretWindow);
+  QCOMPARE(pool->spareForTesting(), protectedCheckSpare);
+
+  // 5. Invalidation cleanly discards the spare; deferred teardown also leaves no crash.
+  pool->invalidate(false);
+  QVERIFY(!pool->hasSpare());
 }
 
 } // namespace tests

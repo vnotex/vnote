@@ -186,6 +186,10 @@ private:
 
   void initializeViewerPage();
 
+  void handleViewerReady();
+
+  void bindWarmViewerToBuffer();
+
   MarkdownHtmlOptions nativeRenderOptions() const;
   void updateNativeDocumentRetention();
   void invalidateNativeRender(bool p_suspend = false);

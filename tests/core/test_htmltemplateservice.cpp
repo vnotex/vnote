@@ -35,6 +35,7 @@ private slots:
   void testFillPdfResources_skipsDisabledAndGlobal();
   void testProtectedTemplate_bundledAllowlist();
   void testProtectedTemplate_invalidIdentityAndMissingBundleFailClosed();
+  void testFillScriptTagOrInline_inlinesSafeScriptsAndRespectsBudget();
 
 #ifdef VNOTE_TEST_WEB_TRANSLATIONS
   void testMarkdownWebGlobalOptions_headingFoldingBoolean();
@@ -359,6 +360,53 @@ void TestHtmlTemplateService::testProtectedTemplate_invalidIdentityAndMissingBun
                                                QStringLiteral("typst"), resources)
               .isEmpty());
   QVERIFY(resources.isEmpty());
+}
+
+void TestHtmlTemplateService::testFillScriptTagOrInline_inlinesSafeScriptsAndRespectsBudget() {
+  QTemporaryDir temp;
+  QVERIFY(temp.isValid());
+  auto writeFile = [&](const QString &p_name, const QByteArray &p_bytes, QString &p_outPath) {
+    p_outPath = temp.filePath(p_name);
+    QFile file(p_outPath);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(p_bytes), p_bytes.size());
+  };
+  QString safePath;
+  QString unsafePath;
+  QString bigPath;
+  writeFile(QStringLiteral("safe.js"), "window.__safe = 1;\n", safePath);
+  writeFile(QStringLiteral("unsafe.js"), "const s = '</ScRiPt><script>alert(1)</script>';\n",
+            unsafePath);
+  writeFile(QStringLiteral("big.js"), QByteArray(4096, 'a'), bigPath);
+
+  vnotex::HtmlTemplateService service(nullptr);
+  qsizetype budget = 2000;
+  const auto inlined = service.fillScriptTagOrInline(safePath, budget);
+  QVERIFY(inlined.contains(QStringLiteral("window.__safe = 1;")));
+  QVERIFY(inlined.contains(QStringLiteral("//# sourceURL=")));
+  QVERIFY(!inlined.contains(QStringLiteral("src=")));
+  QVERIFY(budget < 2000);
+
+  // Scripts containing </script (case-insensitive) fall back to external <script src=...>.
+  const auto fallbackUnsafe = service.fillScriptTagOrInline(unsafePath, budget);
+  QVERIFY(fallbackUnsafe.contains(QStringLiteral("src=\"file:")));
+  QVERIFY(!fallbackUnsafe.contains(QStringLiteral("alert(1)")));
+
+  // Scripts exceeding remaining percent-encoded budget fall back to external <script src=...>.
+  const auto fallbackBig = service.fillScriptTagOrInline(bigPath, budget);
+  QVERIFY(fallbackBig.contains(QStringLiteral("src=\"file:")));
+
+  // Verify percentEncodedUtf8Size matches QByteArray::toPercentEncoding() on punctuation + UTF-8.
+  const QString sample = QStringLiteral("function f(a, b) { return 'a/b;c=d&e?f#g 日本語'; }\n");
+  QCOMPARE(vnotex::HtmlTemplateService::percentEncodedUtf8Size(sample),
+           sample.toUtf8().toPercentEncoding().size());
+
+  // Boundary case: a punctuation-heavy script whose raw bytes fit but percent-encoded bytes do not.
+  QString punctPath;
+  writeFile(QStringLiteral("punct.js"), QByteArray(500, ';'), punctPath);
+  qsizetype tightBudget = 1200; // 500 raw bytes, but 1500+ percent-encoded bytes.
+  const auto fallbackPunct = service.fillScriptTagOrInline(punctPath, tightBudget);
+  QVERIFY(fallbackPunct.contains(QStringLiteral("src=\"file:")));
 }
 
 #ifdef VNOTE_TEST_WEB_TRANSLATIONS

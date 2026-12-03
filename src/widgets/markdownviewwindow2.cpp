@@ -97,6 +97,7 @@
 #include "editors/markdowneditor.h"
 #include "editors/markdownviewer.h"
 #include "editors/markdownvieweradapter.h"
+#include "editors/markdownviewerpool.h"
 #include "editors/markdownwebjobhost.h"
 #include "editors/plantumlhelper.h"
 #include "editors/previewhelper.h"
@@ -1496,17 +1497,34 @@ bool MarkdownViewWindow2::setupViewer() {
   }
   perf.checkpoint("html_template_done");
 
-  // Create adapter and viewer.
-  auto *adapterObj = new MarkdownViewerAdapter(getServices(), this);
-
   auto bgColor = getServices().get<ThemeService>()->getBaseBackground();
   auto zoomFactor = m_rebindingBuffer && !m_inactiveReaderState.m_splitterSizes.isEmpty()
                         ? m_inactiveReaderState.m_zoomFactor
                         : configMgr->getSessionConfig().getMarkdownZoomFactorInReadMode();
 
-  m_viewer = new MarkdownViewer(adapterObj, this, getServices(), bgColor, zoomFactor, this,
-                                m_protectedView ? m_protectedView->page.profile : nullptr);
-  perf.checkpoint("webengine_constructed");
+  bool claimedFromPool = false;
+  if (!m_protectedView) {
+    if (auto *pool = getServices().get<MarkdownViewerPool>()) {
+      m_viewer = pool->take(this, bgColor, zoomFactor);
+      if (m_viewer) {
+        claimedFromPool = true;
+        m_viewer->setParent(this);
+      } else {
+        pool->scheduleWarmUp();
+      }
+    }
+  }
+
+  MarkdownViewerAdapter *adapterObj = nullptr;
+  if (claimedFromPool) {
+    adapterObj = m_viewer->adapter();
+    perf.checkpoint("webengine_claimed_from_pool");
+  } else {
+    adapterObj = new MarkdownViewerAdapter(getServices(), this);
+    m_viewer = new MarkdownViewer(adapterObj, this, getServices(), bgColor, zoomFactor, this,
+                                  m_protectedView ? m_protectedView->page.profile : nullptr);
+    perf.checkpoint("webengine_constructed");
+  }
   if (m_protectedView) {
     auto *profiles = getServices().get<WebEngineProfileService>();
     auto *profile = m_protectedView->page.profile;
@@ -1536,7 +1554,7 @@ bool MarkdownViewWindow2::setupViewer() {
   // in the QSplitter while WebEngine loads the HTML template.
   m_viewer->hide();
 
-  m_viewerPageInitialized = false;
+  m_viewerPageInitialized = claimedFromPool;
   m_viewerBufferRevision = -1;
   m_webJobs->setPreferredSession(m_viewer->jobSession());
 
@@ -1553,6 +1571,29 @@ bool MarkdownViewWindow2::setupViewer() {
     }
   });
   connectViewerSignals();
+  if (claimedFromPool) {
+    // Bind this buffer's base URL, syntax theme, and section-number options immediately
+    // so both Read and EditPreview (which skips syncViewerFromBuffer when initialized)
+    // render against the note's real base URL and options.
+    bindWarmViewerToBuffer();
+    if (adapterObj->isReady()) {
+      NoteOpenTrace::currentContext().mark("markdown.shell_ready");
+      m_viewerReady = true;
+      applyReadableWidth();
+      if (m_restoreReaderStatePending && !m_inactiveReaderState.m_splitterSizes.isEmpty()) {
+        m_splitter->setSizes(m_inactiveReaderState.m_splitterSizes);
+      }
+      // Complete any deferred readiness work (visibility/presentation) after the caller
+      // finishes its own mode/splitter setup, avoiding reentrant setEditViewMode().
+      const QPointer<MarkdownViewer> viewerGuard(m_viewer);
+      const auto bufGen = getBufferGeneration();
+      QTimer::singleShot(0, this, [this, viewerGuard, bufGen]() {
+        if (viewerGuard && m_viewer == viewerGuard.data() && bufGen == getBufferGeneration()) {
+          handleViewerReady();
+        }
+      });
+    }
+  }
   return true;
 }
 
@@ -1698,27 +1739,8 @@ void MarkdownViewWindow2::connectViewerSignals() {
               openTrace.mark("markdown.shell_ready");
               reported = true;
             }
-            m_viewerReady = true;
-            applyReadableWidth();
-            if (isReadMode()) {
-              m_viewer->show();
-            }
-            if (m_mode == ViewWindowMode::Edit && !m_editorImageRequest) {
-              setEditViewMode(m_editViewMode);
-            }
-            if (!m_editorImageRequest && m_protectedView &&
-                !m_protectedView->splitterSizesOnReady.isEmpty()) {
-              // Live-preview readiness distributes panes; preserve a theme reload's ratio
-              // afterward.
-              m_splitter->setSizes(m_protectedView->splitterSizesOnReady);
-              m_protectedView->splitterSizesOnReady.clear();
-            }
-            if (m_restoreReaderStatePending && !m_inactiveReaderState.m_splitterSizes.isEmpty()) {
-              m_splitter->setSizes(m_inactiveReaderState.m_splitterSizes);
-            }
-            requestPresentationWhenReady();
+            handleViewerReady();
           });
-
   connect(adapterObj, &MarkdownViewerAdapter::workFailed, this,
           [this, current](const QString &p_error) {
             if (!current()) {
@@ -3405,6 +3427,58 @@ void MarkdownViewWindow2::initializeViewerPage() {
     }
     m_viewer->setHtml(html, baseUrl);
   }
+}
+
+void MarkdownViewWindow2::handleViewerReady() {
+  if (!m_viewer || !m_sourceAvailable || !m_viewerPageInitialized || m_readerResourcesSuspended ||
+      m_readerLifecycleClosing) {
+    return;
+  }
+  m_viewerReady = true;
+  applyReadableWidth();
+  if (isReadMode()) {
+    m_viewer->show();
+  }
+  if (m_mode == ViewWindowMode::Edit && !m_editorImageRequest) {
+    setEditViewMode(m_editViewMode);
+  }
+  if (!m_editorImageRequest && m_protectedView &&
+      !m_protectedView->splitterSizesOnReady.isEmpty()) {
+    // Live-preview readiness distributes panes; preserve a theme reload's ratio
+    // afterward.
+    m_splitter->setSizes(m_protectedView->splitterSizesOnReady);
+    m_protectedView->splitterSizesOnReady.clear();
+  }
+  if (m_restoreReaderStatePending && !m_inactiveReaderState.m_splitterSizes.isEmpty()) {
+    m_splitter->setSizes(m_inactiveReaderState.m_splitterSizes);
+  }
+  requestPresentationWhenReady();
+}
+
+void MarkdownViewWindow2::bindWarmViewerToBuffer() {
+  Q_ASSERT(m_viewer && !m_protectedView);
+  m_viewer->jobSession()->setProperty("markdownJobBufferId", getBuffer().id());
+  m_viewer->jobSession()->setProperty("markdownJobProtected", false);
+  auto *themeService = getServices().get<ThemeService>();
+  adapter()->setSyntaxHighlightTheme(
+      vte::SyntaxHighlighting::resolveTheme(themeService->getMarkdownEditorHighlightTheme(),
+                                            qGray(themeService->getBaseBackground().rgb()) < 128));
+  QString baseHref = QStringLiteral("about:blank");
+  if (getBuffer().isMemoryBacked()) {
+    const auto base = getBuffer().getResourceBasePath();
+    if (!base.isEmpty()) {
+      baseHref = QUrl::fromLocalFile(base + QLatin1Char('/')).toString();
+    }
+  } else {
+    const auto resolved = getBuffer().resolvedPath();
+    if (!resolved.isEmpty()) {
+      baseHref = PathUtils::pathToUrl(resolved).toString();
+    }
+  }
+  adapter()->setBaseUrl(baseHref);
+  // Push section-number options explicitly so they arrive before htmlUpdated,
+  // bypassing QWebChannel's 50ms property-update batching interval.
+  adapter()->pushSectionNumberOptions();
 }
 
 MarkdownHtmlOptions MarkdownViewWindow2::nativeRenderOptions() const {

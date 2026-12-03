@@ -305,6 +305,25 @@ void MarkdownViewerAdapter::activateLink(const QString &p_generation, const QStr
   }
 }
 
+void MarkdownViewerAdapter::setBaseUrl(const QString &p_baseUrl) {
+  if (p_baseUrl.isEmpty()) {
+    return;
+  }
+  if (isReady()) {
+    emit baseUrlUpdated(p_baseUrl);
+  } else {
+    pendAction([this, p_baseUrl]() { emit baseUrlUpdated(p_baseUrl); });
+  }
+}
+
+void MarkdownViewerAdapter::pushSectionNumberOptions() {
+  if (isReady()) {
+    emit sectionNumberOptionsPushed(getSectionNumberOptions());
+  } else {
+    pendAction([this]() { emit sectionNumberOptionsPushed(getSectionNumberOptions()); });
+  }
+}
+
 void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString &p_html,
                                             int p_lineNumber, const QByteArray &p_source) {
   if (p_generation.isEmpty()) {

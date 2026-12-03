@@ -77,6 +77,7 @@ target_sources(vnote PRIVATE
     editors/markdowntablehelper.cpp editors/markdowntablehelper.h
     editors/markdownviewer.cpp editors/markdownviewer.h
     editors/markdownvieweradapter.cpp editors/markdownvieweradapter.h
+    editors/markdownviewerpool.cpp editors/markdownviewerpool.h
     editors/markdownwebjobhost.cpp editors/markdownwebjobhost.h
     editors/mindmapeditor.cpp editors/mindmapeditor.h
     editors/graphvieweditor.cpp editors/graphvieweditor.h

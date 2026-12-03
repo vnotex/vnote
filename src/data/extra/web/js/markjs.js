@@ -1,4 +1,6 @@
-const c_markJsScriptFolder = document.currentScript ? Utils.parentFolder(document.currentScript.src) : '';
+const c_markJsScriptFolder = (document.currentScript && document.currentScript.src)
+    ? Utils.parentFolder(document.currentScript.src)
+    : (window.vxScriptFolderUrl || '');
 
 class MarkJs {
     constructor(p_adapter, p_container) {

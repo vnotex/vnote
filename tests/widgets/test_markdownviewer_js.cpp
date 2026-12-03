@@ -405,6 +405,7 @@ private slots:
   void testPresentation_cancellationRenderAndExport();
   void testPresentation_lazyLoadAndCancellationDuringLoad();
   void testMarkJs_lazyLoadCoalescingAndClear();
+  void testWarmShell_setBaseUrlAndScriptFolderFallback();
   void testNavigation_visibleRectangles_data();
   void testNavigation_visibleRectangles();
   void testNavigation_staleSnapshots();
@@ -1805,6 +1806,60 @@ return {
   QCOMPARE(results.at(0).toObject().value(QStringLiteral("texts")).toArray(),
            QJsonArray({QStringLiteral("gamma")}));
   QCOMPARE(results.at(0).toObject().value(QStringLiteral("total")).toInt(), 1);
+}
+
+void TestMarkdownViewerJs::testWarmShell_setBaseUrlAndScriptFolderFallback() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page, false);
+  QString error;
+  const auto markJsSource = readFile(webDir() + QStringLiteral("/js/markjs.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  const auto jsFolderUrl = QUrl::fromLocalFile(webDir() + QStringLiteral("/js")).toString();
+
+  QJsonObject result;
+  const QJsonObject payload{{QStringLiteral("markJsSource"), markJsSource},
+                            {QStringLiteral("jsFolderUrl"), jsFolderUrl}};
+  evaluateNavigation(
+      page,
+      QStringLiteral(R"JS(
+const payload = %1;
+// 1. setBaseUrl updates <base href> so relative links and images resolve to the new note dir.
+vxcore.setBaseUrl('file:///notes/folder-a/note1.md');
+const baseA = document.baseURI;
+const resolvedA = new URL('img/pic.png', document.baseURI).href;
+vxcore.setBaseUrl('file:///notes/folder-b/note2.md');
+const baseB = document.baseURI;
+const resolvedB = new URL('img/pic.png', document.baseURI).href;
+const baseCount = document.head.querySelectorAll('base').length;
+
+// 2. Inlined scripts (document.currentScript.src === '') fall back to window.vxScriptFolderUrl.
+window.vxScriptFolderUrl = payload.jsFolderUrl;
+window.__loadedSrcs = [];
+Utils.loadScript = function(src, cb) { window.__loadedSrcs.push(src); if (cb) cb(); };
+vxcore.showFindResult = function() {};
+const s = document.createElement('script');
+s.textContent = payload.markJsSource;
+document.head.appendChild(s);
+s.remove();
+const searcher = new MarkJs(vxcore, vxcore.contentContainer);
+searcher.findText(['needle'], {caseSensitive: false, wholeWordOnly: false, regularExpression: false, findBackward: false}, -1);
+return {baseA, resolvedA, baseB, resolvedB, baseCount, loadedSrcs: window.__loadedSrcs};
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact))),
+      result);
+  QCOMPARE(result.value(QStringLiteral("baseA")).toString(),
+           QStringLiteral("file:///notes/folder-a/note1.md"));
+  QCOMPARE(result.value(QStringLiteral("resolvedA")).toString(),
+           QStringLiteral("file:///notes/folder-a/img/pic.png"));
+  QCOMPARE(result.value(QStringLiteral("baseB")).toString(),
+           QStringLiteral("file:///notes/folder-b/note2.md"));
+  QCOMPARE(result.value(QStringLiteral("resolvedB")).toString(),
+           QStringLiteral("file:///notes/folder-b/img/pic.png"));
+  QCOMPARE(result.value(QStringLiteral("baseCount")).toInt(), 1);
+  const auto loadedSrcs = result.value(QStringLiteral("loadedSrcs")).toArray();
+  QCOMPARE(loadedSrcs.size(), 1);
+  QCOMPARE(loadedSrcs.at(0).toString(), jsFolderUrl + QStringLiteral("/mark.js/mark.min.js"));
 }
 
 void TestMarkdownViewerJs::testNavigation_visibleRectangles_data() {
