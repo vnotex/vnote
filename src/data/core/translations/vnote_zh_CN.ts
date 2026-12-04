@@ -4990,6 +4990,10 @@ Trust is remembered until you close this notebook.</source>
         <source>No search results</source>
         <translation>无搜索结果</translation>
     </message>
+    <message>
+        <source>Search results</source>
+        <translation>搜索结果</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::MainWindow2</name>
@@ -11296,6 +11300,18 @@ The legacy notebook would be kept for data backup.</source>
         <location line="+3"/>
         <source>Replacement edits in notes opened for recovery remain unsaved. Review the details and save those notes manually.</source>
         <translation>为恢复而打开的笔记中，替换所做的修改仍未保存。请查看详细信息并手动保存这些笔记。</translation>
+    </message>
+    <message>
+        <source>Filters</source>
+        <translation>筛选</translation>
+    </message>
+    <message>
+        <source>Filters (active)</source>
+        <translation>筛选（已启用）</translation>
+    </message>
+    <message>
+        <source>Location List</source>
+        <translation>位置列表</translation>
     </message>
 </context>
 <context>

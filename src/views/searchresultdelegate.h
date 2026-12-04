@@ -12,7 +12,7 @@ class SearchResultDelegate : public QStyledItemDelegate {
   Q_OBJECT
 
 public:
-  explicit SearchResultDelegate(QWidget *p_parent = nullptr);
+  explicit SearchResultDelegate(QWidget *p_parent = nullptr, bool p_compact = false);
   ~SearchResultDelegate() override;
 
   void paint(QPainter *p_painter, const QStyleOptionViewItem &p_option,
@@ -21,6 +21,8 @@ public:
   QSize sizeHint(const QStyleOptionViewItem &p_option, const QModelIndex &p_index) const override;
 
 private:
+  const bool m_compact;
+
   // Paint a file-level result row (bold name + match count badge)
   void paintFileResult(QPainter *p_painter, const QStyleOptionViewItem &p_option,
                        const QModelIndex &p_index) const;

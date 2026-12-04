@@ -7,7 +7,7 @@
 body {
     --vx-plantuml-preview-background: transparent;
     margin: 0 auto;
-    font-family: "YaHei Consolas Hybrid", "Segoe UI", Helvetica, sans-serif, Tahoma, Arial, Geneva, Georgia, Palatino, "Times New Roman", "冬青黑体", "Microsoft YaHei", "微软雅黑", "Microsoft YaHei UI", "WenQuanYi Micro Hei", "文泉驿雅黑", Dengxian, "等线体", STXihei, "华文细黑", "Liberation Sans", "Droid Sans", NSimSun, "新宋体", SimSun, "宋体";
+    font-family: "YaHei Consolas Hybrid", "Segoe UI", Helvetica, sans-serif, Tahoma, Arial, Geneva, Georgia, Palatino, "Times New Roman", "PingFang SC", "冬青黑体", "Microsoft YaHei", "微软雅黑", "Microsoft YaHei UI", "WenQuanYi Micro Hei", "文泉驿雅黑", Dengxian, "等线体", STXihei, "华文细黑", "Liberation Sans", "Droid Sans", NSimSun, "新宋体", SimSun, "宋体";
     color: @base#content#fg;
     line-height: 1.5;
     padding: 15px;
@@ -108,7 +108,7 @@ pre {
 }
 
 code {
-    font-family: "YaHei Consolas Hybrid", Consolas, Monaco, Monospace, Courier;
+    font-family: "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, Monospace, Courier;
     color: @palette#fg_inline_code;
     word-break: break-word;
 }
@@ -120,7 +120,7 @@ pre code {
     color: @palette#fg_code_block;
     background-color: @palette#bg_code_block;
     line-height: 1.5;
-    font-family: "YaHei Consolas Hybrid", Consolas, Monaco, Monospace, Courier;
+    font-family: "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, Monospace, Courier;
     white-space: pre;
     -moz-tab-size: 4;
     -o-tab-size: 4;
