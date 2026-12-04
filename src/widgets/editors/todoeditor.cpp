@@ -330,6 +330,27 @@ public:
       planned.moveTo(x, 7);
       planned.lineTo(x, 17);
     }
+    auto &all = m_icons[static_cast<int>(TodoViewKind::All)];
+    all.moveTo(19, 7);
+    all.lineTo(19, 4);
+    all.arcTo(QRectF(17, 3, 2, 2), 0, 90);
+    all.lineTo(5, 3);
+    all.arcTo(QRectF(3, 3, 4, 4), 90, 180);
+    all.lineTo(20, 7);
+    all.arcTo(QRectF(19, 7, 2, 2), 90, -90);
+    all.lineTo(21, 12);
+    all.lineTo(18, 12);
+    all.arcTo(QRectF(16, 12, 4, 4), 90, 180);
+    all.lineTo(21, 16);
+    all.arcTo(QRectF(20, 14, 2, 2), 270, 90);
+    all.lineTo(22, 13);
+    all.arcTo(QRectF(20, 12, 2, 2), 0, 90);
+    all.moveTo(3, 5);
+    all.lineTo(3, 19);
+    all.arcTo(QRectF(3, 17, 4, 4), 180, 90);
+    all.lineTo(20, 21);
+    all.arcTo(QRectF(19, 19, 2, 2), 270, 90);
+    all.lineTo(21, 16);
     auto &home = m_icons[static_cast<int>(TodoViewKind::Tasks)];
     home.moveTo(3, 11);
     home.lineTo(12, 2);
@@ -361,6 +382,8 @@ public:
           QColor(p_theme->paletteColor(QStringLiteral("base#error#fg")));
       m_iconColors[static_cast<int>(TodoViewKind::Planned)] =
           QColor(p_theme->paletteColor(QStringLiteral("base#success#fg")));
+      m_iconColors[static_cast<int>(TodoViewKind::All)] =
+          QColor(p_theme->paletteColor(QStringLiteral("base#info#fg")));
       m_iconColors[static_cast<int>(TodoViewKind::Tasks)] = m_foreground;
       p_view->viewport()->update();
     };
