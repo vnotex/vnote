@@ -256,16 +256,19 @@ private slots:
     const auto baseHeadingSize = headingSize(editor);
     editor.setFontPointSize(baseSize + 3);
     QTRY_COMPARE(edit->font().pointSize(), baseSize + 3);
+    QTRY_COMPARE(edit->viewport()->font().pointSize(), baseSize + 3);
+    QCOMPARE(edit->viewport()->font().family(), edit->font().family());
     QTRY_COMPARE(headingSize(editor), baseHeadingSize + 3);
     QCOMPARE(peer.editorFontPointSize(), baseSize);
     editor.setFontPointSize(baseSize + 3);
     QCOMPARE(editor.editorFontPointSize(), baseSize + 3);
     editor.setFontPointSize(1);
     QCOMPARE(editor.editorFontPointSize(), 2);
+    QTRY_COMPARE(edit->viewport()->font().pointSize(), 2);
     editor.setFontPointSize(0);
     QCOMPARE(editor.editorFontPointSize(), baseSize);
+    QTRY_COMPARE(edit->viewport()->font().pointSize(), baseSize);
     QTRY_COMPARE(headingSize(editor), baseHeadingSize);
-
     // Setting the current size must still pin it when the next theme has a different base.
     editor.setFontPointSize(baseSize);
     editor.setReadOnly(true);
@@ -273,6 +276,12 @@ private slots:
       theme.switchTheme(name);
       theme.refreshCurrentTheme();
       QTRY_COMPARE(edit->font().pointSize(), baseSize);
+      QTRY_COMPARE(edit->viewport()->font().pointSize(), baseSize);
+      QCOMPARE(edit->viewport()->font().family(), edit->font().family());
+      const QColor placeholder = edit->viewport()->palette().color(QPalette::PlaceholderText);
+      const QColor textColor = edit->palette().color(QPalette::Text);
+      QCOMPARE(placeholder.rgb(), textColor.rgb());
+      QCOMPARE(placeholder.alpha(), 128);
       QTRY_VERIFY(headingSize(peer) > 0);
       QTRY_COMPARE(headingSize(editor), headingSize(peer) + baseSize - peer.editorFontPointSize());
       QCOMPARE(editor.toPlainText(), text);
