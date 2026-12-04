@@ -766,9 +766,8 @@ add/remove intent, but an addition uses the local date at execution, even before
 The details mark is checkable, theme-aware and disabled in Read; its tooltip and
 accessible name describe Add/Remove. There is no full-width My Day button.
 Details use 12px outer margins and section gaps, padded title/step inputs and icon actions,
-and a full-width due-date row with 12px padding. Quick-add uses a matching padded input
-and Add button; control heights are minimums, not fixed text-clipping heights. The Markdown
-note has a 144px minimum height and expands to fill the remaining space above the bottom footer;
+and a full-width due-date row with 12px padding. Quick-add uses a matching padded input;
+control heights are minimums, not fixed text-clipping heights. The Markdown
 long notes scroll inside the editor and long detail content scrolls in the existing outer pane.
 The dynamic step layout enforces its minimum content size. `SessionConfig` owns the shared
 `stateGeometry.todoEditor` preferred `listsWidth` and `detailsWidth` (260px and 320px by default).
@@ -1015,8 +1014,8 @@ marks, Ctrl+T and context menus use `TodoViewWindowController::setTaskInMyDay()`
 the projection after committing the captured intent. Unfiltered My Day quick-add captures its
 draft and destination, then refreshes to its execution date before insertion so the new task
 remains visible and selected. Explicit date fields in `addTask()` / `updateTask()` stay literal.
-Quick-add places icon-only Select List and Add Due Date buttons between the task input and Add,
-with the effective list/date in their tooltips. Their menus change only the draft; the calendar
+Quick-add places icon-only Select List and Add Due Date buttons after the task input (no Add button;
+Enter submits), with the effective list/date in their tooltips. Their menus change only the draft; the calendar
 requires OK. A chosen date applies in every view; only unfiltered Planned requires one.
 Search results hide the entire quick-add row, including its action buttons. Clearing search/tag
 filters restores the row without losing its task text, explicit list choice or due date.

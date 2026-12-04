@@ -743,13 +743,9 @@ void TodoEditor::createUi() {
     button->setToolButtonStyle(Qt::ToolButtonIconOnly);
     button->setStyleSheet(QStringLiteral("QToolButton { padding: 8px; }"));
   }
-  m_addButton = named(new QPushButton(tr("Add"), m_taskPane), "todoAddButton", tr("Add task"));
-  m_addButton->setStyleSheet(
-      QStringLiteral("QPushButton { padding: 10px 16px; min-height: 20px; min-width: 0; }"));
   add->addWidget(m_addTask, 1);
   add->addWidget(m_selectList);
   add->addWidget(m_addDue);
-  add->addWidget(m_addButton);
   tasksLayout->addLayout(add);
   perf.checkpoint("task_controls_done");
   refreshIcons();
@@ -864,9 +860,7 @@ void TodoEditor::createUi() {
   });
   connect(m_selectList, &QToolButton::clicked, this, &TodoEditor::showQuickAddListMenu);
   connect(m_addDue, &QToolButton::clicked, this, &TodoEditor::showQuickAddDueMenu);
-  connect(m_addTask, &QLineEdit::textChanged, this, [this]() { refreshQuickAdd(); });
   connect(m_addTask, &QLineEdit::returnPressed, this, &TodoEditor::addTask);
-  connect(m_addButton, &QPushButton::clicked, this, &TodoEditor::addTask);
 }
 
 void TodoEditor::refreshHeadingFont() {
@@ -1391,6 +1385,18 @@ void TodoEditor::refreshSteps(const TodoItem *p_item, bool p_reset) {
   m_steps->setVisible(count > 0);
 }
 
+bool TodoEditor::canQuickAdd() const {
+  if (!m_controller || !canMutate()) {
+    return false;
+  }
+  const auto &projection = m_controller->getProjection();
+  const bool filtered = !projection.m_search.isEmpty() || !projection.m_tag.isEmpty();
+  if (filtered || m_addTask->text().trimmed().isEmpty()) {
+    return false;
+  }
+  return projection.m_view != TodoViewKind::Planned || m_addDueDate.isValid();
+}
+
 void TodoEditor::refreshQuickAdd() {
   const auto *projection = m_controller ? &m_controller->getProjection() : nullptr;
   const bool filtered =
@@ -1399,13 +1405,10 @@ void TodoEditor::refreshQuickAdd() {
   m_addTask->setVisible(!filtered);
   m_selectList->setVisible(!filtered);
   m_addDue->setVisible(!filtered);
-  m_addButton->setVisible(!filtered);
   const bool writable = !filtered && canMutate();
   m_selectList->setEnabled(writable);
   m_addDue->setEnabled(writable);
   m_addTask->setEnabled(writable);
-  m_addButton->setEnabled(writable && !m_addTask->text().trimmed().isEmpty() &&
-                          (!planned || m_addDueDate.isValid()));
   const auto destination = quickAddDestination();
   const auto *list = !m_controller           ? nullptr
                      : destination.isEmpty() ? m_controller->getDocument().defaultTaskList()
@@ -1901,7 +1904,7 @@ void TodoEditor::updateTask(const Update &p_update, QWidget *p_typingField) {
 }
 
 void TodoEditor::addTask() {
-  if (!m_addButton->isEnabled() || !m_controller) {
+  if (!canQuickAdd()) {
     return;
   }
   const auto &projection = m_controller->getProjection();

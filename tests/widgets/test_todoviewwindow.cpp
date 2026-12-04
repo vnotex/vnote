@@ -1635,15 +1635,14 @@ void TestTodoViewWindow::quickAddDestination() {
   QCOMPARE(input->text(), title);
   if (projection == QLatin1String("search") || projection == QLatin1String("tag")) {
     auto *due = control<QToolButton>(window, "todoAddDueDate");
-    auto *add = control<QPushButton>(window, "todoAddButton");
-    QVERIFY(due && add);
-    QVERIFY(input->isHidden() && destination->isHidden() && due->isHidden() && add->isHidden());
-    QVERIFY(!input->isEnabled() && !destination->isEnabled() && !due->isEnabled() &&
-            !add->isEnabled());
+    QVERIFY(due);
+    QVERIFY(!control<QPushButton>(window, "todoAddButton"));
+    QVERIFY(input->isHidden() && destination->isHidden() && due->isHidden());
+    QVERIFY(!input->isEnabled() && !destination->isEnabled() && !due->isEnabled());
     QCOMPARE(window->getLatestContent(), original);
     controller->setSearch({});
     controller->setTagFilter({});
-    QVERIFY(input->isVisible() && destination->isVisible() && due->isVisible() && add->isVisible());
+    QVERIFY(input->isVisible() && destination->isVisible() && due->isVisible());
     QCOMPARE(input->text(), title);
   }
   const auto following =
@@ -1714,25 +1713,22 @@ void TestTodoViewWindow::quickAddDateMenuAndPicker() {
   auto *controller = window->getController();
   auto *input = control<QLineEdit>(window, "todoAddTask");
   auto *due = control<QToolButton>(window, "todoAddDueDate");
-  auto *add = control<QPushButton>(window, "todoAddButton");
-  QVERIFY(input && due && add);
+  QVERIFY(input && due);
+  QVERIFY(!control<QPushButton>(window, "todoAddButton"));
   const auto original = window->getLatestContent();
   const auto noDateTooltip = due->toolTip();
   const auto today = QDate::currentDate();
   QVERIFY(typeText(input, QStringLiteral("Calendar draft")));
-  QVERIFY(!add->isEnabled());
   for (const auto &entry : QList<QPair<const char *, int>>{{"todoAddDueTodayAction", 0},
                                                            {"todoAddDueTomorrowAction", 1},
                                                            {"todoAddDueNextWeekAction", 7}}) {
     QVERIFY(chooseButtonMenu(due, entry.first));
     QVERIFY(due->toolTip().contains(
         QLocale().toString(today.addDays(entry.second), QLocale::ShortFormat)));
-    QVERIFY(add->isEnabled());
     QCOMPARE(window->getLatestContent(), original);
   }
   QVERIFY(chooseButtonMenu(due, "todoClearAddDueAction"));
   QCOMPARE(due->toolTip(), noDateTooltip);
-  QVERIFY(!add->isEnabled());
   QVERIFY(activate(input));
   QTest::keyClick(input, Qt::Key_Return);
   QCOMPARE(input->text(), QStringLiteral("Calendar draft"));
@@ -1781,7 +1777,6 @@ void TestTodoViewWindow::quickAddDateMenuAndPicker() {
   QCOMPARE(created->m_fields.m_title, QStringLiteral("Calendar draft"));
   QCOMPARE(created->m_fields.m_due, today.addDays(1));
   QCOMPARE(due->toolTip(), noDateTooltip);
-  QVERIFY(!add->isEnabled());
   QVERIFY(selectView(window, TodoViewKind::Tasks));
   QVERIFY(quickAdd(window, QStringLiteral("Undated after calendar")));
   created = controller->getDocument().findItem(controller->getSelectedItemKey());
@@ -1919,21 +1914,19 @@ void TestTodoViewWindow::smartQuickAdd() {
     QVERIFY(destination->isHidden());
     QVERIFY(control<QLineEdit>(window, "todoAddTask")->isHidden());
     QVERIFY(control<QToolButton>(window, "todoAddDueDate")->isHidden());
-    QVERIFY(control<QPushButton>(window, "todoAddButton")->isHidden());
+    QVERIFY(!control<QPushButton>(window, "todoAddButton"));
     QCOMPARE(window->getLatestContent(), before);
     search->clear();
     QVERIFY(destination->isVisible());
   }
   if (kind == int(TodoViewKind::Planned)) {
     auto *add = control<QLineEdit>(window, "todoAddTask");
-    auto *button = control<QPushButton>(window, "todoAddButton");
     auto *due = control<QToolButton>(window, "todoAddDueDate");
-    QVERIFY(add && button && due);
+    QVERIFY(add && due);
     QVERIFY(typeText(add, QStringLiteral("Must choose a date")));
     const auto before = window->getLatestContent();
     QTest::keyClick(add, Qt::Key_Return);
     QCOMPARE(window->getLatestContent(), before);
-    QVERIFY(!button->isEnabled());
     QVERIFY(chooseButtonMenu(due, "todoAddDueNextWeekAction"));
   }
   QVERIFY(quickAdd(window, QStringLiteral("Smart addition")));
@@ -5871,11 +5864,10 @@ void TestTodoViewWindow::readOnlyNavigation() {
   QVERIFY(add->isReadOnly() || !add->isEnabled());
   auto *destination = control<QToolButton>(window, "todoSelectList");
   auto *due = control<QToolButton>(window, "todoAddDueDate");
-  auto *addButton = control<QPushButton>(window, "todoAddButton");
-  QVERIFY(destination && due && addButton);
+  QVERIFY(destination && due);
+  QVERIFY(!control<QPushButton>(window, "todoAddButton"));
   QVERIFY(!destination->isEnabled());
   QVERIFY(!due->isEnabled());
-  QVERIFY(!addButton->isEnabled());
   QVERIFY(!important->isEnabled());
   QVERIFY(note->isReadOnly());
   auto *newGroup = control<QPushButton>(window, "todoNewGroup");
