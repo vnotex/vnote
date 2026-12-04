@@ -74,6 +74,7 @@ private:
   void showStepMenu(int p_index, const QPoint &p_globalPosition);
   void showDueMenu();
   void pickDueDate();
+  bool canQuickAdd() const;
   void refreshQuickAdd();
   QString quickAddDestination() const;
   void showQuickAddListMenu();
@@ -145,7 +146,6 @@ private:
   QToolButton *m_selectList = nullptr;
   QToolButton *m_addDue = nullptr;
   QLineEdit *m_addTask = nullptr;
-  QPushButton *m_addButton = nullptr;
   QToolButton *m_back = nullptr;
   QLineEdit *m_title = nullptr;
   QCheckBox *m_checked = nullptr;
