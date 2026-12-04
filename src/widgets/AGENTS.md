@@ -897,12 +897,14 @@ into Default without deleting its lists/tasks; Default itself cannot be ungroupe
 move to Default's pre-list region, not into another list. Without Default, the dissolved group's
 heading becomes a fresh Default in place. The command is one source transaction/undo step.
 List menus contain Rename, Edit Description, Sort by, either Remove from Group (custom-group
-lists) or Move List To Group (Default lists, submenu of all custom groups), Duplicate and Delete.
-The move submenu is disabled when no custom group exists. The icon-only **List Options** button
-uses the themed three-dot `menu.svg`, retains a List Options tooltip/accessibility label, and
-opens the same menu. In smart or filtered views it offers only Sort by; sorting remains available
+lists) or Move List To Group (Default lists, submenu of all custom groups), Duplicate, Delete,
+and (after a separator) Copy as Markdown, Copy as HTML, Export to Markdown and Export to HTML.
+The move submenu is disabled when no custom group exists. The icon-only **More** button
+uses the themed three-dot `menu.svg`, retains a More tooltip/accessibility label, and
+opens the same menu. In smart or filtered views it offers Sort by plus the Copy/Export actions;
+in the **Report** smart view (placed under Tasks, listing completed tasks for Today, Yesterday,
+and Last 7 Days) it offers only the Copy/Export actions. Sorting and Copy/Export remain available
 in Read mode while list mutations stay disabled.
-
 **Sort by** offers an exclusive radio group: Manual, Importance, Due Date, Added to My Day,
 Name and Creation Date, followed by a separator and an independent checkable **Sort by Completion
 Date** option (checked by default). Exactly one radio choice is checked; reselecting it leaves the

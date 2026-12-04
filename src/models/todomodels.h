@@ -13,7 +13,7 @@ namespace vnotex {
 
 class ServiceLocator;
 
-enum class TodoViewKind { List, MyDay, Important, Planned, All, Tasks };
+enum class TodoViewKind { List, MyDay, Important, Planned, All, Tasks, Report };
 
 struct TodoProjection {
   TodoViewKind m_view = TodoViewKind::Tasks;
@@ -26,6 +26,9 @@ struct TodoProjection {
   bool m_sortCompletedByCompletionDate = true;
   QDate m_today;
   bool m_completedExpanded = false;
+  bool m_reportTodayExpanded = true;
+  bool m_reportYesterdayExpanded = true;
+  bool m_reportLast7DaysExpanded = true;
   // Optional exact due-date filter; an invalid date leaves due dates unrestricted.
   QDate m_dueDate;
 };
@@ -124,6 +127,8 @@ class TodoTaskModel : public QAbstractListModel {
   Q_OBJECT
 
 public:
+  enum class ReportSection { Today = 0, Yesterday = 1, Last7Days = 2 };
+
   enum Roles {
     IdRole = Qt::UserRole + 1,
     TitleRole,
@@ -144,7 +149,8 @@ public:
     // IDs retain the logical source owner; names omit internal Default for presentation.
     SourceGroupIdRole,
     SourceGroupNameRole,
-    InMyDayRole
+    InMyDayRole,
+    ReportSectionRole
   };
 
   explicit TodoTaskModel(ServiceLocator &p_services, QObject *p_parent = nullptr);
@@ -169,6 +175,8 @@ public:
   void setSnapshot(const TodoDocument &p_document, const TodoProjection &p_projection,
                    bool p_editable, int p_revision);
   void setCompletedExpanded(bool p_expanded);
+  void setReportSectionExpanded(ReportSection p_section, bool p_expanded);
+  int reportSectionForKey(const QString &p_key) const;
   int rowForKey(const QString &p_key) const;
   // Header/out-of-range rows return nullptr. Pointers expire at setSnapshot().
   const TodoItem *itemAt(int p_row) const;
@@ -185,12 +193,15 @@ signals:
   void moveRequested(const QString &p_key, const QString &p_listKey, const QString &p_beforeKey,
                      int p_revision);
   void completedExpansionRequested(bool p_expanded);
+  void reportSectionExpansionRequested(TodoTaskModel::ReportSection p_section, bool p_expanded);
 
 private:
   struct Row {
     int m_list = -1;
     int m_item = -1;
     int m_stepsCompleted = 0;
+    int m_section = -1; // -1: task or Completed header; 0..2: ReportSection
+    int m_sectionCount = 0;
   };
 
   bool isOwnIndex(const QModelIndex &p_index) const;
@@ -200,7 +211,12 @@ private:
   TodoDocument m_document;
   TodoProjection m_projection;
   QVector<Row> m_rows;
+  QVector<Row> m_allReportRows;
   QHash<QString, int> m_rowsByKey;
+  QHash<QString, int> m_reportSectionByKey;
+  void rebuildVisibleReportRows();
+  bool isReportView() const;
+  bool isReportSectionExpanded(int p_section) const;
   QUuid m_dragIdentity = QUuid::createUuid();
   quint64 m_snapshot = 0;
   quint64 m_dragSnapshot = 0;

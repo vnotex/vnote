@@ -973,6 +973,7 @@ private slots:
   void pasteReplacesNewlinesWithSpaces();
   void pasteNewlineUndoAndSelectionBoundaries();
   void pasteNewlinesInDialogsAndSticker();
+  void reportViewAndMoreMenuCopyExport();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source = c_source,
@@ -1421,18 +1422,19 @@ void TestTodoViewWindow::emptyAndAllTasksQuickAdd() {
   QCOMPARE(controller->getDocument().m_lists.first().m_items.first().m_fields.m_title,
            QStringLiteral("First task"));
   auto *lists = controller->getListModel();
-  QCOMPARE(lists->rowCount(), 5);
+  QCOMPARE(lists->rowCount(), 6);
   QCOMPARE(lists->rowForView(TodoViewKind::All), 3);
   QCOMPARE(lists->rowForView(TodoViewKind::Tasks), 4);
+  QCOMPARE(lists->rowForView(TodoViewKind::Report), 5);
   QVERIFY(controller->getDocument().defaultTaskList());
   QCOMPARE(lists->rowForKey(controller->getDocument().defaultTaskList()->m_key),
            lists->rowForView(TodoViewKind::Tasks));
   window->undo();
   QCOMPARE(window->getLatestContent(), QStringLiteral(""));
-  QCOMPARE(lists->rowCount(), 5);
+  QCOMPARE(lists->rowCount(), 6);
   QCOMPARE(lists->rowForView(TodoViewKind::Tasks), 4);
   window->redo();
-  QCOMPARE(lists->rowCount(), 5);
+  QCOMPARE(lists->rowCount(), 6);
   QVERIFY(controller->getDocument().defaultTaskList());
   QCOMPARE(lists->rowForKey(controller->getDocument().defaultTaskList()->m_key),
            lists->rowForView(TodoViewKind::Tasks));
@@ -1450,7 +1452,7 @@ void TestTodoViewWindow::emptyAndAllTasksQuickAdd() {
            QStringLiteral("From Tasks"));
   QVERIFY(taskTitles(window).contains(QStringLiteral("First task")));
   QVERIFY(!taskTitles(window).contains(QStringLiteral("From Tasks")));
-  QCOMPARE(lists->rowCount(), 6);
+  QCOMPARE(lists->rowCount(), 7);
   QCOMPARE(lists->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 2);
   QCOMPARE(lists->index(4).data(TodoListModel::IncompleteCountRole).toInt(), 1);
   QVERIFY(selectView(window, TodoViewKind::All));
@@ -1463,7 +1465,7 @@ void TestTodoViewWindow::emptyAndAllTasksQuickAdd() {
   QVERIFY(window->reload());
   QVERIFY(selectView(window, TodoViewKind::Tasks));
   QCOMPARE(taskTitles(window), QStringList({QStringLiteral("First task")}));
-  QCOMPARE(lists->rowCount(), 6);
+  QCOMPARE(lists->rowCount(), 7);
   QCOMPARE(lists->rowForView(TodoViewKind::Tasks), 4);
   QVERIFY(controller->getDocument().defaultTaskList());
   QCOMPARE(lists->rowForKey(controller->getDocument().defaultTaskList()->m_key),
@@ -1504,7 +1506,7 @@ void TestTodoViewWindow::dedicatedTasksSidebar() {
   QCOMPARE(lists->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 3);
   QCOMPARE(lists->index(4).data(TodoListModel::TitleRole).toString(), QStringLiteral("Tasks"));
   QCOMPARE(lists->index(4).data(TodoListModel::IncompleteCountRole).toInt(), 1);
-  QCOMPARE(lists->rowCount(), 7);
+  QCOMPARE(lists->rowCount(), 8);
   QCOMPARE(lists->rowForKey(QStringLiteral("id:inbox")), lists->rowForView(TodoViewKind::Tasks));
   QCOMPARE(taskTitles(window), QStringList({QStringLiteral("Default task")}));
   QCOMPARE(tasks->getActiveCount(), 1);
@@ -1569,7 +1571,7 @@ void TestTodoViewWindow::userNamedTasksDoesNotBecomeDefault() {
   QVERIFY(taskTitles(window).isEmpty());
   QCOMPARE(lists->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 1);
   QCOMPARE(lists->index(4).data(TodoListModel::IncompleteCountRole).toInt(), 0);
-  QCOMPARE(lists->rowCount(), 6);
+  QCOMPARE(lists->rowCount(), 7);
   QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:custom")));
   QCOMPARE(taskTitles(window), QStringList({QStringLiteral("User task")}));
   QVERIFY(selectView(window, TodoViewKind::Tasks));
@@ -1577,26 +1579,26 @@ void TestTodoViewWindow::userNamedTasksDoesNotBecomeDefault() {
   const auto *backing = controller->getDocument().defaultTaskList();
   QVERIFY(backing && backing->m_key != QLatin1String("id:custom"));
   const auto backingKey = backing->m_key;
-  QCOMPARE(lists->rowCount(), 6);
+  QCOMPARE(lists->rowCount(), 7);
   QCOMPARE(lists->rowForKey(backingKey), lists->rowForView(TodoViewKind::Tasks));
   QCOMPARE(taskTitles(window), QStringList({QStringLiteral("Default task")}));
   QCOMPARE(controller->getDocument().findList(QStringLiteral("id:custom"))->m_items.size(), 1);
   window->undo();
   QCOMPARE(window->getLatestContent().toUtf8(), source);
   QVERIFY(!controller->getDocument().defaultTaskList());
-  QCOMPARE(lists->rowCount(), 6);
+  QCOMPARE(lists->rowCount(), 7);
   QVERIFY(taskTitles(window).isEmpty());
   window->redo();
   QVERIFY(controller->getDocument().defaultTaskList());
   QCOMPARE(controller->getDocument().defaultTaskList()->m_key, backingKey);
-  QCOMPARE(lists->rowCount(), 6);
+  QCOMPARE(lists->rowCount(), 7);
   QVERIFY(window->save());
   QVERIFY(window->reload());
   QVERIFY(controller->getDocument().defaultTaskList());
   QCOMPARE(controller->getDocument().defaultTaskList()->m_key, backingKey);
   QCOMPARE(lists->rowForView(TodoViewKind::Tasks), 4);
   QCOMPARE(lists->rowForKey(backingKey), lists->rowForView(TodoViewKind::Tasks));
-  QCOMPARE(lists->rowCount(), 6);
+  QCOMPARE(lists->rowCount(), 7);
   QVERIFY(selectView(window, TodoViewKind::Tasks));
   QCOMPARE(taskTitles(window), QStringList({QStringLiteral("Default task")}));
   QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:custom")));
@@ -4355,8 +4357,8 @@ void TestTodoViewWindow::sidebarGroupDropEvents() {
     QVERIFY(drop.isAccepted());
   }
   QCOMPARE(window->getLatestContent().toUtf8(), reordered);
-  QCOMPARE(model->rowForGroup(QStringLiteral("id:leisure")), 5);
-  QCOMPARE(model->rowForGroup(QStringLiteral("id:projects")), 7);
+  QCOMPARE(model->rowForGroup(QStringLiteral("id:leisure")), 6);
+  QCOMPARE(model->rowForGroup(QStringLiteral("id:projects")), 8);
   window->undo();
   QCOMPARE(window->getLatestContent().toUtf8(), source);
   QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
@@ -4401,7 +4403,7 @@ void TestTodoViewWindow::sidebarGroupDropEvents() {
   window = current();
   QVERIFY(window);
   QCOMPARE(window->getLatestContent().toUtf8(), reordered);
-  QCOMPARE(window->getController()->getListModel()->rowForGroup(QStringLiteral("id:leisure")), 5);
+  QCOMPARE(window->getController()->getListModel()->rowForGroup(QStringLiteral("id:leisure")), 6);
 }
 
 void TestTodoViewWindow::sidebarMenusAndDuplication_data() {
@@ -4574,10 +4576,20 @@ void TestTodoViewWindow::sidebarMenusAndDuplication() {
   menu = openListMenu(QStringLiteral("id:work"));
   QVERIFY(menu);
   auto *sort = control<QAction>(menu, "todoSortByAction");
+  auto *copyMd = control<QAction>(menu, "todoCopyAsMarkdownAction");
+  auto *copyHtml = control<QAction>(menu, "todoCopyAsHtmlAction");
+  auto *exportMd = control<QAction>(menu, "todoExportToMarkdownAction");
+  auto *exportHtml = control<QAction>(menu, "todoExportToHtmlAction");
   QVERIFY(sort && sort->isEnabled());
+  QVERIFY(copyMd && copyMd->isEnabled());
+  QVERIFY(copyHtml && copyHtml->isEnabled());
+  QVERIFY(exportMd && exportMd->isEnabled());
+  QVERIFY(exportHtml && exportHtml->isEnabled());
   for (auto *action : menu->actions()) {
-    if (action != sort)
-      QVERIFY(!action->isEnabled());
+    if (action->isSeparator() || action == sort || action == copyMd || action == copyHtml ||
+        action == exportMd || action == exportHtml)
+      continue;
+    QVERIFY(!action->isEnabled());
   }
   QVERIFY(chooseOpenSort("todoSortImportanceAction"));
   QCOMPARE(controller->getProjection().m_sort, TodoSortOrder::Importance);
@@ -4629,15 +4641,15 @@ void TestTodoViewWindow::rootListsWideAndNarrow() {
   const int rootCount = hasRoots ? 2 : 0;
   QCOMPARE(controller->getDocument().m_groups.last().m_key, defaultKey);
   QCOMPARE(model->rowForGroup(defaultKey), -1);
-  QCOMPARE(model->rowCount(), 9 + rootCount);
-  QCOMPARE(model->rowForGroup(QStringLiteral("id:projects")), 5);
+  QCOMPARE(model->rowCount(), 10 + rootCount);
+  QCOMPARE(model->rowForGroup(QStringLiteral("id:projects")), 6);
   const auto namedDefault = model->index(model->rowForGroup(QStringLiteral("id:named-default")));
-  QCOMPARE(namedDefault.row(), 7);
+  QCOMPARE(namedDefault.row(), 8);
   QVERIFY(namedDefault.data(TodoListModel::GroupRole).toBool());
   QCOMPARE(namedDefault.data(TodoListModel::TitleRole).toString(), QStringLiteral("Default"));
   controller->setGroupExpanded(defaultKey, false);
   QVERIFY(controller->getProjection().m_collapsedGroups.contains(defaultKey));
-  for (int row = 9; row < 9 + rootCount; ++row) {
+  for (int row = 10; row < 10 + rootCount; ++row) {
     const auto index = model->index(row);
     QVERIFY(!index.data(TodoListModel::GroupRole).toBool());
     QVERIFY(index.data(TodoListModel::GroupIdRole).toString().isEmpty());
@@ -4647,8 +4659,8 @@ void TestTodoViewWindow::rootListsWideAndNarrow() {
     QCOMPARE(model->groupAt(row)->m_key, defaultKey);
   }
   if (hasRoots) {
-    QCOMPARE(model->rowForKey(QStringLiteral("id:work")), 9);
-    QCOMPARE(model->rowForKey(QStringLiteral("id:personal")), 10);
+    QCOMPARE(model->rowForKey(QStringLiteral("id:work")), 10);
+    QCOMPARE(model->rowForKey(QStringLiteral("id:personal")), 11);
   }
 
   QVERIFY(selectView(window, TodoViewKind::Tasks));
@@ -5345,8 +5357,8 @@ void TestTodoViewWindow::implicitDefaultAndGroupRecreation() {
   QVERIFY(window->getLatestContent().contains(QStringLiteral("file-owned")));
   QVERIFY(window->getLatestContent().contains(QStringLiteral("## Elsewhere")));
   QCOMPARE(model->rowForGroup(defaultKey), -1);
-  QCOMPARE(model->rowCount(), 8);
-  for (int row = 5; row < model->rowCount(); ++row) {
+  QCOMPARE(model->rowCount(), 9);
+  for (int row = 6; row < model->rowCount(); ++row) {
     QVERIFY(!model->index(row).data(TodoListModel::GroupRole).toBool());
     QVERIFY(model->index(row).data(TodoListModel::GroupIdRole).toString().isEmpty());
     QVERIFY(!lists->isRowHidden(row));
@@ -9164,6 +9176,192 @@ void TestTodoViewWindow::pasteNewlinesInDialogsAndSticker() {
               .contains(QStringLiteral("- [ ] Sticker From Menu")));
 
   QCOMPARE(rejected.size(), 0);
+}
+
+void TestTodoViewWindow::reportViewAndMoreMenuCopyExport() {
+  createArea();
+  const auto today = QDate::currentDate();
+  const auto isoAt = [](const QDate &p_date, int p_hour) {
+    return QDateTime(p_date, QTime(p_hour, 0, 0), QTimeZone::LocalTime)
+        .toUTC()
+        .toString(Qt::ISODateWithMs);
+  };
+  const QByteArray source =
+      QStringLiteral("<!-- todo: {\"version\":1} -->\n\n"
+                     "# Default\n<!-- todo-group: {\"id\":\"default\",\"default\":true} -->\n\n"
+                     "## Work & \\<Plan\\>\n<!-- todo-list: {\"id\":\"work\"} -->\n\n"
+                     "- [ ] Open item\n  <!-- todo-item: {\"id\":\"open\"} -->\n\n"
+                     "- [x] Done today 日本語\n"
+                     "  <!-- todo-item: {\"id\":\"today\",\"completedAt\":\"%1\"} -->\n\n"
+                     "- [x] Done yesterday\n"
+                     "  <!-- todo-item: {\"id\":\"yesterday\",\"completedAt\":\"%2\"} -->\n\n"
+                     "- [x] Done four days ago\n"
+                     "  <!-- todo-item: {\"id\":\"week\",\"completedAt\":\"%3\"} -->\n\n"
+                     "## Side List\n<!-- todo-list: {\"id\":\"side\"} -->\n\n"
+                     "- [ ] Side task\n  <!-- todo-item: {\"id\":\"side1\"} -->\n")
+          .arg(isoAt(today, 10), isoAt(today.addDays(-1), 11), isoAt(today.addDays(-4), 12))
+          .toUtf8();
+  openNote(QStringLiteral("report-more.todo"), source);
+  auto *window = current();
+  QVERIFY(window);
+  auto *editor = window->getTodoEditor();
+  auto *controller = window->getController();
+  auto *lists = controller->getListModel();
+  QVERIFY(editor && controller && lists);
+
+  // Verify "More" button naming/tooltip (renamed from "List Options").
+  QVERIFY(QTest::qWaitForWindowExposed(m_area.get()));
+  auto *moreButton = control<QPushButton>(window, "todoListMore");
+  QVERIFY(moreButton && QTest::qWaitFor([&] { return moreButton->isVisible(); }));
+  QCOMPARE(moreButton->toolTip(), QStringLiteral("More"));
+  QCOMPARE(moreButton->accessibleName(), QStringLiteral("More"));
+
+  // Select list view (with Completed collapsed) and verify Copy/Export actions include all tasks.
+  QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  controller->setCompletedExpanded(false);
+
+  auto triggerMoreAction = [&](const char *p_actionName) {
+    if (!activate(moreButton))
+      return false;
+    QTest::mouseClick(moreButton, Qt::LeftButton);
+    QPointer<QMenu> menu;
+    if (!QTest::qWaitFor([&] {
+          menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+          return menu && menu->objectName() == QLatin1String("todoListMenu");
+        })) {
+      return false;
+    }
+    auto *action = control<QAction>(menu, p_actionName);
+    if (!action || !action->isEnabled()) {
+      menu->close();
+      return false;
+    }
+    QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(action).center());
+    return true;
+  };
+
+  QVERIFY(triggerMoreAction("todoCopyAsMarkdownAction"));
+  QTRY_VERIFY(QApplication::clipboard()->text().contains(QStringLiteral("Open item")));
+  QVERIFY(QApplication::clipboard()->text().contains(QStringLiteral("Done today 日本語")));
+
+  QVERIFY(triggerMoreAction("todoCopyAsHtmlAction"));
+  QTRY_VERIFY(QApplication::clipboard()->mimeData() &&
+              QApplication::clipboard()->mimeData()->hasHtml());
+  QVERIFY(QApplication::clipboard()->mimeData()->html().contains(QStringLiteral("Open item")));
+  QVERIFY(
+      QApplication::clipboard()->mimeData()->html().contains(QStringLiteral("Done today 日本語")));
+
+  // Export to Markdown & HTML via file-path hook (including UTF-8 and HTML title escaping).
+  const QString mdOut = m_directory->filePath(QStringLiteral("export-list.md"));
+  const QString htmlOut = m_directory->filePath(QStringLiteral("export-list.html"));
+  editor->setExportFilePathProvider(
+      [&](const QString &, const QString &, const QString &) { return mdOut; });
+  QVERIFY(triggerMoreAction("todoExportToMarkdownAction"));
+  QFile mdFile(mdOut);
+  QVERIFY(mdFile.open(QIODevice::ReadOnly));
+  const QString mdContent = QString::fromUtf8(mdFile.readAll());
+  QVERIFY(mdContent.contains(QStringLiteral("# ") +
+                             TodoDocument::escapeTitle(QStringLiteral("Work & <Plan>"))));
+  QVERIFY(mdContent.contains(QStringLiteral("Done today 日本語")));
+
+  editor->setExportFilePathProvider(
+      [&](const QString &, const QString &, const QString &) { return htmlOut; });
+  QVERIFY(triggerMoreAction("todoExportToHtmlAction"));
+  QFile htmlFile(htmlOut);
+  QVERIFY(htmlFile.open(QIODevice::ReadOnly));
+  const QString htmlContent = QString::fromUtf8(htmlFile.readAll());
+  QVERIFY(htmlContent.contains(QStringLiteral("<!DOCTYPE html>")));
+  QVERIFY(htmlContent.contains(QStringLiteral("<title>Work &amp; &lt;Plan&gt;</title>")));
+  QVERIFY(htmlContent.contains(QStringLiteral("Work &amp; &lt;Plan&gt;")));
+  QVERIFY(htmlContent.contains(QStringLiteral("Done today 日本語")));
+
+  // Export write failure emits failure message (never success).
+  QSignalSpy messageSpy(editor, &TodoEditor::messageRequested);
+  const QString invalidOut =
+      m_directory->filePath(QStringLiteral("nonexistent_dir/subdir/export.md"));
+  editor->setExportFilePathProvider(
+      [&](const QString &, const QString &, const QString &) { return invalidOut; });
+  QVERIFY(triggerMoreAction("todoExportToMarkdownAction"));
+  QCOMPARE(messageSpy.count(), 1);
+  QVERIFY(messageSpy.first().first().toString().startsWith(QStringLiteral("Failed to export")));
+  QVERIFY(!QFileInfo::exists(invalidOut));
+  // Cancel export writes nothing.
+  const QString cancelledOut = m_directory->filePath(QStringLiteral("cancelled.md"));
+  editor->setExportFilePathProvider(
+      [&](const QString &, const QString &, const QString &) { return QString(); });
+  QVERIFY(triggerMoreAction("todoExportToMarkdownAction"));
+  QVERIFY(!QFileInfo::exists(cancelledOut));
+
+  // Switch to Report smart view (under Tasks).
+  QCOMPARE(lists->rowForView(TodoViewKind::Tasks), 4);
+  QCOMPARE(lists->rowForView(TodoViewKind::Report), 5);
+  QVERIFY(selectView(window, TodoViewKind::Report));
+  QCOMPARE(control<QLabel>(window, "todoViewTitle")->text(), QStringLiteral("Report"));
+  QVERIFY(!control<QLineEdit>(window, "todoAddTask")->isVisible());
+  QVERIFY(moreButton->isVisible() && moreButton->isEnabled());
+
+  // Report More menu omits Sort by and exposes Copy/Export actions.
+  QVERIFY(activate(moreButton));
+  QTest::mouseClick(moreButton, Qt::LeftButton);
+  QPointer<QMenu> reportMenu;
+  QVERIFY(QTest::qWaitFor([&] {
+    reportMenu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    return reportMenu && reportMenu->objectName() == QLatin1String("todoListMenu");
+  }));
+  QVERIFY(!control<QAction>(reportMenu, "todoSortByAction"));
+  QVERIFY(control<QAction>(reportMenu, "todoCopyAsMarkdownAction"));
+  QVERIFY(control<QAction>(reportMenu, "todoCopyAsHtmlAction"));
+  QVERIFY(control<QAction>(reportMenu, "todoExportToMarkdownAction"));
+  QVERIFY(control<QAction>(reportMenu, "todoExportToHtmlAction"));
+  reportMenu->close();
+
+  // Export Report to Markdown in Read mode without mutating source.
+  window->setMode(ViewWindowMode::Read);
+  QVERIFY(moreButton->isEnabled());
+  const QString reportOut = m_directory->filePath(QStringLiteral("report.md"));
+  editor->setExportFilePathProvider(
+      [&](const QString &, const QString &, const QString &) { return reportOut; });
+  QVERIFY(triggerMoreAction("todoExportToMarkdownAction"));
+  QFile reportFile(reportOut);
+  QVERIFY(reportFile.open(QIODevice::ReadOnly));
+  const QString reportContent = QString::fromUtf8(reportFile.readAll());
+  QVERIFY(reportContent.contains(QStringLiteral("# Report")));
+  QVERIFY(reportContent.contains(QStringLiteral("## Today")));
+  QVERIFY(reportContent.contains(QStringLiteral("Done today 日本語")));
+  QVERIFY(reportContent.contains(QStringLiteral("## Yesterday")));
+  QVERIFY(reportContent.contains(QStringLiteral("Done yesterday")));
+  QVERIFY(reportContent.contains(QStringLiteral("## Last 7 Days")));
+  QVERIFY(reportContent.contains(QStringLiteral("Done four days ago")));
+  QVERIFY(!reportContent.contains(QStringLiteral("Open item")));
+  QCOMPARE(window->getLatestContent().toUtf8(), source);
+
+  // Exporting a sidebar list via context menu targets that list without changing current view.
+  QVERIFY(showLists(window));
+  auto *listView = control<QListView>(window, "todoLists");
+  const int sideRow = lists->rowForKey(QStringLiteral("id:side"));
+  QVERIFY(sideRow >= 0);
+  const QString sideOut = m_directory->filePath(QStringLiteral("side.md"));
+  editor->setExportFilePathProvider(
+      [&](const QString &, const QString &, const QString &) { return sideOut; });
+  const auto sidePos = listView->visualRect(lists->index(sideRow)).center();
+  QContextMenuEvent contextEvent(QContextMenuEvent::Mouse, sidePos,
+                                 listView->viewport()->mapToGlobal(sidePos));
+  QCoreApplication::sendEvent(listView->viewport(), &contextEvent);
+  QPointer<QMenu> sideMenu;
+  QVERIFY(QTest::qWaitFor([&] {
+    sideMenu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    return sideMenu && sideMenu->objectName() == QLatin1String("todoListMenu");
+  }));
+  auto *exportSide = control<QAction>(sideMenu, "todoExportToMarkdownAction");
+  QVERIFY(exportSide && exportSide->isEnabled());
+  QTest::mouseClick(sideMenu, Qt::LeftButton, Qt::NoModifier,
+                    sideMenu->actionGeometry(exportSide).center());
+  QFile sideFile(sideOut);
+  QVERIFY(sideFile.open(QIODevice::ReadOnly));
+  const QString sideContent = QString::fromUtf8(sideFile.readAll());
+  QVERIFY(sideContent.contains(QStringLiteral("# Side List")));
+  QVERIFY(sideContent.contains(QStringLiteral("Side task")));
+  QCOMPARE(controller->getProjection().m_view, TodoViewKind::Report);
 }
 
 } // namespace tests

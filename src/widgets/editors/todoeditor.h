@@ -4,10 +4,10 @@
 #include <QPointer>
 #include <QVector>
 #include <QWidget>
-#include <optional>
-
 #include <core/sessionconfig.h>
 #include <core/tododocument.h>
+#include <functional>
+#include <optional>
 
 class QCheckBox;
 class QLabel;
@@ -47,10 +47,16 @@ public:
   void invalidateGestures();
   void resetForBuffer();
   QVector<NavigationTarget> getNavigationTargets();
+  // Optional hook for testing Export to Markdown/HTML without a native file dialog.
+  void setExportFilePathProvider(
+      std::function<QString(const QString &p_title, const QString &p_suggestedName,
+                            const QString &p_filter)>
+          p_provider);
 
 signals:
   void undoRequested();
   void redoRequested();
+  void messageRequested(const QString &p_message);
 
 protected:
   bool eventFilter(QObject *p_object, QEvent *p_event) override;
@@ -96,6 +102,10 @@ private:
   void moveListToGroup(const QString &p_key, const QString &p_groupKey);
   void duplicateList(const QString &p_key);
   void showListMenu(const QString &p_key, const QPoint &p_globalPosition);
+  void copyAsMarkdown(const QString &p_key);
+  void copyAsHtml(const QString &p_key);
+  void exportToMarkdown(const QString &p_key);
+  void exportToHtml(const QString &p_key);
   void showTaskMenu(const QString &p_key, const QPoint &p_globalPosition);
   void renameList(const QString &p_key);
   void editListDescription(const QString &p_key);
@@ -179,8 +189,9 @@ private:
   bool m_detailsOpen = false;
   bool m_closeDetailsOnTaskClick = false;
   bool m_groupFocused = false;
+  std::function<QString(const QString &, const QString &, const QString &)>
+      m_exportFilePathProvider;
   bool m_searchComposing = false;
 };
 } // namespace vnotex
-
 #endif // VNOTEX_TODOEDITOR_H

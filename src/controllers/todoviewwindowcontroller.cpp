@@ -11,12 +11,14 @@
 #include <algorithm>
 #include <utility>
 
+#include <cmark.h>
 #include <core/logging.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/noteoperationservice.h>
 #include <core/services/syncworkqueuemanager.h>
+#include <cstdlib>
 
 using namespace vnotex;
 
@@ -186,6 +188,81 @@ QString taskBlock(const TodoTaskFields &p_fields, const QString &p_id) {
   }
   return block;
 }
+QString exportListTitle(const TodoList &p_list) {
+  return p_list.m_title.trimmed().isEmpty() ? TodoViewWindowController::tr("Untitled list")
+                                            : p_list.m_title;
+}
+
+QString exportItemTitle(const TodoItem &p_item) {
+  return p_item.m_fields.m_title.trimmed().isEmpty() ? TodoViewWindowController::tr("Untitled task")
+                                                     : p_item.m_fields.m_title;
+}
+
+void appendExportItemMarkdown(QString &p_out, const TodoItem &p_item) {
+  p_out += p_item.m_fields.m_checked ? QStringLiteral("- [x] ") : QStringLiteral("- [ ] ");
+  p_out += TodoDocument::escapeTitle(exportItemTitle(p_item)) + QLatin1Char('\n');
+  if (!p_item.m_fields.m_note.trimmed().isEmpty()) {
+    p_out += TodoDocument::quoteMarkdown(p_item.m_fields.m_note, QStringLiteral("  "));
+  }
+  for (const auto &step : p_item.m_steps) {
+    const auto stepTitle = step.m_title.trimmed().isEmpty()
+                               ? TodoViewWindowController::tr("Untitled step")
+                               : step.m_title;
+    p_out += step.m_checked ? QStringLiteral("  - [x] ") : QStringLiteral("  - [ ] ");
+    p_out += TodoDocument::escapeTitle(stepTitle) + QLatin1Char('\n');
+  }
+}
+
+bool exportMatchesView(const TodoItem &p_item, const TodoList &p_list, TodoViewKind p_view,
+                       const QString &p_listKey, const QDate &p_today,
+                       const TodoList *p_defaultList) {
+  switch (p_view) {
+  case TodoViewKind::List:
+    return p_list.m_key == p_listKey;
+  case TodoViewKind::MyDay:
+    return p_today.isValid() && p_item.m_fields.m_myDay == p_today;
+  case TodoViewKind::Important:
+    return p_item.m_fields.m_important;
+  case TodoViewKind::Planned:
+    return p_item.m_fields.m_due.isValid();
+  case TodoViewKind::All:
+    return true;
+  case TodoViewKind::Tasks:
+    return &p_list == p_defaultList;
+  case TodoViewKind::Report:
+    return false;
+  }
+  return false;
+}
+
+bool exportMatchesFilters(const TodoItem &p_item, const TodoList &p_list, bool p_groupMatches,
+                          const TodoProjection &p_projection) {
+  const auto &fields = p_item.m_fields;
+  if (p_projection.m_dueDate.isValid() && fields.m_due != p_projection.m_dueDate) {
+    return false;
+  }
+  if (!p_projection.m_tag.isEmpty() &&
+      !fields.m_tags.contains(p_projection.m_tag, Qt::CaseInsensitive)) {
+    return false;
+  }
+  const auto &search = p_projection.m_search;
+  if (search.isEmpty() || p_groupMatches || p_list.m_title.contains(search, Qt::CaseInsensitive) ||
+      fields.m_title.contains(search, Qt::CaseInsensitive) ||
+      fields.m_note.contains(search, Qt::CaseInsensitive)) {
+    return true;
+  }
+  for (const auto &tag : fields.m_tags) {
+    if (tag.contains(search, Qt::CaseInsensitive)) {
+      return true;
+    }
+  }
+  for (const auto &step : p_item.m_steps) {
+    if (step.m_title.contains(search, Qt::CaseInsensitive)) {
+      return true;
+    }
+  }
+  return false;
+}
 } // namespace
 
 struct TodoViewWindowController::Change {
@@ -286,6 +363,8 @@ TodoViewWindowController::TodoViewWindowController(ServiceLocator &p_services,
           });
   connect(m_taskModel, &TodoTaskModel::completedExpansionRequested, this,
           &TodoViewWindowController::setCompletedExpanded);
+  connect(m_taskModel, &TodoTaskModel::reportSectionExpansionRequested, this,
+          &TodoViewWindowController::setReportSectionExpanded);
   perf.checkpoint("controller_wiring_done");
   refreshFromSource();
 }
@@ -755,6 +834,240 @@ void TodoViewWindowController::setCompletedExpanded(bool p_expanded) {
   }
 }
 
+void TodoViewWindowController::setReportSectionExpanded(TodoTaskModel::ReportSection p_section,
+                                                        bool p_expanded) {
+  bool *target = nullptr;
+  switch (p_section) {
+  case TodoTaskModel::ReportSection::Today:
+    target = &m_projection.m_reportTodayExpanded;
+    break;
+  case TodoTaskModel::ReportSection::Yesterday:
+    target = &m_projection.m_reportYesterdayExpanded;
+    break;
+  case TodoTaskModel::ReportSection::Last7Days:
+    target = &m_projection.m_reportLast7DaysExpanded;
+    break;
+  }
+  if (target && *target != p_expanded) {
+    endCoalescing();
+    *target = p_expanded;
+    m_taskModel->setReportSectionExpanded(p_section, p_expanded);
+  }
+}
+
+QString TodoViewWindowController::exportViewTitle(const QString &p_listKey) const {
+  if (!p_listKey.isEmpty()) {
+    if (const auto *list = m_snapshot.findList(p_listKey)) {
+      return exportListTitle(*list);
+    }
+    return tr("Untitled list");
+  }
+  const bool filtered = !m_projection.m_search.isEmpty() || !m_projection.m_tag.isEmpty() ||
+                        m_projection.m_dueDate.isValid();
+  if (filtered) {
+    return tr("Search results");
+  }
+  switch (m_projection.m_view) {
+  case TodoViewKind::List:
+    if (const auto *list = m_snapshot.findList(m_projection.m_listKey)) {
+      return exportListTitle(*list);
+    }
+    return tr("Untitled list");
+  case TodoViewKind::MyDay:
+    return tr("My Day");
+  case TodoViewKind::Important:
+    return tr("Important");
+  case TodoViewKind::Planned:
+    return tr("Planned");
+  case TodoViewKind::All:
+    return tr("All Tasks");
+  case TodoViewKind::Tasks:
+    return tr("Tasks");
+  case TodoViewKind::Report:
+    return tr("Report");
+  }
+  return tr("Tasks");
+}
+
+QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_listKey) const {
+  if (!m_snapshot.isValid()) {
+    return {};
+  }
+  const TodoList *explicitList = !p_listKey.isEmpty() ? m_snapshot.findList(p_listKey) : nullptr;
+  if (!p_listKey.isEmpty() && !explicitList) {
+    return {};
+  }
+  const bool filtered =
+      !explicitList && (!m_projection.m_search.isEmpty() || !m_projection.m_tag.isEmpty() ||
+                        m_projection.m_dueDate.isValid());
+  const bool report = !explicitList && !filtered && m_projection.m_view == TodoViewKind::Report;
+  const QString title = exportViewTitle(p_listKey);
+  QString markdown = QStringLiteral("# ") + TodoDocument::escapeTitle(title) + QLatin1Char('\n');
+  if (report) {
+    QVector<const TodoItem *> buckets[3];
+    const auto today = m_projection.m_today;
+    if (today.isValid()) {
+      const auto yesterday = today.addDays(-1);
+      const auto sevenDaysStart = today.addDays(-6);
+      for (const auto &list : m_snapshot.m_lists) {
+        for (const auto &item : list.m_items) {
+          if (!item.m_fields.m_checked || !item.m_completedAt.isValid()) {
+            continue;
+          }
+          const auto completedDate = item.m_completedAt.toLocalTime().date();
+          if (!completedDate.isValid() || completedDate > today || completedDate < sevenDaysStart) {
+            continue;
+          }
+          int section = static_cast<int>(TodoTaskModel::ReportSection::Last7Days);
+          if (completedDate == today) {
+            section = static_cast<int>(TodoTaskModel::ReportSection::Today);
+          } else if (completedDate == yesterday) {
+            section = static_cast<int>(TodoTaskModel::ReportSection::Yesterday);
+          }
+          buckets[section].append(&item);
+        }
+      }
+    }
+    const QString sectionTitles[3] = {tr("Today"), tr("Yesterday"), tr("Last 7 Days")};
+    for (int section = 0; section < 3; ++section) {
+      std::stable_sort(buckets[section].begin(), buckets[section].end(),
+                       [](const TodoItem *p_left, const TodoItem *p_right) {
+                         return p_left->m_completedAt > p_right->m_completedAt;
+                       });
+      markdown +=
+          QLatin1Char('\n') + QStringLiteral("## ") + sectionTitles[section] + QLatin1Char('\n');
+      if (!buckets[section].isEmpty()) {
+        markdown += QLatin1Char('\n');
+        for (const auto *item : buckets[section]) {
+          appendExportItemMarkdown(markdown, *item);
+        }
+      }
+    }
+    return markdown;
+  }
+
+  const TodoList *targetList = explicitList
+                                   ? explicitList
+                                   : (!filtered && m_projection.m_view == TodoViewKind::List
+                                          ? m_snapshot.findList(m_projection.m_listKey)
+                                          : nullptr);
+  if (targetList && !targetList->m_description.trimmed().isEmpty()) {
+    markdown += QLatin1Char('\n') + targetList->m_description.trimmed() + QLatin1Char('\n');
+  }
+
+  QVector<const TodoItem *> active;
+  QVector<const TodoItem *> completed;
+  const auto *defaultList = m_snapshot.defaultTaskList();
+  for (const auto &list : m_snapshot.m_lists) {
+    if (explicitList && &list != explicitList) {
+      continue;
+    }
+    const auto &group = m_snapshot.m_groups.at(list.m_groupIndex);
+    const QString groupTitleText = group.m_isDefault                   ? QString()
+                                   : group.m_title.trimmed().isEmpty() ? tr("Untitled group")
+                                                                       : group.m_title;
+    const bool groupMatches = !explicitList && !group.m_isDefault &&
+                              !m_projection.m_search.isEmpty() &&
+                              groupTitleText.contains(m_projection.m_search, Qt::CaseInsensitive);
+    for (const auto &item : list.m_items) {
+      if (!explicitList) {
+        if ((!filtered &&
+             !exportMatchesView(item, list, m_projection.m_view, m_projection.m_listKey,
+                                m_projection.m_today, defaultList)) ||
+            !exportMatchesFilters(item, list, groupMatches, m_projection)) {
+          continue;
+        }
+      }
+      if (item.m_fields.m_checked) {
+        completed.append(&item);
+      } else {
+        active.append(&item);
+      }
+    }
+  }
+
+  if (m_projection.m_sort != TodoSortOrder::Manual) {
+    const auto less = [this](const TodoItem *p_left, const TodoItem *p_right) {
+      const auto &left = p_left->m_fields;
+      const auto &right = p_right->m_fields;
+      switch (m_projection.m_sort) {
+      case TodoSortOrder::Importance:
+        return left.m_important && !right.m_important;
+      case TodoSortOrder::DueDate:
+        if (left.m_due.isValid() != right.m_due.isValid()) {
+          return left.m_due.isValid();
+        }
+        return left.m_due.isValid() && left.m_due < right.m_due;
+      case TodoSortOrder::Title:
+        return QString::compare(left.m_title, right.m_title, Qt::CaseInsensitive) < 0;
+      case TodoSortOrder::AddedToMyDay:
+        if (left.m_myDay.isValid() != right.m_myDay.isValid()) {
+          return left.m_myDay.isValid();
+        }
+        return left.m_myDay.isValid() && left.m_myDay > right.m_myDay;
+      case TodoSortOrder::CreationDate:
+        if (p_left->m_createdAt.isValid() != p_right->m_createdAt.isValid()) {
+          return p_left->m_createdAt.isValid();
+        }
+        return p_left->m_createdAt.isValid() && p_left->m_createdAt > p_right->m_createdAt;
+      case TodoSortOrder::Manual:
+        return false;
+      }
+      return false;
+    };
+    std::stable_sort(active.begin(), active.end(), less);
+    if (!m_projection.m_sortCompletedByCompletionDate) {
+      std::stable_sort(completed.begin(), completed.end(), less);
+    }
+  }
+  if (m_projection.m_sortCompletedByCompletionDate) {
+    std::stable_sort(
+        completed.begin(), completed.end(), [](const TodoItem *p_left, const TodoItem *p_right) {
+          if (p_left->m_completedAt.isValid() != p_right->m_completedAt.isValid()) {
+            return p_left->m_completedAt.isValid();
+          }
+          return p_left->m_completedAt.isValid() && p_left->m_completedAt > p_right->m_completedAt;
+        });
+  }
+
+  if (!active.isEmpty()) {
+    markdown += QLatin1Char('\n');
+    for (const auto *item : active) {
+      appendExportItemMarkdown(markdown, *item);
+    }
+  }
+  if (!completed.isEmpty()) {
+    markdown += QLatin1Char('\n') + QStringLiteral("## ") + tr("Completed") + QLatin1Char('\n') +
+                QLatin1Char('\n');
+    for (const auto *item : completed) {
+      appendExportItemMarkdown(markdown, *item);
+    }
+  }
+  return markdown;
+}
+
+QString TodoViewWindowController::exportCurrentViewAsHtml(const QString &p_listKey,
+                                                          bool p_standalone) const {
+  const QString markdown = exportCurrentViewAsMarkdown(p_listKey);
+  if (markdown.isEmpty()) {
+    return {};
+  }
+  const QByteArray utf8 = markdown.toUtf8();
+  char *rawHtml = cmark_markdown_to_html(utf8.constData(), static_cast<size_t>(utf8.size()),
+                                         CMARK_OPT_DEFAULT | CMARK_OPT_TASKLISTS);
+  QString fragment;
+  if (rawHtml) {
+    fragment = QString::fromUtf8(rawHtml);
+    std::free(rawHtml);
+  }
+  if (!p_standalone) {
+    return fragment;
+  }
+  const QString escapedTitle = exportViewTitle(p_listKey).toHtmlEscaped();
+  return QStringLiteral("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>") +
+         escapedTitle + QStringLiteral("</title>\n</head>\n<body>\n") + fragment +
+         QStringLiteral("</body>\n</html>\n");
+}
 void TodoViewWindowController::setToday(const QDate &p_today) {
   if (m_projection.m_today != p_today) {
     m_projection.m_today = p_today;

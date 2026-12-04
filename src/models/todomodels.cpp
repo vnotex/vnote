@@ -32,6 +32,8 @@ bool matchesView(const TodoItem &p_item, const TodoList &p_list, TodoViewKind p_
     return true;
   case TodoViewKind::Tasks:
     return &p_list == p_defaultList;
+  case TodoViewKind::Report:
+    return false;
   }
   return false;
 }
@@ -193,8 +195,14 @@ QVariant TodoListModel::data(const QModelIndex &p_index, int p_role) const {
   case TodoViewKind::Tasks:
     title = tr("Tasks");
     break;
+  case TodoViewKind::Report:
+    title = tr("Report");
+    break;
   }
   if (p_role == Qt::AccessibleTextRole || p_role == Qt::ToolTipRole) {
+    if (row.m_view == TodoViewKind::Report) {
+      return title;
+    }
     return tr("%1, %2 incomplete tasks").arg(title).arg(row.m_incompleteCount);
   }
   return title;
@@ -238,12 +246,13 @@ void TodoListModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
   ++m_snapshot;
   m_rows.clear();
   m_rows.reserve(
-      5 + (m_document.isValid() ? m_document.m_lists.size() + m_document.m_groups.size() : 0));
+      6 + (m_document.isValid() ? m_document.m_lists.size() + m_document.m_groups.size() : 0));
   m_rows.append({TodoViewKind::MyDay});
   m_rows.append({TodoViewKind::Important});
   m_rows.append({TodoViewKind::Planned});
   m_rows.append({TodoViewKind::All});
   m_rows.append({TodoViewKind::Tasks});
+  m_rows.append({TodoViewKind::Report});
   if (m_document.isValid()) {
     const auto &lists = std::as_const(m_document.m_lists);
     const auto *defaultList = m_document.defaultTaskList();
@@ -535,9 +544,14 @@ QModelIndex TodoTaskModel::index(int p_row, int p_column, const QModelIndex &p_p
 }
 
 int TodoTaskModel::rowCount(const QModelIndex &p_parent) const {
-  return p_parent.isValid() ? 0
-                            : static_cast<int>(m_rows.size()) -
-                                  (m_projection.m_completedExpanded ? 0 : m_completedCount);
+  if (p_parent.isValid()) {
+    return 0;
+  }
+  if (isReportView()) {
+    return static_cast<int>(m_rows.size());
+  }
+  return static_cast<int>(m_rows.size()) -
+         (m_projection.m_completedExpanded ? 0 : m_completedCount);
 }
 
 bool TodoTaskModel::isOwnIndex(const QModelIndex &p_index) const {
@@ -558,6 +572,39 @@ QVariant TodoTaskModel::data(const QModelIndex &p_index, int p_role) const {
     return m_revision;
   }
   if (!item) {
+    const auto &row = m_rows.at(p_index.row());
+    if (row.m_section >= 0) {
+      const bool expanded = isReportSectionExpanded(row.m_section);
+      QString title;
+      switch (static_cast<ReportSection>(row.m_section)) {
+      case ReportSection::Today:
+        title = tr("Today");
+        break;
+      case ReportSection::Yesterday:
+        title = tr("Yesterday");
+        break;
+      case ReportSection::Last7Days:
+        title = tr("Last 7 Days");
+        break;
+      }
+      switch (p_role) {
+      case Qt::DisplayRole:
+      case TitleRole:
+        return title;
+      case Qt::AccessibleTextRole:
+      case Qt::ToolTipRole:
+        return expanded ? tr("%1, %2 tasks, expanded").arg(title).arg(row.m_sectionCount)
+                        : tr("%1, %2 tasks, collapsed").arg(title).arg(row.m_sectionCount);
+      case ExpandedRole:
+        return expanded;
+      case CompletedCountRole:
+        return row.m_sectionCount;
+      case ReportSectionRole:
+        return row.m_section;
+      default:
+        return {};
+      }
+    }
     switch (p_role) {
     case Qt::DisplayRole:
     case TitleRole:
@@ -571,6 +618,8 @@ QVariant TodoTaskModel::data(const QModelIndex &p_index, int p_role) const {
       return m_projection.m_completedExpanded;
     case CompletedCountRole:
       return m_completedCount;
+    case ReportSectionRole:
+      return -1;
     default:
       return {};
     }
@@ -653,6 +702,13 @@ bool TodoTaskModel::setData(const QModelIndex &p_index, const QVariant &p_value,
   if (!item) {
     if (p_role != ExpandedRole || !readBoolean(p_value, &value)) {
       return false;
+    }
+    const auto &row = m_rows.at(p_index.row());
+    if (row.m_section >= 0) {
+      if (value != isReportSectionExpanded(row.m_section)) {
+        emit reportSectionExpansionRequested(static_cast<ReportSection>(row.m_section), value);
+      }
+      return true;
     }
     if (value != m_projection.m_completedExpanded) {
       emit completedExpansionRequested(value);
@@ -742,6 +798,7 @@ QHash<int, QByteArray> TodoTaskModel::roleNames() const {
   roles.insert(CompletedCountRole, "completedCount");
   roles.insert(RevisionRole, "revision");
   roles.insert(InMyDayRole, "inMyDay");
+  roles.insert(ReportSectionRole, "reportSection");
   return roles;
 }
 
@@ -766,11 +823,66 @@ void TodoTaskModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
   ++m_snapshot;
   ++m_dragSnapshot;
   m_rows.clear();
+  m_allReportRows.clear();
   m_rowsByKey.clear();
+  m_reportSectionByKey.clear();
   m_activeCount = 0;
   m_completedCount = 0;
 
-  if (m_document.isValid()) {
+  if (m_document.isValid() && isReportView()) {
+    const auto &lists = std::as_const(m_document.m_lists);
+    const auto today = m_projection.m_today;
+    QVector<Row> buckets[3];
+    if (today.isValid()) {
+      const auto yesterday = today.addDays(-1);
+      const auto sevenDaysStart = today.addDays(-6);
+      for (int listIndex = 0; listIndex < lists.size(); ++listIndex) {
+        const auto &list = lists.at(listIndex);
+        for (int itemIndex = 0; itemIndex < list.m_items.size(); ++itemIndex) {
+          const auto &item = list.m_items.at(itemIndex);
+          if (!item.m_fields.m_checked || !item.m_completedAt.isValid()) {
+            continue;
+          }
+          const auto completedDate = item.m_completedAt.toLocalTime().date();
+          if (!completedDate.isValid() || completedDate > today || completedDate < sevenDaysStart) {
+            continue;
+          }
+          int section = static_cast<int>(ReportSection::Last7Days);
+          if (completedDate == today) {
+            section = static_cast<int>(ReportSection::Today);
+          } else if (completedDate == yesterday) {
+            section = static_cast<int>(ReportSection::Yesterday);
+          }
+          Row row{listIndex, itemIndex,
+                  static_cast<int>(
+                      std::count_if(item.m_steps.cbegin(), item.m_steps.cend(),
+                                    [](const TodoStep &p_step) { return p_step.m_checked; })),
+                  section, 0};
+          buckets[section].append(row);
+          ++m_completedCount;
+        }
+      }
+    }
+    for (int section = 0; section < 3; ++section) {
+      std::stable_sort(buckets[section].begin(), buckets[section].end(),
+                       [&lists](const Row &p_left, const Row &p_right) {
+                         const auto &left =
+                             lists.at(p_left.m_list).m_items.at(p_left.m_item).m_completedAt;
+                         const auto &right =
+                             lists.at(p_right.m_list).m_items.at(p_right.m_item).m_completedAt;
+                         return left > right;
+                       });
+      Row header;
+      header.m_section = section;
+      header.m_sectionCount = static_cast<int>(buckets[section].size());
+      m_allReportRows.append(header);
+      for (const auto &entry : buckets[section]) {
+        m_reportSectionByKey.insert(lists.at(entry.m_list).m_items.at(entry.m_item).m_key, section);
+        m_allReportRows.append(entry);
+      }
+    }
+    rebuildVisibleReportRows();
+  } else if (m_document.isValid()) {
     QVector<Row> completed;
     const auto &lists = std::as_const(m_document.m_lists);
     const bool filtered = hasFilters(m_projection);
@@ -865,8 +977,43 @@ void TodoTaskModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
   endResetModel();
 }
 
+bool TodoTaskModel::isReportView() const {
+  return m_projection.m_view == TodoViewKind::Report && !hasFilters(m_projection);
+}
+
+bool TodoTaskModel::isReportSectionExpanded(int p_section) const {
+  switch (static_cast<ReportSection>(p_section)) {
+  case ReportSection::Today:
+    return m_projection.m_reportTodayExpanded;
+  case ReportSection::Yesterday:
+    return m_projection.m_reportYesterdayExpanded;
+  case ReportSection::Last7Days:
+    return m_projection.m_reportLast7DaysExpanded;
+  }
+  return true;
+}
+
+void TodoTaskModel::rebuildVisibleReportRows() {
+  m_rows.clear();
+  m_rowsByKey.clear();
+  const auto &lists = std::as_const(m_document.m_lists);
+  for (const auto &entry : m_allReportRows) {
+    if (entry.m_item < 0 || isReportSectionExpanded(entry.m_section)) {
+      const int visibleRow = static_cast<int>(m_rows.size());
+      m_rows.append(entry);
+      if (entry.m_item >= 0) {
+        m_rowsByKey.insert(lists.at(entry.m_list).m_items.at(entry.m_item).m_key, visibleRow);
+      }
+    }
+  }
+}
+
 void TodoTaskModel::setCompletedExpanded(bool p_expanded) {
   if (m_projection.m_completedExpanded == p_expanded) {
+    return;
+  }
+  if (isReportView()) {
+    m_projection.m_completedExpanded = p_expanded;
     return;
   }
   if (m_completedCount > 0) {
@@ -889,6 +1036,69 @@ void TodoTaskModel::setCompletedExpanded(bool p_expanded) {
     const auto section = index(m_activeCount);
     emit dataChanged(section, section, {ExpandedRole, Qt::AccessibleTextRole, Qt::ToolTipRole});
   }
+}
+
+void TodoTaskModel::setReportSectionExpanded(ReportSection p_section, bool p_expanded) {
+  const int section = static_cast<int>(p_section);
+  if (isReportSectionExpanded(section) == p_expanded) {
+    return;
+  }
+  const auto setFlag = [this, p_section, p_expanded]() {
+    switch (p_section) {
+    case ReportSection::Today:
+      m_projection.m_reportTodayExpanded = p_expanded;
+      break;
+    case ReportSection::Yesterday:
+      m_projection.m_reportYesterdayExpanded = p_expanded;
+      break;
+    case ReportSection::Last7Days:
+      m_projection.m_reportLast7DaysExpanded = p_expanded;
+      break;
+    }
+  };
+  if (!isReportView()) {
+    setFlag();
+    return;
+  }
+  int headerRow = -1;
+  int sectionCount = 0;
+  for (int i = 0; i < m_rows.size(); ++i) {
+    if (m_rows.at(i).m_item < 0 && m_rows.at(i).m_section == section) {
+      headerRow = i;
+      sectionCount = m_rows.at(i).m_sectionCount;
+      break;
+    }
+  }
+  if (headerRow < 0) {
+    setFlag();
+    return;
+  }
+  if (sectionCount > 0) {
+    const int first = headerRow + 1;
+    const int last = first + sectionCount - 1;
+    if (p_expanded) {
+      beginInsertRows({}, first, last);
+    } else {
+      beginRemoveRows({}, first, last);
+    }
+  }
+  setFlag();
+  rebuildVisibleReportRows();
+  ++m_dragSnapshot;
+  if (sectionCount > 0) {
+    if (p_expanded) {
+      endInsertRows();
+    } else {
+      endRemoveRows();
+    }
+  }
+  const auto headerIndex = index(headerRow);
+  emit dataChanged(headerIndex, headerIndex,
+                   {ExpandedRole, Qt::AccessibleTextRole, Qt::ToolTipRole});
+}
+
+int TodoTaskModel::reportSectionForKey(const QString &p_key) const {
+  return m_reportSectionByKey.value(p_key, -1);
 }
 
 int TodoTaskModel::rowForKey(const QString &p_key) const {
