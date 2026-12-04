@@ -1,6 +1,5 @@
 #include "locationlist2.h"
 
-#include <QDebug>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QStackedWidget>
@@ -16,9 +15,10 @@
 
 using namespace vnotex;
 
-LocationList2::LocationList2(ServiceLocator &p_services, QWidget *p_parent)
+LocationList2::LocationList2(ServiceLocator &p_services, QWidget *p_parent,
+                             Presentation p_presentation, LocationList2 *p_sharedResults)
     : QFrame(p_parent), m_services(p_services) {
-  setupUI();
+  setupUI(p_presentation, p_sharedResults);
   setupConnections();
 }
 
@@ -28,7 +28,8 @@ SearchResultModel *LocationList2::getModel() { return m_model; }
 
 void LocationList2::clear() { m_model->clear(); }
 
-void LocationList2::setupUI() {
+void LocationList2::setupUI(Presentation p_presentation, LocationList2 *p_sharedResults) {
+  const bool sidebar = p_presentation == Presentation::Sidebar;
   auto *mainLayout = new QVBoxLayout(this);
   mainLayout->setContentsMargins(0, 0, 0, 0);
   mainLayout->setSpacing(0);
@@ -48,16 +49,25 @@ void LocationList2::setupUI() {
   WidgetUtils::setPropertyDynamically(m_placeholderLabel, PropertyDefs::c_mutedText, true);
   m_stackedWidget->addWidget(m_placeholderLabel);
 
-  m_model = new SearchResultModel(this);
-  m_view = new SearchResultView(this);
-  m_delegate = new SearchResultDelegate(m_view);
+  m_model = p_sharedResults ? p_sharedResults->getModel() : new SearchResultModel(this);
+  m_view = new SearchResultView(this, sidebar);
+  m_view->setAccessibleName(tr("Search results"));
+  m_delegate = new SearchResultDelegate(m_view, sidebar);
   m_view->setItemDelegate(m_delegate);
   m_view->setModel(m_model);
+  if (p_sharedResults) {
+    auto *unusedSelection = m_view->selectionModel();
+    m_view->setSelectionModel(p_sharedResults->m_view->selectionModel());
+    delete unusedSelection;
+  } else {
+    m_view->selectionModel()->setParent(m_model);
+  }
+  setFocusProxy(m_view);
   m_stackedWidget->addWidget(m_view);
 
   mainLayout->addWidget(m_stackedWidget);
 
-  m_stackedWidget->setCurrentIndex(0);
+  updatePlaceholder();
 }
 
 void LocationList2::setupConnections() {
@@ -76,10 +86,8 @@ void LocationList2::setupConnections() {
 }
 
 void LocationList2::updatePlaceholder() {
-  bool hasResults = m_model->rowCount() > 0;
-  bool truncated = hasResults && m_model->isTruncated();
-  qDebug() << "LocationList2::updatePlaceholder: hasResults:" << hasResults
-           << "truncated:" << truncated;
+  const bool hasResults = m_model->rowCount() > 0;
+  const bool truncated = hasResults && m_model->isTruncated();
   m_stackedWidget->setCurrentIndex(hasResults ? 1 : 0);
   m_truncatedBanner->setVisible(truncated);
 }

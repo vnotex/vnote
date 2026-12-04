@@ -1053,7 +1053,8 @@ void MainWindow2::setupConsoleViewer() {
 void MainWindow2::setupSearchPanel() { m_searchPanel = new SearchPanel2(m_serviceLocator, this); }
 
 void MainWindow2::setupLocationList() {
-  m_locationList = new LocationList2(m_serviceLocator, this);
+  m_locationList = new LocationList2(m_serviceLocator, this, LocationList2::Presentation::Wide,
+                                     m_searchPanel->getResults());
 }
 
 void MainWindow2::setupDocks() {
@@ -1094,9 +1095,6 @@ void MainWindow2::setupDocks() {
   auto *themeService = m_serviceLocator.get<ThemeService>();
   connect(themeService, &ThemeService::themeChanged, &m_dockWidgetHelper,
           &DockWidgetHelper::refreshIcons);
-
-  // Wire SearchController to LocationList2's model.
-  m_searchPanel->getController()->setModel(m_locationList->getModel());
 
   // Wire SearchController node activation to buffer opening.
   connect(m_searchPanel->getController(), &SearchController::nodeActivated, this,
@@ -1170,11 +1168,7 @@ void MainWindow2::setupDocks() {
   // Wire LocationList2 result activation to SearchController.
   connect(m_locationList, &LocationList2::resultActivated, m_searchPanel->getController(),
           &SearchController::activateResult);
-  connect(m_locationList, &LocationList2::selectedResultsChanged, m_searchPanel->getController(),
-          &SearchController::setSelectedResults);
-
-  // Auto-show the Location List dock when a search starts.
-  connect(m_searchPanel->getController(), &SearchController::searchStarted, this,
+  connect(m_searchPanel, &SearchPanel2::showLocationListRequested, this,
           [this]() { m_dockWidgetHelper.activateDock(DockWidgetHelper::LocationListDock); });
 
   // Quick note requested by the view area (e.g. double click on the empty tab

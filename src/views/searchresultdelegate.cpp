@@ -11,7 +11,8 @@
 
 using namespace vnotex;
 
-SearchResultDelegate::SearchResultDelegate(QWidget *p_parent) : QStyledItemDelegate(p_parent) {}
+SearchResultDelegate::SearchResultDelegate(QWidget *p_parent, bool p_compact)
+    : QStyledItemDelegate(p_parent), m_compact(p_compact) {}
 
 SearchResultDelegate::~SearchResultDelegate() {}
 
@@ -170,6 +171,8 @@ void SearchResultDelegate::paintLineResult(QPainter *p_painter,
   // Draw line text with match highlighting
   QRect lineRect = contentRect;
   lineRect.setLeft(contentRect.left() + prefixWidth);
+  p_painter->save();
+  p_painter->setClipRect(lineRect, Qt::IntersectClip);
 
   // Build the list of highlight ranges, clamped to the (possibly truncated)
   // line text and sorted by start column. vxcore emits one segment per match
@@ -214,6 +217,10 @@ void SearchResultDelegate::paintLineResult(QPainter *p_painter,
       // Plain text before this match.
       if (segStart > cursor) {
         QString before = lineText.mid(cursor, segStart - cursor);
+        if (m_compact && cursor == 0) {
+          // Save most of the narrow row for the first match and its trailing context.
+          before = fm.elidedText(before, Qt::ElideLeft, lineRect.width() / 3);
+        }
         int beforeWidth = fm.horizontalAdvance(before);
         QRect beforeRect = lineRect;
         beforeRect.setLeft(x);
@@ -241,10 +248,13 @@ void SearchResultDelegate::paintLineResult(QPainter *p_painter,
       x += matchWidth;
 
       cursor = seg.m_columnEnd;
+      if (x > lineRect.right()) {
+        break;
+      }
     }
 
     // Remaining plain text after the last match (elided).
-    if (cursor < textLen) {
+    if (cursor < textLen && x <= lineRect.right()) {
       QString after = lineText.mid(cursor);
       QRect afterRect = lineRect;
       afterRect.setLeft(x);
@@ -259,6 +269,8 @@ void SearchResultDelegate::paintLineResult(QPainter *p_painter,
     p_painter->setPen(textColor);
     p_painter->drawText(lineRect, Qt::AlignLeft | Qt::AlignVCenter, elidedText);
   }
+
+  p_painter->restore();
 
   // Draw focus rect
   if (p_option.state & QStyle::State_HasFocus) {

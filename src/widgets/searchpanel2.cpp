@@ -5,6 +5,8 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDebug>
+#include <QEvent>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -14,6 +16,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSizePolicy>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <controllers/searchcontroller.h>
@@ -23,9 +26,28 @@
 #include <core/widgetconfig.h>
 #include <widgets/widgetsfactory.h>
 
+#include "locationlist2.h"
+
 using namespace vnotex;
 
 namespace {
+class SearchFormScrollArea final : public QScrollArea {
+public:
+  using QScrollArea::QScrollArea;
+
+  QSize sizeHint() const override {
+    return widget() ? widget()->sizeHint() : QScrollArea::sizeHint();
+  }
+
+protected:
+  bool eventFilter(QObject *p_watched, QEvent *p_event) override {
+    if (p_watched == widget() && p_event->type() == QEvent::LayoutRequest) {
+      updateGeometry();
+    }
+    return QScrollArea::eventFilter(p_watched, p_event);
+  }
+};
+
 class ReplacementProgressDialog final : public QProgressDialog {
 public:
   explicit ReplacementProgressDialog(QWidget *p_parent) : QProgressDialog(p_parent) {
@@ -56,6 +78,8 @@ SearchPanel2::~SearchPanel2() = default;
 
 SearchController *SearchPanel2::getController() const { return m_controller; }
 
+LocationList2 *SearchPanel2::getResults() const { return m_results; }
+
 void SearchPanel2::setCurrentNotebookId(const QString &p_notebookId) {
   m_controller->setCurrentNotebookId(p_notebookId);
   m_hasCurrentNotebook = !p_notebookId.isEmpty();
@@ -69,8 +93,9 @@ void SearchPanel2::setCurrentFolderId(const NodeIdentifier &p_folderId) {
 void SearchPanel2::setupUI() {
   auto *outerLayout = new QVBoxLayout(this);
   outerLayout->setContentsMargins(0, 0, 0, 0);
+  outerLayout->setSpacing(0);
 
-  auto *scrollArea = new QScrollArea(this);
+  auto *scrollArea = new SearchFormScrollArea(this);
   scrollArea->setWidgetResizable(true);
   scrollArea->setFrameShape(QFrame::NoFrame);
   scrollArea->setFocusPolicy(Qt::NoFocus);
@@ -78,46 +103,31 @@ void SearchPanel2::setupUI() {
 
   auto *content = new QWidget(scrollArea);
   auto *mainLayout = new QVBoxLayout(content);
-  mainLayout->setContentsMargins(8, 8, 8, 8);
+  mainLayout->setContentsMargins(8, 8, 8, 4);
   mainLayout->setSpacing(6);
+  mainLayout->setAlignment(Qt::AlignTop);
 
-  auto *keywordLabel = new QLabel(tr("Keyword"), this);
-  mainLayout->addWidget(keywordLabel);
-
+  auto *keywordRow = new QHBoxLayout();
   m_keywordCombo = WidgetsFactory::createEditableComboBox(this);
   m_keywordCombo->setObjectName(QStringLiteral("searchKeywordCombo"));
+  m_keywordCombo->setAccessibleName(tr("Keyword"));
   m_keywordCombo->setInsertPolicy(QComboBox::NoInsert);
   m_keywordCombo->lineEdit()->setPlaceholderText(tr("Search..."));
   m_keywordCombo->lineEdit()->setClearButtonEnabled(true);
   m_keywordCombo->setMaxVisibleItems(10);
-  m_keywordCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  // Let the keyword field shrink before the sidebar needs a horizontal scrollbar.
+  m_keywordCombo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
   m_keywordCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-  m_keywordCombo->setMinimumContentsLength(10);
-  mainLayout->addWidget(m_keywordCombo);
+  m_keywordCombo->setMinimumWidth(80);
+  m_searchButton = new QPushButton(tr("Search"), this);
+  m_searchButton->setObjectName(QStringLiteral("searchButton"));
+  m_searchButton->setEnabled(false);
+  keywordRow->addWidget(m_keywordCombo, 1);
+  keywordRow->addWidget(m_searchButton);
+  mainLayout->addLayout(keywordRow);
 
-  m_replacementLabel = new QLabel(tr("Replace with"), this);
-  mainLayout->addWidget(m_replacementLabel);
-
-  m_replacementEdit = new QLineEdit(this);
-  m_replacementEdit->setObjectName(QStringLiteral("replacementEdit"));
-  m_replacementEdit->setAccessibleName(tr("Replace with"));
-  m_replacementEdit->setClearButtonEnabled(true);
-  m_replacementEdit->setToolTip(tr("Replacement text is literal, including in Regex mode"));
-  m_replacementLabel->setBuddy(m_replacementEdit);
-  mainLayout->addWidget(m_replacementEdit);
-
-  auto *modeLabel = new QLabel(tr("Mode"), this);
-  mainLayout->addWidget(modeLabel);
-
-  m_modeCombo = new QComboBox(this);
-  m_modeCombo->setObjectName(QStringLiteral("searchModeCombo"));
-  m_modeCombo->addItem(tr("File Name"));
-  m_modeCombo->addItem(tr("Content"));
-  m_modeCombo->addItem(tr("Tag"));
-  mainLayout->addWidget(m_modeCombo);
-
+  auto *searchContext = new QGridLayout();
   auto *scopeLabel = new QLabel(tr("Scope"), this);
-  mainLayout->addWidget(scopeLabel);
 
   m_scopeCombo = new QComboBox(this);
   m_scopeCombo->setObjectName(QStringLiteral("searchScopeCombo"));
@@ -125,11 +135,47 @@ void SearchPanel2::setupUI() {
   m_scopeCombo->addItem(tr("Current Folder"));
   m_scopeCombo->addItem(tr("Current Notebook"));
   m_scopeCombo->addItem(tr("All Notebooks"));
-  mainLayout->addWidget(m_scopeCombo);
+  scopeLabel->setBuddy(m_scopeCombo);
+  searchContext->addWidget(scopeLabel, 0, 0);
+  searchContext->addWidget(m_scopeCombo, 0, 1);
 
-  auto *optionsLabel = new QLabel(tr("Options"), this);
-  mainLayout->addWidget(optionsLabel);
+  auto *modeLabel = new QLabel(tr("Mode"), this);
+  m_modeCombo = new QComboBox(this);
+  m_modeCombo->setObjectName(QStringLiteral("searchModeCombo"));
+  m_modeCombo->addItem(tr("File Name"));
+  m_modeCombo->addItem(tr("Content"));
+  m_modeCombo->addItem(tr("Tag"));
+  modeLabel->setBuddy(m_modeCombo);
+  searchContext->addWidget(modeLabel, 1, 0);
+  searchContext->addWidget(m_modeCombo, 1, 1);
+  searchContext->setColumnStretch(1, 1);
+  mainLayout->addLayout(searchContext);
 
+  auto *toolsRow = new QHBoxLayout();
+  auto makeToggle = [this, toolsRow](const QString &p_name, const QString &p_text) {
+    auto *button = new QToolButton(this);
+    button->setObjectName(p_name);
+    button->setText(p_text);
+    button->setAutoRaise(true);
+    button->setCheckable(true);
+    toolsRow->addWidget(button);
+    return button;
+  };
+  m_replaceToggle = makeToggle(QStringLiteral("searchReplaceToggle"), tr("Replace"));
+  m_filtersToggle = makeToggle(QStringLiteral("searchFiltersToggle"), tr("Filters"));
+  toolsRow->addStretch();
+  auto *locationButton = new QToolButton(this);
+  locationButton->setObjectName(QStringLiteral("searchLocationListButton"));
+  locationButton->setText(tr("Location List"));
+  locationButton->setAutoRaise(true);
+  toolsRow->addWidget(locationButton);
+  connect(locationButton, &QToolButton::clicked, this, &SearchPanel2::showLocationListRequested);
+  mainLayout->addLayout(toolsRow);
+
+  auto *filters = new QWidget(this);
+  auto *filtersLayout = new QVBoxLayout(filters);
+  filtersLayout->setContentsMargins(0, 0, 0, 0);
+  filtersLayout->setSpacing(4);
   auto *optionsLayout = new QHBoxLayout();
   optionsLayout->setContentsMargins(0, 0, 0, 0);
   optionsLayout->setSpacing(8);
@@ -143,33 +189,52 @@ void SearchPanel2::setupUI() {
   optionsLayout->addWidget(m_regexCheck);
 
   optionsLayout->addStretch();
-  mainLayout->addLayout(optionsLayout);
+  filtersLayout->addLayout(optionsLayout);
 
   auto *patternLabel = new QLabel(tr("File pattern"), this);
-  mainLayout->addWidget(patternLabel);
+  filtersLayout->addWidget(patternLabel);
 
   m_filePatternEdit = new QLineEdit(this);
   m_filePatternEdit->setObjectName(QStringLiteral("searchFilePatternEdit"));
   m_filePatternEdit->setPlaceholderText(tr("File pattern (e.g., *.md)"));
+  patternLabel->setBuddy(m_filePatternEdit);
   m_filePatternEdit->setClearButtonEnabled(true);
-  mainLayout->addWidget(m_filePatternEdit);
+  filtersLayout->addWidget(m_filePatternEdit);
 
-  m_searchButton = new QPushButton(tr("Search"), this);
-  m_searchButton->setObjectName(QStringLiteral("searchButton"));
-  m_searchButton->setEnabled(false);
-  mainLayout->addWidget(m_searchButton);
+  filters->hide();
+  mainLayout->addWidget(filters);
+  connect(m_filtersToggle, &QToolButton::toggled, filters, &QWidget::setVisible);
+
+  m_replacementSection = new QWidget(this);
+  auto *replacementLayout = new QVBoxLayout(m_replacementSection);
+  replacementLayout->setContentsMargins(0, 0, 0, 0);
+  replacementLayout->setSpacing(4);
+  auto *replacementLabel = new QLabel(tr("Replace with"), this);
+  replacementLayout->addWidget(replacementLabel);
+
+  m_replacementEdit = new QLineEdit(this);
+  m_replacementEdit->setObjectName(QStringLiteral("replacementEdit"));
+  m_replacementEdit->setAccessibleName(tr("Replace with"));
+  m_replacementEdit->setClearButtonEnabled(true);
+  m_replacementEdit->setToolTip(tr("Replacement text is literal, including in Regex mode"));
+  replacementLabel->setBuddy(m_replacementEdit);
+  replacementLayout->addWidget(m_replacementEdit);
 
   m_replaceSelectedButton = new QPushButton(tr("Replace Selected"), this);
   m_replaceSelectedButton->setObjectName(QStringLiteral("replaceSelectedButton"));
   m_replaceSelectedButton->setAutoDefault(false);
   m_replaceSelectedButton->setEnabled(false);
-  mainLayout->addWidget(m_replaceSelectedButton);
+  replacementLayout->addWidget(m_replaceSelectedButton);
 
   m_replaceAllButton = new QPushButton(tr("Replace All"), this);
   m_replaceAllButton->setObjectName(QStringLiteral("replaceAllButton"));
   m_replaceAllButton->setAutoDefault(false);
   m_replaceAllButton->setEnabled(false);
-  mainLayout->addWidget(m_replaceAllButton);
+  replacementLayout->addWidget(m_replaceAllButton);
+
+  m_replacementSection->hide();
+  mainLayout->addWidget(m_replacementSection);
+  connect(m_replaceToggle, &QToolButton::toggled, this, &SearchPanel2::updateModeDependentOptions);
 
   m_progressBar = new QProgressBar(this);
   m_progressBar->setRange(0, 0);
@@ -183,8 +248,6 @@ void SearchPanel2::setupUI() {
   m_statusLabel->setWordWrap(true);
   mainLayout->addWidget(m_statusLabel);
 
-  mainLayout->addStretch();
-
   scrollArea->setWidget(content);
   scrollArea->setAutoFillBackground(false);
   scrollArea->viewport()->setAutoFillBackground(false);
@@ -197,6 +260,14 @@ void SearchPanel2::setupUI() {
               scrollArea->ensureWidgetVisible(p_focused);
             }
           });
+  m_results = new LocationList2(m_services, this, LocationList2::Presentation::Sidebar);
+  m_results->setObjectName(QStringLiteral("inlineSearchResults"));
+  outerLayout->addWidget(m_results, 1);
+  m_controller->setModel(m_results->getModel());
+  connect(m_results, &LocationList2::resultActivated, m_controller,
+          &SearchController::activateResult);
+  connect(m_results, &LocationList2::selectedResultsChanged, m_controller,
+          &SearchController::setSelectedResults);
   setFocusProxy(m_keywordCombo);
 
   updateModeDependentOptions();
@@ -270,6 +341,11 @@ void SearchPanel2::setupConnections() {
     }
   });
 
+  connect(m_caseSensitiveCheck, &QCheckBox::toggled, this,
+          &SearchPanel2::updateModeDependentOptions);
+  connect(m_regexCheck, &QCheckBox::toggled, this, &SearchPanel2::updateModeDependentOptions);
+  connect(m_filePatternEdit, &QLineEdit::textChanged, this,
+          &SearchPanel2::updateModeDependentOptions);
   connect(m_searchButton, &QPushButton::clicked, this, [this]() {
     if (m_replacing) {
       return;
@@ -334,13 +410,18 @@ void SearchPanel2::restoreState() {
 }
 
 void SearchPanel2::updateModeDependentOptions() {
-  const bool content_mode = m_modeCombo->currentIndex() == SearchController::ContentSearch;
-  m_caseSensitiveCheck->setEnabled(content_mode && !m_replacing);
-  m_regexCheck->setEnabled(content_mode && !m_replacing);
-  m_replacementLabel->setVisible(content_mode);
-  m_replacementEdit->setVisible(content_mode);
-  m_replaceSelectedButton->setVisible(content_mode);
-  m_replaceAllButton->setVisible(content_mode);
+  const bool contentMode = m_modeCombo->currentIndex() == SearchController::ContentSearch;
+  m_caseSensitiveCheck->setEnabled(contentMode && !m_replacing);
+  m_regexCheck->setEnabled(contentMode && !m_replacing);
+  m_replaceToggle->setVisible(contentMode);
+  const bool showReplacement = contentMode && m_replaceToggle->isChecked();
+  m_replacementSection->setVisible(showReplacement);
+
+  const bool filtered =
+      !m_filePatternEdit->text().trimmed().isEmpty() ||
+      (contentMode && (m_caseSensitiveCheck->isChecked() || m_regexCheck->isChecked()));
+  m_filtersToggle->setText(filtered ? tr("Filters (active)") : tr("Filters"));
+  updateStatusLabel();
 }
 
 void SearchPanel2::updateSearchInputs() {
@@ -361,10 +442,11 @@ void SearchPanel2::updateStatusLabel() {
   if (!m_searchStatus.isEmpty()) {
     status.append(m_searchStatus);
   }
-  if (!m_replacementStatus.isEmpty()) {
+  if (!m_replacementSection->isHidden() && !m_replacementStatus.isEmpty()) {
     status.append(m_replacementStatus);
   }
   m_statusLabel->setText(status.join(QLatin1Char('\n')));
+  m_statusLabel->setVisible(!status.isEmpty());
 }
 
 void SearchPanel2::startSearch() {

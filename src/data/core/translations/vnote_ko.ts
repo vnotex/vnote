@@ -4780,6 +4780,10 @@ Trust is remembered until you close this notebook.</source>
         <source>No search results</source>
         <translation>검색 결과 없음</translation>
     </message>
+    <message>
+        <source>Search results</source>
+        <translation>검색 결과</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::MainWindow2</name>
@@ -10853,6 +10857,18 @@ The legacy notebook would be kept for data backup.</source>
         <location line="+3"/>
         <source>Replacement edits in notes opened for recovery remain unsaved. Review the details and save those notes manually.</source>
         <translation>복구를 위해 연 노트에는 바꾸기로 인한 변경 사항이 저장되지 않은 채 남아 있습니다. 세부 정보를 검토하고 해당 노트를 직접 저장해 주세요.</translation>
+    </message>
+    <message>
+        <source>Filters</source>
+        <translation>필터</translation>
+    </message>
+    <message>
+        <source>Filters (active)</source>
+        <translation>필터(활성)</translation>
+    </message>
+    <message>
+        <source>Location List</source>
+        <translation>위치 목록</translation>
     </message>
 </context>
 <context>

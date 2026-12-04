@@ -12,14 +12,14 @@ class SearchResultView : public QTreeView {
   Q_OBJECT
 
 public:
-  explicit SearchResultView(QWidget *p_parent = nullptr);
+  explicit SearchResultView(QWidget *p_parent = nullptr, bool p_sidebar = false);
   ~SearchResultView() override;
 
   // Override to connect modelReset → expandAll
   void setModel(QAbstractItemModel *p_model) override;
 
 signals:
-  // Emitted when a result item is activated (double-click or Enter)
+  // The sidebar opens on click; the wide view requires double-click. Both support Enter.
   void resultActivated(const QModelIndex &p_index);
 
   // Emitted when context menu is requested on an item
@@ -31,7 +31,11 @@ protected:
   void contextMenuEvent(QContextMenuEvent *p_event) override;
 
 private:
+  void openResult(const QModelIndex &p_index);
+  void expandInsertedGroups(const QModelIndex &p_parent, int p_first, int p_last);
   void setupView();
+
+  const bool m_sidebar;
 };
 
 } // namespace vnotex
