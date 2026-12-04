@@ -1151,8 +1151,9 @@ void TodoEditor::bindController(TodoViewWindowController *p_controller) {
 
 void TodoEditor::applySortOrder() {
   if (m_controller) {
-    m_controller->setSortOrder(
-        m_services.get<ConfigMgr2>()->getEditorConfig().getTodoEditorConfig().getSortOrder());
+    const auto &config = m_services.get<ConfigMgr2>()->getEditorConfig().getTodoEditorConfig();
+    m_controller->setSortOrder(config.getSortOrder());
+    m_controller->setSortCompletedByCompletionDate(config.getSortCompletedByCompletionDate());
   }
 }
 
@@ -2500,7 +2501,8 @@ void TodoEditor::moveTask(const QString &p_key, int p_direction) {
   }
   const TodoList *list = nullptr;
   const auto *item = m_controller->getDocument().findItem(p_key, &list);
-  if (!item || !list) {
+  if (!item || !list ||
+      (item->m_fields.m_checked && m_controller->getProjection().m_sortCompletedByCompletionDate)) {
     return;
   }
   int position = -1;
@@ -2669,6 +2671,43 @@ void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPositi
   addSort(TodoSortOrder::AddedToMyDay, tr("Added to My Day"), "todoSortMyDayAction");
   addSort(TodoSortOrder::Title, tr("Name"), "todoSortNameAction");
   addSort(TodoSortOrder::CreationDate, tr("Creation Date"), "todoSortCreationDateAction");
+  sort->addSeparator();
+  auto *sortCompleted = sort->addAction(tr("Sort by Completion Date"));
+  sortCompleted->setObjectName(QStringLiteral("todoSortCompletedByCompletionDateAction"));
+  sortCompleted->setCheckable(true);
+  sortCompleted->setChecked(m_controller->getProjection().m_sortCompletedByCompletionDate);
+  connect(sortCompleted, &QAction::triggered, this, [this, token, p_key](bool p_checked) {
+    if (!acceptsNavigation(token)) {
+      return;
+    }
+    const QPointer<TodoEditor> self(this);
+    const QPointer<TodoViewWindowController> controller(m_controller);
+    if (!p_key.isEmpty()) {
+      m_groupFocused = false;
+      const auto &projection = controller->getProjection();
+      if (projection.m_view != TodoViewKind::List || projection.m_listKey != p_key) {
+        controller->setView(TodoViewKind::List, p_key);
+      }
+      if (!self || !controller || m_controller != controller) {
+        return;
+      }
+      controller->setSearch({});
+      if (!self || !controller || m_controller != controller) {
+        return;
+      }
+      controller->setTagFilter({});
+      if (!self || !controller || m_controller != controller) {
+        return;
+      }
+    }
+    m_services.get<ConfigMgr2>()
+        ->getEditorConfig()
+        .getTodoEditorConfig()
+        .setSortCompletedByCompletionDate(p_checked);
+    if (self && controller && m_controller == controller && m_narrow) {
+      closeDetails();
+    }
+  });
   if (group) {
     if (group->m_isDefault) {
       auto *destinations = menu->addMenu(tr("Move List To Group"));

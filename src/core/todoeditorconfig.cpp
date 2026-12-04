@@ -28,19 +28,32 @@ void TodoEditorConfig::fromJson(const QJsonObject &p_jobj) {
       break;
     }
   }
+  const auto sortCompleted = p_jobj.value(QStringLiteral("sortCompletedByCompletionDate"));
+  m_sortCompletedByCompletionDate = sortCompleted.isBool() ? sortCompleted.toBool() : true;
 }
 
 QJsonObject TodoEditorConfig::toJson() const {
+  QString sortOrder = QStringLiteral("manual");
   for (const auto &entry : c_sortOrders) {
     if (m_sortOrder == entry.m_order) {
-      return {{QStringLiteral("sortOrder"), QString::fromLatin1(entry.m_name)}};
+      sortOrder = QString::fromLatin1(entry.m_name);
+      break;
     }
   }
-  return {{QStringLiteral("sortOrder"), QStringLiteral("manual")}};
+  return {{QStringLiteral("sortOrder"), sortOrder},
+          {QStringLiteral("sortCompletedByCompletionDate"), m_sortCompletedByCompletionDate}};
 }
 
 TodoSortOrder TodoEditorConfig::getSortOrder() const { return m_sortOrder; }
 
 void TodoEditorConfig::setSortOrder(TodoSortOrder p_order) {
   updateConfig(m_sortOrder, p_order, this);
+}
+
+bool TodoEditorConfig::getSortCompletedByCompletionDate() const {
+  return m_sortCompletedByCompletionDate;
+}
+
+void TodoEditorConfig::setSortCompletedByCompletionDate(bool p_enabled) {
+  updateConfig(m_sortCompletedByCompletionDate, p_enabled, this);
 }

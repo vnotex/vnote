@@ -724,6 +724,10 @@ void TestTodoDocument::strictGrammar_data() {
   addField("created-at-trailing-space", QStringLiteral("\"createdAt\":\"2026-11-16T08:09:10Z \""));
   addField("created-at-trailing-newline",
            QStringLiteral("\"createdAt\":\"2026-11-16T08:09:10Z\\n\""));
+  addField("completed-at-null", QStringLiteral("\"completedAt\":null"));
+  addField("completed-at-date-only", QStringLiteral("\"completedAt\":\"2026-11-16\""));
+  addField("completed-at-local", QStringLiteral("\"completedAt\":\"2026-11-16T08:09:10\""));
+  addField("completed-at-invalid-day", QStringLiteral("\"completedAt\":\"2026-02-30T08:09:10Z\""));
 }
 
 void TestTodoDocument::strictGrammar() {
@@ -797,11 +801,14 @@ void TestTodoDocument::createdAtMetadata() {
   QJsonObject properties{{QStringLiteral("future"), QJsonArray{1, true}}};
   if (!timestamp.isNull()) {
     properties.insert(QStringLiteral("createdAt"), timestamp);
+    properties.insert(QStringLiteral("completedAt"), timestamp);
   }
   const auto source =
-      QStringLiteral("<!-- todo: {\"version\":1,\"createdAt\":false} -->\n"
-                     "# Group\n<!-- todo-group: {\"createdAt\":42} -->\n"
-                     "## List\n<!-- todo-list: {\"createdAt\":null} -->\n- [ ] Task\n  ") +
+      QStringLiteral(
+          "<!-- todo: {\"version\":1,\"createdAt\":false,\"completedAt\":false} -->\n"
+          "# Group\n<!-- todo-group: {\"createdAt\":42,\"completedAt\":42} -->\n"
+          "## List\n<!-- todo-list: {\"createdAt\":null,\"completedAt\":null} -->\n- [x] "
+          "Task\n  ") +
       TodoDocument::encodeMetadata(QStringLiteral("todo-item"), properties) + QLatin1Char('\n');
   const auto document = TodoDocument::parse(source);
   QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
@@ -811,10 +818,14 @@ void TestTodoDocument::createdAtMetadata() {
   const auto &item = document.m_lists[0].m_items[0];
   QCOMPARE(item.m_createdAt.isValid(), expected.isValid());
   QCOMPARE(item.m_createdAt, expected);
+  QCOMPARE(item.m_completedAt.isValid(), expected.isValid());
+  QCOMPARE(item.m_completedAt, expected);
   QCOMPARE(item.m_properties, properties);
   if (expected.isValid()) {
     QCOMPARE(item.m_createdAt.toUTC(), expected);
+    QCOMPARE(item.m_completedAt.toUTC(), expected);
     QCOMPARE(item.m_properties.value(QStringLiteral("createdAt")).toString(), timestamp);
+    QCOMPARE(item.m_properties.value(QStringLiteral("completedAt")).toString(), timestamp);
   }
 }
 

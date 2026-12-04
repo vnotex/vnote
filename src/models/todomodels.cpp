@@ -706,14 +706,16 @@ Qt::ItemFlags TodoTaskModel::flags(const QModelIndex &p_index) const {
     return Qt::NoItemFlags;
   }
   auto result = Qt::ItemIsEnabled | Qt::ItemNeverHasChildren;
-  if (!itemAt(p_index.row())) {
+  const auto *item = itemAt(p_index.row());
+  if (!item) {
     return result | Qt::ItemIsSelectable;
   }
   result |= Qt::ItemIsSelectable;
   if (m_editable) {
     result |= Qt::ItemIsUserCheckable;
   }
-  if (isReorderingEnabled()) {
+  if (isReorderingEnabled() &&
+      (!item->m_fields.m_checked || !m_projection.m_sortCompletedByCompletionDate)) {
     result |= Qt::ItemIsDragEnabled;
   }
   return result;
@@ -833,7 +835,20 @@ void TodoTaskModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
         return false;
       };
       std::stable_sort(m_rows.begin(), m_rows.end(), less);
-      std::stable_sort(completed.begin(), completed.end(), less);
+      if (!m_projection.m_sortCompletedByCompletionDate) {
+        std::stable_sort(completed.begin(), completed.end(), less);
+      }
+    }
+    if (m_projection.m_sortCompletedByCompletionDate) {
+      std::stable_sort(
+          completed.begin(), completed.end(), [&lists](const Row &p_left, const Row &p_right) {
+            const auto &left = lists.at(p_left.m_list).m_items.at(p_left.m_item).m_completedAt;
+            const auto &right = lists.at(p_right.m_list).m_items.at(p_right.m_item).m_completedAt;
+            if (left.isValid() != right.isValid()) {
+              return left.isValid();
+            }
+            return left.isValid() && left > right;
+          });
     }
     if (m_completedCount > 0) {
       m_rows.append(Row{});
@@ -901,7 +916,7 @@ QMimeData *TodoTaskModel::mimeData(const QModelIndexList &p_indexes) const {
     return nullptr;
   }
   const auto *item = itemAt(p_indexes.first().row());
-  if (!item) {
+  if (!item || (item->m_fields.m_checked && m_projection.m_sortCompletedByCompletionDate)) {
     return nullptr;
   }
   QByteArray bytes;
@@ -938,7 +953,8 @@ bool TodoTaskModel::decodeDrop(const QMimeData *p_data, Qt::DropAction p_action,
     return false;
   }
   const auto *item = itemAt(rowForKey(key));
-  if (!item || item->m_listKey != listKey) {
+  if (!item || item->m_listKey != listKey ||
+      (item->m_fields.m_checked && m_projection.m_sortCompletedByCompletionDate)) {
     return false;
   }
 

@@ -47,6 +47,7 @@ public:
   void setSearch(const QString &p_search);
   void setTagFilter(const QString &p_tag);
   void setSortOrder(TodoSortOrder p_order);
+  void setSortCompletedByCompletionDate(bool p_enabled);
   void setCompletedExpanded(bool p_expanded);
   void setToday(const QDate &p_today);
 

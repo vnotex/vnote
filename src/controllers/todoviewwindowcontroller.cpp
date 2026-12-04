@@ -166,6 +166,8 @@ QString taskBlock(const TodoTaskFields &p_fields, const QString &p_id) {
   QJsonObject properties{
       {QStringLiteral("id"), p_id},
       {QStringLiteral("createdAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+  setOptional(properties, QStringLiteral("completedAt"),
+              QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs), p_fields.m_checked);
   setOptional(properties, QStringLiteral("important"), true, p_fields.m_important);
   setOptional(properties, QStringLiteral("due"), p_fields.m_due.toString(Qt::ISODate),
               p_fields.m_due.isValid());
@@ -733,6 +735,14 @@ void TodoViewWindowController::setSortOrder(TodoSortOrder p_order) {
   if (m_projection.m_sort != p_order) {
     endCoalescing();
     m_projection.m_sort = p_order;
+    refreshModels(-1, true);
+  }
+}
+
+void TodoViewWindowController::setSortCompletedByCompletionDate(bool p_enabled) {
+  if (m_projection.m_sortCompletedByCompletionDate != p_enabled) {
+    endCoalescing();
+    m_projection.m_sortCompletedByCompletionDate = p_enabled;
     refreshModels(-1, true);
   }
 }
@@ -1450,6 +1460,10 @@ bool TodoViewWindowController::updateTask(const QString &p_itemId, const TodoTas
     const auto id = newId();
     properties.insert(QStringLiteral("id"), id);
     change.m_keys.insert(item->m_key, runtimeKey(id));
+  }
+  if (checkedChanged) {
+    setOptional(properties, QStringLiteral("completedAt"),
+                QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs), p_fields.m_checked);
   }
   if (importantChanged) {
     setOptional(properties, QStringLiteral("important"), true, p_fields.m_important);

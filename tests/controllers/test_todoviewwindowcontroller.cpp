@@ -178,6 +178,7 @@ private slots:
   void timestampSorting_data();
   void timestampSorting();
   void completedExpansionPreservesIndexes();
+  void completionDateSortingAndMetadata();
   void modelRolesAndIntents();
   void myDayMembershipIntents();
   void nativeDragUsesMoveCommand();
@@ -2922,6 +2923,7 @@ void TestTodoViewWindowController::timestampSorting() {
 
   m_controller->setSelectedItemKey(key("c"));
   m_controller->setCompletedExpanded(true);
+  m_controller->setSortCompletedByCompletionDate(false);
   m_controller->setSortOrder(order);
   QVERIFY(!model->isReorderingEnabled());
   const QStringList activeKeys{key("d"), key("c"), key("e"), key("b"), key("a"), key("f")};
@@ -2952,6 +2954,82 @@ void TestTodoViewWindowController::timestampSorting() {
   QVERIFY(m_document->isRedoAvailable());
   m_document->redo();
   QCOMPARE(m_document->toPlainText(), editedSource);
+}
+
+void TestTodoViewWindowController::completionDateSortingAndMetadata() {
+  const auto source = groupedHeader() + QStringLiteral(R"TODO(## Work
+<!-- todo-list: {"id":"work"} -->
+
+- [ ] Beta
+  <!-- todo-item: {"id":"a"} -->
+
+- [ ] Alpha
+  <!-- todo-item: {"id":"b"} -->
+
+- [x] Completed missing first
+  <!-- todo-item: {"id":"g"} -->
+
+- [x] Completed older
+  <!-- todo-item: {"id":"h","completedAt":"2026-11-14T00:00:00Z"} -->
+
+- [x] Completed newest equal offset
+  <!-- todo-item: {"id":"i","completedAt":"2026-11-15T05:00:00.1+05:00"} -->
+
+- [x] Completed newest equal UTC
+  <!-- todo-item: {"id":"j","completedAt":"2026-11-15T00:00:00.100Z"} -->
+
+- [x] Completed missing second
+  <!-- todo-item: {"id":"k"} -->
+)TODO");
+  QVERIFY(load(source));
+  m_controller->setView(TodoViewKind::List, key("work"));
+  m_controller->setCompletedExpanded(true);
+  auto *model = m_controller->getTaskModel();
+  // Checked by default: completed tasks sort by completedAt newest-first even in Manual mode.
+  QVERIFY(m_controller->getProjection().m_sortCompletedByCompletionDate);
+  const QStringList byCompletion{key("i"), key("j"), key("h"), key("g"), key("k")};
+  QCOMPARE(visibleKeys(model), QStringList({key("a"), key("b")}) + byCompletion);
+  // Active tasks remain draggable in Manual mode, while completed tasks cannot be dragged while
+  // sorted by completion date.
+  QVERIFY(model->flags(model->index(0)) & Qt::ItemIsDragEnabled);
+  QVERIFY(!(model->flags(model->index(3)) & Qt::ItemIsDragEnabled));
+  std::unique_ptr<QMimeData> activeMime(model->mimeData({model->index(0)}));
+  QVERIFY(activeMime);
+  QVERIFY(!model->mimeData({model->index(3)}));
+
+  // Changing Sort by affects only active tasks while Sort by Completion Date is checked.
+  m_controller->setSortOrder(TodoSortOrder::Title);
+  QCOMPARE(visibleKeys(model), QStringList({key("b"), key("a")}) + byCompletion);
+
+  // Unchecking Sort by Completion Date restores Sort by (and Manual drag) for completed tasks.
+  m_controller->setSortCompletedByCompletionDate(false);
+  QCOMPARE(visibleKeys(model),
+           QStringList({key("b"), key("a"), key("g"), key("k"), key("i"), key("j"), key("h")}));
+  m_controller->setSortOrder(TodoSortOrder::Manual);
+  QCOMPARE(visibleKeys(model),
+           QStringList({key("a"), key("b"), key("g"), key("h"), key("i"), key("j"), key("k")}));
+  QVERIFY(model->flags(model->index(3)) & Qt::ItemIsDragEnabled);
+  std::unique_ptr<QMimeData> completedMime(model->mimeData({model->index(3)}));
+  QVERIFY(completedMime);
+  // Re-enabling Sort by Completion Date rejects drags of completed items.
+  m_controller->setSortCompletedByCompletionDate(true);
+  QVERIFY(!model->canDropMimeData(completedMime.get(), Qt::MoveAction, 4, 0, {}));
+
+  // Checking a task writes completedAt; unchecking removes it; undo restores exact source.
+  auto fields = item("a").m_fields;
+  fields.m_checked = true;
+  QVERIFY(m_controller->updateTask(key("a"), fields));
+  QVERIFY(item("a").m_completedAt.isValid());
+  QVERIFY(item("a").m_properties.contains(QStringLiteral("completedAt")));
+  fields = item("a").m_fields;
+  fields.m_checked = false;
+  QVERIFY(m_controller->updateTask(key("a"), fields));
+  QVERIFY(!item("a").m_completedAt.isValid());
+  QVERIFY(!item("a").m_properties.contains(QStringLiteral("completedAt")));
+  m_document->undo();
+  QVERIFY(item("a").m_completedAt.isValid());
+  m_document->undo();
+  QCOMPARE(m_document->toPlainText(), source);
 }
 
 void TestTodoViewWindowController::completedExpansionPreservesIndexes() {
