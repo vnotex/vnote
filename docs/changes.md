@@ -1,29 +1,13 @@
-## v4.16.0
-A feature release with metadata-backed note links, interactive note graph previews, unified native syntax highlighting and smoother TODO planning on top of VNote 4.15.2:
+## v4.16.1
+A maintenance release with faster Markdown viewer opening, lighter Graph View and autosave behavior, and more responsive search on top of VNote 4.16.0:
 
-* **Note links and graph**
-    * Add metadata-backed note link tracking with lazy repair when moved notes are opened, preserving user review and one-step undo
-    * Add interactive read-only note graph previews replacing the Links dock, revealing direct links one hop at a time with link occurrence popups, explicit metadata refresh and pending-move recovery
-    * Navigate backlinks and link occurrences by exact source positions across Markdown, text, TODO and Typst editors without text searching
-    * Remove Open Windows controls from preview split corners while keeping ordinary and detached split controls unchanged
-* **Syntax highlighting and Markdown**
-    * Unify Markdown source, reading view and HTML/PDF export on KSyntaxHighlighting with shared native language and theme resolution
-    * Highlight LaTeX and Typst display-math source without starting a browser helper
-    * Remove Prism, per-theme `highlight.css` and duplicate deployed syntax/theme files in favor of the built-in indexed syntax catalog, retaining code-block copying, collapse/expand, line numbers, wrapping, generated standalone export CSS and cached catalog reuse across ordinary theme switches
-    * Retain formula text during highlight initialization and stop invalidated Markdown preview batches from dispatching stale math or diagram renders
-* **TODO planner**
-    * Add navigation mode hints for lists, smart views, groups and tasks, including narrow-pane and read-only planners
-    * Add Go to List in search result task menus, hide quick-add controls while searching and restore drafts when filters are cleared
-    * Show only default tasks in the built-in Tasks entry and replace the quick-add destination combo with icon-only list and due-date popup controls
-    * Support per-instance Markdown font sizing for TODO task details, initialize the hidden TODO source editor in a single pass and remove the graph toolbar from the TODO editor
-* **Explorer, export and interface**
-    * Import multiple selected external files and folders into the notebook index with one context-menu action
-    * Share one custom style control row across HTML, HTML-backed PDF and Custom HTML exports while preserving saved choices
-    * Respect the configured default open mode across ordinary note-opening paths, including links, search, history, dropped files, TODO and Typst notes
-    * Keep the active note and Outline synchronized when switching to a previously hidden workspace or closing the last tab
-    * Translate default United Entry alias descriptions at display time and fill missing built-in descriptions when upgrading older configurations
-* **Packaging, diagnostics and reliability**
-    * Build native ARM64 Linux AppImages alongside x64 with bundled minizip runtime support
-    * Add opt-in note-opening performance diagnostics via `vnote.perf.noteopen.info` logging
-    * Restore raw-notebook HTTP API writes with stale-write protection and keep selected task titles readable on native palettes
+* **Markdown viewer performance**
+    * Lazy-load optional Markdown viewer libraries (presentation reveal.js and its stylesheets, flowchart.js/Raphael, Turndown and mark.js) on first use, prune shipped lazy library entries from saved viewer resources and switch viewer initialization from `window.load` to `DOMContentLoaded`
+    * Inline core Markdown viewer scripts with a strict percent-encoding budget and add a 1-slot warm viewer pool for ordinary notes while excluding encrypted notes
+* **Note links, Graph View and autosave**
+    * Decouple ordinary saves and autosaves from note-link snapshotting, cap autosave retries at 3 and sync note links on buffer close or replacement and when opening Graph View; surface a rebuild-database prompt on link database errors
+    * Defer Graph View source snippet loading until a link arrow is selected and rename the "View links graph" tooltip to "Links Graph"
+* **Search and United Entry**
+    * Bound incremental search previews to `maxResults`, forward alias `stop()` to cancel ongoing searches and freeze Find result-tree updates during population
+    * Avoid redundant per-line UTF-8 decoding in search results and linearize UTF-16 column scanning with mid-scan cancellation in vxcore
 * **Translations**: Simplified Chinese (zh_CN) and Japanese (ja) catalogs updated

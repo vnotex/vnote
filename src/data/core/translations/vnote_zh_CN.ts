@@ -1433,7 +1433,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::BufferService</name>
     <message>
-        <location filename="../../../core/services/bufferservice.cpp" line="+4109"/>
+        <location filename="../../../core/services/bufferservice.cpp" line="+4111"/>
         <source>The note is no longer open.</source>
         <translation>该笔记已不再打开。</translation>
     </message>
@@ -1474,9 +1474,9 @@ Trust is remembered until you close this notebook.</source>
         <translation>保存已打开的笔记已取消。</translation>
     </message>
     <message>
-        <location line="-3951"/>
+        <location line="-3953"/>
         <location line="+328"/>
-        <location line="+410"/>
+        <location line="+411"/>
         <location line="+178"/>
         <location line="+107"/>
         <location line="+51"/>
@@ -1484,7 +1484,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>替换已取消。</translation>
     </message>
     <message>
-        <location line="-1068"/>
+        <location line="-1069"/>
         <location line="+5"/>
         <source>The note cannot be read or exceeds the search size limit.</source>
         <translation>无法读取笔记，或笔记超出搜索大小限制。</translation>
@@ -1496,13 +1496,13 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+605"/>
+        <location line="+606"/>
         <location line="+335"/>
         <source>The note has a binary or non-round-trippable encoding.</source>
         <translation>笔记为二进制内容，或其编码无法无损往返转换。</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-932"/>
         <source>Binary content cannot be replaced.</source>
         <translation>无法替换二进制内容。</translation>
     </message>
@@ -1518,7 +1518,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+779"/>
+        <location line="+780"/>
         <location line="+143"/>
         <source>Could not prepare the replacement.</source>
         <translation>无法准备替换操作。</translation>
@@ -1701,7 +1701,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>保存缓冲区失败。</translation>
     </message>
     <message>
-        <location line="+1117"/>
+        <location line="+1118"/>
         <source>The note is being replaced.</source>
         <translation>笔记正在替换中。</translation>
     </message>
@@ -1722,12 +1722,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法读取编辑器内容</translation>
     </message>
     <message>
-        <location line="-3972"/>
+        <location line="-3974"/>
         <source>Mixed line endings cannot be edited from a snapshot.</source>
         <translation>无法通过快照编辑混合换行符的文档。</translation>
     </message>
     <message>
-        <location line="+496"/>
+        <location line="+497"/>
         <location line="+59"/>
         <source>The note snapshot is unavailable.</source>
         <translation>笔记快照不可用。</translation>
@@ -3231,7 +3231,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::FindUnitedEntry</name>
     <message>
-        <location filename="../../../unitedentry/findunitedentry.cpp" line="+28"/>
+        <location filename="../../../unitedentry/findunitedentry.cpp" line="+29"/>
         <source>Search for files in notebooks</source>
         <translation>在笔记本中搜索文件</translation>
     </message>
@@ -3283,12 +3283,12 @@ Trust is remembered until you close this notebook.</source>
         </translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <source>Error: %1</source>
         <translation>错误：%1</translation>
     </message>
     <message>
-        <location line="-29"/>
+        <location line="-30"/>
         <source>Wildcard pattern of files to search.</source>
         <translation>要搜索的文件通配符模式。</translation>
     </message>
@@ -3797,7 +3797,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::GraphViewWindowController</name>
     <message>
-        <location filename="../../../controllers/graphviewwindowcontroller.cpp" line="+182"/>
+        <location filename="../../../controllers/graphviewwindowcontroller.cpp" line="+219"/>
         <source>The graph note identity or note link service is unavailable.</source>
         <translation>关系图笔记标识或笔记链接服务不可用。</translation>
     </message>
@@ -3807,12 +3807,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>不可用的笔记</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+67"/>
         <source>Could not reveal links for %1: %2</source>
         <translation>无法显示 %1 的链接：%2</translation>
     </message>
     <message>
-        <location line="+178"/>
+        <location line="+287"/>
         <source>Line %1: %2</source>
         <translation>第 %1 行：%2</translation>
     </message>
@@ -3822,12 +3822,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>源段落不可用 — 需要刷新元数据</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+29"/>
         <source>The selected relationship no longer belongs to this graph.</source>
         <translation>所选关系不再属于此关系图。</translation>
     </message>
     <message>
-        <location line="+70"/>
+        <location line="+81"/>
         <source>The selected pending move changed. Select its current relationship again.</source>
         <translation>所选待完成移动已变化。请重新选择其当前关系。</translation>
     </message>
@@ -6096,7 +6096,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewWindow2</name>
     <message>
-        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1126"/>
+        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1128"/>
         <source>None</source>
         <translation>无</translation>
     </message>
@@ -6136,7 +6136,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>隐藏支持的 Markdown 标记和链接语法，并缩短较长的图片和引用网址；光标移入时显示链接语法</translation>
     </message>
     <message>
-        <location line="-723"/>
+        <location line="-724"/>
         <source>Choose Markdown Editing Experience</source>
         <translation>选择 Markdown 编辑体验</translation>
     </message>
@@ -6231,24 +6231,24 @@ Trust is remembered until you close this notebook.</source>
         <translation>Markdown 链接目标已变化；未应用修复</translation>
     </message>
     <message>
-        <location line="+535"/>
+        <location line="+536"/>
         <source>Presentation Mode</source>
         <translation>演示模式</translation>
     </message>
     <message>
         <location line="+98"/>
         <location line="+37"/>
-        <location line="+666"/>
+        <location line="+716"/>
         <source>Unable to start presentation</source>
         <translation>无法启动演示</translation>
     </message>
     <message>
-        <location line="-493"/>
+        <location line="-543"/>
         <source>Printing encrypted notes is not supported</source>
         <translation>不支持打印加密笔记</translation>
     </message>
     <message>
-        <location line="+203"/>
+        <location line="+213"/>
         <source>Unable to parse Markdown</source>
         <translation>无法解析 Markdown</translation>
     </message>
@@ -6263,7 +6263,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法打开受保护内容的预览</translation>
     </message>
     <message>
-        <location line="+167"/>
+        <location line="+207"/>
         <source>Preview renderer stopped</source>
         <translation>预览渲染器已停止</translation>
     </message>
@@ -6275,7 +6275,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-4"/>
-        <location line="+2568"/>
+        <location line="+2601"/>
         <location line="+16"/>
         <location line="+84"/>
         <location line="+14"/>
@@ -6283,20 +6283,20 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法加载预览</translation>
     </message>
     <message>
-        <location line="-1484"/>
+        <location line="-1536"/>
         <location line="+15"/>
         <source>Protected note links can open only indexed notebook notes</source>
         <translation>受保护笔记中的链接只能打开笔记本内已索引的笔记</translation>
     </message>
     <message>
         <location line="+66"/>
-        <location line="+612"/>
+        <location line="+664"/>
         <location line="+761"/>
         <source>Unable to load note content</source>
         <translation>无法加载笔记内容</translation>
     </message>
     <message>
-        <location line="-1234"/>
+        <location line="-1286"/>
         <source>Unable to read the editor content</source>
         <translation>无法读取编辑器内容</translation>
     </message>
@@ -6311,7 +6311,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法打开预览；仍可使用编辑器</translation>
     </message>
     <message>
-        <location line="+1446"/>
+        <location line="+1498"/>
         <source>Printing completed</source>
         <translation>打印完成</translation>
     </message>
@@ -6326,13 +6326,13 @@ Trust is remembered until you close this notebook.</source>
         <translation>当前无法恢复章节编号。自动章节编号仍处于关闭状态。请将此笔记设为当前笔记并使其可编辑，然后开启再关闭“允许自动章节编号”以重试。</translation>
     </message>
     <message>
-        <location line="-3651"/>
-        <location line="+1563"/>
+        <location line="-3735"/>
+        <location line="+1595"/>
         <source>Unable to render Markdown</source>
         <translation>无法渲染 Markdown</translation>
     </message>
     <message>
-        <location line="+2541"/>
+        <location line="+2593"/>
         <location line="+9"/>
         <source>Replace is not supported in read mode</source>
         <translation>阅读模式不支持替换</translation>
@@ -6374,7 +6374,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewer</name>
     <message>
-        <location filename="../../../widgets/editors/markdownviewer.cpp" line="+323"/>
+        <location filename="../../../widgets/editors/markdownviewer.cpp" line="+332"/>
         <source>Copy Link</source>
         <translation>复制链接</translation>
     </message>
@@ -6422,7 +6422,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>Typst 返回了无效结果。</translation>
     </message>
     <message>
-        <location line="+525"/>
+        <location line="+544"/>
         <source>No Background</source>
         <translation>无背景</translation>
     </message>
@@ -7833,7 +7833,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>所选关系不再属于此关系图。</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+47"/>
         <source>The source passage changed; refresh link metadata to reconcile it</source>
         <translation>源段落已变化；请刷新链接元数据以同步</translation>
     </message>
@@ -7856,27 +7856,27 @@ Trust is remembered until you close this notebook.</source>
         <translation>源笔记的已登记链接标识已变化。请重新加载后再跳转。</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+28"/>
         <source>This buffer does not support persistent note links.</source>
         <translation>此缓冲区不支持持久化笔记链接。</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+89"/>
         <source>The note&apos;s registered links changed outside this editor. Reload before saving.</source>
         <translation>此笔记的已登记链接已在编辑器外部更改。请重新加载后再保存。</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+47"/>
         <source>The note&apos;s link identities changed outside this editor. Reload before saving.</source>
         <translation>此笔记的链接标识已在编辑器外部更改。请重新加载后再保存。</translation>
     </message>
     <message>
-        <location line="+80"/>
+        <location line="+81"/>
         <source>The registered links changed outside this editor. Reload before saving.</source>
         <translation>已登记的链接已在编辑器外部更改。请重新加载后再保存。</translation>
     </message>
     <message>
-        <location line="+75"/>
+        <location line="+164"/>
         <source>A repaired URL would conflict with another registered note identity.</source>
         <translation>修复后的 URL 将与另一个已登记的笔记标识冲突。</translation>
     </message>
@@ -7916,7 +7916,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>关系图笔记标识不可用或存在歧义。</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+95"/>
         <source>A link metadata refresh is already running.</source>
         <translation>链接元数据刷新已在运行。</translation>
     </message>
@@ -8188,6 +8188,11 @@ Trust is remembered until you close this notebook.</source>
         <location line="+6"/>
         <source>The file was written, but an after-create hook failed.</source>
         <translation>文件已写入，但创建后钩子失败。</translation>
+    </message>
+    <message>
+        <location line="+696"/>
+        <source>Failed to query the links database. Please rebuild the notebook database from JSON metadata.</source>
+        <translation>查询链接数据库失败。请从 JSON 元数据重建笔记本数据库。</translation>
     </message>
 </context>
 <context>
@@ -11296,7 +11301,7 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::SearchService</name>
     <message>
-        <location filename="../../../core/services/searchservice.cpp" line="+455"/>
+        <location filename="../../../core/services/searchservice.cpp" line="+479"/>
         <source>The search result contains an invalid match range.</source>
         <translation>搜索结果包含无效的匹配范围。</translation>
     </message>
@@ -14706,7 +14711,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::ViewAreaController</name>
     <message>
-        <location filename="../../../controllers/viewareacontroller.cpp" line="+322"/>
+        <location filename="../../../controllers/viewareacontroller.cpp" line="+323"/>
         <source>The note encryption services are unavailable.</source>
         <translation>笔记加密服务不可用。</translation>
     </message>
@@ -14754,12 +14759,12 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     <message>
         <location line="-247"/>
         <location line="+18"/>
-        <location line="+1993"/>
+        <location line="+1997"/>
         <source>Unable to create a mind map from this outline</source>
         <translation>无法根据此大纲创建思维导图</translation>
     </message>
     <message>
-        <location line="-1971"/>
+        <location line="-1975"/>
         <source>No outline is available for a mind map</source>
         <translation>没有可用于创建思维导图的大纲</translation>
     </message>
@@ -14952,19 +14957,19 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="+137"/>
-        <location line="+64"/>
+        <location line="+68"/>
         <location line="+5"/>
         <location line="+14"/>
         <source>Unable to open the links graph</source>
         <translation>无法打开链接关系图</translation>
     </message>
     <message>
-        <location line="-75"/>
+        <location line="-79"/>
         <source>Links graph requires an indexed note in an open notebook</source>
         <translation>链接关系图需要已打开笔记本中的已索引笔记</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+21"/>
         <source>The links graph is not ready</source>
         <translation>链接关系图尚未就绪</translation>
     </message>
@@ -14984,8 +14989,8 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>无法打开大纲思维导图</translation>
     </message>
     <message>
-        <location line="-451"/>
-        <location line="+361"/>
+        <location line="-455"/>
+        <location line="+365"/>
         <source>Document</source>
         <translation>文档</translation>
     </message>

@@ -1433,7 +1433,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::BufferService</name>
     <message>
-        <location filename="../../../core/services/bufferservice.cpp" line="+4109"/>
+        <location filename="../../../core/services/bufferservice.cpp" line="+4111"/>
         <source>The note is no longer open.</source>
         <translation>このノートはすでに閉じられています。</translation>
     </message>
@@ -1474,9 +1474,9 @@ Trust is remembered until you close this notebook.</source>
         <translation>開いているノートの保存がキャンセルされました。</translation>
     </message>
     <message>
-        <location line="-3951"/>
+        <location line="-3953"/>
         <location line="+328"/>
-        <location line="+410"/>
+        <location line="+411"/>
         <location line="+178"/>
         <location line="+107"/>
         <location line="+51"/>
@@ -1484,7 +1484,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>置換がキャンセルされました。</translation>
     </message>
     <message>
-        <location line="-1068"/>
+        <location line="-1069"/>
         <location line="+5"/>
         <source>The note cannot be read or exceeds the search size limit.</source>
         <translation>ノートを読み取れないか、検索対象サイズの上限を超えています。</translation>
@@ -1496,13 +1496,13 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+605"/>
+        <location line="+606"/>
         <location line="+335"/>
         <source>The note has a binary or non-round-trippable encoding.</source>
         <translation>ノートはバイナリ形式か、読み書きで元のバイト列を保持できないエンコーディングです。</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-932"/>
         <source>Binary content cannot be replaced.</source>
         <translation>バイナリ形式の内容は置換できません。</translation>
     </message>
@@ -1518,7 +1518,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+779"/>
+        <location line="+780"/>
         <location line="+143"/>
         <source>Could not prepare the replacement.</source>
         <translation>置換を準備できませんでした。</translation>
@@ -1701,7 +1701,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>バッファーの保存に失敗しました。</translation>
     </message>
     <message>
-        <location line="+1117"/>
+        <location line="+1118"/>
         <source>The note is being replaced.</source>
         <translation>ノートの内容を置換中です。</translation>
     </message>
@@ -1722,12 +1722,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>エディタの内容を読み取れません</translation>
     </message>
     <message>
-        <location line="-3972"/>
+        <location line="-3974"/>
         <source>Mixed line endings cannot be edited from a snapshot.</source>
         <translation>改行コードが混在するドキュメントはスナップショットから編集できません。</translation>
     </message>
     <message>
-        <location line="+496"/>
+        <location line="+497"/>
         <location line="+59"/>
         <source>The note snapshot is unavailable.</source>
         <translation>ノートのスナップショットを利用できません。</translation>
@@ -3231,7 +3231,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::FindUnitedEntry</name>
     <message>
-        <location filename="../../../unitedentry/findunitedentry.cpp" line="+28"/>
+        <location filename="../../../unitedentry/findunitedentry.cpp" line="+29"/>
         <source>Search for files in notebooks</source>
         <translation>ノートブック内のファイルを検索</translation>
     </message>
@@ -3283,12 +3283,12 @@ Trust is remembered until you close this notebook.</source>
         </translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <source>Error: %1</source>
         <translation>エラー: %1</translation>
     </message>
     <message>
-        <location line="-29"/>
+        <location line="-30"/>
         <source>Wildcard pattern of files to search.</source>
         <translation>検索するファイルのワイルドカードパターン。</translation>
     </message>
@@ -3797,7 +3797,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::GraphViewWindowController</name>
     <message>
-        <location filename="../../../controllers/graphviewwindowcontroller.cpp" line="+182"/>
+        <location filename="../../../controllers/graphviewwindowcontroller.cpp" line="+219"/>
         <source>The graph note identity or note link service is unavailable.</source>
         <translation>グラフのノート識別子またはノートリンクサービスが利用できません。</translation>
     </message>
@@ -3807,12 +3807,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>利用できないノート</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+67"/>
         <source>Could not reveal links for %1: %2</source>
         <translation>%1 のリンクを表示できませんでした: %2</translation>
     </message>
     <message>
-        <location line="+178"/>
+        <location line="+287"/>
         <source>Line %1: %2</source>
         <translation>%1 行目: %2</translation>
     </message>
@@ -3822,12 +3822,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>参照元テキストが利用できません — メタデータの更新が必要です</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+29"/>
         <source>The selected relationship no longer belongs to this graph.</source>
         <translation>選択した関係はもうこのグラフに属していません。</translation>
     </message>
     <message>
-        <location line="+70"/>
+        <location line="+81"/>
         <source>The selected pending move changed. Select its current relationship again.</source>
         <translation>選択した保留中の移動が変更されました。現在の関係をもう一度選択してください。</translation>
     </message>
@@ -6096,7 +6096,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewWindow2</name>
     <message>
-        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1126"/>
+        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1128"/>
         <source>None</source>
         <translation>なし</translation>
     </message>
@@ -6136,7 +6136,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>対応する Markdown マーカーとリンク構文を隠し、長い画像・参照の URL を短縮表示。リンク構文はカーソルが入ると表示</translation>
     </message>
     <message>
-        <location line="-723"/>
+        <location line="-724"/>
         <source>Choose Markdown Editing Experience</source>
         <translation>Markdown の編集体験を選択</translation>
     </message>
@@ -6231,24 +6231,24 @@ Trust is remembered until you close this notebook.</source>
         <translation>Markdown のリンク先が変更されたため、修復は適用されませんでした</translation>
     </message>
     <message>
-        <location line="+535"/>
+        <location line="+536"/>
         <source>Presentation Mode</source>
         <translation>プレゼンテーションモード</translation>
     </message>
     <message>
         <location line="+98"/>
         <location line="+37"/>
-        <location line="+666"/>
+        <location line="+716"/>
         <source>Unable to start presentation</source>
         <translation>プレゼンテーションを開始できません</translation>
     </message>
     <message>
-        <location line="-493"/>
+        <location line="-543"/>
         <source>Printing encrypted notes is not supported</source>
         <translation>暗号化されたノートの印刷はサポートされていません</translation>
     </message>
     <message>
-        <location line="+203"/>
+        <location line="+213"/>
         <source>Unable to parse Markdown</source>
         <translation>Markdown を解析できません</translation>
     </message>
@@ -6263,7 +6263,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>保護されたプレビューを開けません</translation>
     </message>
     <message>
-        <location line="+167"/>
+        <location line="+207"/>
         <source>Preview renderer stopped</source>
         <translation>プレビューのレンダラーが停止しました</translation>
     </message>
@@ -6275,7 +6275,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-4"/>
-        <location line="+2568"/>
+        <location line="+2601"/>
         <location line="+16"/>
         <location line="+84"/>
         <location line="+14"/>
@@ -6283,20 +6283,20 @@ Trust is remembered until you close this notebook.</source>
         <translation>プレビューを読み込めません</translation>
     </message>
     <message>
-        <location line="-1484"/>
+        <location line="-1536"/>
         <location line="+15"/>
         <source>Protected note links can open only indexed notebook notes</source>
         <translation>保護されたノート内のリンクで開けるのは、ノートブック内のインデックスされたノートのみです</translation>
     </message>
     <message>
         <location line="+66"/>
-        <location line="+612"/>
+        <location line="+664"/>
         <location line="+761"/>
         <source>Unable to load note content</source>
         <translation>ノートの内容を読み込めません</translation>
     </message>
     <message>
-        <location line="-1234"/>
+        <location line="-1286"/>
         <source>Unable to read the editor content</source>
         <translation>エディタの内容を読み取れません</translation>
     </message>
@@ -6311,7 +6311,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>プレビューを開けません。エディタは引き続き使用できます</translation>
     </message>
     <message>
-        <location line="+1446"/>
+        <location line="+1498"/>
         <source>Printing completed</source>
         <translation>印刷が完了しました</translation>
     </message>
@@ -6326,13 +6326,13 @@ Trust is remembered until you close this notebook.</source>
         <translation>現在、セクション番号を復元できませんでした。セクション番号の自動付与はオフのままです。このノートを現在のノートにして編集可能な状態にし、「セクション番号の自動付与を許可」をオンにしてからオフにして再試行してください。</translation>
     </message>
     <message>
-        <location line="-3651"/>
-        <location line="+1563"/>
+        <location line="-3735"/>
+        <location line="+1595"/>
         <source>Unable to render Markdown</source>
         <translation>Markdown を描画できません</translation>
     </message>
     <message>
-        <location line="+2541"/>
+        <location line="+2593"/>
         <location line="+9"/>
         <source>Replace is not supported in read mode</source>
         <translation>置換は読み取りモードではサポートされていません</translation>
@@ -6374,7 +6374,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewer</name>
     <message>
-        <location filename="../../../widgets/editors/markdownviewer.cpp" line="+323"/>
+        <location filename="../../../widgets/editors/markdownviewer.cpp" line="+332"/>
         <source>Copy Link</source>
         <translation>リンクをコピー</translation>
     </message>
@@ -6422,7 +6422,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>Typst が無効な結果を返しました。</translation>
     </message>
     <message>
-        <location line="+525"/>
+        <location line="+544"/>
         <source>No Background</source>
         <translation>背景なし</translation>
     </message>
@@ -7833,7 +7833,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>選択した関係はもうこのグラフに属していません。</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+47"/>
         <source>The source passage changed; refresh link metadata to reconcile it</source>
         <translation>参照元テキストが変更されました。整合させるにはリンクメタデータを更新してください</translation>
     </message>
@@ -7856,27 +7856,27 @@ Trust is remembered until you close this notebook.</source>
         <translation>参照元ノートの登録済みリンク識別子が変更されました。開く前に再読み込みしてください。</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+28"/>
         <source>This buffer does not support persistent note links.</source>
         <translation>このバッファは永続的なノートリンクに対応していません。</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+89"/>
         <source>The note&apos;s registered links changed outside this editor. Reload before saving.</source>
         <translation>ノートの登録済みリンクがこのエディタ外で変更されました。保存する前に再読み込みしてください。</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+47"/>
         <source>The note&apos;s link identities changed outside this editor. Reload before saving.</source>
         <translation>ノートのリンク識別子がこのエディタ外で変更されました。保存する前に再読み込みしてください。</translation>
     </message>
     <message>
-        <location line="+80"/>
+        <location line="+81"/>
         <source>The registered links changed outside this editor. Reload before saving.</source>
         <translation>登録済みリンクがこのエディタ外で変更されました。保存する前に再読み込みしてください。</translation>
     </message>
     <message>
-        <location line="+75"/>
+        <location line="+164"/>
         <source>A repaired URL would conflict with another registered note identity.</source>
         <translation>修復後の URL が別の登録済みノート識別子と競合します。</translation>
     </message>
@@ -7916,7 +7916,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>グラフのノート識別子が利用できないか曖昧です。</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+95"/>
         <source>A link metadata refresh is already running.</source>
         <translation>リンクメタデータの更新はすでに実行中です。</translation>
     </message>
@@ -8188,6 +8188,11 @@ Trust is remembered until you close this notebook.</source>
         <location line="+6"/>
         <source>The file was written, but an after-create hook failed.</source>
         <translation>ファイルは書き込まれましたが、作成後フックに失敗しました。</translation>
+    </message>
+    <message>
+        <location line="+696"/>
+        <source>Failed to query the links database. Please rebuild the notebook database from JSON metadata.</source>
+        <translation>リンクデータベースのクエリに失敗しました。JSON メタデータからノートブックのデータベースを再構築してください。</translation>
     </message>
 </context>
 <context>
@@ -11296,7 +11301,7 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::SearchService</name>
     <message>
-        <location filename="../../../core/services/searchservice.cpp" line="+455"/>
+        <location filename="../../../core/services/searchservice.cpp" line="+479"/>
         <source>The search result contains an invalid match range.</source>
         <translation>検索結果に無効な一致範囲が含まれています。</translation>
     </message>
@@ -14706,7 +14711,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::ViewAreaController</name>
     <message>
-        <location filename="../../../controllers/viewareacontroller.cpp" line="+322"/>
+        <location filename="../../../controllers/viewareacontroller.cpp" line="+323"/>
         <source>The note encryption services are unavailable.</source>
         <translation>ノート暗号化サービスが利用できません。</translation>
     </message>
@@ -14754,12 +14759,12 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     <message>
         <location line="-247"/>
         <location line="+18"/>
-        <location line="+1993"/>
+        <location line="+1997"/>
         <source>Unable to create a mind map from this outline</source>
         <translation>このアウトラインからマインドマップを作成できません</translation>
     </message>
     <message>
-        <location line="-1971"/>
+        <location line="-1975"/>
         <source>No outline is available for a mind map</source>
         <translation>マインドマップに使用できるアウトラインがありません</translation>
     </message>
@@ -14952,19 +14957,19 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="+137"/>
-        <location line="+64"/>
+        <location line="+68"/>
         <location line="+5"/>
         <location line="+14"/>
         <source>Unable to open the links graph</source>
         <translation>リンクグラフを開けません</translation>
     </message>
     <message>
-        <location line="-75"/>
+        <location line="-79"/>
         <source>Links graph requires an indexed note in an open notebook</source>
         <translation>リンクグラフには、開いているノートブック内のインデックス済みノートが必要です</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+21"/>
         <source>The links graph is not ready</source>
         <translation>リンクグラフの準備ができていません</translation>
     </message>
@@ -14984,8 +14989,8 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>アウトラインのマインドマップを開けません</translation>
     </message>
     <message>
-        <location line="-451"/>
-        <location line="+361"/>
+        <location line="-455"/>
+        <location line="+365"/>
         <source>Document</source>
         <translation>文書</translation>
     </message>
