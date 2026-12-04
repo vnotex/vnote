@@ -818,16 +818,15 @@ void TodoEditor::createUi() {
     }
   });
   connect(m_lists, &QWidget::customContextMenuRequested, this, [this](const QPoint &p_position) {
-    auto index = m_lists->indexAt(p_position);
+    const auto index = m_lists->indexAt(p_position);
     if (!index.isValid()) {
-      index = m_lists->currentIndex();
+      return;
     }
     if (index.data(TodoListModel::GroupRole).toBool()) {
       showGroupMenu(index.data(TodoListModel::GroupIdRole).toString(),
                     m_lists->viewport()->mapToGlobal(p_position));
-    } else {
-      showListMenu(index.data(TodoListModel::IdRole).toString(),
-                   m_lists->viewport()->mapToGlobal(p_position));
+    } else if (const auto key = index.data(TodoListModel::IdRole).toString(); !key.isEmpty()) {
+      showListMenu(key, m_lists->viewport()->mapToGlobal(p_position));
     }
   });
   connect(m_tasks, &TodoTaskView::taskClicked, this, [this](const QModelIndex &p_index) {
@@ -3032,12 +3031,30 @@ bool TodoEditor::eventFilter(QObject *p_object, QEvent *p_event) {
     endTyping();
   }
   if (p_event->type() == QEvent::ContextMenu) {
+    auto *menuEvent = static_cast<QContextMenuEvent *>(p_event);
+    if (widget == m_lists || widget == m_lists->viewport()) {
+      if (menuEvent->reason() == QContextMenuEvent::Keyboard) {
+        const auto index = m_lists->currentIndex();
+        if (index.isValid() && m_lists->selectionModel() &&
+            m_lists->selectionModel()->isSelected(index)) {
+          const auto pos = m_lists->viewport()->mapToGlobal(m_lists->visualRect(index).center());
+          if (index.data(TodoListModel::GroupRole).toBool()) {
+            showGroupMenu(index.data(TodoListModel::GroupIdRole).toString(), pos);
+          } else if (const auto key = index.data(TodoListModel::IdRole).toString();
+                     !key.isEmpty()) {
+            showListMenu(key, pos);
+          }
+        }
+        menuEvent->accept();
+        return true;
+      }
+    }
     QWidget *target = widget;
     if (!qobject_cast<QLineEdit *>(target) && !qobject_cast<QTextEdit *>(target)) {
       target = qobject_cast<QTextEdit *>(widget->parentWidget());
     }
     if (target && (qobject_cast<QLineEdit *>(target) || qobject_cast<QTextEdit *>(target))) {
-      showTextMenu(target, static_cast<QContextMenuEvent *>(p_event)->globalPos());
+      showTextMenu(target, menuEvent->globalPos());
       p_event->accept();
       return true;
     }

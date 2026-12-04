@@ -4412,6 +4412,73 @@ void TestTodoViewWindow::sidebarMenusAndDuplication() {
   QVERIFY(!control<QAction>(menu, "todoMoveListGroupAction")->isEnabled());
   menu->close();
 
+  // Context menu must not open on empty space or smart-view rows (mouse or keyboard).
+  {
+    QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+    QVERIFY(showLists(window) && activate(lists));
+    const QPoint empty(lists->viewport()->width() / 2, lists->viewport()->height() - 5);
+    QVERIFY(!lists->indexAt(empty).isValid());
+    QContextMenuEvent emptyEvent(QContextMenuEvent::Mouse, empty,
+                                 lists->viewport()->mapToGlobal(empty));
+    QCoreApplication::sendEvent(lists->viewport(), &emptyEvent);
+    QCoreApplication::processEvents();
+    QVERIFY(!QApplication::activePopupWidget());
+
+    for (const auto smartView : {TodoViewKind::All, TodoViewKind::Tasks}) {
+      const auto smartIndex = model->index(model->rowForView(smartView));
+      QVERIFY(smartIndex.isValid());
+      lists->scrollTo(smartIndex);
+      const auto point = lists->visualRect(smartIndex).center();
+      QContextMenuEvent smartEvent(QContextMenuEvent::Mouse, point,
+                                   lists->viewport()->mapToGlobal(point));
+      QCoreApplication::sendEvent(lists->viewport(), &smartEvent);
+      QCoreApplication::processEvents();
+      QVERIFY(!QApplication::activePopupWidget());
+
+      QVERIFY(selectView(window, smartView));
+      QVERIFY(showLists(window) && activate(lists));
+      QContextMenuEvent smartKeyEvent(QContextMenuEvent::Keyboard, point,
+                                      lists->viewport()->mapToGlobal(point));
+      QCoreApplication::sendEvent(lists, &smartKeyEvent);
+      QCoreApplication::processEvents();
+      QVERIFY(!QApplication::activePopupWidget());
+    }
+
+    // Keyboard context menu on a real list still works.
+    QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+    QVERIFY(showLists(window) && activate(lists));
+    const auto workIndex = model->index(model->rowForKey(QStringLiteral("id:work")));
+    const auto workPoint = lists->visualRect(workIndex).center();
+    QContextMenuEvent workKeyEvent(QContextMenuEvent::Keyboard, workPoint,
+                                   lists->viewport()->mapToGlobal(workPoint));
+    QCoreApplication::sendEvent(lists, &workKeyEvent);
+    QVERIFY(QTest::qWaitFor([] { return QApplication::activePopupWidget(); }));
+    if (auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+      popup->close();
+    }
+
+    // Keyboard context menu with cleared selection must not open even when currentIndex stays on
+    // a real list.
+    lists->clearSelection();
+    QVERIFY(lists->currentIndex().isValid());
+    QVERIFY(!lists->selectionModel()->isSelected(lists->currentIndex()));
+    QContextMenuEvent unselectedKeyEvent(QContextMenuEvent::Keyboard, workPoint,
+                                         lists->viewport()->mapToGlobal(workPoint));
+    QCoreApplication::sendEvent(lists, &unselectedKeyEvent);
+    QCoreApplication::processEvents();
+    QVERIFY(!QApplication::activePopupWidget());
+
+    // Keyboard context menu with cleared selection and currentIndex must not open even if a real
+    // row is at the widget center.
+    lists->setCurrentIndex({});
+    const auto centerPoint = lists->viewport()->rect().center();
+    QContextMenuEvent clearedKeyEvent(QContextMenuEvent::Keyboard, centerPoint,
+                                      lists->viewport()->mapToGlobal(centerPoint));
+    QCoreApplication::sendEvent(lists, &clearedKeyEvent);
+    QCoreApplication::processEvents();
+    QVERIFY(!QApplication::activePopupWidget());
+  }
+
   QString projectKey, secondKey;
   QVERIFY(controller->addGroup(QStringLiteral("Projects"), &projectKey));
   QVERIFY(controller->addGroup(QStringLiteral("Research & Notes"), &secondKey));
