@@ -197,6 +197,26 @@ QString exportItemTitle(const TodoItem &p_item) {
   return p_item.m_fields.m_title.trimmed().isEmpty() ? TodoViewWindowController::tr("Untitled task")
                                                      : p_item.m_fields.m_title;
 }
+QString formatExportDate(const QDate &p_date) {
+  return p_date.toString(QStringLiteral("yyyy/M/d"));
+}
+
+QString formatExportDateRange(const QDate &p_start, const QDate &p_end) {
+  if (!p_start.isValid() || !p_end.isValid()) {
+    return {};
+  }
+  if (p_start == p_end) {
+    return formatExportDate(p_start);
+  }
+  return formatExportDate(p_start) + QStringLiteral(" - ") + formatExportDate(p_end);
+}
+
+QString appendExportDateRange(const QString &p_heading, const QString &p_range) {
+  if (p_range.isEmpty()) {
+    return p_heading;
+  }
+  return p_heading + QStringLiteral(" (") + p_range + QLatin1Char(')');
+}
 
 void appendExportItemMarkdown(QString &p_out, const TodoItem &p_item) {
   p_out += p_item.m_fields.m_checked ? QStringLiteral("- [x] ") : QStringLiteral("- [ ] ");
@@ -902,13 +922,17 @@ QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_l
                         m_projection.m_dueDate.isValid());
   const bool report = !explicitList && !filtered && m_projection.m_view == TodoViewKind::Report;
   const QString title = exportViewTitle(p_listKey);
-  QString markdown = QStringLiteral("# ") + TodoDocument::escapeTitle(title) + QLatin1Char('\n');
   if (report) {
     QVector<const TodoItem *> buckets[3];
     const auto today = m_projection.m_today;
+    const QDate yesterday = today.isValid() ? today.addDays(-1) : QDate();
+    const QDate last7DaysEnd = today.isValid() ? today.addDays(-2) : QDate();
+    const QDate sevenDaysStart = today.isValid() ? today.addDays(-6) : QDate();
+    const QString reportRange = formatExportDateRange(sevenDaysStart, today);
+    QString markdown = QStringLiteral("# ") +
+                       appendExportDateRange(TodoDocument::escapeTitle(title), reportRange) +
+                       QLatin1Char('\n');
     if (today.isValid()) {
-      const auto yesterday = today.addDays(-1);
-      const auto sevenDaysStart = today.addDays(-6);
       for (const auto &list : m_snapshot.m_lists) {
         for (const auto &item : list.m_items) {
           if (!item.m_fields.m_checked || !item.m_completedAt.isValid()) {
@@ -928,7 +952,11 @@ QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_l
         }
       }
     }
-    const QString sectionTitles[3] = {tr("Today"), tr("Yesterday"), tr("Last 7 Days")};
+    const QString sectionTitles[3] = {
+        appendExportDateRange(tr("Today"), formatExportDateRange(today, today)),
+        appendExportDateRange(tr("Yesterday"), formatExportDateRange(yesterday, yesterday)),
+        appendExportDateRange(tr("Last 7 Days"),
+                              formatExportDateRange(sevenDaysStart, last7DaysEnd))};
     for (int section = 0; section < 3; ++section) {
       std::stable_sort(buckets[section].begin(), buckets[section].end(),
                        [](const TodoItem *p_left, const TodoItem *p_right) {
@@ -945,6 +973,7 @@ QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_l
     }
     return markdown;
   }
+  QString markdown = QStringLiteral("# ") + TodoDocument::escapeTitle(title) + QLatin1Char('\n');
 
   const TodoList *targetList = explicitList
                                    ? explicitList

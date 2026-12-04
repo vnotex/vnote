@@ -9325,12 +9325,20 @@ void TestTodoViewWindow::reportViewAndMoreMenuCopyExport() {
   QFile reportFile(reportOut);
   QVERIFY(reportFile.open(QIODevice::ReadOnly));
   const QString reportContent = QString::fromUtf8(reportFile.readAll());
-  QVERIFY(reportContent.contains(QStringLiteral("# Report")));
-  QVERIFY(reportContent.contains(QStringLiteral("## Today")));
+  const auto fmt = [](const QDate &p_date) { return p_date.toString(QStringLiteral("yyyy/M/d")); };
+  const QString expectedReportHeading =
+      QStringLiteral("# Report (%1 - %2)\n").arg(fmt(today.addDays(-6)), fmt(today));
+  const QString expectedTodayHeading = QStringLiteral("## Today (%1)\n").arg(fmt(today));
+  const QString expectedYesterdayHeading =
+      QStringLiteral("## Yesterday (%1)\n").arg(fmt(today.addDays(-1)));
+  const QString expectedLast7DaysHeading = QStringLiteral("## Last 7 Days (%1 - %2)\n")
+                                               .arg(fmt(today.addDays(-6)), fmt(today.addDays(-2)));
+  QVERIFY(reportContent.contains(expectedReportHeading));
+  QVERIFY(reportContent.contains(expectedTodayHeading));
   QVERIFY(reportContent.contains(QStringLiteral("Done today 日本語")));
-  QVERIFY(reportContent.contains(QStringLiteral("## Yesterday")));
+  QVERIFY(reportContent.contains(expectedYesterdayHeading));
   QVERIFY(reportContent.contains(QStringLiteral("Done yesterday")));
-  QVERIFY(reportContent.contains(QStringLiteral("## Last 7 Days")));
+  QVERIFY(reportContent.contains(expectedLast7DaysHeading));
   QVERIFY(reportContent.contains(QStringLiteral("Done four days ago")));
   QVERIFY(!reportContent.contains(QStringLiteral("Open item")));
   QCOMPARE(window->getLatestContent().toUtf8(), source);
