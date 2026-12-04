@@ -2631,7 +2631,8 @@ void TestTodoViewWindow::globalSortOrderPersists() {
   auto *second = current();
   QVERIFY(second && second != first);
 
-  const auto checkMenu = [&](TodoViewWindow *p_window, const char *p_checked) {
+  const auto checkMenu = [&](TodoViewWindow *p_window, const char *p_checked,
+                             bool p_sortCompleted = true) {
     auto *button = control<QPushButton>(p_window, "todoListMore");
     QVERIFY(button && activate(button));
     QTest::mouseClick(button, Qt::LeftButton);
@@ -2639,8 +2640,14 @@ void TestTodoViewWindow::globalSortOrderPersists() {
     QVERIFY(menu);
     auto *sort = control<QAction>(menu, "todoSortByAction");
     QVERIFY(sort && sort->menu());
+    auto *sortCompleted = control<QAction>(sort->menu(), "todoSortCompletedByCompletionDateAction");
+    QVERIFY(sortCompleted && sortCompleted->isCheckable());
+    QCOMPARE(sortCompleted->isChecked(), p_sortCompleted);
     int checked = 0;
     for (auto *action : sort->menu()->actions()) {
+      if (action == sortCompleted) {
+        continue;
+      }
       if (action->isChecked()) {
         ++checked;
         QCOMPARE(action->objectName(), QString::fromLatin1(p_checked));
@@ -2649,7 +2656,7 @@ void TestTodoViewWindow::globalSortOrderPersists() {
     QCOMPARE(checked, 1);
     menu->close();
   };
-  checkMenu(second, "todoSortManualAction");
+  checkMenu(second, "todoSortManualAction", true);
   QVERIFY(chooseSortMenu(second, "todoSortImportanceAction"));
   QCOMPARE(taskTitles(first).first(), QStringLiteral("Beta"));
   QCOMPARE(taskTitles(second).first(), QStringLiteral("Beta"));
@@ -2670,7 +2677,10 @@ void TestTodoViewWindow::globalSortOrderPersists() {
   QVERIFY(second->getController()->getTaskModel()->isReorderingEnabled());
   checkMenu(second, "todoSortManualAction");
   QVERIFY(chooseSortMenu(second, "todoSortImportanceAction"));
-
+  QVERIFY(chooseSortMenu(second, "todoSortCompletedByCompletionDateAction"));
+  QVERIFY(!first->getController()->getProjection().m_sortCompletedByCompletionDate);
+  QVERIFY(!second->getController()->getProjection().m_sortCompletedByCompletionDate);
+  checkMenu(second, "todoSortImportanceAction", false);
   for (auto *window : {first, second}) {
     QCOMPARE(window->getLatestContent().toUtf8(), c_source);
     QVERIFY(!window->isModified());
@@ -2687,7 +2697,17 @@ void TestTodoViewWindow::globalSortOrderPersists() {
         .value(QStringLiteral("sortOrder"))
         .toString();
   };
+  const auto persistedSortCompleted = [&] {
+    return m_configCore->getConfigByName(DataLocation::App, "vnotex")
+        .value(QStringLiteral("editor"))
+        .toObject()
+        .value(QStringLiteral("todoEditor"))
+        .toObject()
+        .value(QStringLiteral("sortCompletedByCompletionDate"))
+        .toBool(true);
+  };
   QTRY_COMPARE(persistedSort(), QStringLiteral("importance"));
+  QTRY_COMPARE(persistedSortCompleted(), false);
 
   // Rebinding resets the controller projection, but must restore the global preference.
   m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(false);
@@ -2697,7 +2717,7 @@ void TestTodoViewWindow::globalSortOrderPersists() {
   QVERIFY(replacement.isValid());
   QCOMPARE(current(), second);
   QCOMPARE(taskTitles(second).first(), QStringLiteral("Beta"));
-  checkMenu(second, "todoSortImportanceAction");
+  checkMenu(second, "todoSortImportanceAction", false);
   QVERIFY(second->reload());
   QCOMPARE(taskTitles(second).first(), QStringLiteral("Beta"));
   QVERIFY(m_area->getController()->closeViewWindow(second->getViewWindowId(), false));
@@ -2706,7 +2726,7 @@ void TestTodoViewWindow::globalSortOrderPersists() {
   second = current();
   QVERIFY(second);
   QCOMPARE(taskTitles(second).first(), QStringLiteral("Beta"));
-  checkMenu(second, "todoSortImportanceAction");
+  checkMenu(second, "todoSortImportanceAction", false);
 }
 
 void TestTodoViewWindow::filteringSortingAndDayRollover() {
@@ -5488,9 +5508,18 @@ void TestTodoViewWindow::repeatedSaveAutosaveAndReopen() {
   auto fields = controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields;
   fields.m_checked = true;
   QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), fields));
+  const auto *completedAlpha = controller->getDocument().findItem(QStringLiteral("id:alpha"));
+  QVERIFY(completedAlpha && completedAlpha->m_completedAt.isValid());
+  const auto completedAtText =
+      completedAlpha->m_properties.value(QStringLiteral("completedAt")).toString();
+  QVERIFY(!completedAtText.isEmpty());
   const auto ending = crlf ? QStringLiteral("\r\n") : QStringLiteral("\n");
+  const auto completedMeta = TodoDocument::encodeMetadata(
+      QStringLiteral("todo-item"), QJsonObject{{QStringLiteral("id"), QStringLiteral("alpha")},
+                                               {QStringLiteral("completedAt"), completedAtText}});
   QString expected = QStringLiteral("<!-- todo: {\"version\":1} -->") + ending + ending + initial;
   expected.replace(QStringLiteral("- [ ]"), QStringLiteral("- [x]"));
+  expected.replace(QStringLiteral("<!-- todo-item: {\"id\":\"alpha\"} -->"), completedMeta);
   QCOMPARE(window->getLatestContent(), expected);
   QVERIFY(window->save());
   QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
@@ -5514,6 +5543,7 @@ void TestTodoViewWindow::repeatedSaveAutosaveAndReopen() {
   fields.m_checked = false;
   QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), fields));
   expected.replace(QStringLiteral("- [x]"), QStringLiteral("- [ ]"));
+  expected.replace(completedMeta, QStringLiteral("<!-- todo-item: {\"id\":\"alpha\"} -->"));
   QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
   QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()) && !window->isModified());
   QCOMPARE(window->getLatestContent(), expected);

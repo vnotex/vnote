@@ -23,6 +23,7 @@ struct TodoProjection {
   QString m_search;
   QString m_tag;
   TodoSortOrder m_sort = TodoSortOrder::Manual;
+  bool m_sortCompletedByCompletionDate = true;
   QDate m_today;
   bool m_completedExpanded = false;
   // Optional exact due-date filter; an invalid date leaves due dates unrestricted.

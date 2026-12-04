@@ -16,9 +16,12 @@ public:
 
   TodoSortOrder getSortOrder() const;
   void setSortOrder(TodoSortOrder p_order);
+  bool getSortCompletedByCompletionDate() const;
+  void setSortCompletedByCompletionDate(bool p_enabled);
 
 private:
   TodoSortOrder m_sortOrder = TodoSortOrder::Manual;
+  bool m_sortCompletedByCompletionDate = true;
 };
 
 } // namespace vnotex

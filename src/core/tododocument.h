@@ -55,7 +55,8 @@ struct TodoItem {
   QString m_id;  // Empty only when the metadata has no id key.
   QString m_listKey;
   TodoTaskFields m_fields;
-  QDateTime m_createdAt; // Immutable creation instant; invalid for legacy tasks without one.
+  QDateTime m_createdAt;   // Immutable creation instant; invalid for legacy tasks without one.
+  QDateTime m_completedAt; // Completion instant; invalid when incomplete or for legacy tasks.
   QJsonObject m_properties;
   QVector<TodoStep> m_steps;
   TodoSourceRange m_range; // Whole physical lines, including contained opaque comments.

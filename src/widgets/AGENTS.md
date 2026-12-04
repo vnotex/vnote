@@ -904,27 +904,34 @@ opens the same menu. In smart or filtered views it offers only Sort by; sorting 
 in Read mode while list mutations stay disabled.
 
 **Sort by** offers an exclusive radio group: Manual, Importance, Due Date, Added to My Day,
-Name and Creation Date. Exactly one choice is checked; reselecting it leaves the order unchanged.
-Manual restores source order and permits dragging in an unfiltered editable list. Importance
-puts marked tasks first; Due Date is earliest-first; Added to My Day and Creation Date are
-newest-first; Name compares raw titles case-insensitively. Missing dates sort last and ties retain
-source order, separately within active/completed tasks.
-`EditorConfig::getTodoEditorConfig()` owns the global preference in
-`vnotex.json` at `editor.todoEditor.sortOrder`, shared by all TODO lists and smart/filtered views.
-Stable values are `manual`, `importance`, `dueDate`, `title`, `addedToMyDay` and `creationDate`.
-Missing or invalid values use Manual. This new optional preference needs no migration; there was
-no previously saved sort setting to override. Explicit Manual survives restart.
+Name and Creation Date, followed by a separator and an independent checkable **Sort by Completion
+Date** option (checked by default). Exactly one radio choice is checked; reselecting it leaves the
+order unchanged. Manual restores source order and permits dragging in an unfiltered editable list
+(completed tasks cannot be drag/keyboard-reordered while **Sort by Completion Date** is checked).
+Importance puts marked tasks first; Due Date is earliest-first; Added to My Day, Creation Date and
+Completion Date are newest-first; Name compares raw titles case-insensitively. Missing dates sort
+last and ties retain source order, separately within active/completed tasks. When **Sort by
+Completion Date** is checked, the completed section sorts exclusively by `completedAt` newest-first
+and ignores the selected **Sort by** order; when unchecked, completed tasks follow **Sort by**.
+`EditorConfig::getTodoEditorConfig()` owns both global preferences in `vnotex.json` at
+`editor.todoEditor.sortOrder` and `editor.todoEditor.sortCompletedByCompletionDate` (default
+`true`), shared by all TODO lists and smart/filtered views. Stable `sortOrder` values are `manual`,
+`importance`, `dueDate`, `title`, `addedToMyDay` and `creationDate`. Missing or invalid values use
+Manual / `true`. These optional preferences need no migration; there were no previously saved sort
+settings to override. Explicit Manual and unchecked `false` survive restart.
 Menu choices persist through the normal main-config debounce/shutdown flush, including in Read
 mode, without changing TODO source, modified state or undo history. `mainConfigChanged` applies
-the preference immediately to open TODO editors; binding and source refresh restore it after
+the preferences immediately to open TODO editors; binding and source refresh restore them after
 controller resets. A sidebar list-menu choice still targets that list and clears filters; the
 three-dot menu preserves smart/filtered views.
 
-Tasks may carry immutable `todo-item.createdAt` metadata: an ISO timestamp with `T`, seconds,
-optional 1–3 fractional digits, and an explicit `Z` or numeric offset. New tasks write UTC with
-milliseconds. Legacy tasks without it remain unknown; opening, sorting, editing or moving them
-does not backfill a guessed creation date. Existing timestamp strings survive unrelated edits.
-This optional version-1 field requires no document/config migration.
+Tasks may carry immutable `todo-item.createdAt` metadata and optional `todo-item.completedAt`
+metadata: ISO timestamps with `T`, seconds, optional 1–3 fractional digits, and an explicit `Z` or
+numeric offset. New tasks write `createdAt` (and `completedAt` if created checked) in UTC with
+milliseconds; checking a task writes `completedAt` and unchecking removes it. Legacy tasks without
+them remain unknown; opening, sorting, editing or moving them does not backfill guessed timestamps.
+Existing timestamp strings survive unrelated edits. These optional version-1 fields require no
+document/config migration.
 Duplicate inserts a copy beside its source, retaining descriptions, notes, steps, completion,
 due/My Day/tag fields, comments and unknown metadata, but assigning fresh list/task IDs and one
 new creation timestamp to all copied tasks. It expands/selects the copy and is one undo step.

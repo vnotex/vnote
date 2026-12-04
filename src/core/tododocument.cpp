@@ -217,6 +217,7 @@ struct Comment {
   TodoSourceRange m_range;
   QJsonObject m_properties;
   QDateTime m_createdAt;
+  QDateTime m_completedAt;
   int m_line = 1;
 };
 
@@ -431,21 +432,28 @@ private:
         error(p_comment.m_line, "Task dates must be valid calendar dates in YYYY-MM-DD form.");
       }
     }
-    if (properties.contains(QStringLiteral("createdAt"))) {
-      const auto value = properties.value(QStringLiteral("createdAt"));
+    const auto parseTimestamp = [&](const QString &p_key, QDateTime *p_dest, const char *p_error) {
+      if (!properties.contains(p_key)) {
+        return;
+      }
+      const auto value = properties.value(p_key);
       const auto text = value.toString();
       static const QRegularExpression timestamp(
           QStringLiteral("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
                          "(?:\\.[0-9]{1,3})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])\\z"));
       if (value.isString() && timestamp.match(text).hasMatch()) {
-        p_comment.m_createdAt = QDateTime::fromString(text, Qt::ISODateWithMs);
+        *p_dest = QDateTime::fromString(text, Qt::ISODateWithMs);
       }
-      if (!p_comment.m_createdAt.isValid()) {
-        error(p_comment.m_line,
-              "Task creation timestamps must be valid ISO 8601 dates and times with an explicit "
-              "UTC or numeric offset.");
+      if (!p_dest->isValid()) {
+        error(p_comment.m_line, p_error);
       }
-    }
+    };
+    parseTimestamp(QStringLiteral("createdAt"), &p_comment.m_createdAt,
+                   "Task creation timestamps must be valid ISO 8601 dates and times with an "
+                   "explicit UTC or numeric offset.");
+    parseTimestamp(QStringLiteral("completedAt"), &p_comment.m_completedAt,
+                   "Task completion timestamps must be valid ISO 8601 dates and times with an "
+                   "explicit UTC or numeric offset.");
     if (properties.contains(QStringLiteral("tags"))) {
       const auto tags = properties.value(QStringLiteral("tags"));
       bool valid = tags.isArray();
@@ -681,6 +689,7 @@ private:
           item.m_metadataRange = comment.m_range;
           item.m_properties = comment.m_properties;
           item.m_createdAt = comment.m_createdAt;
+          item.m_completedAt = comment.m_completedAt;
           item.m_noteInsertion = comment.m_range.m_end;
         } else if (comment.m_kind != CommentKind::Invalid) {
           error(child, "Task metadata must immediately follow its title and occur only once.");
