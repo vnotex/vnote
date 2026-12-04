@@ -16,6 +16,7 @@
 #include <QMimeData>
 #include <QProgressDialog>
 #include <QScopeGuard>
+#include <QScreen>
 #include <QShortcut>
 #include <QStyle>
 #include <QSystemTrayIcon>
@@ -623,9 +624,18 @@ void MainWindow2::restoreWindowGeometry() {
   const auto &sessionConfig = m_serviceLocator.get<ConfigMgr2>()->getSessionConfig();
   const auto sg = sessionConfig.getMainWindowStateGeometry();
 
+#ifdef Q_OS_MACOS
+  if (sg.m_mainGeometry.isEmpty() || !restoreGeometry(sg.m_mainGeometry)) {
+    const auto available = screen()->availableGeometry();
+    const QSize size(qMin(1600, available.width() * 4 / 5), qMin(1000, available.height() * 4 / 5));
+    resize(size);
+    move(available.center() - rect().center());
+  }
+#else
   if (!sg.m_mainGeometry.isEmpty()) {
     restoreGeometry(sg.m_mainGeometry);
   }
+#endif
 
   if (!sg.m_mainState.isEmpty() && restoreState(sg.m_mainState)) {
     m_commentDockSize->setSize(sg.m_commentDockSize);

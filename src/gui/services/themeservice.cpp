@@ -197,7 +197,13 @@ QString ThemeService::fetchQtStyleSheet() const {
     return QString();
   }
 
-  return m_currentTheme->fetchQtStyleSheet();
+  auto stylesheet = m_currentTheme->fetchQtStyleSheet();
+#ifdef Q_OS_MACOS
+  // The native Qt style uses smaller text for tool buttons than for regular controls.
+  stylesheet += QStringLiteral("\nQToolBar QToolButton { font-size: 13px; }\n"
+                               "QMenu { font-size: 14px; }\n");
+#endif
+  return stylesheet;
 }
 
 QString ThemeService::fetchWebStyleSheet() const {
