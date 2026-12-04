@@ -172,6 +172,25 @@ target_include_directories(test_inlinebanner PRIVATE
   ${CMAKE_SOURCE_DIR}/src/gui
 )
 
+add_qt_test(test_searchresultpresentation
+  SOURCES
+    test_searchresultpresentation.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/searchresultmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/views/searchresultdelegate.cpp
+    ${CMAKE_SOURCE_DIR}/src/views/searchresultview.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/locationlist2.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/inlinebanner.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/propertydefs.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/widgetutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/externallinkconfirmation.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/messageboxhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/logging.cpp
+  LINKS
+    core_configs
+    VTextEdit
+)
+target_include_directories(test_searchresultpresentation PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
+
 # LegacyImageMigrationBar: the View wiring of the legacy-image prompt (three
 # buttons -> three intents). The migration policy lives in
 # tests/controllers/test_legacy_image_migration.cpp; this only pins what the

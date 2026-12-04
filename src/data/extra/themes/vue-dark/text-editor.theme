@@ -7,7 +7,7 @@
     "editor-styles" : {
         "Text" : {
             "//comment" : "Support a list of fonts separated by ,",
-            "font-family" : "YaHei Consolas Hybrid, Consolas, Monaco, Andale Mono, Monospace, Courier New",
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New",
             "font-size" : 12,
             "text-color" : "@base#content#fg",
             "background-color" : "@base#content#bg",
@@ -70,7 +70,7 @@
         "ConcealedText" : {"text-color" : "@palette#fg_concealed_text", "background-color" : "@palette#bg_concealed_text"},
         "Text" : {
             "//comment" : "Support a list of fonts separated by ,",
-            "font-family" : "YaHei Consolas Hybrid, 冬青黑体, Microsoft YaHei, 微软雅黑, Microsoft YaHei UI, WenQuanYi Micro Hei, 文泉驿雅黑, Dengxian, 等线体, STXihei, 华文细黑, Liberation Sans, Droid Sans, NSimSun, 新宋体, SimSun, 宋体, Verdana, Helvetica, Tahoma, Arial, Geneva, Georgia, Times New Roman",
+            "font-family" : "YaHei Consolas Hybrid, PingFang SC, 冬青黑体, Microsoft YaHei, 微软雅黑, Microsoft YaHei UI, WenQuanYi Micro Hei, 文泉驿雅黑, Dengxian, 等线体, STXihei, 华文细黑, Liberation Sans, Droid Sans, NSimSun, 新宋体, SimSun, 宋体, Verdana, Helvetica, Tahoma, Arial, Geneva, Georgia, Times New Roman",
             "font-size" : 12,
             "text-color" : "@base#content#fg",
             "background-color" : "@base#content#bg",
@@ -83,7 +83,7 @@
     },
     "typst-editor-styles" : {
         "Text" : {
-            "font-family" : "YaHei Consolas Hybrid, 冬青黑体, Microsoft YaHei, 微软雅黑, Microsoft YaHei UI, WenQuanYi Micro Hei, 文泉驿雅黑, Dengxian, 等线体, STXihei, 华文细黑, Liberation Sans, Droid Sans, NSimSun, 新宋体, SimSun, 宋体, Verdana, Helvetica, Tahoma, Arial, Geneva, Georgia, Times New Roman",
+            "font-family" : "YaHei Consolas Hybrid, PingFang SC, 冬青黑体, Microsoft YaHei, 微软雅黑, Microsoft YaHei UI, WenQuanYi Micro Hei, 文泉驿雅黑, Dengxian, 等线体, STXihei, 华文细黑, Liberation Sans, Droid Sans, NSimSun, 新宋体, SimSun, 宋体, Verdana, Helvetica, Tahoma, Arial, Geneva, Georgia, Times New Roman",
             "font-size" : 12
         }
     },
@@ -170,7 +170,7 @@
         },
         "CODE" : {
             "text-color" : "@palette#fg_inline_code_source",
-            "font-family" : "YaHei Consolas Hybrid, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
         },
         "EMPH" : {
             "italic" : true
@@ -192,12 +192,12 @@
         },
         "VERBATIM" : {
             "text-color" : "@palette#fg_code_block_source",
-            "font-family" : "YaHei Consolas Hybrid, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
         },
         "//comment" : "Please modify the syntax highlight theme as well if you change this",
         "FENCEDCODEBLOCK" : {
             "text-color" : "@palette#fg_code_block_source",
-            "font-family" : "YaHei Consolas Hybrid, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
         },
         "BLOCKQUOTE" : {
             "text-color" : "@palette#fg_blockquote_source"
@@ -214,18 +214,18 @@
         },
         "INLINEEQUATION" : {
             "text-color" : "@palette#fg_math",
-            "font-family" : "YaHei Consolas Hybrid, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
         },
         "DISPLAYFORMULA" : {
             "text-color" : "@palette#fg_math",
-            "font-family" : "YaHei Consolas Hybrid, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
         },
         "MARK" : {
             "text-color" : "@palette#fg1_9",
             "background-color" : "@palette#bg_mark_source"
         },
         "TABLE" : {
-            "font-family" : "YaHei Consolas Hybrid, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
         },
         "TABLEBORDER" : {
             "text-color" : "@palette#fg_table_border_source",

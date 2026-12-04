@@ -1516,10 +1516,14 @@ in older sessions default to false; `ViewWindowMode::Read` is not a read-only bu
 
 #### Search replacement projection
 
-SearchPanel2 keeps its form, action buttons and status inside a frameless, resizable
-QScrollArea so content-mode fields and wrapped messages do not impose their combined
-minimum height on the dock. Scrollbars appear as needed; focus changes reveal the active
-field, including direct keyword focus when the dock is activated.
+SearchPanel2 keeps its form and status inside a frameless, resizable QScrollArea above the
+results, so expanding replacement or filters cannot impose the form's full height on the dock.
+Keyword, mode and scope stay visible. Filters indicate active options even when collapsed.
+The sidebar result tree and the optional wide Location List dock share one model and one
+selection model. Search does not open the bottom dock; the sidebar's Location List button or
+the existing dock action opens it explicitly. Only the sidebar opens results on a single plain
+click. The sidebar elides leading context around the first match without changing the original
+text or match coordinates.
 
 SearchPanel2 owns confirmation/progress/error dialogs; SearchController owns completed-result
 eligibility, immutable selected/all targets, sequential replacement, cancellation and refresh.

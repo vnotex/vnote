@@ -14,9 +14,11 @@ class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QProgressDialog;
+class QToolButton;
 
 namespace vnotex {
 
+class LocationList2;
 class SearchController;
 class ServiceLocator;
 
@@ -28,6 +30,10 @@ public:
   ~SearchPanel2() override;
 
   SearchController *getController() const;
+  LocationList2 *getResults() const;
+
+signals:
+  void showLocationListRequested();
 
 public slots:
   void setCurrentNotebookId(const QString &p_notebookId);
@@ -57,7 +63,10 @@ private:
   SearchController *m_controller = nullptr;
 
   QComboBox *m_keywordCombo = nullptr;
-  QLabel *m_replacementLabel = nullptr;
+  LocationList2 *m_results = nullptr;
+  QWidget *m_replacementSection = nullptr;
+  QToolButton *m_replaceToggle = nullptr;
+  QToolButton *m_filtersToggle = nullptr;
   QLineEdit *m_replacementEdit = nullptr;
   QComboBox *m_scopeCombo = nullptr;
   QComboBox *m_modeCombo = nullptr;

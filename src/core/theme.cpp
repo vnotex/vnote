@@ -193,6 +193,14 @@ QString Theme::fetchQtStyleSheet() const {
   }
   translateStyleByPalette(m_palette, style);
   translateUrlToAbsolute(m_themeFolderPath, style);
+#ifdef Q_OS_MACOS
+  if (name() == QStringLiteral("pure")) {
+    // Let Qt supply the platform font instead of resolving Pure's bundled fallback list.
+    static const QRegularExpression bundledFontList(QStringLiteral(
+        R"(font-family:\s*"冬青黑体",\s*"YaHei Consolas Hybrid",[^;]*"Times New Roman"\s*;)"));
+    style.remove(bundledFontList);
+  }
+#endif
   translateFontFamilyList(style);
   return style;
 }

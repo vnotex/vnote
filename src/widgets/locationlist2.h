@@ -22,7 +22,11 @@ class LocationList2 : public QFrame, private Noncopyable {
   Q_OBJECT
 
 public:
-  explicit LocationList2(ServiceLocator &p_services, QWidget *p_parent = nullptr);
+  enum class Presentation { Wide, Sidebar };
+
+  explicit LocationList2(ServiceLocator &p_services, QWidget *p_parent = nullptr,
+                         Presentation p_presentation = Presentation::Wide,
+                         LocationList2 *p_sharedResults = nullptr);
   ~LocationList2() override;
 
   SearchResultModel *getModel();
@@ -34,7 +38,7 @@ signals:
   void contextMenuRequested(const QModelIndex &p_index, const QPoint &p_globalPos);
 
 private:
-  void setupUI();
+  void setupUI(Presentation p_presentation, LocationList2 *p_sharedResults);
   void setupConnections();
   void updatePlaceholder();
 
