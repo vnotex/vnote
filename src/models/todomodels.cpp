@@ -188,7 +188,7 @@ QVariant TodoListModel::data(const QModelIndex &p_index, int p_role) const {
     title = tr("Planned");
     break;
   case TodoViewKind::All:
-    title = tr("All");
+    title = tr("All Tasks");
     break;
   case TodoViewKind::Tasks:
     title = tr("Tasks");
@@ -238,12 +238,12 @@ void TodoListModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
   ++m_snapshot;
   m_rows.clear();
   m_rows.reserve(
-      4 + (m_document.isValid() ? m_document.m_lists.size() + m_document.m_groups.size() : 0));
+      5 + (m_document.isValid() ? m_document.m_lists.size() + m_document.m_groups.size() : 0));
   m_rows.append({TodoViewKind::MyDay});
   m_rows.append({TodoViewKind::Important});
   m_rows.append({TodoViewKind::Planned});
+  m_rows.append({TodoViewKind::All});
   m_rows.append({TodoViewKind::Tasks});
-
   if (m_document.isValid()) {
     const auto &lists = std::as_const(m_document.m_lists);
     const auto *defaultList = m_document.defaultTaskList();
@@ -274,8 +274,9 @@ void TodoListModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
           if (groupRow >= 0 && !isDefault) {
             ++m_rows[groupRow].m_incompleteCount;
           }
+          ++m_rows[3].m_incompleteCount;
           if (isDefault) {
-            ++m_rows[3].m_incompleteCount;
+            ++m_rows[4].m_incompleteCount;
           }
           if (p_projection.m_today.isValid() && item.m_fields.m_myDay == p_projection.m_today) {
             ++m_rows[0].m_incompleteCount;
