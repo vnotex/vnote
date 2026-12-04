@@ -748,7 +748,9 @@ bool chooseMenu(QWidget *p_widget, const QPoint &p_point, const QString &p_label
     auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
     if (menu) {
       for (auto *action : menu->actions()) {
-        if (action->text().remove(QLatin1Char('&')) == p_label && action->isEnabled()) {
+        const QString text =
+            action->text().section(QLatin1Char('\t'), 0, 0).remove(QLatin1Char('&'));
+        if (text == p_label && action->isEnabled()) {
           chosen = true;
           timer.stop();
           QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
@@ -967,6 +969,10 @@ private slots:
   void stickerMyDayCapturesDisplayedDate();
   void stickerSharedControlRejectsReset_data();
   void stickerSharedControlRejectsReset();
+  void pasteReplacesNewlinesWithSpaces_data();
+  void pasteReplacesNewlinesWithSpaces();
+  void pasteNewlineUndoAndSelectionBoundaries();
+  void pasteNewlinesInDialogsAndSticker();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source = c_source,
@@ -8874,6 +8880,290 @@ void TestTodoViewWindow::stickerSharedControlRejectsReset() {
   QVERIFY(!controller->getDocument().findItem(QStringLiteral("id:gamma"))->m_fields.m_important);
   QVERIFY(
       !controller->getDocument().findItem(QStringLiteral("id:gamma"))->m_fields.m_myDay.isValid());
+}
+
+void TestTodoViewWindow::pasteReplacesNewlinesWithSpaces_data() {
+  QTest::addColumn<bool>("contextMenu");
+  QTest::newRow("keyboard") << false;
+  QTest::newRow("context-menu") << true;
+}
+
+void TestTodoViewWindow::pasteReplacesNewlinesWithSpaces() {
+  QFETCH(bool, contextMenu);
+  createArea();
+  QVERIFY(openNote(QStringLiteral("paste-newlines.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  auto *controller = window->getController();
+  QSignalSpy rejected(controller, &TodoViewWindowController::operationRejected);
+  const auto setClipboardText = [](const QString &p_text,
+                                   QClipboard::Mode p_mode = QClipboard::Clipboard) {
+    for (int i = 0; i < 10; ++i) {
+      QApplication::clipboard()->setText(p_text, p_mode);
+      if (QApplication::clipboard()->text(p_mode) == p_text) {
+        return true;
+      }
+      QTest::qWait(20);
+    }
+    return QApplication::clipboard()->text(p_mode) == p_text;
+  };
+
+  const auto doPaste = [&](QLineEdit *p_edit, const QString &p_clipboard,
+                           bool p_selectAll = false) {
+    if (!setClipboardText(p_clipboard))
+      return false;
+    if (!activate(p_edit))
+      return false;
+    if (p_selectAll) {
+      p_edit->selectAll();
+    }
+    if (contextMenu) {
+      return chooseMenu(p_edit, p_edit->rect().center(), QStringLiteral("Paste"));
+    }
+    QTest::keySequence(p_edit, QKeySequence(QKeySequence::Paste));
+    return true;
+  };
+
+  // List title: CRLF, LF, CR, U+2028, U+2029 all become single spaces.
+  auto *listTitle = control<QLineEdit>(window, "todoListTitle");
+  QVERIFY(listTitle);
+  const QString mixedBreaks = QStringLiteral("Work\r\nTeam\nQ1\r2026") +
+                              QChar(QChar::LineSeparator) + QStringLiteral("A") +
+                              QChar(QChar::ParagraphSeparator) + QStringLiteral("B");
+  QVERIFY(doPaste(listTitle, mixedBreaks, true));
+  QCOMPARE(listTitle->text(), QStringLiteral("Work Team Q1 2026 A B"));
+  QTest::keyClick(listTitle, Qt::Key_Return);
+  QCOMPARE(controller->getDocument().findList(QStringLiteral("id:work"))->m_title,
+           QStringLiteral("Work Team Q1 2026 A B"));
+
+  // Add task input: double newline becomes two spaces.
+  auto *addTask = control<QLineEdit>(window, "todoAddTask");
+  QVERIFY(addTask);
+  QVERIFY(doPaste(addTask, QStringLiteral("Line one\n\nLine two")));
+  QCOMPARE(addTask->text(), QStringLiteral("Line one  Line two"));
+  QTest::keyClick(addTask, Qt::Key_Return);
+  const auto *added = controller->getDocument().findItem(controller->getSelectedItemKey());
+  QVERIFY(added);
+  QCOMPARE(added->m_fields.m_title, QStringLiteral("Line one  Line two"));
+  const QString addedKey = added->m_key;
+
+  // Task title in details pane.
+  QVERIFY(openTask(window, addedKey));
+  auto *taskTitle = control<QLineEdit>(window, "todoTitle");
+  QVERIFY(taskTitle);
+  QVERIFY(doPaste(taskTitle, QStringLiteral("Task\r\nRenamed\nHere"), true));
+  QCOMPARE(taskTitle->text(), QStringLiteral("Task Renamed Here"));
+  QCOMPARE(controller->getDocument().findItem(addedKey)->m_fields.m_title,
+           QStringLiteral("Task Renamed Here"));
+
+  // Add step and step title in details pane.
+  auto *addStep = control<QLineEdit>(window, "todoAddStep");
+  QVERIFY(addStep);
+  QVERIFY(doPaste(addStep, QStringLiteral("Step\none\r\ntwo")));
+  QCOMPARE(addStep->text(), QStringLiteral("Step one two"));
+  QTest::keyClick(addStep, Qt::Key_Return);
+  QCOMPARE(controller->getDocument().findItem(addedKey)->m_steps.size(), 1);
+  QCOMPARE(controller->getDocument().findItem(addedKey)->m_steps.first().m_title,
+           QStringLiteral("Step one two"));
+
+  auto *stepTitle = control<QLineEdit>(window, "todoStepTitle_0");
+  QVERIFY(stepTitle);
+  QVERIFY(doPaste(stepTitle, QStringLiteral("Updated\nStep"), true));
+  QCOMPARE(stepTitle->text(), QStringLiteral("Updated Step"));
+  QCOMPARE(controller->getDocument().findItem(addedKey)->m_steps.first().m_title,
+           QStringLiteral("Updated Step"));
+
+  // Multi-line task note must still preserve newlines on paste.
+  auto *note = control<SimpleMarkdownEditor>(window, "todoNote");
+  QVERIFY(note);
+  QVERIFY(activate(note->getTextEdit()));
+  QVERIFY(setClipboardText(QStringLiteral("Note line 1\nNote line 2")));
+  if (contextMenu) {
+    QVERIFY(chooseMenu(note->getTextEdit()->viewport(),
+                       note->getTextEdit()->viewport()->rect().center(), QStringLiteral("Paste")));
+  } else {
+    QTest::keySequence(note->getTextEdit(), QKeySequence(QKeySequence::Paste));
+  }
+  QTRY_COMPARE(controller->getDocument().findItem(addedKey)->m_fields.m_note,
+               QStringLiteral("Note line 1\nNote line 2"));
+
+  QCOMPARE(rejected.size(), 0);
+}
+
+void TestTodoViewWindow::pasteNewlineUndoAndSelectionBoundaries() {
+  createArea();
+  QVERIFY(openNote(QStringLiteral("paste-undo.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  auto *listTitle = control<QLineEdit>(window, "todoListTitle");
+  QVERIFY(listTitle);
+  QVERIFY(activate(listTitle));
+  const auto committed = window->getLatestContent();
+
+  // Type -> paste multiline in middle -> type -> local Undo/Redo boundaries.
+  listTitle->end(false);
+  QTest::keyClicks(listTitle, " alpha");
+  QCOMPARE(listTitle->text(), QStringLiteral("Work alpha"));
+  listTitle->setCursorPosition(4); // right after "Work"
+  QApplication::clipboard()->setText(QStringLiteral("\r\nmid\n"));
+  QTest::keySequence(listTitle, QKeySequence(QKeySequence::Paste));
+  QCOMPARE(listTitle->text(), QStringLiteral("Work mid  alpha"));
+  QCOMPARE(listTitle->cursorPosition(), 9);
+  QTest::keyClicks(listTitle, "tail");
+  QCOMPARE(listTitle->text(), QStringLiteral("Work mid tail alpha"));
+
+  // Undo "tail", then undo paste, then undo " alpha" — all stay in local draft history.
+  QTest::keySequence(listTitle, QKeySequence(QKeySequence::Undo));
+  QCOMPARE(listTitle->text(), QStringLiteral("Work mid  alpha"));
+  QCOMPARE(window->getLatestContent(), committed);
+  QTest::keySequence(listTitle, QKeySequence(QKeySequence::Undo));
+  QCOMPARE(listTitle->text(), QStringLiteral("Work alpha"));
+  QCOMPARE(window->getLatestContent(), committed);
+  QTest::keySequence(listTitle, QKeySequence(QKeySequence::Undo));
+  QCOMPARE(listTitle->text(), QStringLiteral("Work"));
+  QCOMPARE(window->getLatestContent(), committed);
+  QTest::keySequence(listTitle, QKeySequence(QKeySequence::Redo));
+  QCOMPARE(listTitle->text(), QStringLiteral("Work alpha"));
+  QTest::keySequence(listTitle, QKeySequence(QKeySequence::Redo));
+  QCOMPARE(listTitle->text(), QStringLiteral("Work mid  alpha"));
+
+  // Selection replacement (including reversed selection) with multiline paste.
+  listTitle->setSelection(9, -5); // selects " mid " backwards
+  QApplication::clipboard()->setText(QStringLiteral("X\r\nY"));
+  QTest::keySequence(listTitle, QKeySequence(QKeySequence::Paste));
+  QCOMPARE(listTitle->text(), QStringLiteral("WorkX Y alpha"));
+  QTest::keySequence(listTitle, QKeySequence(QKeySequence::Undo));
+  QCOMPARE(listTitle->text(), QStringLiteral("Work mid  alpha"));
+
+  // Selection-clipboard middle-click and Ctrl+Shift+Insert paste on platforms that support it.
+  if (QApplication::clipboard()->supportsSelection()) {
+    QApplication::clipboard()->setText(QStringLiteral("CLIP_TEXT"), QClipboard::Clipboard);
+    QApplication::clipboard()->setText(QStringLiteral("sel\nline"), QClipboard::Selection);
+    const QPoint clickPos = listTitle->rect().center();
+    QTest::mouseClick(listTitle, Qt::MiddleButton, Qt::NoModifier, clickPos);
+    QVERIFY(!listTitle->text().contains(QLatin1Char('\n')));
+    QVERIFY(listTitle->text().contains(QStringLiteral("sel line")));
+    QVERIFY(!listTitle->text().contains(QStringLiteral("CLIP_TEXT")));
+
+    listTitle->selectAll();
+    QApplication::clipboard()->setText(QStringLiteral("plain-selection"), QClipboard::Selection);
+    QTest::keyClick(listTitle, Qt::Key_Insert, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(listTitle->text(), QStringLiteral("plain-selection"));
+
+    listTitle->selectAll();
+    QApplication::clipboard()->setText(QStringLiteral("multi\nsel"), QClipboard::Selection);
+    QTest::keyClick(listTitle, Qt::Key_Insert, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(listTitle->text(), QStringLiteral("multi sel"));
+  }
+}
+
+void TestTodoViewWindow::pasteNewlinesInDialogsAndSticker() {
+  createArea();
+  QVERIFY(openNote(QStringLiteral("paste-dialogs.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window);
+  auto *controller = window->getController();
+  QSignalSpy rejected(controller, &TodoViewWindowController::operationRejected);
+
+  // New List dialog: keyboard paste + local undo + context-menu paste.
+  auto *newListButton = control<QPushButton>(window, "todoNewList");
+  QVERIFY(newListButton);
+  QVERIFY(answerDialog(
+      "todoNewListDialog",
+      [&](QDialog *p_dialog) {
+        auto *name = control<QLineEdit>(p_dialog, "todoNewListName");
+        auto *accept = control<QPushButton>(p_dialog, "todoNewListAccept");
+        if (!name || !accept)
+          return false;
+        name->setFocus();
+        QApplication::clipboard()->setText(QStringLiteral("New\r\nList"));
+        QTest::keySequence(name, QKeySequence(QKeySequence::Paste));
+        if (name->text() != QStringLiteral("New List"))
+          return false;
+        if (!name->isUndoAvailable())
+          return false;
+        name->undo();
+        if (!name->text().isEmpty())
+          return false;
+        QApplication::clipboard()->setText(QStringLiteral("Menu\nList"));
+        if (!chooseMenu(name, name->rect().center(), QStringLiteral("Paste")))
+          return false;
+        if (name->text() != QStringLiteral("Menu List"))
+          return false;
+        accept->click();
+        return true;
+      },
+      [&] { newListButton->click(); }));
+  bool foundList = false;
+  for (const auto &list : controller->getDocument().m_lists) {
+    if (list.m_title == QStringLiteral("Menu List")) {
+      foundList = true;
+      break;
+    }
+  }
+  QVERIFY(foundList);
+
+  // New Group dialog: keyboard paste.
+  auto *newGroupButton = control<QPushButton>(window, "todoNewGroup");
+  QVERIFY(newGroupButton);
+  QVERIFY(answerDialog(
+      "todoNewGroupDialog",
+      [&](QDialog *p_dialog) {
+        auto *name = control<QLineEdit>(p_dialog, "todoNewGroupName");
+        if (!name || !activate(name))
+          return false;
+        QApplication::clipboard()->setText(QStringLiteral("Group\r\nOne"));
+        QTest::keySequence(name, QKeySequence(QKeySequence::Paste));
+        if (name->text() != QStringLiteral("Group One"))
+          return false;
+        p_dialog->accept();
+        return true;
+      },
+      [&] { newGroupButton->click(); }));
+  QString createdGroupKey;
+  for (const auto &group : controller->getDocument().m_groups) {
+    if (group.m_title == QStringLiteral("Group One")) {
+      createdGroupKey = group.m_key;
+      break;
+    }
+  }
+  QVERIFY(!createdGroupKey.isEmpty());
+
+  // TodoSticker add-task input: keyboard paste + undo + context-menu paste + submit.
+  const auto stickerFile = QStringLiteral("sticker-paste.todo");
+  QVERIFY(!m_notebooks->createFile(m_notebook, {}, stickerFile).isEmpty());
+  QVERIFY(writeBytes(absolute(stickerFile), c_source));
+  m_config->getSessionConfig().setTodoStickerFilePath(absolute(stickerFile));
+  TodoSticker sticker(*m_services);
+  sticker.resize(440, 420);
+  sticker.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&sticker));
+  auto *stickerController = sticker.findChild<TodoStickerController *>();
+  auto *stickerAdd = control<QLineEdit>(&sticker, "todoStickerAddTask");
+  QVERIFY(stickerController && stickerAdd && stickerController->isReady());
+  stickerController->setView(TodoViewKind::List, QStringLiteral("id:work"));
+  QVERIFY(activate(stickerAdd));
+  QApplication::clipboard()->setText(QStringLiteral("Sticker\r\nTask"));
+  QTest::keySequence(stickerAdd, QKeySequence(QKeySequence::Paste));
+  QCOMPARE(stickerAdd->text(), QStringLiteral("Sticker Task"));
+  QTest::keySequence(stickerAdd, QKeySequence(QKeySequence::Undo));
+  QCOMPARE(stickerAdd->text(), QString());
+  for (int i = 0; i < 10; ++i) {
+    QApplication::clipboard()->setText(QStringLiteral("Sticker\nFrom\rMenu"));
+    if (QApplication::clipboard()->text() == QStringLiteral("Sticker\nFrom\rMenu")) {
+      break;
+    }
+    QTest::qWait(20);
+  }
+  QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Sticker\nFrom\rMenu"));
+  QVERIFY(chooseMenu(stickerAdd, stickerAdd->rect().center(), QStringLiteral("Paste")));
+  QCOMPARE(stickerAdd->text(), QStringLiteral("Sticker From Menu"));
+  QTest::keyClick(stickerAdd, Qt::Key_Return);
+  QTRY_VERIFY(stickerAdd->text().isEmpty());
+  QVERIFY(QString::fromUtf8(readBytes(absolute(stickerFile)))
+              .contains(QStringLiteral("- [ ] Sticker From Menu")));
+
+  QCOMPARE(rejected.size(), 0);
 }
 
 } // namespace tests

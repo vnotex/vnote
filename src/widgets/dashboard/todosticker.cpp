@@ -1,6 +1,10 @@
 #include "todosticker.h"
 
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDateEdit>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -9,9 +13,14 @@
 #include <QHBoxLayout>
 #include <QHash>
 #include <QHideEvent>
+#include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPointer>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSizePolicy>
@@ -32,6 +41,139 @@
 
 using namespace vnotex;
 
+namespace {
+bool containsLineBreak(const QString &p_text) {
+  return p_text.contains(QLatin1Char('\n')) || p_text.contains(QLatin1Char('\r')) ||
+         p_text.contains(QChar::ParagraphSeparator) || p_text.contains(QChar::LineSeparator);
+}
+
+QString sanitizeSingleLine(QString p_text) {
+  p_text.replace(QLatin1String("\r\n"), QLatin1String(" "));
+  for (QChar &ch : p_text) {
+    if (ch == QLatin1Char('\r') || ch == QLatin1Char('\n') || ch == QChar::LineSeparator ||
+        ch == QChar::ParagraphSeparator) {
+      ch = QLatin1Char(' ');
+    }
+  }
+  return p_text;
+}
+
+QClipboard::Mode pasteModeForKey(const QKeyEvent *p_key) {
+  if (p_key && p_key->key() == Qt::Key_Insert &&
+      (p_key->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) ==
+          (Qt::ControlModifier | Qt::ShiftModifier) &&
+      QApplication::clipboard() && QApplication::clipboard()->supportsSelection()) {
+    return QClipboard::Selection;
+  }
+  return QClipboard::Clipboard;
+}
+
+void pasteSingleLine(QLineEdit *p_line, QClipboard::Mode p_mode = QClipboard::Clipboard) {
+  if (!p_line || !p_line->isEnabled() || p_line->isReadOnly()) {
+    return;
+  }
+  auto *clipboard = QApplication::clipboard();
+  if (!clipboard) {
+    return;
+  }
+  const QString raw = clipboard->text(p_mode);
+  if (p_mode == QClipboard::Clipboard && !containsLineBreak(raw)) {
+    p_line->paste();
+    return;
+  }
+  const QString sanitized = sanitizeSingleLine(raw);
+  if (sanitized.isEmpty() && !p_line->hasSelectedText()) {
+    return;
+  }
+  const int pos = p_line->cursorPosition();
+  const int selStart = p_line->selectionStart();
+  const int selLen = p_line->selectedText().size();
+  const int textLen = p_line->text().size();
+  if (textLen > 0) {
+    p_line->setCursorPosition(pos == 0 ? 1 : 0);
+    p_line->setCursorPosition(pos);
+  }
+  if (selStart >= 0 && selLen > 0) {
+    if (pos == selStart) {
+      p_line->setSelection(selStart + selLen, -selLen);
+    } else {
+      p_line->setSelection(selStart, selLen);
+    }
+  }
+  const QPointer<QLineEdit> guarded(p_line);
+  p_line->insert(sanitized);
+  if (guarded) {
+    const int afterPos = guarded->cursorPosition();
+    if (guarded->text().size() > 0) {
+      guarded->setCursorPosition(afterPos == 0 ? 1 : 0);
+      guarded->setCursorPosition(afterPos);
+    }
+  }
+}
+
+class SingleLinePasteFilter final : public QObject {
+public:
+  explicit SingleLinePasteFilter(QLineEdit *p_line) : QObject(p_line), m_line(p_line) {
+    p_line->installEventFilter(this);
+  }
+
+protected:
+  bool eventFilter(QObject *p_object, QEvent *p_event) override {
+    if (p_object != m_line || !m_line) {
+      return QObject::eventFilter(p_object, p_event);
+    }
+    if (p_event->type() == QEvent::ShortcutOverride || p_event->type() == QEvent::KeyPress) {
+      auto *key = static_cast<QKeyEvent *>(p_event);
+      if (key->matches(QKeySequence::Paste)) {
+        const QClipboard::Mode mode = pasteModeForKey(key);
+        if (mode == QClipboard::Selection && QApplication::clipboard() &&
+            !containsLineBreak(QApplication::clipboard()->text(mode))) {
+          return QObject::eventFilter(p_object, p_event);
+        }
+        key->accept();
+        if (p_event->type() == QEvent::KeyPress) {
+          pasteSingleLine(m_line, mode);
+        }
+        return true;
+      }
+    } else if (p_event->type() == QEvent::MouseButtonRelease) {
+      auto *mouse = static_cast<QMouseEvent *>(p_event);
+      if (mouse->button() == Qt::MiddleButton && QApplication::clipboard() &&
+          QApplication::clipboard()->supportsSelection() && !m_line->isReadOnly() &&
+          m_line->isEnabled()) {
+        if (containsLineBreak(QApplication::clipboard()->text(QClipboard::Selection))) {
+          m_line->setCursorPosition(m_line->cursorPositionAt(mouse->position().toPoint()));
+          pasteSingleLine(m_line, QClipboard::Selection);
+          mouse->accept();
+          return true;
+        }
+      }
+    } else if (p_event->type() == QEvent::ContextMenu) {
+      auto *menuEvent = static_cast<QContextMenuEvent *>(p_event);
+      auto *menu = m_line->createStandardContextMenu();
+      menu->setAttribute(Qt::WA_DeleteOnClose);
+      const QString pasteLabel = QLineEdit::tr("&Paste");
+      for (auto *action : menu->actions()) {
+        const QString label = action->text().section(QLatin1Char('\t'), 0, 0);
+        if (label == pasteLabel || action->shortcut() == QKeySequence::Paste) {
+          action->disconnect(m_line);
+          QObject::connect(action, &QAction::triggered, m_line,
+                           [line = m_line]() { pasteSingleLine(line, QClipboard::Clipboard); });
+          break;
+        }
+      }
+      menu->popup(menuEvent->globalPos());
+      menuEvent->accept();
+      return true;
+    }
+    return QObject::eventFilter(p_object, p_event);
+  }
+
+private:
+  QPointer<QLineEdit> m_line;
+};
+} // namespace
+
 TodoSticker::TodoSticker(ServiceLocator &p_services, QWidget *p_parent)
     : Sticker(p_services, p_parent) {
   m_controller = new TodoStickerController(m_services, this);
@@ -46,6 +188,7 @@ TodoSticker::TodoSticker(ServiceLocator &p_services, QWidget *p_parent)
   m_addTask->setAccessibleName(tr("Add Task"));
   m_addTask->setToolTip(tr("Press Enter to add a task"));
   m_addTask->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  new SingleLinePasteFilter(m_addTask);
   toolbar->addWidget(m_addTask, 1);
   m_edit = new QToolButton(this);
   m_edit->setObjectName(QStringLiteral("todoStickerEdit"));
