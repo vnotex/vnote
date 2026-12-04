@@ -903,7 +903,10 @@ The move submenu is disabled when no custom group exists. The icon-only **More**
 uses the themed three-dot `menu.svg`, retains a More tooltip/accessibility label, and
 opens the same menu. In smart or filtered views it offers Sort by plus the Copy/Export actions;
 in the **Report** smart view (placed under Tasks, listing completed tasks for Today, Yesterday,
-and Last 7 Days) it offers only the Copy/Export actions. Sorting and Copy/Export remain available
+and Last 7 Days) it offers only the Copy/Export actions, whose Markdown/HTML headings include
+`yyyy/M/d` date ranges (`# Report (start - end)`, `## Today (date)`, `## Yesterday (date)`,
+`## Last 7 Days (start - end)` covering `[today-6, today-2]`, omitted when `today` is invalid;
+`exportViewTitle()` and non-Report exports stay undated). Sorting and Copy/Export remain available
 in Read mode while list mutations stay disabled.
 **Sort by** offers an exclusive radio group: Manual, Importance, Due Date, Added to My Day,
 Name and Creation Date, followed by a separator and an independent checkable **Sort by Completion

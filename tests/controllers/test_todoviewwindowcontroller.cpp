@@ -3743,12 +3743,41 @@ void TestTodoViewWindowController::exportCurrentViewMarkdownAndHtml() {
 
   m_controller->setView(TodoViewKind::Report);
   const QString reportMd = m_controller->exportCurrentViewAsMarkdown();
-  QVERIFY(reportMd.contains(QStringLiteral("# Report")));
-  QVERIFY(reportMd.contains(QStringLiteral("## Today")));
-  QVERIFY(reportMd.contains(QStringLiteral("## Yesterday")));
-  QVERIFY(reportMd.contains(QStringLiteral("## Last 7 Days")));
+  QVERIFY(reportMd.contains(QStringLiteral("# Report (2026/11/14 - 2026/11/20)\n")));
+  QVERIFY(reportMd.contains(QStringLiteral("## Today (2026/11/20)\n")));
+  QVERIFY(reportMd.contains(QStringLiteral("## Yesterday (2026/11/19)\n")));
+  QVERIFY(reportMd.contains(QStringLiteral("## Last 7 Days (2026/11/14 - 2026/11/18)\n")));
   QVERIFY(reportMd.contains(QStringLiteral("- [x] Done today")));
   QVERIFY(!reportMd.contains(QStringLiteral("Check")));
+
+  const QString reportHtml = m_controller->exportCurrentViewAsHtml({}, true);
+  QVERIFY(reportHtml.contains(QStringLiteral("<title>Report</title>")));
+  QVERIFY(reportHtml.contains(QStringLiteral("<h1>Report (2026/11/14 - 2026/11/20)</h1>")));
+  QVERIFY(reportHtml.contains(QStringLiteral("<h2>Today (2026/11/20)</h2>")));
+  QVERIFY(reportHtml.contains(QStringLiteral("<h2>Yesterday (2026/11/19)</h2>")));
+  QVERIFY(reportHtml.contains(QStringLiteral("<h2>Last 7 Days (2026/11/14 - 2026/11/18)</h2>")));
+
+  // Unpadded month/day formatting across month boundary (e.g. 2026/11/29 - 2026/12/5).
+  m_controller->setToday(QDate(2026, 12, 5));
+  const QString unpaddedReportMd = m_controller->exportCurrentViewAsMarkdown();
+  QVERIFY(unpaddedReportMd.contains(QStringLiteral("# Report (2026/11/29 - 2026/12/5)\n")));
+  QVERIFY(unpaddedReportMd.contains(QStringLiteral("## Today (2026/12/5)\n")));
+  QVERIFY(unpaddedReportMd.contains(QStringLiteral("## Yesterday (2026/12/4)\n")));
+  QVERIFY(unpaddedReportMd.contains(QStringLiteral("## Last 7 Days (2026/11/29 - 2026/12/3)\n")));
+
+  // Explicit list export while Report is active must not add Report date ranges.
+  const QString explicitListMd = m_controller->exportCurrentViewAsMarkdown(key("sprint"));
+  QVERIFY(explicitListMd.startsWith(QStringLiteral("# ") +
+                                    TodoDocument::escapeTitle(QStringLiteral("Sprint <draft>")) +
+                                    QLatin1Char('\n')));
+
+  // Invalid today omits parenthetical date suffixes on Report headings.
+  m_controller->setToday(QDate());
+  const QString undatedReportMd = m_controller->exportCurrentViewAsMarkdown();
+  QVERIFY(undatedReportMd.contains(QStringLiteral("# Report\n")));
+  QVERIFY(undatedReportMd.contains(QStringLiteral("## Today\n")));
+  QVERIFY(undatedReportMd.contains(QStringLiteral("## Yesterday\n")));
+  QVERIFY(undatedReportMd.contains(QStringLiteral("## Last 7 Days\n")));
 }
 
 } // namespace tests
