@@ -2,6 +2,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QFileInfo>
+#include <QImage>
 #include <QPalette>
 #include <QStyleHints>
 #include <QTemporaryDir>
@@ -374,6 +375,52 @@ private slots:
     QCOMPARE(editor.toPlainText(), QStringLiteral("custom"));
     QTest::keySequence(editor.getTextEdit(), QKeySequence(QStringLiteral("Ctrl+Alt+B")));
     QCOMPARE(editor.toPlainText(), QStringLiteral("**custom**"));
+  }
+
+  void placeholderAlignsWithFirstBlock() {
+    ThemeService theme(m_themeConfig);
+    ServiceLocator services;
+    services.registerService(&theme);
+    services.registerService(m_config.get());
+    SimpleMarkdownEditor editor(services);
+    editor.resize(360, 160);
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+
+    auto *edit = editor.getTextEdit();
+    edit->setPlaceholderText(QStringLiteral("MMMMMM"));
+    QCOMPARE(edit->placeholderText(), QStringLiteral("MMMMMM"));
+    QVERIFY(static_cast<QTextEdit *>(edit)->placeholderText().isEmpty());
+
+    const QRectF firstBlockRect =
+        edit->document()->documentLayout()->blockBoundingRect(edit->document()->firstBlock());
+    QCOMPARE(firstBlockRect.top(), qreal(0));
+
+    // Capture the empty viewport with placeholder vs. without placeholder to measure painted y.
+    auto *vp = edit->viewport();
+    const QImage withPlaceholder = vp->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    edit->setPlaceholderText(QString());
+    const QImage withoutPlaceholder = vp->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    QCOMPARE(withPlaceholder.size(), withoutPlaceholder.size());
+
+    int minY = withPlaceholder.height();
+    int maxY = -1;
+    for (int y = 0; y < withPlaceholder.height(); ++y) {
+      for (int x = 0; x < withPlaceholder.width(); ++x) {
+        if (withPlaceholder.pixel(x, y) != withoutPlaceholder.pixel(x, y)) {
+          minY = qMin(minY, y);
+          maxY = qMax(maxY, y);
+        }
+      }
+    }
+    QVERIFY(maxY >= minY);
+    const qreal dpr = vp->devicePixelRatioF();
+    const qreal logicalBottom = (maxY + 1) / dpr;
+    // Placeholder glyphs must fit within the first block's height (not shifted down by margin).
+    QVERIFY2(logicalBottom <= firstBlockRect.bottom() + 1.0,
+             qPrintable(QStringLiteral("placeholder bottom %1 exceeded first block bottom %2")
+                            .arg(logicalBottom)
+                            .arg(firstBlockRect.bottom())));
   }
 
 private:
