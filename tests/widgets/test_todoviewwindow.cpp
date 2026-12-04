@@ -3002,10 +3002,11 @@ void TestTodoViewWindow::taskMenuTogglesAndDueDates() {
   QCOMPARE(window->getLatestContent(), original);
 
   controller->setToday(today);
-  const char *presets[] = {"todoDueTodayAction", "todoDueTomorrowAction"};
-  for (int i = 0; i < 2; ++i) {
+  const char *presets[] = {"todoDueTodayAction", "todoDueTomorrowAction", "todoDueNextWeekAction"};
+  const int offsets[] = {0, 1, 7};
+  for (int i = 0; i < 3; ++i) {
     QVERIFY(chooseTaskMenu(window, key, presets[i]));
-    QCOMPARE(fields().m_due, today.addDays(i));
+    QCOMPARE(fields().m_due, today.addDays(offsets[i]));
     window->undo();
     QCOMPARE(window->getLatestContent(), original);
   }
@@ -3123,8 +3124,8 @@ void TestTodoViewWindow::taskMenuMoveOwnershipAndAdmission() {
   QVERIFY(menu);
   for (const char *name :
        {"todoToggleMyDayAction", "todoToggleImportantAction", "todoToggleCompletedAction",
-        "todoDueTodayAction", "todoDueTomorrowAction", "todoPickDueDateAction",
-        "todoMoveTaskAction", "todoDeleteTaskAction"}) {
+        "todoDueTodayAction", "todoDueTomorrowAction", "todoDueNextWeekAction",
+        "todoPickDueDateAction", "todoMoveTaskAction", "todoDeleteTaskAction"}) {
     auto *action = control<QAction>(menu, name);
     QVERIFY(action && !action->isEnabled());
   }
@@ -3222,8 +3223,9 @@ void TestTodoViewWindow::taskMenuGoToList() {
                                 completed ? QStringLiteral("Mark as Not Completed")
                                           : QStringLiteral("Mark as Completed"),
                                 QStringLiteral("Due Today"), QStringLiteral("Due Tomorrow"),
-                                QStringLiteral("Pick a Date"), QStringLiteral("Go to List"),
-                                QStringLiteral("Move Task to..."), QStringLiteral("Delete Task")}));
+                                QStringLiteral("Due Next Week"), QStringLiteral("Pick a Date"),
+                                QStringLiteral("Go to List"), QStringLiteral("Move Task to..."),
+                                QStringLiteral("Delete Task")}));
   const auto actions = menu->actions();
   QCOMPARE(actions.at(actions.indexOf(goToList) + 1), control<QAction>(menu, "todoMoveTaskAction"));
   if (completed)
@@ -3333,8 +3335,8 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
   const auto key = QStringLiteral("id:alpha");
   for (const char *name :
        {"todoToggleMyDayAction", "todoToggleImportantAction", "todoToggleCompletedAction",
-        "todoDueTodayAction", "todoDueTomorrowAction", "todoPickDueDateAction",
-        "todoMoveTaskAction", "todoDeleteTaskAction"}) {
+        "todoDueTodayAction", "todoDueTomorrowAction", "todoDueNextWeekAction",
+        "todoPickDueDateAction", "todoMoveTaskAction", "todoDeleteTaskAction"}) {
     for (int change = 0; change < 5; ++change) {
       qInfo() << "Stale task menu gesture:" << name << "transition:" << change;
       QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));

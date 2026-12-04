@@ -2771,6 +2771,10 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
       "todoDueTomorrowAction", [this, tomorrow = today.addDays(1)]() {
         updateTask([&](TodoTaskFields &p_fields) { p_fields.m_due = tomorrow; });
       });
+  add(menu, icon(QStringLiteral("calendar_arrow_right.svg")), tr("Due Next Week"),
+      "todoDueNextWeekAction", [this, nextWeek = today.addDays(7)]() {
+        updateTask([&](TodoTaskFields &p_fields) { p_fields.m_due = nextWeek; });
+      });
   add(menu, icon(QStringLiteral("calendar_days.svg")), tr("Pick a Date"), "todoPickDueDateAction",
       [this]() { pickDueDate(); });
   menu->addSeparator();

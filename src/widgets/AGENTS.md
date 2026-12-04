@@ -796,8 +796,8 @@ including in RTL. The footer displays the immutable creation timestamp as a loca
 local date; legacy tasks show "Creation date unknown" without backfilling metadata. Its trash
 icon reuses task deletion's default-No confirmation and stale-gesture guards. The date wraps
 rather than pushing the icon offscreen; no separator is drawn above the footer.
-Task context menus group My Day, importance and completion toggles; Due Today, Due Tomorrow
-and Pick a Date; Go to List (search results only), Move Task to...; then Delete Task. Toggle labels
+Task context menus group My Day, importance and completion toggles; Due Today, Due Tomorrow,
+Due Next Week and Pick a Date; Go to List (search results only), Move Task to...; then Delete Task. Toggle labels
 reflect the current task, with My Day membership determined by the projection's today. An offered
 My Day add/remove keeps that intent across a date rollover; adding resolves the local date when triggered, not
 when the menu opens. Date actions share the existing picker and source-history commands.
