@@ -2,7 +2,6 @@ add_qt_test(test_findunitedentry
   SOURCES
     test_findunitedentry.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/searchcontroller.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/configmgr2.h
     ${CMAKE_SOURCE_DIR}/src/models/searchresultmodel.cpp
     ${CMAKE_SOURCE_DIR}/src/unitedentry/findunitedentry.cpp
     ${CMAKE_SOURCE_DIR}/src/unitedentry/iunitedentry.cpp
@@ -18,10 +17,10 @@ add_qt_test(test_findunitedentry
     stubs_findunitedentry.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/services/themeservice.h
   LINKS
+    core_configs
     core_services
     vxcore
     Qt6::Widgets
-  GUILESS
 )
 
 add_dependencies(test_findunitedentry lrelease)

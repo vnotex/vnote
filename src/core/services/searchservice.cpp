@@ -86,29 +86,53 @@ public slots:
     std::mutex accMutex;
     QMap<int, SearchContentResult> batchesByIndex;
     std::atomic<int> completed{0};
+    int previewRemaining = maxResults;
     int encryptedSkippedCount = 0;
 
     const auto onBatch = [&](int p_batchIndex, int p_totalBatches,
                              const SearchContentResult &p_batch) {
+      int budget = -1;
       {
         std::lock_guard<std::mutex> guard(accMutex);
         batchesByIndex.insert(p_batchIndex, p_batch);
         encryptedSkippedCount += p_batch.m_encryptedSkippedCount;
+        if (maxResults > 0 && !p_batch.m_files.isEmpty()) {
+          budget = previewRemaining;
+          if (budget > 0) {
+            int chunkOccurrences = 0;
+            for (const auto &file : p_batch.m_files) {
+              const int matches = static_cast<int>(file.m_matches.size());
+              if (matches >= previewRemaining - chunkOccurrences) {
+                chunkOccurrences = previewRemaining;
+                break;
+              }
+              chunkOccurrences += matches;
+            }
+            previewRemaining -= chunkOccurrences;
+          }
+        }
       }
 
       const int done = completed.fetch_add(1, std::memory_order_relaxed) + 1;
 
-      // Deliver this chunk incrementally as a preview. Emitting from a drain thread is safe:
-      // the connection to SearchService (GUI thread) is queued, so this only posts an event.
+      // Deliver this chunk incrementally as a preview, bounded by maxResults so a
+      // frequent-match search does not flood the GUI thread with unbounded preview rows.
       // Skip zero-match chunks (consumer would ignore them) but still count progress. Preview
       // rows are superseded at completion by the authoritative, capped setSearchResult().
-      if (!p_batch.m_files.isEmpty()) {
-        SearchResult batchResult = SearchResult::fromContentSearchResult(p_batch, p_notebookId);
+      if (!p_batch.m_files.isEmpty() && (maxResults <= 0 || budget > 0)) {
+        SearchContentResult previewBatch;
+        const SearchContentResult *previewSource = &p_batch;
+        if (maxResults > 0) {
+          previewBatch = p_batch;
+          applyMaxResultsTruncation(previewBatch.m_files, budget);
+          previewSource = &previewBatch;
+        }
+        SearchResult batchResult =
+            SearchResult::fromContentSearchResult(*previewSource, p_notebookId);
         if (batchResult.m_matchCount > 0) {
           emit batch(p_token, batchResult);
         }
       }
-
       if (p_totalBatches > 0) {
         emit progress(p_token, std::min(100, done * 100 / p_totalBatches));
       }

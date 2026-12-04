@@ -24,6 +24,7 @@ public:
   QString description() const Q_DECL_OVERRIDE;
 
   bool isOngoing() const Q_DECL_OVERRIDE;
+  void stop() Q_DECL_OVERRIDE;
 
   void handleAction(Action p_act) Q_DECL_OVERRIDE;
 

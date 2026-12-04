@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QLabel>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QTreeWidgetItem>
 
@@ -82,11 +83,13 @@ void FindUnitedEntry::initOnFirstProcess() {
   connect(m_searchController, &SearchController::searchFailed, this,
           [this](const QString &p_errorMessage) {
             m_searchActive = false;
+            m_hasLastSearchParams = false;
             showMessageInResultTree(tr("Error: %1").arg(p_errorMessage));
             finish();
           });
   connect(m_searchController, &SearchController::searchCancelled, this, [this]() {
     m_searchActive = false;
+    m_hasLastSearchParams = false;
     finish();
   });
 }
@@ -223,6 +226,14 @@ void FindUnitedEntry::prepareResultTree() {
 void FindUnitedEntry::populateResultTree() {
   prepareResultTree();
 
+  const bool prevUpdatesEnabled = m_resultTree->updatesEnabled();
+  const bool prevAnimated = m_resultTree->isAnimated();
+  m_resultTree->setUpdatesEnabled(false);
+  m_resultTree->setAnimated(false);
+  const auto restoreTree = qScopeGuard([this, prevUpdatesEnabled, prevAnimated]() {
+    m_resultTree->setAnimated(prevAnimated);
+    m_resultTree->setUpdatesEnabled(prevUpdatesEnabled);
+  });
   const int topLevelRows = m_resultModel ? m_resultModel->rowCount() : 0;
   for (int i = 0; i < topLevelRows; ++i) {
     const QModelIndex fileIdx = m_resultModel->index(i, 0);
@@ -304,11 +315,13 @@ void FindUnitedEntry::showMessageInResultTree(const QString &p_message) {
 
 void FindUnitedEntry::doProcessInternal() {
   if (isAskedToStop()) {
+    m_hasLastSearchParams = false;
     finish();
     return;
   }
 
   if (!m_searchController) {
+    m_hasLastSearchParams = false;
     finish();
     return;
   }
@@ -327,6 +340,7 @@ void FindUnitedEntry::stop() {
 
   if (m_processTimer->isActive()) {
     m_processTimer->stop();
+    m_hasLastSearchParams = false;
     finish();
     return;
   }

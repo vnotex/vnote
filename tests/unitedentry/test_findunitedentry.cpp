@@ -6,13 +6,17 @@
 #include <QTranslator>
 
 #include <controllers/searchcontroller.h>
+#include <core/configmgr2.h>
+#include <core/coreconfig.h>
 #include <core/nodeidentifier.h>
 #include <core/servicelocator.h>
+#include <core/services/configcoreservice.h>
 #include <unitedentry/findunitedentry.h>
 #include <unitedentry/unitedentryalias.h>
 #include <unitedentry/unitedentryhelper.h>
 #include <unitedentry/unitedentrymgr.h>
 #include <utils/processutils.h>
+#include <vxcore/vxcore.h>
 
 using namespace vnotex;
 
@@ -57,6 +61,8 @@ private slots:
   void testEntryListInput();
   void testAliasTranslation_data();
   void testAliasTranslation();
+  void testAliasStopDelegatesToRealEntry();
+  void testCancelledSearchNotReusedAsSameSearch();
 
 private:
   static void setupParser(QCommandLineParser &p_parser);
@@ -479,7 +485,70 @@ void TestFindUnitedEntry::testAliasTranslation() {
   }
 }
 
+void TestFindUnitedEntry::testAliasStopDelegatesToRealEntry() {
+  vxcore_set_test_mode(1);
+  VxCoreContextHandle ctx = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &ctx), VXCORE_OK);
+  const auto destroyCtx = qScopeGuard([ctx]() { vxcore_context_destroy(ctx); });
+
+  ConfigCoreService configCore(ctx);
+  ConfigMgr2 configMgr(&configCore);
+  configMgr.init();
+
+  ServiceLocator services;
+  services.registerService<ConfigMgr2>(&configMgr);
+
+  UnitedEntryMgr mgr(services);
+  mgr.init();
+
+  auto findEntry = mgr.findEntry(QStringLiteral("find"));
+  auto alias = mgr.findEntry(QStringLiteral("f"));
+  QVERIFY(findEntry != nullptr);
+  QVERIFY(alias != nullptr);
+
+  QSignalSpy aliasFinished(alias.data(), &IUnitedEntry::finished);
+  QSharedPointer<QWidget> popupWidget;
+  alias->process(QStringLiteral(".png"),
+                 [&popupWidget](const QSharedPointer<QWidget> &p_w) { popupWidget = p_w; });
+  QVERIFY(alias->isOngoing());
+  QVERIFY(findEntry->isOngoing());
+  QCOMPARE(aliasFinished.count(), 0);
+
+  alias->stop();
+  QVERIFY(!alias->isOngoing());
+  QVERIFY(!findEntry->isOngoing());
+  QCOMPARE(aliasFinished.count(), 1);
+}
+
+void TestFindUnitedEntry::testCancelledSearchNotReusedAsSameSearch() {
+  ServiceLocator services;
+  UnitedEntryMgr mgr(services);
+  auto findEntry = QSharedPointer<FindUnitedEntry>::create(services, &mgr);
+
+  QSignalSpy finishedSpy(findEntry.data(), &IUnitedEntry::finished);
+  QSharedPointer<QWidget> popupWidget;
+  auto popupFn = [&popupWidget](const QSharedPointer<QWidget> &p_w) { popupWidget = p_w; };
+
+  // Start search for ".png" and cancel during the debounce window.
+  findEntry->process(QStringLiteral(".png"), popupFn);
+  QVERIFY(findEntry->isOngoing());
+  findEntry->stop();
+  QVERIFY(!findEntry->isOngoing());
+  QCOMPARE(finishedSpy.count(), 1);
+
+  // Re-submitting identical parameters must NOT hit sameSearch cache; it must start a fresh
+  // debounce/search cycle (remaining ongoing after process() returns).
+  findEntry->process(QStringLiteral(".png"), popupFn);
+  QVERIFY(findEntry->isOngoing());
+  QCOMPARE(finishedSpy.count(), 1);
+
+  // Clean up pending debounce timer.
+  findEntry->stop();
+  QVERIFY(!findEntry->isOngoing());
+  QCOMPARE(finishedSpy.count(), 2);
+}
+
 } // namespace tests
 
-QTEST_GUILESS_MAIN(tests::TestFindUnitedEntry)
+QTEST_MAIN(tests::TestFindUnitedEntry)
 #include "test_findunitedentry.moc"

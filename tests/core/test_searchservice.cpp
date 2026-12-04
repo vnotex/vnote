@@ -120,6 +120,7 @@ private slots:
   // Test that the streaming async searchFinished payload is byte-for-byte equal to the blob
   // searchContentCancellable baseline, including a maxResults cap that cuts inside a file.
   void testStreamingFinishedMatchesBlobBaselineWithCap();
+  void testStreamingPreviewRespectsMaxResultsCap();
 
   // Test that a query OMITTING "maxResults" applies vxcore's default cap of 100 on the async
   // streaming path, matching the blob baseline (absent key != uncapped).
@@ -1116,6 +1117,66 @@ void TestSearchService::testStreamingFinishedMatchesBlobBaselineDefaultCap() {
            "streaming finished result ignored the implicit default maxResults=100 cap");
   QCOMPARE(streamedResult.m_matchCount, blobResult.m_matchCount);
   QCOMPARE(canonicalizeContentResult(streamedResult), canonicalizeContentResult(blobResult));
+}
+
+void TestSearchService::testStreamingPreviewRespectsMaxResultsCap() {
+  // Seed multiple files with many occurrences so multiple streaming batches carry matches.
+  // Preview batches emitted via searchBatch must not exceed maxResults total occurrences.
+  auto seedFile = [&](const char *p_name, const QByteArray &p_content) {
+    char *fileId = nullptr;
+    VxCoreError e =
+        vxcore_file_create(m_context, m_notebookId.toUtf8().constData(), "", p_name, &fileId);
+    QCOMPARE(e, VXCORE_OK);
+    vxcore_string_free(fileId);
+
+    char *bufferId = nullptr;
+    e = vxcore_buffer_open(m_context, m_notebookId.toUtf8().constData(), p_name, &bufferId);
+    QCOMPARE(e, VXCORE_OK);
+    e = vxcore_buffer_set_content_raw(m_context, bufferId, p_content.constData(),
+                                      static_cast<size_t>(p_content.size()));
+    QCOMPARE(e, VXCORE_OK);
+    e = vxcore_buffer_save(m_context, bufferId);
+    QCOMPARE(e, VXCORE_OK);
+    e = vxcore_buffer_close(m_context, bufferId);
+    QCOMPARE(e, VXCORE_OK);
+    vxcore_string_free(bufferId);
+  };
+
+  // Seed 70 files (> default chunk size 64) so streaming fires multiple matching batches.
+  // Preview batches emitted via searchBatch must stay bounded by maxResults across batches.
+  const QByteArray body = QByteArrayLiteral("previewcapneedle .png line\n");
+  for (int f = 0; f < 70; ++f) {
+    seedFile(QStringLiteral("previewcap_%1.md").arg(f).toUtf8().constData(), body);
+  }
+
+  const int cap = 5;
+  const QString queryJson =
+      QStringLiteral("{\"pattern\":\"previewcapneedle\",\"maxResults\":%1}").arg(cap);
+
+  SearchCoreService coreService(m_context);
+  SearchService service(&coreService);
+  int previewOccurrences = 0;
+  connect(&service, &SearchService::searchBatch, this,
+          [&previewOccurrences](int, const SearchResult &p_batch) {
+            for (const auto &file : p_batch.m_fileResults) {
+              previewOccurrences += file.m_matchCount;
+            }
+          });
+  QSignalSpy finishedSpy(&service, &SearchService::searchFinished);
+  QSignalSpy failedSpy(&service, &SearchService::searchFailed);
+
+  QVERIFY(service.searchContent(m_notebookId, queryJson, QString()) > 0);
+  QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() > 0 || failedSpy.count() > 0, 10000);
+  QVERIFY(failedSpy.isEmpty());
+  QCOMPARE(previewOccurrences, cap);
+
+  const SearchResult finalResult = finishedSpy.at(0).at(1).value<SearchResult>();
+  QVERIFY(finalResult.m_truncated);
+  int finalOccurrences = 0;
+  for (const auto &file : finalResult.m_fileResults) {
+    finalOccurrences += file.m_matchCount;
+  }
+  QCOMPARE(finalOccurrences, cap);
 }
 
 } // namespace tests

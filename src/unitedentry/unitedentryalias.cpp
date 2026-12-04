@@ -63,6 +63,13 @@ bool UnitedEntryAlias::isOngoing() const {
   return false;
 }
 
+void UnitedEntryAlias::stop() {
+  IUnitedEntry::stop();
+  if (m_realEntry) {
+    m_realEntry->stop();
+  }
+}
+
 void UnitedEntryAlias::setOngoing(bool p_ongoing) {
   Q_UNUSED(p_ongoing);
   Q_ASSERT(false);

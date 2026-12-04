@@ -21,10 +21,16 @@ SearchContentResult SearchContentResult::fromView(const VxCoreContentSearchView 
     converted.m_path = fromUtf8(file.path);
     converted.m_id = fromUtf8(file.id);
     converted.m_matches.reserve(static_cast<qsizetype>(file.match_count));
+    int lastLineNumber = -1;
+    QString lastLineText;
     for (size_t j = 0; j < file.match_count; ++j) {
       const auto &match = file.matches[j];
+      if (match.line_number != lastLineNumber) {
+        lastLineNumber = match.line_number;
+        lastLineText = fromUtf8(match.line_text);
+      }
       converted.m_matches.append(
-          {match.line_number, match.column_start, match.column_end, fromUtf8(match.line_text)});
+          {match.line_number, match.column_start, match.column_end, lastLineText});
     }
     result.m_files.append(std::move(converted));
   }
