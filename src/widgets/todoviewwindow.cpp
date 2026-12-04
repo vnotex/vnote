@@ -114,6 +114,8 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
           });
   connect(m_todoEditor, &TodoEditor::undoRequested, this, &TodoViewWindow::undo);
   connect(m_todoEditor, &TodoEditor::redoRequested, this, &TodoViewWindow::redo);
+  connect(m_todoEditor, &TodoEditor::messageRequested, this,
+          [this](const QString &p_message) { showMessage(p_message); });
   connect(this, &ViewWindow2::statusChanged, this, [this]() { updateEditability(); });
   connect(this, &ViewWindow2::focused, this, [this](ViewWindow2 *) {
     updateToday();

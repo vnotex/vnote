@@ -49,7 +49,12 @@ public:
   void setSortOrder(TodoSortOrder p_order);
   void setSortCompletedByCompletionDate(bool p_enabled);
   void setCompletedExpanded(bool p_expanded);
+  void setReportSectionExpanded(TodoTaskModel::ReportSection p_section, bool p_expanded);
   void setToday(const QDate &p_today);
+
+  QString exportViewTitle(const QString &p_listKey = {}) const;
+  QString exportCurrentViewAsMarkdown(const QString &p_listKey = {}) const;
+  QString exportCurrentViewAsHtml(const QString &p_listKey = {}, bool p_standalone = false) const;
 
   // The caller supplies a stable owner/field key while typing. Selection, focus,
   // mode changes and non-typing gestures must end the group. Foreign source

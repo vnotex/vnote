@@ -15,8 +15,8 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QEnterEvent>
+#include <QFileDialog>
 #include <QFontInfo>
-#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QInputMethodEvent>
 #include <QItemSelectionModel>
@@ -28,16 +28,17 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
-#include <QMouseEvent>
+#include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPersistentModelIndex>
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QResizeEvent>
+#include <QSaveFile>
 #include <QScopedValueRollback>
-#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSplitter>
@@ -61,6 +62,7 @@
 #include <gui/utils/widgetutils.h>
 #include <m3/qt/emoji_line_edit.h>
 #include <models/todomodels.h>
+#include <utils/clipboardutils.h>
 #include <vtextedit/vtextedit.h>
 #include <widgets/navigationmode.h>
 #include <widgets/plaintextedit.h>
@@ -364,6 +366,14 @@ public:
     home.lineTo(9, 22);
     home.lineTo(3, 22);
     home.closeSubpath();
+    auto &report = m_icons[static_cast<int>(TodoViewKind::Report)];
+    report.addRoundedRect(QRectF(4, 2, 16, 20), 2, 2);
+    report.moveTo(8, 17);
+    report.lineTo(8, 13);
+    report.moveTo(12, 17);
+    report.lineTo(12, 9);
+    report.moveTo(16, 17);
+    report.lineTo(16, 11);
     m_groupIcon.addRoundedRect(QRectF(3, 3, 18, 18), 2, 2);
     m_groupIcon.moveTo(8, 7);
     m_groupIcon.lineTo(8, 17);
@@ -387,6 +397,8 @@ public:
       m_iconColors[static_cast<int>(TodoViewKind::All)] =
           QColor(p_theme->paletteColor(QStringLiteral("base#info#fg")));
       m_iconColors[static_cast<int>(TodoViewKind::Tasks)] = m_foreground;
+      m_iconColors[static_cast<int>(TodoViewKind::Report)] =
+          QColor(p_theme->paletteColor(QStringLiteral("base#info#fg")));
       p_view->viewport()->update();
     };
     refreshColors();
@@ -399,7 +411,7 @@ public:
     initStyleOption(&option, p_index);
     const bool group = p_index.data(TodoListModel::GroupRole).toBool();
     const auto view = p_index.data(TodoListModel::ViewKindRole).value<TodoViewKind>();
-    const bool separator = !group && view == TodoViewKind::Tasks;
+    const bool separator = !group && view == TodoViewKind::Report;
     const bool selected = option.state & QStyle::State_Selected;
     const bool hovered = option.state & QStyle::State_MouseOver;
     const bool enabled = option.state & QStyle::State_Enabled;
@@ -514,14 +526,14 @@ public:
   QSize sizeHint(const QStyleOptionViewItem &p_option, const QModelIndex &p_index) const override {
     const bool separator =
         !p_index.data(TodoListModel::GroupRole).toBool() &&
-        p_index.data(TodoListModel::ViewKindRole).value<TodoViewKind>() == TodoViewKind::Tasks;
+        p_index.data(TodoListModel::ViewKindRole).value<TodoViewKind>() == TodoViewKind::Report;
     return QSize(0, qMax(44, p_option.fontMetrics.height() + 24) + (separator ? 16 : 0));
   }
 
 private:
-  QPainterPath m_icons[static_cast<int>(TodoViewKind::Tasks) + 1];
+  QPainterPath m_icons[static_cast<int>(TodoViewKind::Report) + 1];
   QPainterPath m_groupIcon;
-  QColor m_iconColors[static_cast<int>(TodoViewKind::Tasks) + 1];
+  QColor m_iconColors[static_cast<int>(TodoViewKind::Report) + 1];
   QColor m_foreground;
   QColor m_activeForeground;
   QColor m_activeBackground;
@@ -862,8 +874,8 @@ void TodoEditor::createUi() {
   m_viewTitle = named(new QLabel(m_taskPane), "todoViewTitle", tr("Current view"));
   heading->addWidget(m_listTitle, 1);
   heading->addWidget(m_viewTitle, 1);
-  m_listMore = named(new QPushButton(m_taskPane), "todoListMore", tr("List Options"));
-  m_listMore->setToolTip(tr("List Options"));
+  m_listMore = named(new QPushButton(m_taskPane), "todoListMore", tr("More"));
+  m_listMore->setToolTip(tr("More"));
   m_listMore->setIconSize(QSize(24, 24));
   m_listMore->setFlat(true);
   m_listMore->setStyleSheet(QStringLiteral("QPushButton { min-width: 0; padding: 8px; }"));
@@ -1548,7 +1560,8 @@ bool TodoEditor::canQuickAdd() const {
   }
   const auto &projection = m_controller->getProjection();
   const bool filtered = !projection.m_search.isEmpty() || !projection.m_tag.isEmpty();
-  if (filtered || m_addTask->text().trimmed().isEmpty()) {
+  if (filtered || projection.m_view == TodoViewKind::Report ||
+      m_addTask->text().trimmed().isEmpty()) {
     return false;
   }
   return projection.m_view != TodoViewKind::Planned || m_addDueDate.isValid();
@@ -1558,11 +1571,13 @@ void TodoEditor::refreshQuickAdd() {
   const auto *projection = m_controller ? &m_controller->getProjection() : nullptr;
   const bool filtered =
       projection && (!projection->m_search.isEmpty() || !projection->m_tag.isEmpty());
+  const bool report = projection && !filtered && projection->m_view == TodoViewKind::Report;
+  const bool hideQuickAdd = filtered || report;
   const bool planned = projection && !filtered && projection->m_view == TodoViewKind::Planned;
-  m_addTask->setVisible(!filtered);
-  m_selectList->setVisible(!filtered);
-  m_addDue->setVisible(!filtered);
-  const bool writable = !filtered && canMutate();
+  m_addTask->setVisible(!hideQuickAdd);
+  m_selectList->setVisible(!hideQuickAdd);
+  m_addDue->setVisible(!hideQuickAdd);
+  const bool writable = !hideQuickAdd && canMutate();
   m_selectList->setEnabled(writable);
   m_addDue->setEnabled(writable);
   m_addTask->setEnabled(writable);
@@ -1834,10 +1849,20 @@ void TodoEditor::closeDetails() {
   m_detailsOpen = false;
   updateLayout();
   const auto *item = selectedItem();
-  if (item && item->m_fields.m_checked && !m_controller->getProjection().m_completedExpanded &&
-      m_controller->getTaskModel()->rowForKey(item->m_key) < 0) {
-    // Reveal the originating completed row before restoring keyboard focus.
-    m_controller->setCompletedExpanded(true);
+  if (item && m_controller && m_controller->getTaskModel()->rowForKey(item->m_key) < 0) {
+    const auto &projection = m_controller->getProjection();
+    const bool filtered = !projection.m_search.isEmpty() || !projection.m_tag.isEmpty() ||
+                          projection.m_dueDate.isValid();
+    if (!filtered && projection.m_view == TodoViewKind::Report) {
+      const int section = m_controller->getTaskModel()->reportSectionForKey(item->m_key);
+      if (section >= 0) {
+        m_controller->setReportSectionExpanded(static_cast<TodoTaskModel::ReportSection>(section),
+                                               true);
+      }
+    } else if (item->m_fields.m_checked && !projection.m_completedExpanded) {
+      // Reveal the originating completed row before restoring keyboard focus.
+      m_controller->setCompletedExpanded(true);
+    }
   }
   focusTasks(true);
 }
@@ -1987,8 +2012,9 @@ QVector<NavigationTarget> TodoEditor::getNavigationTargets() {
                             self->focusTasks();
                           }
                         } else if (index.data(TodoTaskModel::SectionRole).toBool()) {
-                          self->m_controller->setCompletedExpanded(
-                              !index.data(TodoTaskModel::ExpandedRole).toBool());
+                          self->m_controller->getTaskModel()->setData(
+                              index, !index.data(TodoTaskModel::ExpandedRole).toBool(),
+                              TodoTaskModel::ExpandedRole);
                         } else {
                           self->openTask(index);
                         }
@@ -2743,7 +2769,11 @@ void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPositi
   }
   endTyping();
   const auto token = gesture();
-  auto *menu = named(new QMenu(this), "todoListMenu", tr("List Options"));
+  const auto &projection = m_controller->getProjection();
+  const bool filtered = !projection.m_search.isEmpty() || !projection.m_tag.isEmpty() ||
+                        projection.m_dueDate.isValid();
+  const bool reportView = p_key.isEmpty() && !filtered && projection.m_view == TodoViewKind::Report;
+  auto *menu = named(new QMenu(this), "todoListMenu", tr("More"));
   menu->setAttribute(Qt::WA_DeleteOnClose);
   auto add = [&](QMenu *p_menu, const QString &p_label, const char *p_name,
                  const std::function<void()> &p_action) {
@@ -2762,17 +2792,59 @@ void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPositi
     add(menu, tr("Edit Description"), "todoEditListDescriptionAction",
         [this, p_key]() { editListDescription(p_key); });
   }
-  auto *sort = menu->addMenu(tr("Sort by"));
-  sort->menuAction()->setObjectName(QStringLiteral("todoSortByAction"));
-  auto *sortGroup = new QActionGroup(sort);
-  sortGroup->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
-  const auto addSort = [&](TodoSortOrder p_order, const QString &p_label, const char *p_name) {
-    auto *action = sort->addAction(p_label);
-    action->setObjectName(QString::fromLatin1(p_name));
-    action->setCheckable(true);
-    sortGroup->addAction(action);
-    action->setChecked(m_controller->getProjection().m_sort == p_order);
-    connect(action, &QAction::triggered, this, [this, token, p_key, p_order]() {
+  if (!reportView) {
+    auto *sort = menu->addMenu(tr("Sort by"));
+    sort->menuAction()->setObjectName(QStringLiteral("todoSortByAction"));
+    auto *sortGroup = new QActionGroup(sort);
+    sortGroup->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
+    const auto addSort = [&](TodoSortOrder p_order, const QString &p_label, const char *p_name) {
+      auto *action = sort->addAction(p_label);
+      action->setObjectName(QString::fromLatin1(p_name));
+      action->setCheckable(true);
+      sortGroup->addAction(action);
+      action->setChecked(m_controller->getProjection().m_sort == p_order);
+      connect(action, &QAction::triggered, this, [this, token, p_key, p_order]() {
+        if (!acceptsNavigation(token)) {
+          return;
+        }
+        const QPointer<TodoEditor> self(this);
+        const QPointer<TodoViewWindowController> controller(m_controller);
+        if (!p_key.isEmpty()) {
+          m_groupFocused = false;
+          const auto &projection = controller->getProjection();
+          if (projection.m_view != TodoViewKind::List || projection.m_listKey != p_key) {
+            controller->setView(TodoViewKind::List, p_key);
+          }
+          if (!self || !controller || m_controller != controller) {
+            return;
+          }
+          controller->setSearch({});
+          if (!self || !controller || m_controller != controller) {
+            return;
+          }
+          controller->setTagFilter({});
+          if (!self || !controller || m_controller != controller) {
+            return;
+          }
+        }
+        m_services.get<ConfigMgr2>()->getEditorConfig().getTodoEditorConfig().setSortOrder(p_order);
+        if (self && controller && m_controller == controller && m_narrow) {
+          closeDetails();
+        }
+      });
+    };
+    addSort(TodoSortOrder::Manual, tr("Manual"), "todoSortManualAction");
+    addSort(TodoSortOrder::Importance, tr("Importance"), "todoSortImportanceAction");
+    addSort(TodoSortOrder::DueDate, tr("Due Date"), "todoSortDueDateAction");
+    addSort(TodoSortOrder::AddedToMyDay, tr("Added to My Day"), "todoSortMyDayAction");
+    addSort(TodoSortOrder::Title, tr("Name"), "todoSortNameAction");
+    addSort(TodoSortOrder::CreationDate, tr("Creation Date"), "todoSortCreationDateAction");
+    sort->addSeparator();
+    auto *sortCompleted = sort->addAction(tr("Sort by Completion Date"));
+    sortCompleted->setObjectName(QStringLiteral("todoSortCompletedByCompletionDateAction"));
+    sortCompleted->setCheckable(true);
+    sortCompleted->setChecked(m_controller->getProjection().m_sortCompletedByCompletionDate);
+    connect(sortCompleted, &QAction::triggered, this, [this, token, p_key](bool p_checked) {
       if (!acceptsNavigation(token)) {
         return;
       }
@@ -2796,55 +2868,15 @@ void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPositi
           return;
         }
       }
-      m_services.get<ConfigMgr2>()->getEditorConfig().getTodoEditorConfig().setSortOrder(p_order);
+      m_services.get<ConfigMgr2>()
+          ->getEditorConfig()
+          .getTodoEditorConfig()
+          .setSortCompletedByCompletionDate(p_checked);
       if (self && controller && m_controller == controller && m_narrow) {
         closeDetails();
       }
     });
-  };
-  addSort(TodoSortOrder::Manual, tr("Manual"), "todoSortManualAction");
-  addSort(TodoSortOrder::Importance, tr("Importance"), "todoSortImportanceAction");
-  addSort(TodoSortOrder::DueDate, tr("Due Date"), "todoSortDueDateAction");
-  addSort(TodoSortOrder::AddedToMyDay, tr("Added to My Day"), "todoSortMyDayAction");
-  addSort(TodoSortOrder::Title, tr("Name"), "todoSortNameAction");
-  addSort(TodoSortOrder::CreationDate, tr("Creation Date"), "todoSortCreationDateAction");
-  sort->addSeparator();
-  auto *sortCompleted = sort->addAction(tr("Sort by Completion Date"));
-  sortCompleted->setObjectName(QStringLiteral("todoSortCompletedByCompletionDateAction"));
-  sortCompleted->setCheckable(true);
-  sortCompleted->setChecked(m_controller->getProjection().m_sortCompletedByCompletionDate);
-  connect(sortCompleted, &QAction::triggered, this, [this, token, p_key](bool p_checked) {
-    if (!acceptsNavigation(token)) {
-      return;
-    }
-    const QPointer<TodoEditor> self(this);
-    const QPointer<TodoViewWindowController> controller(m_controller);
-    if (!p_key.isEmpty()) {
-      m_groupFocused = false;
-      const auto &projection = controller->getProjection();
-      if (projection.m_view != TodoViewKind::List || projection.m_listKey != p_key) {
-        controller->setView(TodoViewKind::List, p_key);
-      }
-      if (!self || !controller || m_controller != controller) {
-        return;
-      }
-      controller->setSearch({});
-      if (!self || !controller || m_controller != controller) {
-        return;
-      }
-      controller->setTagFilter({});
-      if (!self || !controller || m_controller != controller) {
-        return;
-      }
-    }
-    m_services.get<ConfigMgr2>()
-        ->getEditorConfig()
-        .getTodoEditorConfig()
-        .setSortCompletedByCompletionDate(p_checked);
-    if (self && controller && m_controller == controller && m_narrow) {
-      closeDetails();
-    }
-  });
+  }
   if (group) {
     if (group->m_isDefault) {
       auto *destinations = menu->addMenu(tr("Move List To Group"));
@@ -2867,7 +2899,125 @@ void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPositi
         [this, p_key]() { duplicateList(p_key); });
     add(menu, tr("Delete"), "todoDeleteListAction", [this, p_key]() { deleteList(p_key); });
   }
+  if (!menu->isEmpty()) {
+    menu->addSeparator();
+  }
+  const auto addExport = [&](const QString &p_label, const char *p_name,
+                             const std::function<void()> &p_action) {
+    auto *action = menu->addAction(p_label);
+    action->setObjectName(QString::fromLatin1(p_name));
+    connect(action, &QAction::triggered, this, [this, token, p_action]() {
+      if (acceptsNavigation(token)) {
+        p_action();
+      }
+    });
+    return action;
+  };
+  addExport(tr("Copy as Markdown"), "todoCopyAsMarkdownAction",
+            [this, p_key]() { copyAsMarkdown(p_key); });
+  addExport(tr("Copy as HTML"), "todoCopyAsHtmlAction", [this, p_key]() { copyAsHtml(p_key); });
+  addExport(tr("Export to Markdown"), "todoExportToMarkdownAction",
+            [this, p_key]() { exportToMarkdown(p_key); });
+  addExport(tr("Export to HTML"), "todoExportToHtmlAction",
+            [this, p_key]() { exportToHtml(p_key); });
   menu->popup(p_globalPosition);
+}
+
+void TodoEditor::setExportFilePathProvider(
+    std::function<QString(const QString &, const QString &, const QString &)> p_provider) {
+  m_exportFilePathProvider = std::move(p_provider);
+}
+
+void TodoEditor::copyAsMarkdown(const QString &p_key) {
+  if (!m_controller || !m_controller->getDocument().isValid()) {
+    return;
+  }
+  const QString markdown = m_controller->exportCurrentViewAsMarkdown(p_key);
+  if (markdown.isEmpty()) {
+    return;
+  }
+  ClipboardUtils::setTextToClipboard(markdown);
+  emit messageRequested(tr("Copied as Markdown"));
+}
+
+void TodoEditor::copyAsHtml(const QString &p_key) {
+  if (!m_controller || !m_controller->getDocument().isValid()) {
+    return;
+  }
+  const QString markdown = m_controller->exportCurrentViewAsMarkdown(p_key);
+  const QString html = m_controller->exportCurrentViewAsHtml(p_key, false);
+  if (html.isEmpty()) {
+    return;
+  }
+  auto *mimeData = new QMimeData();
+  mimeData->setHtml(html);
+  mimeData->setText(markdown);
+  ClipboardUtils::setMimeDataToClipboard(QApplication::clipboard(), mimeData);
+  emit messageRequested(tr("Copied as HTML"));
+}
+
+void TodoEditor::exportToMarkdown(const QString &p_key) {
+  if (!m_controller || !m_controller->getDocument().isValid()) {
+    return;
+  }
+  const QString markdown = m_controller->exportCurrentViewAsMarkdown(p_key);
+  if (markdown.isEmpty()) {
+    return;
+  }
+  QString baseName = m_controller->exportViewTitle(p_key).trimmed();
+  baseName.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("_"));
+  if (baseName.isEmpty()) {
+    baseName = QStringLiteral("todo");
+  }
+  const QString suggested = baseName + QStringLiteral(".md");
+  const QString title = tr("Export to Markdown");
+  const QString filter = tr("Markdown Files (*.md);;All Files (*)");
+  const QString filePath = m_exportFilePathProvider
+                               ? m_exportFilePathProvider(title, suggested, filter)
+                               : QFileDialog::getSaveFileName(this, title, suggested, filter);
+  if (filePath.isEmpty()) {
+    return;
+  }
+  const QByteArray bytes = markdown.toUtf8();
+  QSaveFile file(filePath);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size() ||
+      !file.commit()) {
+    emit messageRequested(tr("Failed to export to %1").arg(filePath));
+    return;
+  }
+  emit messageRequested(tr("Exported to %1").arg(filePath));
+}
+
+void TodoEditor::exportToHtml(const QString &p_key) {
+  if (!m_controller || !m_controller->getDocument().isValid()) {
+    return;
+  }
+  const QString html = m_controller->exportCurrentViewAsHtml(p_key, true);
+  if (html.isEmpty()) {
+    return;
+  }
+  QString baseName = m_controller->exportViewTitle(p_key).trimmed();
+  baseName.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("_"));
+  if (baseName.isEmpty()) {
+    baseName = QStringLiteral("todo");
+  }
+  const QString suggested = baseName + QStringLiteral(".html");
+  const QString title = tr("Export to HTML");
+  const QString filter = tr("HTML Files (*.html *.htm);;All Files (*)");
+  const QString filePath = m_exportFilePathProvider
+                               ? m_exportFilePathProvider(title, suggested, filter)
+                               : QFileDialog::getSaveFileName(this, title, suggested, filter);
+  if (filePath.isEmpty()) {
+    return;
+  }
+  const QByteArray bytes = html.toUtf8();
+  QSaveFile file(filePath);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size() ||
+      !file.commit()) {
+    emit messageRequested(tr("Failed to export to %1").arg(filePath));
+    return;
+  }
+  emit messageRequested(tr("Exported to %1").arg(filePath));
 }
 
 void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPosition) {
@@ -3372,7 +3522,8 @@ bool TodoEditor::eventFilter(QObject *p_object, QEvent *p_event) {
     if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter ||
         key->key() == Qt::Key_Space) {
       if (index.data(TodoTaskModel::SectionRole).toBool()) {
-        m_controller->setCompletedExpanded(!index.data(TodoTaskModel::ExpandedRole).toBool());
+        m_controller->getTaskModel()->setData(
+            index, !index.data(TodoTaskModel::ExpandedRole).toBool(), TodoTaskModel::ExpandedRole);
       } else if (key->key() == Qt::Key_Space) {
         endTyping();
         m_controller->getTaskModel()->setData(

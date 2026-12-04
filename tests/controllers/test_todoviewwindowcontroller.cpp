@@ -186,6 +186,8 @@ private slots:
   void formattingKeepsSourceIntents();
   void normalizedCrLfAndUnicode();
   void coincidentEofInsertions();
+  void reportViewBucketsAndExpansion();
+  void exportCurrentViewMarkdownAndHtml();
 
 private:
   bool load(const QString &p_source, bool p_readOnly = false);
@@ -864,7 +866,7 @@ void TestTodoViewWindowController::defaultTasksProjection() {
   QCOMPARE(tasks->rowCount(), 2);
   m_controller->setCompletedExpanded(true);
   QCOMPARE(visibleKeys(tasks), QStringList({key("a"), key("b")}));
-  QCOMPARE(sidebar->rowCount(), 6);
+  QCOMPARE(sidebar->rowCount(), 7);
   QCOMPARE(sidebar->rowForView(TodoViewKind::All), 3);
   QCOMPARE(sidebar->rowForView(TodoViewKind::Tasks), 4);
   QCOMPARE(sidebar->rowForView(TodoViewKind::List, key("tasks")), 4);
@@ -884,10 +886,11 @@ void TestTodoViewWindowController::defaultTasksProjection() {
   QVERIFY(!sidebar->groupAt(4));
   QVERIFY(!(sidebar->flags(sidebar->index(4)) & (Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled)));
   QVERIFY(!sidebar->mimeData({sidebar->index(4)}));
-  std::unique_ptr<QMimeData> mime(sidebar->mimeData({sidebar->index(5)}));
+  std::unique_ptr<QMimeData> mime(sidebar->mimeData({sidebar->index(6)}));
   QVERIFY(mime);
   QVERIFY(!sidebar->dropMimeData(mime.get(), Qt::MoveAction, -1, 0, sidebar->index(3)));
   QVERIFY(!sidebar->dropMimeData(mime.get(), Qt::MoveAction, -1, 0, sidebar->index(4)));
+  QVERIFY(!sidebar->dropMimeData(mime.get(), Qt::MoveAction, -1, 0, sidebar->index(5)));
   QVERIFY(tasks->isReorderingEnabled());
   m_controller->setView(TodoViewKind::All);
   QCOMPARE(visibleKeys(tasks), QStringList({key("a"), key("c"), key("b"), key("d")}));
@@ -979,11 +982,11 @@ void TestTodoViewWindowController::defaultTaskOnlyRootDropBoundary() {
                      "# Beta\n<!-- todo-group: {\"id\":\"beta\"} -->\n");
   QVERIFY(load(source));
   auto *model = m_controller->getListModel();
-  QCOMPARE(model->rowCount(), 8);
+  QCOMPARE(model->rowCount(), 9);
   std::unique_ptr<QMimeData> mime(
       model->mimeData({model->index(model->rowForGroup(key("alpha")))}));
   QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowCount(), 0, {}));
-  QCOMPARE(model->groupAt(5)->m_key, key("beta"));
+  QCOMPARE(model->groupAt(6)->m_key, key("beta"));
   m_document->undo();
   QCOMPARE(m_document->toPlainText(), source);
   mime.reset(model->mimeData({model->index(model->rowForKey(key("one")))}));
@@ -1670,14 +1673,14 @@ void TestTodoViewWindowController::rootListProjection() {
   QVERIFY(m_controller->getProjection().m_collapsedGroups.contains(defaultKey));
   QCOMPARE(model->rowForGroup(defaultKey), -1);
   QVERIFY(!model->mimeData({model->index(model->rowForGroup(defaultKey))}));
-  QCOMPARE(model->rowCount(), 9 + rootCount);
-  for (int row = 0; row < 5; ++row) {
+  QCOMPARE(model->rowCount(), 10 + rootCount);
+  for (int row = 0; row < 6; ++row) {
     QVERIFY(!model->groupAt(row));
     QVERIFY(!model->listAt(row));
   }
   const QStringList rootKeys{key("root"), key("spare")};
   for (int offset = 0; offset < rootCount; ++offset) {
-    const auto index = model->index(9 + offset);
+    const auto index = model->index(10 + offset);
     QCOMPARE(model->rowForKey(rootKeys.at(offset)), index.row());
     QCOMPARE(index.data(TodoListModel::IdRole).toString(), rootKeys.at(offset));
     QCOMPARE(index.data(TodoListModel::ViewKindRole).value<TodoViewKind>(), TodoViewKind::List);
@@ -1694,10 +1697,10 @@ void TestTodoViewWindowController::rootListProjection() {
     QCOMPARE(model->listAt(index.row())->m_key, rootKeys.at(offset));
     QVERIFY(!index.data(Qt::AccessibleTextRole).toString().contains(internalTitle));
   }
-  QCOMPARE(model->rowForGroup(key("office")), 5);
-  QCOMPARE(model->rowForKey(key("office-list")), 6);
-  QCOMPARE(model->rowForGroup(key("named-default")), 7);
-  QCOMPARE(model->rowForKey(key("custom-list")), 8);
+  QCOMPARE(model->rowForGroup(key("office")), 6);
+  QCOMPARE(model->rowForKey(key("office-list")), 7);
+  QCOMPARE(model->rowForGroup(key("named-default")), 8);
+  QCOMPARE(model->rowForKey(key("custom-list")), 9);
   const auto custom = model->index(model->rowForGroup(key("named-default")));
   QVERIFY(custom.data(TodoListModel::GroupRole).toBool());
   QCOMPARE(custom.data(TodoListModel::TitleRole).toString(), QStringLiteral("Default"));
@@ -1850,21 +1853,21 @@ void TestTodoViewWindowController::rootListDropBoundaries() {
 
   QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowForGroup(alpha), 0, {}));
   QCOMPARE(groupMoves.count(), 1);
-  QCOMPARE(model->groupAt(5)->m_title, QStringLiteral("Beta"));
+  QCOMPARE(model->groupAt(6)->m_title, QStringLiteral("Beta"));
   m_document->undo();
   QCOMPARE(m_document->toPlainText(), source);
   mime.reset(model->mimeData({model->index(model->rowForGroup(alpha))}));
   QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowCount(), 0, {}));
-  QCOMPARE(model->groupAt(5)->m_title, QStringLiteral("Beta"));
+  QCOMPARE(model->groupAt(6)->m_title, QStringLiteral("Beta"));
   m_document->undo();
   QCOMPARE(m_document->toPlainText(), source);
 
   if (rootCount) {
     mime.reset(model->mimeData({model->index(model->rowForGroup(alpha))}));
     QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowForKey(key("root")), 0, {}));
-    QCOMPARE(model->groupAt(5)->m_title, QStringLiteral("Beta"));
-    QCOMPARE(model->groupAt(7)->m_title, QStringLiteral("Alpha"));
-    QCOMPARE(model->rowForKey(key("root")), 9);
+    QCOMPARE(model->groupAt(6)->m_title, QStringLiteral("Beta"));
+    QCOMPARE(model->groupAt(8)->m_title, QStringLiteral("Alpha"));
+    QCOMPARE(model->rowForKey(key("root")), 10);
     const auto movedAlpha = m_controller->getDocument().groupForList(list("one"))->m_key;
     mime.reset(model->mimeData({model->index(model->rowForGroup(movedAlpha))}));
     const auto undoSteps = m_document->availableUndoSteps();
@@ -3631,6 +3634,121 @@ void TestTodoViewWindowController::formattingKeepsSourceIntents() {
   QVERIFY(model->setData(currentRow, true, TodoTaskModel::CheckedRole));
   QVERIFY(item("a").m_fields.m_checked);
   QVERIFY(!item("b").m_fields.m_checked);
+}
+
+void TestTodoViewWindowController::reportViewBucketsAndExpansion() {
+  const QDate today(2026, 11, 20);
+  const auto isoAt = [](const QDate &p_date, int p_hour) {
+    return QDateTime(p_date, QTime(p_hour, 0, 0), QTimeZone::LocalTime)
+        .toUTC()
+        .toString(Qt::ISODateWithMs);
+  };
+  const QString source =
+      groupedHeader() +
+      QStringLiteral(
+          "## Work\n<!-- todo-list: {\"id\":\"work\"} -->\n\n"
+          "- [x] Today Early\n  <!-- todo-item: {\"id\":\"t1\",\"completedAt\":\"%1\"} -->\n\n"
+          "- [x] Today Late\n  <!-- todo-item: {\"id\":\"t2\",\"completedAt\":\"%2\"} -->\n\n"
+          "- [x] Yesterday Task\n  <!-- todo-item: {\"id\":\"y1\",\"completedAt\":\"%3\"} -->\n\n"
+          "- [x] Three Days Ago\n  <!-- todo-item: {\"id\":\"w1\",\"completedAt\":\"%4\"} -->\n\n"
+          "- [x] Six Days Ago\n  <!-- todo-item: {\"id\":\"w2\",\"completedAt\":\"%5\"} -->\n\n"
+          "- [x] Seven Days Ago Excluded\n"
+          "  <!-- todo-item: {\"id\":\"old\",\"completedAt\":\"%6\"} -->\n\n"
+          "- [x] Legacy No Timestamp\n  <!-- todo-item: {\"id\":\"legacy\"} -->\n\n"
+          "- [ ] Active Task\n  <!-- todo-item: {\"id\":\"active\"} -->\n")
+          .arg(isoAt(today, 9), isoAt(today, 15), isoAt(today.addDays(-1), 12),
+               isoAt(today.addDays(-3), 10), isoAt(today.addDays(-6), 14),
+               isoAt(today.addDays(-7), 18));
+  QVERIFY(load(source));
+  m_controller->setToday(today);
+  auto *sidebar = m_controller->getListModel();
+  QCOMPARE(sidebar->rowForView(TodoViewKind::Tasks), 4);
+  QCOMPARE(sidebar->rowForView(TodoViewKind::Report), 5);
+  QCOMPARE(sidebar->index(5).data(TodoListModel::TitleRole).toString(), QStringLiteral("Report"));
+
+  m_controller->setView(TodoViewKind::Report);
+  auto *tasks = m_controller->getTaskModel();
+  QCOMPARE(tasks->getCompletedCount(), 5);
+  // 3 section headers + 5 tasks = 8 rows.
+  QCOMPARE(tasks->rowCount(), 8);
+  QVERIFY(tasks->index(0).data(TodoTaskModel::SectionRole).toBool());
+  QCOMPARE(tasks->index(0).data(TodoTaskModel::TitleRole).toString(), QStringLiteral("Today"));
+  QCOMPARE(tasks->index(0).data(TodoTaskModel::CompletedCountRole).toInt(), 2);
+  QCOMPARE(visibleKeys(tasks),
+           QStringList({key("t2"), key("t1"), key("y1"), key("w1"), key("w2")}));
+  QCOMPARE(tasks->rowForKey(key("y1")), 4);
+  QCOMPARE(tasks->rowForKey(key("w1")), 6);
+
+  // Collapse Today while Yesterday and Last 7 Days remain expanded.
+  QVERIFY(tasks->setData(tasks->index(0), false, TodoTaskModel::ExpandedRole));
+  QCOMPARE(tasks->rowCount(), 6);
+  QCOMPARE(tasks->rowForKey(key("t2")), -1);
+  QCOMPARE(tasks->reportSectionForKey(key("t2")),
+           static_cast<int>(TodoTaskModel::ReportSection::Today));
+  QCOMPARE(tasks->rowForKey(key("y1")), 2);
+  QCOMPARE(tasks->rowForKey(key("w1")), 4);
+  QCOMPARE(visibleKeys(tasks), QStringList({key("y1"), key("w1"), key("w2")}));
+
+  // Expand Today back.
+  QVERIFY(tasks->setData(tasks->index(0), true, TodoTaskModel::ExpandedRole));
+  QCOMPARE(tasks->rowCount(), 8);
+  QCOMPARE(tasks->rowForKey(key("t2")), 1);
+  QCOMPARE(tasks->rowForKey(key("y1")), 4);
+}
+
+void TestTodoViewWindowController::exportCurrentViewMarkdownAndHtml() {
+  const QDate today(2026, 11, 20);
+  const auto isoAt = [](const QDate &p_date, int p_hour) {
+    return QDateTime(p_date, QTime(p_hour, 0, 0), QTimeZone::LocalTime)
+        .toUTC()
+        .toString(Qt::ISODateWithMs);
+  };
+  const QString source =
+      groupedHeader() +
+      QStringLiteral(
+          "## Sprint \\<draft\\>\n<!-- todo-list: {\"id\":\"sprint\"} -->\n\n"
+          "> Release checklist\n\n"
+          "- [ ] Check \\<draft\\> \\*text\\* \\[link\\]\\(url\\)\n"
+          "  <!-- todo-item: {\"id\":\"a1\"} -->\n\n"
+          "  > Note line\n\n"
+          "  - [x] Done \\<step\\>\n"
+          "  - [ ] Open step\n\n"
+          "- [x] Done today\n  <!-- todo-item: {\"id\":\"c1\",\"completedAt\":\"%1\"} -->\n")
+          .arg(isoAt(today, 11));
+  QVERIFY(load(source));
+  m_controller->setToday(today);
+  m_controller->setView(TodoViewKind::List, key("sprint"));
+  m_controller->setCompletedExpanded(false);
+
+  const QString listMd = m_controller->exportCurrentViewAsMarkdown();
+  QVERIFY(listMd.contains(QStringLiteral("# ") +
+                          TodoDocument::escapeTitle(QStringLiteral("Sprint <draft>"))));
+  QVERIFY(listMd.contains(QStringLiteral("Release checklist")));
+  QVERIFY(listMd.contains(QStringLiteral("- [ ] ") + TodoDocument::escapeTitle(QStringLiteral(
+                                                         "Check <draft> *text* [link](url)"))));
+  QVERIFY(listMd.contains(QStringLiteral("  > Note line")));
+  QVERIFY(listMd.contains(QStringLiteral("  - [x] ") +
+                          TodoDocument::escapeTitle(QStringLiteral("Done <step>"))));
+  QVERIFY(listMd.contains(QStringLiteral("## Completed")));
+  QVERIFY(listMd.contains(QStringLiteral("- [x] Done today")));
+
+  const QString listHtml = m_controller->exportCurrentViewAsHtml({}, true);
+  QVERIFY(listHtml.contains(QStringLiteral("<!DOCTYPE html>")));
+  QVERIFY(listHtml.contains(QStringLiteral("<title>Sprint &lt;draft&gt;</title>")));
+  QVERIFY(listHtml.contains(QStringLiteral("Sprint &lt;draft&gt;")));
+  QVERIFY(listHtml.contains(QStringLiteral("Check &lt;draft&gt; *text* [link](url)")));
+  QVERIFY(listHtml.contains(QStringLiteral("Done &lt;step&gt;")));
+  QVERIFY(!listHtml.contains(QStringLiteral("raw HTML omitted")));
+  QVERIFY(listHtml.contains(QStringLiteral("Done today")));
+
+  m_controller->setView(TodoViewKind::Report);
+  const QString reportMd = m_controller->exportCurrentViewAsMarkdown();
+  QVERIFY(reportMd.contains(QStringLiteral("# Report")));
+  QVERIFY(reportMd.contains(QStringLiteral("## Today")));
+  QVERIFY(reportMd.contains(QStringLiteral("## Yesterday")));
+  QVERIFY(reportMd.contains(QStringLiteral("## Last 7 Days")));
+  QVERIFY(reportMd.contains(QStringLiteral("- [x] Done today")));
+  QVERIFY(!reportMd.contains(QStringLiteral("Check")));
 }
 
 } // namespace tests
