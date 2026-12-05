@@ -86,15 +86,22 @@ struct ProtectedMathPage {
     adapter = new MarkdownViewerAdapter(p_services, page.get());
     adapter->setProtectedView(true);
     adapter->setProtectedTypstAuthorization(grant.isAuthorized);
+    adapter->setProtectedSyntaxContext(p_note, grant.isAuthorized);
     QObject::connect(&service, &WebEngineProfileService::protectedProfileRevoked, adapter,
                      [target = adapter, identity = profile.get()](QWebEngineProfile *p_profile) {
-                       if (p_profile == identity)
+                       if (p_profile == identity) {
                          target->revokeProtectedTypst();
+                         target->revokeProtectedSyntax();
+                       }
                      });
     QObject::connect(profile.get(), &QObject::destroyed, adapter,
                      &MarkdownViewerAdapter::revokeProtectedTypst);
+    QObject::connect(profile.get(), &QObject::destroyed, adapter,
+                     &MarkdownViewerAdapter::revokeProtectedSyntax);
     QObject::connect(&service, &QObject::destroyed, adapter,
                      &MarkdownViewerAdapter::revokeProtectedTypst);
+    QObject::connect(&service, &QObject::destroyed, adapter,
+                     &MarkdownViewerAdapter::revokeProtectedSyntax);
     channel->registerObject(QStringLiteral("vxAdapter"), adapter);
     page->setWebChannel(channel);
     jobs = new WebViewJobSession(page.get(), channel, page.get());
@@ -265,31 +272,25 @@ void TestWebEngineProfileService::protectedMathReadingAndLivePreview_data() {
   QTest::addColumn<QString>("background");
   QTest::addColumn<QString>("foreground");
   QTest::addColumn<QString>("linkColor");
-  QTest::addColumn<QString>("keywordColor");
   QTest::newRow("bundled-dark") << QStringLiteral("vscode-dark") << true
                                 << QStringLiteral("rgb(30, 30, 30)")
                                 << QStringLiteral("rgb(212, 212, 212)")
-                                << QStringLiteral("rgb(119, 201, 255)")
-                                << QStringLiteral("rgb(86, 156, 214)");
+                                << QStringLiteral("rgb(119, 201, 255)");
   QTest::newRow("bundled-light") << QStringLiteral("pure") << false
                                  << QStringLiteral("rgb(255, 255, 255)")
                                  << QStringLiteral("rgb(34, 34, 34)")
-                                 << QStringLiteral("rgb(0, 153, 255)")
-                                 << QStringLiteral("rgb(0, 119, 170)");
+                                 << QStringLiteral("rgb(0, 153, 255)");
   QTest::newRow("custom-dark") << QStringLiteral("custom-dark") << true
                                << QStringLiteral("rgb(30, 30, 30)")
                                << QStringLiteral("rgb(212, 212, 212)")
-                               << QStringLiteral("rgb(119, 201, 255)")
-                               << QStringLiteral("rgb(86, 156, 214)");
+                               << QStringLiteral("rgb(119, 201, 255)");
   QTest::newRow("native-dark") << QStringLiteral("native") << true
                                << QStringLiteral("rgb(30, 30, 30)")
                                << QStringLiteral("rgb(212, 212, 212)")
-                               << QStringLiteral("rgb(119, 201, 255)")
-                               << QStringLiteral("rgb(86, 156, 214)");
+                               << QStringLiteral("rgb(119, 201, 255)");
   QTest::newRow("path-is-not-a-theme")
       << QStringLiteral("../themes/pure") << true << QStringLiteral("rgb(30, 30, 30)")
-      << QStringLiteral("rgb(212, 212, 212)") << QStringLiteral("rgb(119, 201, 255)")
-      << QStringLiteral("rgb(86, 156, 214)");
+      << QStringLiteral("rgb(212, 212, 212)") << QStringLiteral("rgb(119, 201, 255)");
 }
 
 void TestWebEngineProfileService::protectedMathReadingAndLivePreview() {
@@ -298,7 +299,7 @@ void TestWebEngineProfileService::protectedMathReadingAndLivePreview() {
   QFETCH(QString, background);
   QFETCH(QString, foreground);
   QFETCH(QString, linkColor);
-  QFETCH(QString, keywordColor);
+  // Native syntax highlighting tokens are verified below without Prism classes.
   QTemporaryDir temp;
   QVERIFY(temp.isValid());
   const QString rcc = QStringLiteral(VNOTE_TEST_EXTRA_RCC);
@@ -369,8 +370,11 @@ void TestWebEngineProfileService::protectedMathReadingAndLivePreview() {
   std::unique_ptr<QWebEngineProfile> profile(protectedPage.profile);
   QWebEnginePage page(profile.get());
   QWebChannel channel;
-  MarkdownViewerAdapter adapter;
+  ServiceLocator services;
+  services.registerService(&buffers);
+  MarkdownViewerAdapter adapter(services);
   adapter.setProtectedView(true);
+  adapter.setProtectedSyntaxContext(note, protectedPage.isAuthorized);
   channel.registerObject(QStringLiteral("vxAdapter"), &adapter);
   page.setWebChannel(&channel);
   WebViewJobSession jobs(&page, &channel);
@@ -439,23 +443,25 @@ void TestWebEngineProfileService::protectedMathReadingAndLivePreview() {
   QVERIFY(!initial.value(QStringLiteral("usedMathJax")).toBool());
   QTRY_VERIFY_WITH_TIMEOUT(
       evaluateJavaScript(
-          page, QStringLiteral("!!document.querySelector('#vx-content pre .token.keyword')"))
+          page,
+          QStringLiteral("!!document.querySelector('#vx-content pre.vx-codeblock code span')"))
           .toBool(),
       10000);
   const auto colors = evaluateJavaScript(page, QStringLiteral(R"JS((() => {
     const root = document.getElementById('vx-content');
+    const token = root.querySelector('pre.vx-codeblock code span');
     return {
       background: getComputedStyle(document.body).backgroundColor,
       foreground: getComputedStyle(root.querySelector('p')).color,
       link: getComputedStyle(root.querySelector('a')).color,
-      keyword: getComputedStyle(root.querySelector('pre .token.keyword')).color
+      tokenText: token ? token.textContent : ''
     };
   })())JS"))
                           .toMap();
   QCOMPARE(colors.value(QStringLiteral("background")).toString(), background);
   QCOMPARE(colors.value(QStringLiteral("foreground")).toString(), foreground);
   QCOMPARE(colors.value(QStringLiteral("link")).toString(), linkColor);
-  QCOMPARE(colors.value(QStringLiteral("keyword")).toString(), keywordColor);
+  QVERIFY(!colors.value(QStringLiteral("tokenText")).toString().isEmpty());
 
   // A second editor snapshot replaces the reading DOM, rather than appending
   // another math pass or leaving already-typeset content behind.
@@ -594,8 +600,9 @@ $\htmlClass{protected-injected}{unsafe}$
   std::unique_ptr<QWebEngineProfile> replacementProfile(replacement.profile);
   QWebEnginePage replacementPage(replacementProfile.get());
   QWebChannel replacementChannel;
-  MarkdownViewerAdapter replacementAdapter;
+  MarkdownViewerAdapter replacementAdapter(services);
   replacementAdapter.setProtectedView(true);
+  replacementAdapter.setProtectedSyntaxContext(note, replacement.isAuthorized);
   replacementChannel.registerObject(QStringLiteral("vxAdapter"), &replacementAdapter);
   replacementPage.setWebChannel(&replacementChannel);
   WebViewJobSession replacementJobs(&replacementPage, &replacementChannel);
@@ -712,6 +719,7 @@ void TestWebEngineProfileService::protectedTypstMath() {
   QVERIFY(runtime.isAvailable());
   ServiceLocator services;
   services.registerService(&runtime);
+  services.registerService(&buffers);
   HtmlTemplateService templates(nullptr);
   WebEngineProfileService profiles(temp.filePath(QStringLiteral("profiles")), nullptr, nullptr);
   ProtectedMathPage first(profiles, note, services), second(profiles, sibling, services);

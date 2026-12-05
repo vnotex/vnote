@@ -27,9 +27,17 @@
 #include <vtextedit/vmarkdowneditor.h>
 #include <vtextedit/vtextedit.h>
 
+#include <QTemporaryDir>
+#include <QtConcurrent/QtConcurrentRun>
 #include <controllers/markdownwebjobcontroller.h>
 #include <core/fileopensettings.h>
 #include <core/servicelocator.h>
+#include <core/services/bufferservice.h>
+#include <core/services/hookmanager.h>
+#include <core/services/notebookcoreservice.h>
+#include <core/services/notebookiogate.h>
+#include <core/services/syncworkqueuemanager.h>
+#include <vxcore/vxcore.h>
 #include <widgets/editors/graphvizhelper.h>
 #include <widgets/editors/markdownvieweradapter.h>
 #include <widgets/editors/previewhelper.h>
@@ -190,7 +198,59 @@ void TestMarkdownViewerAdapterAnchor::sourcePositionsRejectInvalidRanges() {
 }
 
 void TestMarkdownViewerAdapterAnchor::sourcePositionsRequireCurrentDocument() {
-  MarkdownViewerAdapter adapter;
+  QTemporaryDir temp;
+  QVERIFY(temp.isValid());
+  vxcore_set_test_mode(1);
+  VxCoreContextHandle context = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &context), VXCORE_OK);
+  const auto destroyContext = qScopeGuard([&]() { vxcore_context_destroy(context); });
+  SyncWorkQueueManager queues;
+  NotebookIoGate gate;
+  HookManager hooks;
+  NotebookCoreService notebooks(context);
+  notebooks.setHookManager(&hooks);
+  notebooks.setNotebookIoGate(&gate);
+  const auto notebook = notebooks.createNotebook(temp.filePath(QStringLiteral("notebook")),
+                                                 QStringLiteral("{\"name\":\"Source position\"}"),
+                                                 NotebookType::Bundled);
+  QVERIFY(!notebook.isEmpty());
+  BufferService buffers(context, &hooks, &gate, AutoSavePolicy::None);
+  const auto closeNotebook = qScopeGuard([&]() { notebooks.closeNotebook(notebook); });
+  const QByteArray password("source-pos-test-password");
+  QString noteId;
+  QCOMPARE(QtConcurrent::run([&]() -> VxCoreError {
+             auto setup = notebooks.prepareNotebookEncryption(notebook, QString(), password);
+             if (!setup.isValid()) {
+               return setup.m_error;
+             }
+             auto maintenance = queues.tryAcquireMaintenance({notebook});
+             if (!maintenance.isValid()) {
+               return VXCORE_ERR_INVALID_STATE;
+             }
+             NotebookIoGate::ScopedLock lock(gate, notebook);
+             const auto error = notebooks.commitNotebookEncryption(setup);
+             return error == VXCORE_OK
+                        ? notebooks.createEncryptedNote(
+                              notebook, QString(), QStringLiteral("private.md"),
+                              QStringLiteral("markdown"), QByteArray("[x](n)"), &noteId)
+                        : error;
+           }).result(),
+           VXCORE_OK);
+  QCOMPARE(notebooks.lockAllEncryption(), VXCORE_OK);
+  QCOMPARE(QtConcurrent::run([&]() {
+             return notebooks.unlockNoteEncryption(notebook, QStringLiteral("private.md.vne"),
+                                                   password);
+           }).result(),
+           VXCORE_OK);
+  auto note = buffers.openBufferByNodeId(noteId);
+  QVERIFY(note.isValid() && note.isEncrypted());
+  const auto closeNote = qScopeGuard([&]() {
+    buffers.closeBuffer(note.id());
+    notebooks.lockAllEncryption();
+  });
+  ServiceLocator services;
+  services.registerService(&buffers);
+  MarkdownViewerAdapter adapter(services);
   QSignalSpy requested(&adapter, &MarkdownViewerAdapter::sourcePositionRequested);
   SourcePosition position;
   position.m_start = 0;
@@ -241,6 +301,7 @@ void TestMarkdownViewerAdapterAnchor::sourcePositionsRequireCurrentDocument() {
   QVERIFY(adapter.navigateToSourcePosition(position));
   adapter.setProtectedView(true);
   QVERIFY(!adapter.navigateToSourcePosition(position));
+  adapter.setProtectedSyntaxContext(note, []() { return true; });
   adapter.setRenderedHtml(QStringLiteral("protected"), html, -1, QByteArray("[x](n)"));
   adapter.setWorkFinished(QStringLiteral("protected"));
   QVERIFY(adapter.navigateToSourcePosition(position));
