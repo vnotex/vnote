@@ -483,8 +483,8 @@ void LocationInputWithBrowseButton::executeNodeSearch(const QString &p_notebookI
 void LocationInputWithBrowseButton::populateUsageCandidates() {
   m_candidateList->clear();
   const QStringList hints = {
-      tr("@  — Select a notebook"),
-      tr("<keyword>  — Search files and folders in current notebook"),
+      tr("@: Select a notebook"),
+      tr("<keyword>: Search files and folders in current notebook"),
       tr("Or enter a URL / path directly"),
   };
   for (const QString &hint : hints) {
