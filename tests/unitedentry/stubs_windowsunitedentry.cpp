@@ -4,8 +4,8 @@
 #include <core/configmgr2.h>
 #include <core/coreconfig.h>
 #include <core/mainconfig.h>
-#include <core/sessionconfig.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/sessionconfig.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/iconutils.h>
 #include <unitedentry/entrywidgetfactory.h>
@@ -101,6 +101,8 @@ void UnitedEntryAlias::processInternal(
 }
 
 bool UnitedEntryAlias::isOngoing() const { return false; }
+
+void UnitedEntryAlias::stop() { IUnitedEntry::stop(); }
 
 void UnitedEntryAlias::setOngoing(bool) {}
 
