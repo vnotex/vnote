@@ -560,6 +560,8 @@ void TestLocationInputWithBrowseButton::testLinkInsertDialogBrowseFocusAndMnemon
     auto *urlLabel = qobject_cast<QLabel *>(formLayout->labelForField(urlInput));
     QVERIFY(urlLabel);
     QCOMPARE(urlLabel->buddy(), urlInput);
+    QCOMPARE(formLayout->itemAt(0, QFormLayout::FieldRole)->widget(), urlInput);
+    QVERIFY(qobject_cast<QLineEdit *>(formLayout->itemAt(1, QFormLayout::FieldRole)->widget()));
 
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));

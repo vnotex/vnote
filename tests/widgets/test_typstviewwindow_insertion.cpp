@@ -659,8 +659,8 @@ private:
         QTest::keyClick(link, Qt::Key_Escape);
         return;
       }
-      auto *text = linkField(link, 0);
-      auto *url = linkField(link, 1);
+      auto *url = linkField(link, 0);
+      auto *text = linkField(link, 1);
       if (!text || !url || !text->isVisible() || !url->isVisible()) {
         fail(link, QStringLiteral("Link dialog fields are unavailable"));
         return;

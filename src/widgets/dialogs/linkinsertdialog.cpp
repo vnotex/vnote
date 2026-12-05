@@ -32,10 +32,6 @@ void LinkInsertDialog::setupUI(const QString &p_title, const QString &p_linkText
 
   auto mainLayout = WidgetsFactory::createFormLayout(mainWidget);
 
-  m_linkTextEdit = WidgetsFactory::createLineEdit(p_linkText, mainWidget);
-  mainLayout->addRow(tr("&Text"), m_linkTextEdit);
-  connect(m_linkTextEdit, &QLineEdit::textChanged, this, [this]() { checkInput(false); });
-
   m_linkUrlEdit = new LocationInputWithBrowseButton(mainWidget);
   m_linkUrlEdit->setText(p_linkUrl);
   m_linkUrlEdit->setBrowseType(LocationInputWithBrowseButton::File |
@@ -44,6 +40,11 @@ void LinkInsertDialog::setupUI(const QString &p_title, const QString &p_linkText
   mainLayout->addRow(tr("&Url"), m_linkUrlEdit);
   connect(m_linkUrlEdit, &LocationInputWithBrowseButton::textChanged, this,
           [this]() { checkInput(true); });
+
+  m_linkTextEdit = WidgetsFactory::createLineEdit(p_linkText, mainWidget);
+  mainLayout->addRow(tr("&Text"), m_linkTextEdit);
+  connect(m_linkTextEdit, &QLineEdit::textChanged, this, [this]() { checkInput(false); });
+
   setDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 
   setWindowTitle(p_title);
