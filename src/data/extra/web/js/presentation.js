@@ -342,6 +342,7 @@
                 const toolbar = pre.parentElement;
                 const button = toolbar.querySelector('.vx-collapse-btn');
                 this.attribute(p_session, pre, 'style', pre.getAttribute('style'));
+                this.attribute(p_session, toolbar, 'style', toolbar.getAttribute('style'));
                 if (button) {
                     this.attribute(p_session, toolbar, 'class', toolbar.getAttribute('class'));
                     for (const name of ['aria-expanded', 'aria-label', 'title']) {

@@ -1595,6 +1595,9 @@ void TestGraphViewWindow::metadataRefreshRequiresExplicitConsent() {
   accept = true;
   driver.start();
   refresh->trigger();
+  m_graph->activateWindow();
+  canvas->setFocus();
+  QTRY_VERIFY(canvas->hasFocus());
   QTRY_COMPARE(completed.size(), 1);
   QVERIFY2(completed.first().at(1).toBool(), qPrintable(completed.first().at(2).toString()));
   QCOMPARE(notifications.messages().size(), 1); // Not one toast per open graph controller.
@@ -1618,6 +1621,9 @@ void TestGraphViewWindow::metadataRefreshRequiresExplicitConsent() {
   otherState.clear();
   driver.start();
   refresh->trigger();
+  m_graph->activateWindow();
+  canvas->setFocus();
+  QTRY_VERIFY(canvas->hasFocus());
   QTRY_COMPARE(completed.size(), 2);
   QVERIFY(completed.last().at(1).toBool());
   QCOMPARE(notifications.messages().size(), 2);
