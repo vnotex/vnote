@@ -561,11 +561,15 @@ void TestLocationInputWithBrowseButton::testLinkInsertDialogBrowseFocusAndMnemon
     QVERIFY(urlLabel);
     QCOMPARE(urlLabel->buddy(), urlInput);
 
-#if !defined(Q_OS_MACOS)
-    // Automatic label mnemonics are disabled by default on macOS.
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
-    QVERIFY(!urlLineEdit->hasFocus());
+    QTRY_VERIFY(urlLineEdit->hasFocus());
+
+#if !defined(Q_OS_MACOS)
+    // Automatic label mnemonics are disabled by default on macOS.
+    // Move focus to Text via Alt+T, then verify Alt+U returns focus to the URL input.
+    QTest::keyClick(&dialog, Qt::Key_T, Qt::AltModifier);
+    QTRY_VERIFY(!urlLineEdit->hasFocus());
     QTest::keyClick(&dialog, Qt::Key_U, Qt::AltModifier);
     QTRY_VERIFY(urlLineEdit->hasFocus());
 #endif

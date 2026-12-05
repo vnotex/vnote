@@ -157,11 +157,6 @@ QString LinkInsertDialog::getLinkUrl() const {
 void LinkInsertDialog::showEvent(QShowEvent *p_event) {
   ScrollDialog::showEvent(p_event);
 
-  if (!m_urlOnly && (!m_linkUrlEdit->text().isEmpty() || m_linkTextEdit->text().isEmpty())) {
-    m_linkTextEdit->setFocus();
-    m_linkTextEdit->selectAll();
-  } else {
-    m_linkUrlEdit->setFocus();
-    m_linkUrlEdit->selectAll();
-  }
+  m_linkUrlEdit->setFocus();
+  m_linkUrlEdit->selectAll();
 }
