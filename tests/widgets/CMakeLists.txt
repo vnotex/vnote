@@ -102,6 +102,27 @@ add_qt_test(test_docksizememory
     Qt6::Widgets
 )
 
+add_qt_test(test_locationinputwithbrowsebutton
+  SOURCES
+    test_locationinputwithbrowsebutton.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/plaintextedit.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/lineedit.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/lineeditwithsnippet.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/combobox.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/propertydefs.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/messageboxhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/widgetutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/externallinkconfirmation.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/logging.cpp
+  LINKS
+    core_configs
+    Qt6::Widgets
+    VTextEdit
+)
+target_include_directories(test_locationinputwithbrowsebutton PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
+
 # issue #2656: "Insert As Relative Link" must preserve heading anchors. The
 # anchor-append logic is extracted into the dependency-free LinkInsertUtils so
 # it can be unit-tested without the full MarkdownEditor / clipboard / dialog

@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 
 #include <widgets/widgetsfactory.h>
@@ -26,8 +27,15 @@ LocationInputWithBrowseButton::LocationInputWithBrowseButton(QWidget *p_parent,
   m_browseButton = new QPushButton(tr("Browse"), this);
   layout->addWidget(m_browseButton);
   connect(m_browseButton, &QPushButton::clicked, this, [this]() {
-    if (m_browseConfigured) {
-      browse();
+    const bool allowFile = m_browseType.testFlag(File);
+    const bool allowFolder = m_browseType.testFlag(Folder);
+    if (allowFile && allowFolder) {
+      return;
+    }
+    if (allowFolder) {
+      browse(Folder);
+    } else if (allowFile) {
+      browse(File);
     } else {
       emit clicked();
     }
@@ -65,21 +73,41 @@ void LocationInputWithBrowseButton::setPlaceholderText(const QString &p_text) {
   m_lineEdit->setPlaceholderText(p_text);
 }
 
-void LocationInputWithBrowseButton::setBrowseType(BrowseType p_type, const QString &p_title,
+void LocationInputWithBrowseButton::setBrowseType(BrowseTypes p_type, const QString &p_title,
                                                   const QString &p_filter) {
   m_browseType = p_type;
   m_browseTitle = p_title;
   m_browseFilter = p_filter;
-  m_browseConfigured = true;
+  updateBrowseMenu();
 }
 
-void LocationInputWithBrowseButton::browse() {
+LocationInputWithBrowseButton::BrowseTypes LocationInputWithBrowseButton::browseType() const {
+  return m_browseType;
+}
+
+void LocationInputWithBrowseButton::updateBrowseMenu() {
+  const bool needsMenu = m_browseType.testFlag(File) && m_browseType.testFlag(Folder);
+  if (needsMenu) {
+    if (!m_browseMenu) {
+      m_browseMenu = new QMenu(m_browseButton);
+      m_browseMenu->addAction(tr("File"), this, [this]() { browse(File); });
+      m_browseMenu->addAction(tr("Folder"), this, [this]() { browse(Folder); });
+    }
+    if (m_browseButton->menu() != m_browseMenu) {
+      m_browseButton->setMenu(m_browseMenu);
+    }
+  } else if (m_browseButton->menu()) {
+    m_browseButton->setMenu(nullptr);
+  }
+}
+
+void LocationInputWithBrowseButton::browse(BrowseType p_type) {
   auto initPath = m_defaultPath.isEmpty() ? defaultBrowsePath() : m_defaultPath;
 
   QString result;
-  if (m_browseType == Folder) {
+  if (p_type == Folder) {
     result = QFileDialog::getExistingDirectory(this, m_browseTitle, initPath);
-  } else {
+  } else if (p_type == File) {
     result = QFileDialog::getOpenFileName(this, m_browseTitle, initPath, m_browseFilter);
   }
 
