@@ -20,8 +20,16 @@
 #include <QVBoxLayout>
 #include <QtTest>
 
+#include <QMessageBox>
+#include <core/fileopensettings.h>
+#include <core/hookevents.h>
+#include <core/hooknames.h>
 #include <core/servicelocator.h>
+#include <core/services/buffer2.h>
+#include <core/services/bufferservice.h>
+#include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notebookiogate.h>
 #include <core/services/searchcoreservice.h>
 #include <core/services/searchservice.h>
 #include <vxcore/vxcore.h>
@@ -233,6 +241,9 @@ private slots:
   void testCandidatePopupStaleRetirementFocusLossAndBrowseProvenance();
   void testNoContextAndReadOnlyHaveNoPopup();
   void testLinkInsertDialogRelativeVsAbsolutePolicy();
+  void testAttachmentSearchAndSelectInLinkInsertDialog();
+  void testAttachmentCreateWhenNoMatchAndLifecycle();
+  void testAttachmentSearchEdgeCases();
 };
 void TestLocationInputWithBrowseButton::initTestCase() {
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -682,6 +693,40 @@ void TestLocationInputWithBrowseButton::testSearchHelperParsingAndFiltering() {
     QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::NodeSearch);
     QCOMPARE(parsed.notebookId, QString());
     QCOMPARE(parsed.keyword, QStringLiteral("guide"));
+  }
+
+  // '!' -> AttachmentSearch.
+  {
+    const auto parsed = LocationInputSearchHelper::parse(QStringLiteral("!"), notebooks);
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::AttachmentSearch);
+    QCOMPARE(parsed.keyword, QString());
+  }
+  {
+    const auto parsed =
+        LocationInputSearchHelper::parse(QStringLiteral("!  report.pdf "), notebooks);
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::AttachmentSearch);
+    QCOMPARE(parsed.keyword, QStringLiteral("report.pdf"));
+  }
+
+  // Attachment filtering and filename validation.
+  {
+    const QStringList atts = {QStringLiteral("Report.pdf"), QStringLiteral("notes 1.txt"),
+                              QStringLiteral("diagram.svg")};
+    QCOMPARE(LocationInputSearchHelper::filterAttachments(atts, QString()).size(), 3);
+    QCOMPARE(LocationInputSearchHelper::filterAttachments(atts, QStringLiteral("REP")),
+             QStringList{QStringLiteral("Report.pdf")});
+    QVERIFY(
+        LocationInputSearchHelper::filterAttachments(atts, QStringLiteral("missing")).isEmpty());
+
+    QVERIFY(LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("spec.txt")));
+    QVERIFY(LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("my file 1.pdf")));
+    QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QString()));
+    QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral(".")));
+    QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("..")));
+    QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("a/b.txt")));
+    QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("a\\b.txt")));
+    QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("a:b.txt")));
+    QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("a*b.txt")));
   }
 
   // Notebook filtering.
@@ -1404,6 +1449,491 @@ void TestLocationInputWithBrowseButton::testLinkInsertDialogRelativeVsAbsolutePo
     QListWidget *list = findCandidateList(urlInput);
     QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
     QCOMPARE(list->item(0)->text(), QStringLiteral("docs/guide.md"));
+  }
+}
+
+void TestLocationInputWithBrowseButton::testAttachmentSearchAndSelectInLinkInsertDialog() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+
+  Buffer2 buf =
+      bufferSvc.openBuffer(NodeIdentifier{fixture.nb1Id, QStringLiteral("docs/guide.md")});
+  QVERIFY(buf.isValid());
+  QVERIFY(buf.isAttachmentSupported());
+
+  // Seed two attachments.
+  QTemporaryDir seedDir;
+  QVERIFY(seedDir.isValid());
+  auto seedAttachment = [&](const QString &p_name) {
+    const QString p = seedDir.filePath(p_name);
+    QFile f(p);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("data");
+    f.close();
+    QCOMPARE(buf.insertAttachment(p), p_name);
+  };
+  seedAttachment(QStringLiteral("report.pdf"));
+  seedAttachment(QStringLiteral("notes 1.txt"));
+
+  const QString docsDir = QDir(fixture.nb1Root).filePath(QStringLiteral("docs"));
+  LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+  dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
+  dialog.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+  auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+  QVERIFY(urlInput);
+  auto *lineEdit = urlInput->findChild<QLineEdit *>();
+  QVERIFY(lineEdit);
+  lineEdit->setFocus();
+  QApplication::processEvents();
+
+  // Usage popup includes '!' hint.
+  QFrame *popup = findCandidatePopup(urlInput);
+  QListWidget *list = findCandidateList(urlInput);
+  QVERIFY(popup && popup->isVisible() && list);
+  bool sawAttachmentHint = false;
+  for (int i = 0; i < list->count(); ++i) {
+    if (list->item(i)->text().startsWith(QStringLiteral("!:"))) {
+      sawAttachmentHint = true;
+    }
+  }
+  QVERIFY(sawAttachmentHint);
+
+  // '!' lists all attachments.
+  lineEdit->setText(QStringLiteral("!"));
+  QApplication::processEvents();
+  QVERIFY(popup->isVisible());
+  QCOMPARE(list->count(), 2);
+
+  // '!rep' filters to report.pdf; Enter selects it and resolves relative URL.
+  lineEdit->setText(QStringLiteral("!rep"));
+  QApplication::processEvents();
+  QCOMPARE(list->count(), 1);
+  QCOMPARE(list->item(0)->text(), QStringLiteral("report.pdf"));
+  QTest::keyClick(lineEdit, Qt::Key_Return);
+  QVERIFY(!popup->isVisible());
+  QVERIFY(!urlInput->hasPendingAttachmentCreation());
+  QCOMPARE(dialog.getLinkText(), QStringLiteral("report.pdf"));
+  QVERIFY(dialog.getLinkUrl().startsWith(QStringLiteral("./")));
+  QVERIFY(dialog.getLinkUrl().endsWith(QStringLiteral("/report.pdf")));
+
+  // '!notes' selects 'notes 1.txt' with percent-encoded space.
+  lineEdit->setText(QStringLiteral("!notes"));
+  QApplication::processEvents();
+  QCOMPARE(list->count(), 1);
+  QTest::keyClick(lineEdit, Qt::Key_Return);
+  QVERIFY(dialog.getLinkUrl().endsWith(QStringLiteral("/notes%201.txt")));
+
+  bufferSvc.closeBuffer(buf.id());
+}
+
+void TestLocationInputWithBrowseButton::testAttachmentCreateWhenNoMatchAndLifecycle() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+
+  Buffer2 buf =
+      bufferSvc.openBuffer(NodeIdentifier{fixture.nb1Id, QStringLiteral("docs/guide.md")});
+  QVERIFY(buf.isValid());
+  const QString docsDir = QDir(fixture.nb1Root).filePath(QStringLiteral("docs"));
+  const QString attFolder =
+      fixture.notebookSvc->getAttachmentsFolder(fixture.nb1Id, QStringLiteral("docs/guide.md"));
+  QVERIFY(!attFolder.isEmpty());
+
+  // 1. Confirming "Create attachment" does NOT create on disk before accept; rejecting leaves
+  //    no file and no attachment metadata.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    QVERIFY(urlInput && lineEdit);
+
+    bool sawCreateRow = false;
+    bool pendingBeforeReject = false;
+    bool fileExistedBeforeReject = true;
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("!draft.txt"));
+      QApplication::processEvents();
+      QListWidget *list = findCandidateList(urlInput);
+      sawCreateRow =
+          list && list->count() == 1 && list->item(0)->text().contains(QStringLiteral("draft.txt"));
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      pendingBeforeReject = urlInput->hasPendingAttachmentCreation();
+      fileExistedBeforeReject =
+          QFileInfo::exists(QDir(attFolder).filePath(QStringLiteral("draft.txt")));
+      dialog.reject();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Rejected));
+    QVERIFY(sawCreateRow);
+    QVERIFY(pendingBeforeReject);
+    QVERIFY(!fileExistedBeforeReject);
+    QVERIFY(!QFileInfo::exists(QDir(attFolder).filePath(QStringLiteral("draft.txt"))));
+    QVERIFY(buf.listAttachments().isEmpty());
+  }
+
+  // 2. Confirm create -> open Browse and Cancel preserves pending creation -> click OK button
+  //    creates attachment, invokes callback, and returns relative URL.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
+    QString callbackName;
+    QString callbackPath;
+    dialog.setAttachmentCreatedCallback([&](const QString &p_name, const QString &p_path) {
+      callbackName = p_name;
+      callbackPath = p_path;
+    });
+
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(urlInput && lineEdit && box);
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+    QVERIFY(okBtn);
+
+    bool browseOpenedAndPreservedPending = false;
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("!spec.txt"));
+      QApplication::processEvents();
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      QVERIFY(urlInput->hasPendingAttachmentCreation());
+
+      // Cancel Browse must preserve pending creation.
+      urlInput->setBrowseType(LocationInputWithBrowseButton::File, QStringLiteral("Pick File"));
+      auto *browseBtn = urlInput->findChild<QPushButton *>();
+      {
+        DialogCapture capture;
+        ScopedDialogInterceptor interceptor(&capture, QString(), false);
+        browseBtn->click();
+        browseOpenedAndPreservedPending =
+            capture.opened && urlInput->hasPendingAttachmentCreation();
+      }
+
+      // Click the actual OK button (exercises Dialog::acceptedButtonClicked()).
+      okBtn->click();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+    QVERIFY(browseOpenedAndPreservedPending);
+    QCOMPARE(callbackName, QStringLiteral("spec.txt"));
+    QVERIFY(QFileInfo::exists(callbackPath));
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("spec.txt"));
+    QVERIFY(dialog.getLinkUrl().endsWith(QStringLiteral("/spec.txt")));
+    QVERIFY(buf.listAttachments().contains(QJsonValue(QStringLiteral("spec.txt"))));
+  }
+
+  // 3. Manual edit after confirming create clears pending creation; OK does not create it.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("!not_created.txt"));
+      QApplication::processEvents();
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      QVERIFY(urlInput->hasPendingAttachmentCreation());
+
+      // Manually replace with a direct URL.
+      lineEdit->setText(QStringLiteral("https://example.com/page"));
+      QApplication::processEvents();
+      QVERIFY(!urlInput->hasPendingAttachmentCreation());
+      okBtn->click();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+    QCOMPARE(dialog.getLinkUrl(), QStringLiteral("https://example.com/page"));
+    QVERIFY(!QFileInfo::exists(QDir(attFolder).filePath(QStringLiteral("not_created.txt"))));
+  }
+
+  // 4. Unindexed collision: vxcore deduplicates filename; dialog link text & URL update to match.
+  {
+    QVERIFY(QDir().mkpath(attFolder));
+    {
+      QFile existing(QDir(attFolder).filePath(QStringLiteral("dup.txt")));
+      QVERIFY(existing.open(QIODevice::WriteOnly));
+      existing.write("unindexed");
+    }
+
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("!dup.txt"));
+      QApplication::processEvents();
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      okBtn->click();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+    const QString actualName = dialog.getLinkText();
+    QVERIFY(!actualName.isEmpty());
+    QVERIFY(actualName != QStringLiteral("dup.txt"));
+    QVERIFY(dialog.getLinkUrl().endsWith(QLatin1Char('/') + actualName));
+    QVERIFY(buf.listAttachments().contains(QJsonValue(actualName)));
+  }
+
+  // 5. Busy NotebookIoGate: commit fails, warning shown, dialog stays open until rejected.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    bool warningShown = false;
+    bool stillVisibleAfterFail = false;
+    QTimer dismissMsgTimer;
+    dismissMsgTimer.setInterval(15);
+    connect(&dismissMsgTimer, &QTimer::timeout, &dismissMsgTimer, [&]() {
+      for (QWidget *w : QApplication::topLevelWidgets()) {
+        if (auto *mb = qobject_cast<QMessageBox *>(w)) {
+          if (mb->isVisible()) {
+            warningShown = true;
+            dismissMsgTimer.stop();
+            mb->accept();
+            return;
+          }
+        }
+      }
+    });
+
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("!busy.txt"));
+      QApplication::processEvents();
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      QVERIFY(urlInput->hasPendingAttachmentCreation());
+
+      dismissMsgTimer.start();
+      {
+        NotebookIoGate::ScopedTryLock busyLock(ioGate, fixture.nb1Id, 0);
+        QVERIFY(busyLock.isLocked());
+        okBtn->click();
+      }
+      stillVisibleAfterFail = dialog.isVisible() && urlInput->hasPendingAttachmentCreation();
+      dialog.reject();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Rejected));
+    QVERIFY(warningShown);
+    QVERIFY(stillVisibleAfterFail);
+    QVERIFY(!buf.listAttachments().contains(QJsonValue(QStringLiteral("busy.txt"))));
+  }
+
+  // 6. Hook invalidating dialog during AttachmentAfterAdd: callback still records created
+  //    attachment for caller rollback, and dialog does not accept.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
+    QString createdInHook;
+    dialog.setAttachmentCreatedCallback(
+        [&](const QString &p_name, const QString &) { createdInHook = p_name; });
+
+    const int hookId =
+        hookMgr.addAction(HookNames::AttachmentAfterAdd,
+                          [&dialog](HookContext &, const QVariantMap &) { dialog.reject(); });
+
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("!hook_cancel.txt"));
+      QApplication::processEvents();
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      okBtn->click();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Rejected));
+    hookMgr.removeAction(hookId);
+    QCOMPARE(createdInHook, QStringLiteral("hook_cancel.txt"));
+    // Simulate caller rollback using recorded attachment name.
+    QVERIFY(buf.deleteAttachment(createdInHook));
+  }
+
+  // 7. Hook destroying parent/dialog during AttachmentAfterAdd: no crash, callback still records
+  //    created attachment for caller rollback, and rollback deletes it cleanly.
+  {
+    QPointer<QWidget> owner(new QWidget());
+    QPointer<LinkInsertDialog> dialog(
+        new LinkInsertDialog(QStringLiteral("Insert Link"), QString(), QString(), false, owner));
+    dialog->setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
+    QString createdInHook;
+    dialog->setAttachmentCreatedCallback(
+        [&](const QString &p_name, const QString &) { createdInHook = p_name; });
+
+    const int hookId =
+        hookMgr.addAction(HookNames::AttachmentAfterAdd,
+                          [&owner](HookContext &, const QVariantMap &) { delete owner.data(); });
+
+    auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog->findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    QTimer::singleShot(30, dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("!hook_destroy.txt"));
+      QApplication::processEvents();
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      okBtn->click();
+    });
+
+    const int result = dialog->exec();
+    hookMgr.removeAction(hookId);
+    QVERIFY(!owner);
+    QVERIFY(!dialog);
+    QVERIFY(result != QDialog::Accepted);
+    QCOMPARE(createdInHook, QStringLiteral("hook_destroy.txt"));
+    QVERIFY(buf.deleteAttachment(createdInHook));
+    QVERIFY(!buf.listAttachments().contains(QJsonValue(QStringLiteral("hook_destroy.txt"))));
+  }
+
+  bufferSvc.closeBuffer(buf.id());
+}
+
+void TestLocationInputWithBrowseButton::testAttachmentSearchEdgeCases() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+
+  // 1. Empty bufferId -> unavailable message, no '!' usage hint.
+  {
+    LocationInputWithBrowseButton widget;
+    widget.setSearchContext(&fixture.services, fixture.nb1Id);
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+    auto *lineEdit = widget.findChild<QLineEdit *>();
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("!foo.txt"));
+    QApplication::processEvents();
+    QListWidget *list = findCandidateList(&widget);
+    QVERIFY(list && list->count() == 1);
+    QCOMPARE(list->item(0)->flags(), Qt::NoItemFlags);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QCOMPARE(widget.text(), QStringLiteral("!foo.txt"));
+  }
+
+  // 2. Raw notebook -> attachments unsupported message.
+  {
+    const QString rawRoot = fixture.tempDir.filePath(QStringLiteral("nb_raw"));
+    QDir().mkpath(rawRoot);
+    const QString rawNbId = fixture.notebookSvc->createNotebook(
+        rawRoot, QStringLiteral(R"({"name":"Raw Notebook"})"), NotebookType::Raw);
+    QVERIFY(!rawNbId.isEmpty());
+    fixture.notebookSvc->createFile(rawNbId, QString(), QStringLiteral("raw.md"));
+    Buffer2 rawBuf = bufferSvc.openBuffer(NodeIdentifier{rawNbId, QStringLiteral("raw.md")});
+    QVERIFY(rawBuf.isValid());
+    QVERIFY(!rawBuf.isAttachmentSupported());
+
+    LocationInputWithBrowseButton widget;
+    widget.setSearchContext(&fixture.services, rawNbId, rawBuf.id());
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+    auto *lineEdit = widget.findChild<QLineEdit *>();
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("!test.txt"));
+    QApplication::processEvents();
+    QListWidget *list = findCandidateList(&widget);
+    QVERIFY(list && list->count() == 1);
+    QCOMPARE(list->item(0)->flags(), Qt::NoItemFlags);
+
+    bufferSvc.closeBuffer(rawBuf.id());
+    fixture.notebookSvc->closeNotebook(rawNbId);
+  }
+
+  // 3. Invalid filename and read-only buffer (can search existing, cannot create).
+  {
+    Buffer2 writableBuf =
+        bufferSvc.openBuffer(NodeIdentifier{fixture.nb1Id, QStringLiteral("docs/guide.md")});
+    QVERIFY(writableBuf.isValid());
+
+    QTemporaryDir seedDir;
+    QVERIFY(seedDir.isValid());
+    const QString seedFile = seedDir.filePath(QStringLiteral("existing.txt"));
+    {
+      QFile f(seedFile);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("ok");
+    }
+    QCOMPARE(writableBuf.insertAttachment(seedFile), QStringLiteral("existing.txt"));
+
+    // Invalid filename shows non-selectable message.
+    {
+      LocationInputWithBrowseButton widget;
+      widget.setSearchContext(&fixture.services, fixture.nb1Id, writableBuf.id());
+      widget.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&widget));
+      auto *lineEdit = widget.findChild<QLineEdit *>();
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("!bad/name.txt"));
+      QApplication::processEvents();
+      QListWidget *list = findCandidateList(&widget);
+      QVERIFY(list && list->count() == 1);
+      QCOMPARE(list->item(0)->flags(), Qt::NoItemFlags);
+      QVERIFY(list->item(0)->text().contains(QStringLiteral("Invalid"), Qt::CaseInsensitive));
+    }
+
+    bufferSvc.closeBuffer(writableBuf.id());
+
+    // Re-open as read-only: can select existing.txt, cannot create missing.txt.
+    FileOpenSettings roSettings;
+    roSettings.m_readOnly = true;
+    Buffer2 roBuf = bufferSvc.openBuffer(
+        NodeIdentifier{fixture.nb1Id, QStringLiteral("docs/guide.md")}, roSettings);
+    QVERIFY(roBuf.isValid());
+    QVERIFY(roBuf.isReadOnly());
+
+    LocationInputWithBrowseButton widget;
+    widget.setSearchContext(&fixture.services, fixture.nb1Id, roBuf.id());
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+    auto *lineEdit = widget.findChild<QLineEdit *>();
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("!existing"));
+    QApplication::processEvents();
+    QListWidget *list = findCandidateList(&widget);
+    QVERIFY(list && list->count() == 1);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("existing.txt"));
+    QVERIFY(list->item(0)->flags() != Qt::NoItemFlags);
+
+    lineEdit->setText(QStringLiteral("!missing.txt"));
+    QApplication::processEvents();
+    QVERIFY(list && list->count() == 1);
+    QCOMPARE(list->item(0)->flags(), Qt::NoItemFlags);
+    QVERIFY(!list->item(0)->text().contains(QStringLiteral("Create"), Qt::CaseInsensitive));
+
+    bufferSvc.closeBuffer(roBuf.id());
   }
 }
 

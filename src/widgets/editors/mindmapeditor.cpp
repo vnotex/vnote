@@ -1021,6 +1021,7 @@ bool MindMapEditor::prepareLink(Insertion &p_insertion, const QString &p_url, bo
   const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
   dialog->setUrlOnly(p_allowEmpty);
   const QString notebookId = m_buffer.isValid() ? m_buffer.nodeId().notebookId : QString();
+  const QString bufferId = m_buffer.isValid() ? m_buffer.id() : QString();
   const QString baseDir =
       p_preferRelative && m_buffer.isValid() ? m_buffer.getResourceBasePath() : QString();
   bool prependDot = false;
@@ -1028,7 +1029,10 @@ bool MindMapEditor::prepareLink(Insertion &p_insertion, const QString &p_url, bo
     prependDot =
         configMgr->getEditorConfig().getMarkdownEditorConfig().getPrependDotInRelativeLink();
   }
-  dialog->setLocationSearchContext(&m_services, notebookId, baseDir, prependDot);
+  dialog->setLocationSearchContext(&m_services, notebookId, baseDir, prependDot, bufferId);
+  dialog->setAttachmentCreatedCallback([&p_insertion](const QString &p_filename, const QString &) {
+    p_insertion.attachments.append(p_filename);
+  });
   const auto result = execInsertionDialog(p_insertion, dialog);
   if (!guard || !dialog || result != QDialog::Accepted || !insertionCurrent(p_insertion)) {
     return false;

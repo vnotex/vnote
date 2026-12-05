@@ -5,6 +5,8 @@
 #include <QMetaObject>
 #include <QWidget>
 
+#include <functional>
+
 class QFrame;
 class QLineEdit;
 class QListWidget;
@@ -50,9 +52,19 @@ public:
 
   BrowseTypes browseType() const;
 
-  void setSearchContext(ServiceLocator *p_services, const QString &p_currentNotebookId);
+  void setSearchContext(ServiceLocator *p_services, const QString &p_currentNotebookId,
+                        const QString &p_currentBufferId = QString());
+
+  void setAttachmentCreatedCallback(
+      std::function<void(const QString &p_filename, const QString &p_absolutePath)> p_callback);
 
   QString selectedCandidateNotebookId() const;
+
+  bool hasPendingAttachmentCreation() const;
+
+  QString pendingAttachmentName() const;
+
+  bool commitPendingAttachment(QString *p_errorMsg = nullptr);
 
 protected:
   bool eventFilter(QObject *p_watched, QEvent *p_event) override;
@@ -80,6 +92,8 @@ private:
                          quint64 p_requestId);
   void populateUsageCandidates();
   void populateNotebookCandidates(const QString &p_filter);
+  void populateAttachmentCandidates(const QString &p_filter);
+  bool canSearchAttachments(bool *p_canCreate = nullptr) const;
   void populateMessageCandidate(const QString &p_message);
   void populateFileCandidates(const QString &p_notebookId, const SearchResult &p_result);
   void showAndPositionPopup();
@@ -102,6 +116,9 @@ private:
 
   ServiceLocator *m_services = nullptr;
   QString m_currentNotebookId;
+  QString m_currentBufferId;
+  QString m_pendingCreateAttachmentName;
+  std::function<void(const QString &, const QString &)> m_attachmentCreatedCallback;
   QString m_selectedCandidateNotebookId;
   QString m_pinnedNotebookId;
   QString m_pinnedNotebookName;

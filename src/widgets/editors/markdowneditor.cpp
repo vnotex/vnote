@@ -16,6 +16,7 @@
 #include <QPointer>
 #include <QProgressDialog>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QShortcut>
 #include <QTemporaryFile>
 #include <QTextLayout>
@@ -252,19 +253,36 @@ void MarkdownEditor::typeLink() {
     }
   }
 
-  LinkInsertDialog dialog(tr("Insert Link"), linkText, linkUrl, false, this);
+  const QPointer<MarkdownEditor> guard(this);
+  Buffer2 bufferSnapshot = m_buffer2 ? *m_buffer2 : Buffer2();
+  QPointer<LinkInsertDialog> dialog(
+      new LinkInsertDialog(tr("Insert Link"), linkText, linkUrl, false, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
   const QString notebookId =
-      m_buffer2 && m_buffer2->isValid() ? m_buffer2->nodeId().notebookId : QString();
+      bufferSnapshot.isValid() ? bufferSnapshot.nodeId().notebookId : QString();
+  const QString bufferId = bufferSnapshot.isValid() ? bufferSnapshot.id() : QString();
   const QString baseDir =
       m_contentPath.isEmpty() && m_buffer2 ? m_buffer2->getResourceBasePath() : m_contentPath;
-  dialog.setLocationSearchContext(&m_services, notebookId, baseDir,
-                                  m_config.getPrependDotInRelativeLink());
-  if (dialog.exec() == QDialog::Accepted) {
-    linkText = dialog.getLinkText();
-    linkUrl = dialog.getLinkUrl();
-
-    handleTypeAction(vte::TypeAction::TypeLink, QStringList{linkText, linkUrl});
+  dialog->setLocationSearchContext(&m_services, notebookId, baseDir,
+                                   m_config.getPrependDotInRelativeLink(), bufferId);
+  QString createdAttachment;
+  dialog->setAttachmentCreatedCallback(
+      [&createdAttachment](const QString &p_filename, const QString &) {
+        createdAttachment = p_filename;
+      });
+  const int result = dialog->exec();
+  if (result != QDialog::Accepted || !guard || !dialog || isReadOnly() ||
+      (m_protectedBuffer && m_protectedResourcesRevoked)) {
+    if (!createdAttachment.isEmpty() && bufferSnapshot.isValid() &&
+        !bufferSnapshot.deleteAttachment(createdAttachment)) {
+      qWarning() << "Unable to clean up an uncommitted Markdown attachment" << createdAttachment;
+    }
+    return;
   }
+  linkText = dialog->getLinkText();
+  linkUrl = dialog->getLinkUrl();
+
+  handleTypeAction(vte::TypeAction::TypeLink, QStringList{linkText, linkUrl});
 }
 
 void MarkdownEditor::typeImage() {
@@ -1130,49 +1148,63 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
     }
   }
 
-  const auto colors = getSelectDialogShortcutColors(m_services);
-  SelectDialog dialog(tr("Insert From Clipboard"), colors.first, colors.second, this);
-  if (m_protectedBuffer) {
-    connect(m_services.get<BufferService>()->asQObject(), SIGNAL(protectedLockingChanged(bool)),
-            &dialog, SLOT(reject()));
-  }
-  if (isImage) {
+  const QPointer<MarkdownEditor> guard(this);
+  int selection = -1;
+  {
+    const auto colors = getSelectDialogShortcutColors(m_services);
+    QPointer<SelectDialog> dialog(
+        new SelectDialog(tr("Insert From Clipboard"), colors.first, colors.second, this));
+    const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
     if (m_protectedBuffer) {
-      dialog.addSelection(tr("Insert as Base64"), 8);
+      connect(m_services.get<BufferService>()->asQObject(), SIGNAL(protectedLockingChanged(bool)),
+              dialog.data(), SLOT(reject()));
     }
-    dialog.addSelection(tr("Insert As Image"), 0);
-    dialog.addSelection(tr("Insert As Image Link"), 1);
+    if (isImage) {
+      if (m_protectedBuffer) {
+        dialog->addSelection(tr("Insert as Base64"), 8);
+      }
+      dialog->addSelection(tr("Insert As Image"), 0);
+      dialog->addSelection(tr("Insert As Image Link"), 1);
+      if (!localFile.isEmpty()) {
+        dialog->addSelection(tr("Insert As Relative Image Link"), 7);
+      }
+      if (!m_protectedBuffer) {
+        dialog->addSelection(tr("Insert as Base64"), 8);
+      }
+    }
+
+    dialog->addSelection(tr("Insert As Link"), 2);
     if (!localFile.isEmpty()) {
-      dialog.addSelection(tr("Insert As Relative Image Link"), 7);
+      dialog->addSelection(tr("Insert As Relative Link"), 3);
+
+      if (m_buffer2 && m_buffer2->isAttachmentSupported() &&
+          !PathUtils::pathContains(m_buffer2->getAttachmentsFolder(), localFile) &&
+          !PathUtils::isDir(localFile)) {
+        dialog->addSelection(tr("Attach And Insert Link"), 6);
+      }
     }
-    if (!m_protectedBuffer) {
-      dialog.addSelection(tr("Insert as Base64"), 8);
+
+    dialog->addSelection(tr("Insert As Text"), 4);
+    if (!localFile.isEmpty() && isTextFile) {
+      dialog->addSelection(tr("Insert File Content"), 5);
+    }
+
+    // FIXME: After calling dialog->exec(), p_source->hasUrl() returns false.
+    if (dialog->exec() == QDialog::Accepted && guard && dialog) {
+      selection = dialog->getSelection();
     }
   }
 
-  dialog.addSelection(tr("Insert As Link"), 2);
-  if (!localFile.isEmpty()) {
-    dialog.addSelection(tr("Insert As Relative Link"), 3);
-
-    if (m_buffer2 && m_buffer2->isAttachmentSupported() &&
-        !PathUtils::pathContains(m_buffer2->getAttachmentsFolder(), localFile) &&
-        !PathUtils::isDir(localFile)) {
-      dialog.addSelection(tr("Attach And Insert Link"), 6);
-    }
+  if (!guard) {
+    return true;
   }
 
-  dialog.addSelection(tr("Insert As Text"), 4);
-  if (!localFile.isEmpty() && isTextFile) {
-    dialog.addSelection(tr("Insert File Content"), 5);
-  }
-
-  // FIXME: After calling dialog.exec(), p_source->hasUrl() returns false.
-  if (dialog.exec() == QDialog::Accepted) {
+  if (selection != -1) {
     bool relativeLink = false;
-    switch (dialog.getSelection()) {
+    switch (selection) {
     case 8:
     case 0: {
-      insertImageFromUrl(PathUtils::urlToPath(url), false, dialog.getSelection() == 8);
+      insertImageFromUrl(PathUtils::urlToPath(url), false, selection == 8);
       return true;
     }
 
@@ -1224,7 +1256,7 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
         // Re-append the heading anchor stripped by url.toLocalFile(). Skip for the
         // "Attach And Insert Link" flow (selection 6), whose target is a freshly
         // attached copy where the original fragment no longer applies.
-        if (dialog.getSelection() == 3) {
+        if (selection == 3) {
           // A link to a heading in the file being edited collapses to a bare
           // "#anchor" -- the file part would just be a self-reference.
           linkUrl =
@@ -1234,21 +1266,38 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
         linkUrl = url.toString(QUrl::EncodeSpaces);
       }
 
-      LinkInsertDialog linkDialog(tr("Insert Link"), linkText, linkUrl, false, this);
+      Buffer2 bufferSnapshot = m_buffer2 ? *m_buffer2 : Buffer2();
+      QPointer<LinkInsertDialog> linkDialog(
+          new LinkInsertDialog(tr("Insert Link"), linkText, linkUrl, false, this));
+      const auto cleanup = qScopeGuard([linkDialog] { delete linkDialog.data(); });
       const QString notebookId =
-          m_buffer2 && m_buffer2->isValid() ? m_buffer2->nodeId().notebookId : QString();
+          bufferSnapshot.isValid() ? bufferSnapshot.nodeId().notebookId : QString();
+      const QString bufferId = bufferSnapshot.isValid() ? bufferSnapshot.id() : QString();
       const QString baseDir =
           m_contentPath.isEmpty() && m_buffer2 ? m_buffer2->getResourceBasePath() : m_contentPath;
-      linkDialog.setLocationSearchContext(&m_services, notebookId,
-                                          relativeLink ? baseDir : QString(),
-                                          m_config.getPrependDotInRelativeLink());
-      if (linkDialog.exec() == QDialog::Accepted) {
-        linkText = linkDialog.getLinkText();
-        linkUrl = linkDialog.getLinkUrl();
-
-        enterInsertModeIfApplicable();
-        vte::MarkdownUtils::typeLink(m_textEdit, linkText, linkUrl);
+      linkDialog->setLocationSearchContext(&m_services, notebookId,
+                                           relativeLink ? baseDir : QString(),
+                                           m_config.getPrependDotInRelativeLink(), bufferId);
+      QString createdAttachment;
+      linkDialog->setAttachmentCreatedCallback(
+          [&createdAttachment](const QString &p_filename, const QString &) {
+            createdAttachment = p_filename;
+          });
+      const int result = linkDialog->exec();
+      if (result != QDialog::Accepted || !guard || !linkDialog || isReadOnly() ||
+          (m_protectedBuffer && m_protectedResourcesRevoked)) {
+        if (!createdAttachment.isEmpty() && bufferSnapshot.isValid() &&
+            !bufferSnapshot.deleteAttachment(createdAttachment)) {
+          qWarning() << "Unable to clean up an uncommitted Markdown attachment"
+                     << createdAttachment;
+        }
+        return true;
       }
+      linkText = linkDialog->getLinkText();
+      linkUrl = linkDialog->getLinkUrl();
+
+      enterInsertModeIfApplicable();
+      vte::MarkdownUtils::typeLink(m_textEdit, linkText, linkUrl);
 
       return true;
     }

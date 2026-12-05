@@ -2,9 +2,9 @@
 
 #include <QFormLayout>
 #include <QJsonObject>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QUrl>
-
 #include <core/servicelocator.h>
 #include <core/services/notebookcoreservice.h>
 #include <utils/pathutils.h>
@@ -13,6 +13,7 @@
 #include <widgets/lineedit.h>
 #include <widgets/locationinputsearchhelper.h>
 #include <widgets/locationinputwithbrowsebutton.h>
+#include <widgets/messageboxhelper.h>
 #include <widgets/widgetsfactory.h>
 using namespace vnotex;
 
@@ -62,12 +63,18 @@ void LinkInsertDialog::setUrlOnly(bool p_allowEmpty) {
 void LinkInsertDialog::setLocationSearchContext(ServiceLocator *p_services,
                                                 const QString &p_currentNotebookId,
                                                 const QString &p_relativeBaseDir,
-                                                bool p_prependDotInRelativeLink) {
+                                                bool p_prependDotInRelativeLink,
+                                                const QString &p_currentBufferId) {
   m_services = p_services;
   m_currentNotebookId = p_currentNotebookId;
   m_relativeBaseDir = p_relativeBaseDir;
   m_prependDotInRelativeLink = p_prependDotInRelativeLink;
-  m_linkUrlEdit->setSearchContext(p_services, p_currentNotebookId);
+  m_linkUrlEdit->setSearchContext(p_services, p_currentNotebookId, p_currentBufferId);
+}
+
+void LinkInsertDialog::setAttachmentCreatedCallback(
+    std::function<void(const QString &p_filename, const QString &p_absolutePath)> p_callback) {
+  m_linkUrlEdit->setAttachmentCreatedCallback(std::move(p_callback));
 }
 
 void LinkInsertDialog::setBrowseType(LocationInputWithBrowseButton::BrowseTypes p_type) {
@@ -153,6 +160,36 @@ QString LinkInsertDialog::getLinkUrl() const {
   }
 
   return url.toString(QUrl::EncodeSpaces);
+}
+
+void LinkInsertDialog::accept() { commitAndAccept(); }
+
+void LinkInsertDialog::acceptedButtonClicked() { commitAndAccept(); }
+
+void LinkInsertDialog::commitAndAccept() {
+  if (m_linkUrlEdit->hasPendingAttachmentCreation()) {
+    const QPointer<LinkInsertDialog> guard(this);
+    const bool wasVisible = isVisible();
+    const QString requestedName = m_linkUrlEdit->pendingAttachmentName();
+    QString errorMsg;
+    if (!m_linkUrlEdit->commitPendingAttachment(&errorMsg)) {
+      if (guard && (!wasVisible || isVisible())) {
+        MessageBoxHelper::notify(MessageBoxHelper::Warning,
+                                 errorMsg.isEmpty() ? tr("Failed to create attachment.") : errorMsg,
+                                 this);
+      }
+      return;
+    }
+    if (!guard || (wasVisible && !isVisible())) {
+      return;
+    }
+    const QString actualName = PathUtils::fileName(m_linkUrlEdit->text());
+    if (!m_urlOnly && !actualName.isEmpty() && actualName != requestedName &&
+        m_linkTextEdit->text() == requestedName) {
+      m_linkTextEdit->setText(actualName);
+    }
+  }
+  QDialog::accept();
 }
 
 void LinkInsertDialog::showEvent(QShowEvent *p_event) {

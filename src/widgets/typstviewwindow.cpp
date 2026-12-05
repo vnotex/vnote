@@ -478,7 +478,12 @@ bool TypstViewWindow::Insertion::prepareLink(const QString &p_source, const QStr
       new LinkInsertDialog(TypstViewWindow::tr("Insert Link"), p_label, p_source, true, view));
   const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
   const QString notebookId = buffer.isValid() ? buffer.nodeId().notebookId : QString();
-  dialog->setLocationSearchContext(&view->getServices(), notebookId);
+  const QString bufferId = buffer.isValid() ? buffer.id() : QString();
+  dialog->setLocationSearchContext(&view->getServices(), notebookId, QString(), false, bufferId);
+  dialog->setAttachmentCreatedCallback(
+      [this](const QString &p_filename, const QString &p_absolutePath) {
+        track(p_filename, p_absolutePath, true);
+      });
   dialog->setBrowseType(LocationInputWithBrowseButton::File);
   if (exec(dialog) != QDialog::Accepted || !dialog || !current()) {
     return false;

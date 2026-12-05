@@ -95,6 +95,12 @@ LocationInputParsedQuery LocationInputSearchHelper::parse(
     return result;
   }
 
+  if (p_text.startsWith(QLatin1Char('!'))) {
+    result.mode = LocationInputParsedQuery::Mode::AttachmentSearch;
+    result.keyword = p_text.mid(1).trimmed();
+    return result;
+  }
+
   if (isDirectLocation(p_text)) {
     result.mode = LocationInputParsedQuery::Mode::PassThrough;
     return result;
@@ -120,6 +126,30 @@ LocationInputSearchHelper::filterNotebooks(const QVector<LocationInputNotebook> 
     }
   }
   return filtered;
+}
+
+QStringList LocationInputSearchHelper::filterAttachments(const QStringList &p_attachments,
+                                                         const QString &p_filter) {
+  if (p_filter.isEmpty()) {
+    return p_attachments;
+  }
+
+  QStringList filtered;
+  filtered.reserve(p_attachments.size());
+  for (const QString &att : p_attachments) {
+    if (att.contains(p_filter, Qt::CaseInsensitive)) {
+      filtered.append(att);
+    }
+  }
+  return filtered;
+}
+
+bool LocationInputSearchHelper::isValidAttachmentFileName(const QString &p_name) {
+  if (p_name.isEmpty() || p_name == QLatin1String(".") || p_name == QLatin1String("..") ||
+      p_name.contains(QChar::Null)) {
+    return false;
+  }
+  return PathUtils::isLegalFileName(p_name);
 }
 
 QString LocationInputSearchHelper::buildFileSearchQueryJson(const QString &p_keyword,
