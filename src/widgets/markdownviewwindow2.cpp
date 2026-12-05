@@ -243,7 +243,7 @@ void MarkdownViewWindow2::checkNoteLinksOnForeground() {
   const QPointer<MarkdownViewWindow2> guard(this);
   const auto generation = getBufferGeneration();
   const QPointer<MarkdownEditor> editor(m_editor);
-  const int documentRevision = editor ? editor->document()->revision() : -1;
+  const auto contentGeneration = m_outlineContentGeneration;
   const auto plan = m_noteLinkController->beginOpenCheck(
       getBuffer(), [this]() { return getLatestContent(); }, generation);
   if (!guard || plan.isEmpty() || !plan.error.isEmpty()) {
@@ -302,7 +302,7 @@ void MarkdownViewWindow2::checkNoteLinksOnForeground() {
   }
   if (!guard || !accepted || generation != getBufferGeneration() || m_rebindingBuffer ||
       m_readerLifecycleClosing || !isVisible() || !isEnabled() || m_editor != editor.data() ||
-      (editor && editor->document()->revision() != documentRevision) ||
+      m_outlineContentGeneration != contentGeneration ||
       !buffers->isActiveWriter(getBuffer().id(), reinterpret_cast<quintptr>(this))) {
     return;
   }
