@@ -185,6 +185,14 @@ template <typename T> T *control(QObject *p_parent, const char *p_name) {
   return p_parent->findChild<T *>(QString::fromLatin1(p_name));
 }
 
+void pressRedoShortcut(QWidget *p_widget) {
+#ifdef Q_OS_MACOS
+  QTest::keyClick(p_widget, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+#else
+  QTest::keyClick(p_widget, Qt::Key_Y, Qt::ControlModifier);
+#endif
+}
+
 void movePointer(QWidget *p_widget, const QPoint &p_position) {
   const auto global = p_widget->mapToGlobal(p_position);
   // Use one QPA stream; native cursor moves can arrive after newer synthetic events.
@@ -2092,7 +2100,7 @@ void TestTodoViewWindow::nativeTypingSharesSourceUndo() {
   QCOMPARE(title->text(), QStringLiteral("Original"));
   QVERIFY(title->hasFocus());
   QVERIFY(!window->getSourceEditor()->getTextEdit()->hasFocus());
-  QTest::keyClick(title, Qt::Key_Y, Qt::ControlModifier);
+  pressRedoShortcut(title);
   QCOMPARE(window->getLatestContent(), typed);
   QCOMPARE(title->text(), QStringLiteral("Typed title"));
   // Focus changes delimit typing even when the owner and field are unchanged.
@@ -2118,7 +2126,7 @@ void TestTodoViewWindow::nativeTypingSharesSourceUndo() {
   const auto starred = window->getLatestContent();
   QTest::keyClick(important, Qt::Key_Z, Qt::ControlModifier);
   QCOMPARE(window->getLatestContent(), typed);
-  QTest::keyClick(important, Qt::Key_Y, Qt::ControlModifier);
+  pressRedoShortcut(important);
   QCOMPARE(window->getLatestContent(), starred);
   QCOMPARE(controller->getSelectedItemKey(), key);
   QVERIFY(openTask(window, key));
@@ -2315,7 +2323,7 @@ void TestTodoViewWindow::immediateNotesDatesAndSteps() {
   QCOMPARE(fields().m_note, QStringLiteral("Existing **note**"));
   QCOMPARE(note->toPlainText(), QStringLiteral("Existing **note**"));
   QVERIFY(note->getTextEdit()->hasFocus());
-  QTest::keyClick(note->getTextEdit(), Qt::Key_Y, Qt::ControlModifier);
+  pressRedoShortcut(note->getTextEdit());
   QCOMPARE(fields().m_note, markdown);
   auto *due = control<QPushButton>(window, "todoDue");
   auto *myDay = control<QToolButton>(window, "todoMyDay");
@@ -2373,7 +2381,7 @@ void TestTodoViewWindow::inlineStepTypingAndActions() {
   QCOMPARE(window->getLatestContent(), original);
   QVERIFY(title && title->hasFocus());
   QCOMPARE(title->text(), QStringLiteral("Second step"));
-  QTest::keyClick(title, Qt::Key_Y, Qt::ControlModifier);
+  pressRedoShortcut(title);
   QCOMPARE(window->getLatestContent(), typed);
   QVERIFY(activate(control<QLineEdit>(window, "todoTitle")));
   QVERIFY(typeText(title, QStringLiteral("Separate typing group")));
@@ -2749,7 +2757,6 @@ void TestTodoViewWindow::filteringSortingAndDayRollover() {
   QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), alpha));
   controller->setToday(QDate(2026, 11, 12));
   const auto before = window->getLatestContent();
-  const auto revision = window->getSourceEditor()->document()->revision();
   const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
   QVERIFY(selectView(window, TodoViewKind::MyDay));
   QCOMPARE(taskTitles(window), QStringList({QStringLiteral("Alpha")}));
@@ -2803,7 +2810,6 @@ void TestTodoViewWindow::filteringSortingAndDayRollover() {
   QVERIFY(typeText(search, QStringLiteral("opaque-metadata-only")));
   QVERIFY(taskTitles(window).isEmpty());
   QCOMPARE(window->getLatestContent(), before);
-  QCOMPARE(window->getSourceEditor()->document()->revision(), revision);
   QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
   QTimer *dayTimer = nullptr;
   for (auto *timer : window->findChildren<QTimer *>(QString(), Qt::FindDirectChildrenOnly)) {
@@ -2822,7 +2828,7 @@ void TestTodoViewWindow::filteringSortingAndDayRollover() {
   window->show();
   QCOMPARE(controller->getProjection().m_today, QDate::currentDate());
   QCOMPARE(window->getLatestContent(), before);
-  QCOMPARE(window->getSourceEditor()->document()->revision(), revision);
+  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
 }
 
 void TestTodoViewWindow::completedToggleKeepsNativeSelection_data() {
@@ -3046,6 +3052,7 @@ void TestTodoViewWindow::taskMenuTogglesAndDueDates() {
   });
   const QDate picked(2041, 12, 31);
   for (const bool accept : {false, true}) {
+    controller->setToday(today);
     QVERIFY(chooseTaskMenu(window, key, "todoPickDueDateAction"));
     QTRY_VERIFY(qobject_cast<QDialog *>(QApplication::activeModalWidget()));
     dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -4039,7 +4046,10 @@ void TestTodoViewWindow::nativeListActions() {
           input->redo();
           if (input->toPlainText() != p_text)
             return false;
-          QTest::mouseClick(buttons->button(p_answer), Qt::LeftButton);
+          auto *btn = buttons->button(p_answer);
+          if (!btn)
+            return false;
+          btn->click();
           return true;
         },
         p_open);

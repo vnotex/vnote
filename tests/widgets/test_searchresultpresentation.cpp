@@ -123,6 +123,9 @@ void TestSearchResultPresentation::paintsLateMatchInNarrowSidebar() {
     row.fill(Qt::white);
     QStyleOptionViewItem option;
     option.rect = row.rect();
+    option.font = QApplication::font();
+    option.font.setStyleStrategy(QFont::NoAntialias);
+    option.fontMetrics = QFontMetrics(option.font);
     option.palette.setColor(QPalette::Text, Qt::black);
     option.palette.setColor(QPalette::Highlight, Qt::red);
     QPainter painter(&row);

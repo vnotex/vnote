@@ -8,6 +8,7 @@
 #include <QPersistentModelIndex>
 #include <QScrollBar>
 #include <QSignalBlocker>
+#include <QTabBar>
 #include <QTemporaryDir>
 
 #include <memory>
@@ -191,6 +192,14 @@ void TestTagExplorer2::showTags() {
   m_window->show();
   m_dock->show();
   m_dock->raise();
+  if (auto *tabBar = m_window->findChild<QTabBar *>()) {
+    for (int i = 0; i < tabBar->count(); ++i) {
+      if (tabBar->tabText(i) == m_dock->windowTitle()) {
+        tabBar->setCurrentIndex(i);
+        break;
+      }
+    }
+  }
   QVERIFY(QTest::qWaitForWindowExposed(m_window.get()));
   drainEvents();
 }
