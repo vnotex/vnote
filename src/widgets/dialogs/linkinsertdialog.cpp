@@ -6,8 +6,8 @@
 
 #include <utils/widgetutils.h>
 #include <widgets/lineedit.h>
+#include <widgets/locationinputwithbrowsebutton.h>
 #include <widgets/widgetsfactory.h>
-
 using namespace vnotex;
 
 LinkInsertDialog::LinkInsertDialog(const QString &p_title, const QString &p_linkText,
@@ -30,10 +30,14 @@ void LinkInsertDialog::setupUI(const QString &p_title, const QString &p_linkText
   mainLayout->addRow(tr("&Text"), m_linkTextEdit);
   connect(m_linkTextEdit, &QLineEdit::textChanged, this, [this]() { checkInput(false); });
 
-  m_linkUrlEdit = WidgetsFactory::createLineEdit(p_linkUrl, mainWidget);
+  m_linkUrlEdit = new LocationInputWithBrowseButton(mainWidget);
+  m_linkUrlEdit->setText(p_linkUrl);
+  m_linkUrlEdit->setBrowseType(LocationInputWithBrowseButton::File |
+                                   LocationInputWithBrowseButton::Folder,
+                               tr("Select File or Folder"));
   mainLayout->addRow(tr("&Url"), m_linkUrlEdit);
-  connect(m_linkUrlEdit, &QLineEdit::textChanged, this, [this]() { checkInput(true); });
-
+  connect(m_linkUrlEdit, &LocationInputWithBrowseButton::textChanged, this,
+          [this]() { checkInput(true); });
   setDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 
   setWindowTitle(p_title);

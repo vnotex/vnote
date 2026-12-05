@@ -52,6 +52,7 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/widgets/viewwindowtoolbarhelper2actions.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/editors/markdowntable.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/tableinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
@@ -106,6 +107,9 @@ add_qt_test(test_locationinputwithbrowsebutton
   SOURCES
     test_locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/plaintextedit.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/lineedit.cpp
@@ -1684,6 +1688,7 @@ add_qt_test(test_mindmapeditor
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/imageinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/imagesizedialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/selectdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp

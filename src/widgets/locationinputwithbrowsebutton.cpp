@@ -21,6 +21,8 @@ LocationInputWithBrowseButton::LocationInputWithBrowseButton(QWidget *p_parent,
   layout->setContentsMargins(0, 0, 0, 0);
 
   m_lineEdit = WidgetsFactory::createLineEdit(this);
+  setFocusProxy(m_lineEdit);
+  setFocusPolicy(m_lineEdit->focusPolicy());
   layout->addWidget(m_lineEdit, 1);
   connect(m_lineEdit, &QLineEdit::textChanged, this, &LocationInputWithBrowseButton::textChanged);
 
@@ -51,12 +53,16 @@ void LocationInputWithBrowseButton::setText(const QString &p_text) {
   m_lineEdit->setText(p_text);
   if (!p_text.isEmpty()) {
     QFileInfo fi(p_text);
-    auto dir = fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath();
-    if (!dir.isEmpty()) {
-      s_lastBrowsePath = dir;
+    if (fi.exists()) {
+      auto dir = fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath();
+      if (!dir.isEmpty()) {
+        s_lastBrowsePath = dir;
+      }
     }
   }
 }
+
+void LocationInputWithBrowseButton::selectAll() { m_lineEdit->selectAll(); }
 
 void LocationInputWithBrowseButton::setReadOnly(bool p_readOnly) {
   m_lineEdit->setReadOnly(p_readOnly);

@@ -21,6 +21,8 @@ public:
 
   void setText(const QString &p_text);
 
+  void selectAll();
+
   // Keep the path selectable while hiding the editing-only Browse button.
   void setReadOnly(bool p_readOnly);
 

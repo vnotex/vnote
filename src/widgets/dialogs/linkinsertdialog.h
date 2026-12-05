@@ -6,6 +6,8 @@
 class QLineEdit;
 
 namespace vnotex {
+class LocationInputWithBrowseButton;
+
 class LinkInsertDialog : public ScrollDialog {
   Q_OBJECT
 public:
@@ -34,7 +36,7 @@ private:
 
   QLineEdit *m_linkTextEdit = nullptr;
 
-  QLineEdit *m_linkUrlEdit = nullptr;
+  LocationInputWithBrowseButton *m_linkUrlEdit = nullptr;
 };
 } // namespace vnotex
 

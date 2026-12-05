@@ -301,8 +301,11 @@ QPushButton *okButton(QDialog *dialog) {
 QLineEdit *linkField(LinkInsertDialog *dialog, int row) {
   for (auto *form : dialog->findChildren<QFormLayout *>()) {
     const auto *item = form->itemAt(row, QFormLayout::FieldRole);
-    if (item) {
+    if (item && item->widget()) {
       if (auto *edit = qobject_cast<QLineEdit *>(item->widget())) {
+        return edit;
+      }
+      if (auto *edit = item->widget()->findChild<QLineEdit *>()) {
         return edit;
       }
     }

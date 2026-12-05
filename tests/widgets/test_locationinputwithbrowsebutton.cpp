@@ -1,15 +1,20 @@
 #include <QApplication>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFormLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QUrl>
 #include <QtTest>
 
+#include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/locationinputwithbrowsebutton.h>
 
 using namespace vnotex;
@@ -91,8 +96,9 @@ private slots:
   void testCombinedFileAndFolderMenu();
   void testModeTransitionsAndRepeatedSetBrowseType();
   void testCancelPreservesTextAndSelectionUpdatesCache();
+  void testNonExistentUrlDoesNotOverwriteBrowseCache();
+  void testLinkInsertDialogBrowseFocusAndMnemonic();
 };
-
 void TestLocationInputWithBrowseButton::initTestCase() {
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
 }
@@ -319,6 +325,135 @@ void TestLocationInputWithBrowseButton::testCancelPreservesTextAndSelectionUpdat
     secondBtn->click();
     QVERIFY(capture.opened);
     QCOMPARE(QDir::cleanPath(capture.directory), QDir::cleanPath(subDir));
+  }
+}
+
+void TestLocationInputWithBrowseButton::testNonExistentUrlDoesNotOverwriteBrowseCache() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  const QString subDir = tempDir.filePath(QStringLiteral("keep_cache"));
+  QVERIFY(QDir().mkpath(subDir));
+
+  LocationInputWithBrowseButton seed;
+  seed.setText(subDir);
+
+  // Setting an HTTP URL must not clobber s_lastBrowsePath.
+  LocationInputWithBrowseButton urlWidget;
+  urlWidget.setText(QStringLiteral("https://example.com/path/to/page"));
+  urlWidget.setBrowseType(LocationInputWithBrowseButton::File, QStringLiteral("URL Cache Check"));
+
+  auto *btn = urlWidget.findChild<QPushButton *>();
+  QVERIFY(btn);
+  DialogCapture capture;
+  ScopedDialogInterceptor interceptor(&capture, QString(), false);
+  btn->click();
+
+  QVERIFY(capture.opened);
+  QCOMPARE(QDir::cleanPath(capture.directory), QDir::cleanPath(subDir));
+}
+
+void TestLocationInputWithBrowseButton::testLinkInsertDialogBrowseFocusAndMnemonic() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  const QString filePath = tempDir.filePath(QStringLiteral("doc.md"));
+  {
+    QFile f(filePath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("hello");
+  }
+  const QString subDir = tempDir.filePath(QStringLiteral("sub folder"));
+  QVERIFY(QDir().mkpath(subDir));
+
+  // Seed browse cache so dialogs open in tempDir.
+  LocationInputWithBrowseButton seeder;
+  seeder.setText(tempDir.path());
+
+  // 1. Standard mode: File | Folder browse menu updates URL, auto-completes text, enables OK.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    QVERIFY(urlInput);
+    QCOMPARE(urlInput->browseType(),
+             LocationInputWithBrowseButton::File | LocationInputWithBrowseButton::Folder);
+
+    auto *browseBtn = urlInput->findChild<QPushButton *>();
+    QVERIFY(browseBtn);
+    QMenu *menu = browseBtn->menu();
+    QVERIFY(menu);
+    QCOMPARE(menu->actions().size(), 2);
+
+    auto *okBtn = dialog.getDialogButtonBox()->button(QDialogButtonBox::Ok);
+    QVERIFY(okBtn);
+    QVERIFY(!okBtn->isEnabled());
+
+    // Select a file via menu action 0.
+    {
+      DialogCapture capture;
+      ScopedDialogInterceptor interceptor(&capture, filePath, true);
+      menu->actions().at(0)->trigger();
+      QVERIFY(capture.opened);
+      QCOMPARE(capture.fileMode, QFileDialog::ExistingFile);
+    }
+    QCOMPARE(dialog.getLinkUrl(), QUrl::fromLocalFile(filePath).toString(QUrl::EncodeSpaces));
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("doc.md"));
+    QVERIFY(okBtn->isEnabled());
+
+    // Cancel preserves current URL.
+    const QString prevUrl = dialog.getLinkUrl();
+    {
+      DialogCapture capture;
+      ScopedDialogInterceptor interceptor(&capture, QString(), false);
+      menu->actions().at(1)->trigger();
+      QVERIFY(capture.opened);
+      QCOMPARE(capture.fileMode, QFileDialog::Directory);
+    }
+    QCOMPARE(dialog.getLinkUrl(), prevUrl);
+
+    // Select a folder via menu action 1.
+    {
+      DialogCapture capture;
+      ScopedDialogInterceptor interceptor(&capture, subDir, true);
+      menu->actions().at(1)->trigger();
+      QVERIFY(capture.opened);
+      QCOMPARE(capture.fileMode, QFileDialog::Directory);
+    }
+    QCOMPARE(dialog.getLinkUrl(), QUrl::fromLocalFile(subDir).toString(QUrl::EncodeSpaces));
+
+    // Verify label buddy, focus proxy, and focus policy are wired to the internal QLineEdit.
+    auto *urlLineEdit = urlInput->findChild<QLineEdit *>();
+    QVERIFY(urlLineEdit);
+    QCOMPARE(urlInput->focusProxy(), urlLineEdit);
+    QCOMPARE(urlInput->focusPolicy(), urlLineEdit->focusPolicy());
+    auto *formLayout = dialog.findChild<QFormLayout *>();
+    QVERIFY(formLayout);
+    auto *urlLabel = qobject_cast<QLabel *>(formLayout->labelForField(urlInput));
+    QVERIFY(urlLabel);
+    QCOMPARE(urlLabel->buddy(), urlInput);
+
+#if !defined(Q_OS_MACOS)
+    // Automatic label mnemonics are disabled by default on macOS.
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(!urlLineEdit->hasFocus());
+    QTest::keyClick(&dialog, Qt::Key_U, Qt::AltModifier);
+    QTRY_VERIFY(urlLineEdit->hasFocus());
+#endif
+  }
+
+  // 2. URL-only mode: showing focuses and selects all text in the internal QLineEdit.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(),
+                            QStringLiteral("https://example.com"), true);
+    dialog.setUrlOnly(true);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    QVERIFY(urlInput);
+    auto *urlLineEdit = urlInput->findChild<QLineEdit *>();
+    QVERIFY(urlLineEdit);
+    QTRY_VERIFY(urlLineEdit->hasFocus());
+    QCOMPARE(urlLineEdit->selectedText(), QStringLiteral("https://example.com"));
   }
 }
 
