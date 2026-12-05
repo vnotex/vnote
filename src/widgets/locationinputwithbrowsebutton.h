@@ -2,12 +2,21 @@
 #define LOCATIONINPUTWITHBROWSEBUTTON_H
 
 #include <QFlags>
+#include <QMetaObject>
 #include <QWidget>
 
+class QFrame;
 class QLineEdit;
+class QListWidget;
+class QListWidgetItem;
 class QMenu;
 class QPushButton;
+class QTimer;
 namespace vnotex {
+class Error;
+class ServiceLocator;
+struct SearchResult;
+
 class LocationInputWithBrowseButton : public QWidget {
   Q_OBJECT
 public:
@@ -16,6 +25,7 @@ public:
 
   explicit LocationInputWithBrowseButton(QWidget *p_parent = nullptr,
                                          const QString &p_defaultPath = QString());
+  ~LocationInputWithBrowseButton() override;
 
   QString text() const;
 
@@ -40,6 +50,15 @@ public:
 
   BrowseTypes browseType() const;
 
+  void setSearchContext(ServiceLocator *p_services, const QString &p_currentNotebookId);
+
+  QString selectedCandidateNotebookId() const;
+
+protected:
+  bool eventFilter(QObject *p_watched, QEvent *p_event) override;
+
+  void hideEvent(QHideEvent *p_event) override;
+
 signals:
   // Emitted when browse button is clicked and browseType() is BrowseType::None.
   void clicked();
@@ -54,6 +73,24 @@ private:
   // Returns cached browse path, or QDir::homePath() if none.
   static QString defaultBrowsePath();
 
+  void ensureCandidatePopup();
+  void dismissAndInvalidateSearch();
+  void refreshCandidates(bool p_immediate);
+  void executeNodeSearch(const QString &p_notebookId, const QString &p_keyword,
+                         quint64 p_requestId);
+  void populateUsageCandidates();
+  void populateNotebookCandidates(const QString &p_filter);
+  void populateMessageCandidate(const QString &p_message);
+  void populateFileCandidates(const QString &p_notebookId, const SearchResult &p_result);
+  void showAndPositionPopup();
+  void moveSelection(int p_delta);
+  bool confirmCandidateItem(QListWidgetItem *p_item);
+  bool isSelectableItem(const QListWidgetItem *p_item) const;
+  void selectFirstSelectableItem();
+  void handleSearchFinished(int p_token, const SearchResult &p_result);
+  void handleSearchFailed(int p_token, const Error &p_error);
+  void handleSearchCancelled(int p_token);
+
   QLineEdit *m_lineEdit = nullptr;
   QPushButton *m_browseButton = nullptr;
   QMenu *m_browseMenu = nullptr;
@@ -62,6 +99,26 @@ private:
   QString m_browseTitle;
   QString m_browseFilter;
   QString m_defaultPath;
+
+  ServiceLocator *m_services = nullptr;
+  QString m_currentNotebookId;
+  QString m_selectedCandidateNotebookId;
+  QString m_pinnedNotebookId;
+  QString m_pinnedNotebookName;
+  QString m_pendingSearchNotebookId;
+  QString m_pendingSearchKeyword;
+
+  QFrame *m_candidatePopup = nullptr;
+  QListWidget *m_candidateList = nullptr;
+  QTimer *m_searchTimer = nullptr;
+
+  QMetaObject::Connection m_searchFinishedConn;
+  QMetaObject::Connection m_searchFailedConn;
+  QMetaObject::Connection m_searchCancelledConn;
+
+  int m_activeSearchToken = 0;
+  quint64 m_searchRequestId = 0;
+  bool m_suppressSearch = false;
 
   static QString s_lastBrowsePath;
 };

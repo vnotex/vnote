@@ -1,24 +1,35 @@
 #include <QApplication>
+#include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFrame>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <QVBoxLayout>
 #include <QtTest>
 
+#include <core/servicelocator.h>
+#include <core/services/notebookcoreservice.h>
+#include <core/services/searchcoreservice.h>
+#include <core/services/searchservice.h>
+#include <vxcore/vxcore.h>
 #include <widgets/dialogs/linkinsertdialog.h>
+#include <widgets/locationinputsearchhelper.h>
 #include <widgets/locationinputwithbrowsebutton.h>
 
 using namespace vnotex;
-
 namespace {
 
 QFileDialog *findActiveFileDialog() {
@@ -83,6 +94,114 @@ private:
   QTimer m_timer;
   int m_attempts = 0;
 };
+
+struct SearchTestFixture {
+  VxCoreContextHandle ctx = nullptr;
+  NotebookCoreService *notebookSvc = nullptr;
+  SearchCoreService *searchCoreSvc = nullptr;
+  SearchService *searchSvc = nullptr;
+  ServiceLocator services;
+  QTemporaryDir tempDir;
+  QString nb1Id;
+  QString nb1Root;
+  QString nb2Id;
+  QString nb2Root;
+  QString dupNbId;
+  QString dupNbRoot;
+
+  bool init() {
+    vxcore_set_test_mode(1);
+    if (vxcore_context_create("{}", &ctx) != VXCORE_OK || !ctx) {
+      return false;
+    }
+    if (!tempDir.isValid()) {
+      return false;
+    }
+
+    notebookSvc = new NotebookCoreService(ctx);
+    searchCoreSvc = new SearchCoreService(ctx);
+    searchSvc = new SearchService(searchCoreSvc);
+    services.registerService<NotebookCoreService>(notebookSvc);
+    services.registerService<SearchCoreService>(searchCoreSvc);
+    services.registerService<SearchService>(searchSvc);
+
+    const QJsonArray existingNotebooks = notebookSvc->listNotebooks();
+    for (const QJsonValue &val : existingNotebooks) {
+      const QString existingId = val.toObject().value(QStringLiteral("id")).toString();
+      if (!existingId.isEmpty()) {
+        notebookSvc->closeNotebook(existingId);
+      }
+    }
+
+    nb1Root = tempDir.filePath(QStringLiteral("nb_alpha"));
+    QDir().mkpath(nb1Root);
+    nb1Id = notebookSvc->createNotebook(nb1Root, QStringLiteral(R"({"name":"Alpha Notes"})"),
+                                        NotebookType::Bundled);
+    if (nb1Id.isEmpty()) {
+      return false;
+    }
+    notebookSvc->createFolder(nb1Id, QString(), QStringLiteral("docs"));
+    notebookSvc->createFolder(nb1Id, QStringLiteral("docs"), QStringLiteral("guide_dir"));
+    notebookSvc->createFile(nb1Id, QStringLiteral("docs"), QStringLiteral("guide.md"));
+    notebookSvc->createFile(nb1Id, QStringLiteral("docs"), QStringLiteral("my note #1.md"));
+    notebookSvc->createFile(nb1Id, QString(), QStringLiteral("root_note.md"));
+
+    nb2Root = tempDir.filePath(QStringLiteral("nb_beta"));
+    QDir().mkpath(nb2Root);
+    nb2Id = notebookSvc->createNotebook(nb2Root, QStringLiteral(R"({"name":"Second Notebook"})"),
+                                        NotebookType::Bundled);
+    if (nb2Id.isEmpty()) {
+      return false;
+    }
+    notebookSvc->createFolder(nb2Id, QString(), QStringLiteral("beta_dir"));
+    notebookSvc->createFile(nb2Id, QString(), QStringLiteral("beta_file.md"));
+
+    dupNbRoot = tempDir.filePath(QStringLiteral("nb_dup"));
+    QDir().mkpath(dupNbRoot);
+    dupNbId = notebookSvc->createNotebook(dupNbRoot, QStringLiteral(R"({"name":"Alpha Notes"})"),
+                                          NotebookType::Bundled);
+    if (dupNbId.isEmpty()) {
+      return false;
+    }
+    notebookSvc->createFile(dupNbId, QString(), QStringLiteral("dup_only_note.md"));
+    return true;
+  }
+
+  ~SearchTestFixture() {
+    delete searchSvc;
+    delete searchCoreSvc;
+    if (notebookSvc) {
+      if (!nb1Id.isEmpty()) {
+        notebookSvc->closeNotebook(nb1Id);
+      }
+      if (!nb2Id.isEmpty()) {
+        notebookSvc->closeNotebook(nb2Id);
+      }
+      if (!dupNbId.isEmpty()) {
+        notebookSvc->closeNotebook(dupNbId);
+      }
+      delete notebookSvc;
+    }
+    if (ctx) {
+      vxcore_context_destroy(ctx);
+    }
+  }
+};
+
+QFrame *findCandidatePopup(LocationInputWithBrowseButton *p_input) {
+  const auto frames = p_input->findChildren<QFrame *>();
+  for (QFrame *f : frames) {
+    if (f->windowFlags().testFlag(Qt::Tool)) {
+      return f;
+    }
+  }
+  return nullptr;
+}
+
+QListWidget *findCandidateList(LocationInputWithBrowseButton *p_input) {
+  QFrame *popup = findCandidatePopup(p_input);
+  return popup ? popup->findChild<QListWidget *>() : nullptr;
+}
 } // namespace
 
 class TestLocationInputWithBrowseButton : public QObject {
@@ -98,6 +217,18 @@ private slots:
   void testCancelPreservesTextAndSelectionUpdatesCache();
   void testNonExistentUrlDoesNotOverwriteBrowseCache();
   void testLinkInsertDialogBrowseFocusAndMnemonic();
+  void testSearchHelperParsingAndFiltering();
+  void testSearchHelperRelativeLinkUrl();
+  void testCandidatePopupUsageAndModalEscape();
+  void testCandidatePopupNotebookAndNodeSearchAndModalKeys();
+  void testCandidatePopupMouseClickInModalDialog();
+  void testCandidatePopupBrowseTypeFiltering();
+  void testCandidatePopupDuplicateNotebookNamePinnedId();
+  void testCandidatePopupFailedPathResolution();
+  void testCandidatePopupCancellationAndStaleness();
+  void testCandidatePopupStaleRetirementFocusLossAndBrowseProvenance();
+  void testNoContextAndReadOnlyHaveNoPopup();
+  void testLinkInsertDialogRelativeVsAbsolutePolicy();
 };
 void TestLocationInputWithBrowseButton::initTestCase() {
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -454,6 +585,815 @@ void TestLocationInputWithBrowseButton::testLinkInsertDialogBrowseFocusAndMnemon
     QVERIFY(urlLineEdit);
     QTRY_VERIFY(urlLineEdit->hasFocus());
     QCOMPARE(urlLineEdit->selectedText(), QStringLiteral("https://example.com"));
+  }
+}
+
+void TestLocationInputWithBrowseButton::testSearchHelperParsingAndFiltering() {
+  const QVector<LocationInputNotebook> notebooks = {
+      {QStringLiteral("id-1"), QStringLiteral("Notes")},
+      {QStringLiteral("id-2"), QStringLiteral("Notes Work")},
+      {QStringLiteral("id-3"), QStringLiteral("My Notebook")},
+      {QStringLiteral("id-4"), QStringLiteral("Notes")},
+  };
+
+  // Empty / whitespace -> Usage.
+  QCOMPARE(LocationInputSearchHelper::parse(QString(), notebooks).mode,
+           LocationInputParsedQuery::Mode::Usage);
+  QCOMPARE(LocationInputSearchHelper::parse(QStringLiteral("   \t "), notebooks).mode,
+           LocationInputParsedQuery::Mode::Usage);
+
+  // Direct locations -> PassThrough.
+  const QStringList directInputs = {
+      QStringLiteral("https://example.com/a"),
+      QStringLiteral("http://localhost:8080"),
+      QStringLiteral("file:///C:/docs/a.md"),
+      QStringLiteral("mailto:user@example.com"),
+      QStringLiteral("C:\\Users\\test\\note.md"),
+      QStringLiteral("C:/Users/test/note.md"),
+      QStringLiteral("/usr/local/bin"),
+      QStringLiteral("\\\\server\\share\\doc.md"),
+      QStringLiteral("~/notes/a.md"),
+      QStringLiteral("~\\notes\\a.md"),
+      QStringLiteral("./rel.md"),
+      QStringLiteral("../rel.md"),
+      QStringLiteral(".\\rel.md"),
+      QStringLiteral("..\\rel.md"),
+      QStringLiteral("."),
+      QStringLiteral(".."),
+      QStringLiteral("#heading-1"),
+  };
+  for (const QString &input : directInputs) {
+    QVERIFY2(LocationInputSearchHelper::isDirectLocation(input), qPrintable(input));
+    QCOMPARE(LocationInputSearchHelper::parse(input, notebooks).mode,
+             LocationInputParsedQuery::Mode::PassThrough);
+  }
+
+  // '@' -> NotebookSelect.
+  {
+    const auto parsed = LocationInputSearchHelper::parse(QStringLiteral("@"), notebooks);
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::NotebookSelect);
+    QCOMPARE(parsed.notebookFilter, QString());
+  }
+  {
+    const auto parsed = LocationInputSearchHelper::parse(QStringLiteral("@work"), notebooks);
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::NotebookSelect);
+    QCOMPARE(parsed.notebookFilter, QStringLiteral("work"));
+  }
+
+  // Notebook name with spaces and longest-prefix disambiguation.
+  {
+    const auto parsed =
+        LocationInputSearchHelper::parse(QStringLiteral("@Notes Work plan"), notebooks);
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::NodeSearch);
+    QCOMPARE(parsed.notebookId, QStringLiteral("id-2"));
+    QCOMPARE(parsed.notebookName, QStringLiteral("Notes Work"));
+    QCOMPARE(parsed.keyword, QStringLiteral("plan"));
+  }
+  {
+    const auto parsed =
+        LocationInputSearchHelper::parse(QStringLiteral("@my notebook "), notebooks);
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::NodeSearch);
+    QCOMPARE(parsed.notebookId, QStringLiteral("id-3"));
+    QCOMPARE(parsed.keyword, QString());
+  }
+
+  // Pinned-ID retention for duplicate notebook names.
+  {
+    const auto parsed = LocationInputSearchHelper::parse(
+        QStringLiteral("@Notes alpha"), notebooks, QStringLiteral("id-4"), QStringLiteral("Notes"));
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::NodeSearch);
+    QCOMPARE(parsed.notebookId, QStringLiteral("id-4"));
+    QCOMPARE(parsed.keyword, QStringLiteral("alpha"));
+  }
+
+  // Plain keyword -> NodeSearch in default/current notebook.
+  {
+    const auto parsed = LocationInputSearchHelper::parse(QStringLiteral("guide"), notebooks);
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::NodeSearch);
+    QCOMPARE(parsed.notebookId, QString());
+    QCOMPARE(parsed.keyword, QStringLiteral("guide"));
+  }
+
+  // Notebook filtering.
+  QCOMPARE(LocationInputSearchHelper::filterNotebooks(notebooks, QString()).size(), 4);
+  const auto filtered =
+      LocationInputSearchHelper::filterNotebooks(notebooks, QStringLiteral("work"));
+  QCOMPARE(filtered.size(), 1);
+  QCOMPARE(filtered.first().id, QStringLiteral("id-2"));
+
+  // Query JSON builder.
+  const QString json =
+      LocationInputSearchHelper::buildFileSearchQueryJson(QStringLiteral("guide"), true, false, 25);
+  const QJsonObject obj = QJsonDocument::fromJson(json.toUtf8()).object();
+  QCOMPARE(obj.value(QStringLiteral("pattern")).toString(), QStringLiteral("guide"));
+  QCOMPARE(obj.value(QStringLiteral("includeFiles")).toBool(), true);
+  QCOMPARE(obj.value(QStringLiteral("includeFolders")).toBool(), false);
+  QCOMPARE(obj.value(QStringLiteral("matchTarget")).toString(), QStringLiteral("name"));
+  QCOMPARE(obj.value(QStringLiteral("maxResults")).toInt(), 25);
+}
+
+void TestLocationInputWithBrowseButton::testSearchHelperRelativeLinkUrl() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  const QString baseDir = tempDir.filePath(QStringLiteral("docs"));
+  QVERIFY(QDir().mkpath(baseDir));
+
+  // Spaces, literal %20, '#', and Unicode.
+  const QString specialFile = QDir(baseDir).filePath(QStringLiteral("my %20 note #1 笔记.md"));
+  const QUrl specialUrl = QUrl::fromLocalFile(specialFile);
+  QCOMPARE(LocationInputSearchHelper::toRelativeLinkUrl(specialUrl, baseDir, false),
+           QStringLiteral("my%20%2520%20note%20%231%20%E7%AC%94%E8%AE%B0.md"));
+  QCOMPARE(LocationInputSearchHelper::toRelativeLinkUrl(specialUrl, baseDir, true),
+           QStringLiteral("./my%20%2520%20note%20%231%20%E7%AC%94%E8%AE%B0.md"));
+
+  // Preserves query and fragment on local file:// URL.
+  QUrl withQueryFrag = QUrl::fromLocalFile(QDir(baseDir).filePath(QStringLiteral("sub/a b.md")));
+  withQueryFrag.setQuery(QStringLiteral("v=1&x=2"));
+  withQueryFrag.setFragment(QStringLiteral("sec-1"));
+  QCOMPARE(LocationInputSearchHelper::toRelativeLinkUrl(withQueryFrag, baseDir, true),
+           QStringLiteral("./sub/a%20b.md?v=1&x=2#sec-1"));
+
+  // Parent-relative path does not get extra "./" prefix.
+  const QUrl parentFile = QUrl::fromLocalFile(tempDir.filePath(QStringLiteral("top.md")));
+  QCOMPARE(LocationInputSearchHelper::toRelativeLinkUrl(parentFile, baseDir, true),
+           QStringLiteral("../top.md"));
+
+#if defined(Q_OS_WIN)
+  // Different drive falls back to absolute file:// URL.
+  const QChar baseDrive = QDir::cleanPath(baseDir).at(0).toUpper();
+  const QChar otherDrive = (baseDrive == QLatin1Char('Z')) ? QLatin1Char('Y') : QLatin1Char('Z');
+  const QUrl otherDriveUrl =
+      QUrl::fromLocalFile(QStringLiteral("%1:/other/file name.md").arg(otherDrive));
+  QCOMPARE(LocationInputSearchHelper::toRelativeLinkUrl(otherDriveUrl, baseDir, true),
+           otherDriveUrl.toString(QUrl::EncodeSpaces));
+#endif
+}
+
+void TestLocationInputWithBrowseButton::testCandidatePopupUsageAndModalEscape() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  QDialog dialog;
+  auto *layout = new QVBoxLayout(&dialog);
+  auto *input = new LocationInputWithBrowseButton(&dialog);
+  input->setSearchContext(&fixture.services, fixture.nb1Id);
+  layout->addWidget(input);
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget(buttons);
+
+  auto *lineEdit = input->findChild<QLineEdit *>();
+  QVERIFY(lineEdit);
+
+  bool sawUsagePopup = false;
+  bool firstEscDismissedPopupWithoutClosingDialog = false;
+
+  QTimer::singleShot(30, &dialog, [&]() {
+    lineEdit->setFocus();
+    QApplication::processEvents();
+    QFrame *popup = findCandidatePopup(input);
+    QListWidget *list = findCandidateList(input);
+    sawUsagePopup = popup && popup->isVisible() && list && list->count() >= 3;
+
+    // First Escape dismisses popup only.
+    QTest::keyClick(lineEdit, Qt::Key_Escape);
+    QApplication::processEvents();
+    firstEscDismissedPopupWithoutClosingDialog =
+        dialog.isVisible() && (!popup || !popup->isVisible());
+
+    // Second Escape rejects modal dialog.
+    QTest::keyClick(lineEdit, Qt::Key_Escape);
+  });
+
+  QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Rejected));
+  QVERIFY(sawUsagePopup);
+  QVERIFY(firstEscDismissedPopupWithoutClosingDialog);
+}
+
+void TestLocationInputWithBrowseButton::testCandidatePopupNotebookAndNodeSearchAndModalKeys() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  QDialog dialog;
+  auto *layout = new QVBoxLayout(&dialog);
+  auto *input = new LocationInputWithBrowseButton(&dialog);
+  input->setBrowseType(LocationInputWithBrowseButton::File | LocationInputWithBrowseButton::Folder);
+  input->setSearchContext(&fixture.services, fixture.nb1Id);
+  layout->addWidget(input);
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget(buttons);
+
+  auto *lineEdit = input->findChild<QLineEdit *>();
+  QVERIFY(lineEdit);
+
+  bool notebookConfirmedInModal = false;
+  bool secondNotebookItemsShown = false;
+  QString confirmedText;
+  QString confirmedNotebookId;
+
+  QTimer::singleShot(30, &dialog, [&]() {
+    lineEdit->setFocus();
+    QApplication::processEvents();
+
+    // Type "@sec" to filter to "Second Notebook".
+    lineEdit->setText(QStringLiteral("@sec"));
+    QApplication::processEvents();
+    QFrame *popup = findCandidatePopup(input);
+    QListWidget *list = findCandidateList(input);
+    if (!popup || !popup->isVisible() || !list || list->count() != 1) {
+      dialog.reject();
+      return;
+    }
+
+    // Press Return to confirm notebook; modal dialog must remain open and focused.
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QApplication::processEvents();
+    notebookConfirmedInModal = dialog.isVisible() && lineEdit->hasFocus() &&
+                               lineEdit->text() == QStringLiteral("@Second Notebook ");
+
+    // Wait for immediate search in Second Notebook to populate candidates.
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 3000) {
+      QApplication::processEvents(QEventLoop::AllEvents, 20);
+      if (popup->isVisible() && list->count() >= 2) {
+        secondNotebookItemsShown = true;
+        break;
+      }
+    }
+    if (!secondNotebookItemsShown) {
+      dialog.reject();
+      return;
+    }
+
+    // Confirm the selected item with keypad Enter; modal dialog must stay open.
+    QTest::keyClick(lineEdit, Qt::Key_Enter);
+    QApplication::processEvents();
+    confirmedText = input->text();
+    confirmedNotebookId = input->selectedCandidateNotebookId();
+
+    if (!dialog.isVisible() || popup->isVisible()) {
+      dialog.reject();
+      return;
+    }
+
+    // Subsequent Return with popup dismissed accepts the modal dialog.
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+  });
+
+  QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+  QVERIFY(notebookConfirmedInModal);
+  QVERIFY(secondNotebookItemsShown);
+  QCOMPARE(confirmedNotebookId, fixture.nb2Id);
+  QVERIFY(QDir::cleanPath(confirmedText).startsWith(QDir::cleanPath(fixture.nb2Root)));
+}
+
+void TestLocationInputWithBrowseButton::testCandidatePopupMouseClickInModalDialog() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  QDialog dialog;
+  auto *layout = new QVBoxLayout(&dialog);
+  auto *input = new LocationInputWithBrowseButton(&dialog);
+  input->setBrowseType(LocationInputWithBrowseButton::File | LocationInputWithBrowseButton::Folder);
+  input->setSearchContext(&fixture.services, fixture.nb1Id);
+  layout->addWidget(input);
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget(buttons);
+
+  auto *lineEdit = input->findChild<QLineEdit *>();
+  QVERIFY(lineEdit);
+
+  bool clickedItemConfirmed = false;
+
+  QTimer::singleShot(30, &dialog, [&]() {
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("root_note"));
+    QApplication::processEvents();
+
+    QFrame *popup = findCandidatePopup(input);
+    QListWidget *list = findCandidateList(input);
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 3000) {
+      QApplication::processEvents(QEventLoop::AllEvents, 20);
+      if (popup && popup->isVisible() && list && list->count() == 1 &&
+          list->item(0)->text().contains(QStringLiteral("root_note.md"))) {
+        break;
+      }
+    }
+
+    if (!popup || !popup->isVisible() || !list || list->count() != 1) {
+      dialog.reject();
+      return;
+    }
+
+    const QRect itemRect = list->visualItemRect(list->item(0));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, itemRect.center());
+    QApplication::processEvents();
+
+    clickedItemConfirmed = !popup->isVisible() &&
+                           input->text().endsWith(QStringLiteral("root_note.md")) &&
+                           input->selectedCandidateNotebookId() == fixture.nb1Id;
+    dialog.accept();
+  });
+
+  QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+  QVERIFY(clickedItemConfirmed);
+}
+
+void TestLocationInputWithBrowseButton::testCandidatePopupBrowseTypeFiltering() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  auto runSearch = [&](LocationInputWithBrowseButton::BrowseTypes p_type, QStringList *p_out) {
+    LocationInputWithBrowseButton widget;
+    widget.setBrowseType(p_type);
+    widget.setSearchContext(&fixture.services, fixture.nb1Id);
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+    auto *lineEdit = widget.findChild<QLineEdit *>();
+    QVERIFY(lineEdit);
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("guide"));
+
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&]() {
+          QFrame *popup = findCandidatePopup(&widget);
+          QListWidget *list = findCandidateList(&widget);
+          if (!popup || !popup->isVisible() || !list || list->count() == 0) {
+            return false;
+          }
+          // Skip Usage rows shown on initial empty focus before debounced search completes.
+          if (list->item(0)->flags() == Qt::NoItemFlags) {
+            return false;
+          }
+          p_out->clear();
+          for (int i = 0; i < list->count(); ++i) {
+            p_out->append(list->item(i)->text());
+          }
+          return true;
+        }(),
+        3000);
+  };
+
+  QStringList bothItems;
+  runSearch(LocationInputWithBrowseButton::File | LocationInputWithBrowseButton::Folder,
+            &bothItems);
+  QVERIFY(bothItems.contains(QStringLiteral("docs/guide.md")));
+  QVERIFY(bothItems.contains(QStringLiteral("docs/guide_dir")));
+
+  QStringList fileOnly;
+  runSearch(LocationInputWithBrowseButton::File, &fileOnly);
+  QVERIFY(fileOnly.contains(QStringLiteral("docs/guide.md")));
+  QVERIFY(!fileOnly.contains(QStringLiteral("docs/guide_dir")));
+
+  QStringList folderOnly;
+  runSearch(LocationInputWithBrowseButton::Folder, &folderOnly);
+  QVERIFY(!folderOnly.contains(QStringLiteral("docs/guide.md")));
+  QVERIFY(folderOnly.contains(QStringLiteral("docs/guide_dir")));
+}
+
+void TestLocationInputWithBrowseButton::testCandidatePopupDuplicateNotebookNamePinnedId() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  LocationInputWithBrowseButton widget;
+  widget.setBrowseType(LocationInputWithBrowseButton::File | LocationInputWithBrowseButton::Folder);
+  widget.setSearchContext(&fixture.services, fixture.nb1Id);
+  widget.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+  auto *lineEdit = widget.findChild<QLineEdit *>();
+  QVERIFY(lineEdit);
+  lineEdit->setFocus();
+  lineEdit->setText(QStringLiteral("@Alpha"));
+  QApplication::processEvents();
+
+  QFrame *popup = findCandidatePopup(&widget);
+  QListWidget *list = findCandidateList(&widget);
+  QVERIFY(popup && popup->isVisible());
+  QVERIFY(list && list->count() == 2);
+
+  // Select the row corresponding to dupNbId (listNotebooks() order is unordered map order).
+  int dupRow = -1;
+  for (int i = 0; i < list->count(); ++i) {
+    if (list->item(i)->data(Qt::UserRole + 1).toString() == fixture.dupNbId) {
+      dupRow = i;
+      break;
+    }
+  }
+  QVERIFY(dupRow >= 0);
+  for (int step = 0; step < dupRow; ++step) {
+    QTest::keyClick(lineEdit, Qt::Key_Down);
+  }
+  QTest::keyClick(lineEdit, Qt::Key_Return);
+  QCOMPARE(lineEdit->text(), QStringLiteral("@Alpha Notes "));
+
+  // Must search dupNbId and surface dup_only_note.md.
+  QTRY_VERIFY_WITH_TIMEOUT(
+      [&]() {
+        if (!popup->isVisible() || list->count() == 0) {
+          return false;
+        }
+        for (int i = 0; i < list->count(); ++i) {
+          if (list->item(i)->text() == QStringLiteral("dup_only_note.md")) {
+            return true;
+          }
+        }
+        return false;
+      }(),
+      3000);
+
+  // Confirming must set selectedCandidateNotebookId to dupNbId.
+  QTest::keyClick(lineEdit, Qt::Key_Return);
+  QCOMPARE(widget.selectedCandidateNotebookId(), fixture.dupNbId);
+  QVERIFY(QDir::cleanPath(widget.text()).startsWith(QDir::cleanPath(fixture.dupNbRoot)));
+}
+
+void TestLocationInputWithBrowseButton::testCandidatePopupFailedPathResolution() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  LocationInputWithBrowseButton widget;
+  widget.setBrowseType(LocationInputWithBrowseButton::File);
+  widget.setSearchContext(&fixture.services, fixture.nb2Id);
+  widget.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+  auto *lineEdit = widget.findChild<QLineEdit *>();
+  QVERIFY(lineEdit);
+  lineEdit->setFocus();
+  lineEdit->setText(QStringLiteral("beta_file"));
+
+  QFrame *popup = findCandidatePopup(&widget);
+  QListWidget *list = findCandidateList(&widget);
+  QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+
+  // Close notebook before confirming so buildAbsolutePath() fails.
+  QVERIFY(fixture.notebookSvc->closeNotebook(fixture.nb2Id));
+  QTest::keyClick(lineEdit, Qt::Key_Return);
+
+  // Must NOT overwrite text with an unqualified relative path; must show error message row.
+  QCOMPARE(widget.text(), QStringLiteral("beta_file"));
+  QVERIFY(popup->isVisible());
+  QCOMPARE(list->count(), 1);
+  QVERIFY(list->item(0)->flags() == Qt::NoItemFlags);
+}
+
+void TestLocationInputWithBrowseButton::testCandidatePopupCancellationAndStaleness() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  QWidget host;
+  auto *layout = new QVBoxLayout(&host);
+  auto *widget = new LocationInputWithBrowseButton(&host);
+  auto *otherFocus = new QLineEdit(&host);
+  widget->setBrowseType(LocationInputWithBrowseButton::File);
+  widget->setSearchContext(&fixture.services, fixture.nb1Id);
+  layout->addWidget(widget);
+  layout->addWidget(otherFocus);
+  host.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&host));
+  host.activateWindow();
+  QVERIFY(QTest::qWaitForWindowActive(&host));
+
+  auto *lineEdit = widget->findChild<QLineEdit *>();
+  QVERIFY(lineEdit);
+  lineEdit->setFocus();
+  QTRY_VERIFY(lineEdit->hasFocus());
+  QSignalSpy startedSpy(fixture.searchSvc, &SearchService::searchStarted);
+  QSignalSpy finishedSpy(fixture.searchSvc, &SearchService::searchFinished);
+  QSignalSpy cancelledSpy(fixture.searchSvc, &SearchService::searchCancelled);
+
+  // Helper: connect a queued invalidator on searchStarted so invalidation runs right after
+  // executeNodeSearch() stores m_activeSearchToken and before any terminal signal is delivered.
+  auto verifyActiveSearchInvalidation = [&](const QString &p_query,
+                                            const std::function<void()> &p_invalidate) {
+    int widgetToken = 0;
+    bool invalidated = false;
+    bool terminalBeforeInvalidation = false;
+
+    auto tokenFinished = [&](int p_tok) {
+      for (const auto &args : finishedSpy) {
+        if (args.at(0).toInt() == p_tok) {
+          return true;
+        }
+      }
+      return false;
+    };
+    auto tokenCancelled = [&](int p_tok) {
+      for (const auto &args : cancelledSpy) {
+        if (args.at(0).toInt() == p_tok) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (!lineEdit->hasFocus()) {
+      lineEdit->setFocus();
+      QTRY_VERIFY(lineEdit->hasFocus());
+    }
+    // Normalize to empty before subscribing so FocusIn/clear cannot emit an earlier token.
+    lineEdit->clear();
+    QApplication::processEvents();
+
+    QMetaObject::Connection conn;
+    conn = connect(fixture.searchSvc, &SearchService::searchStarted, &host, [&](int p_token) {
+      if (widgetToken != 0) {
+        return;
+      }
+      widgetToken = p_token;
+      disconnect(conn);
+      // searchStarted is emitted synchronously inside searchFiles(), before
+      // executeNodeSearch() stores m_activeSearchToken. Schedule invalidation
+      // via QueuedConnection so it runs right after executeNodeSearch() returns
+      // and before worker completion is processed.
+      QMetaObject::invokeMethod(
+          &host,
+          [&]() {
+            terminalBeforeInvalidation = tokenFinished(widgetToken) || tokenCancelled(widgetToken);
+            p_invalidate();
+            invalidated = true;
+          },
+          Qt::QueuedConnection);
+    });
+
+    lineEdit->setText(p_query);
+
+    QTRY_VERIFY_WITH_TIMEOUT(invalidated, 3000);
+    QVERIFY(widgetToken > 0);
+    QVERIFY(!terminalBeforeInvalidation);
+
+    // Wait for the issued token to settle (either cancelled or finished late).
+    QTRY_VERIFY_WITH_TIMEOUT(tokenCancelled(widgetToken) || tokenFinished(widgetToken), 3000);
+    QApplication::processEvents();
+
+    QFrame *popup = findCandidatePopup(widget);
+    QVERIFY(!popup || !popup->isVisible());
+  };
+
+  // 0. Escape during debounce cancels pending search without letting it dispatch or show popup.
+  {
+    const int prevStarted = startedSpy.count();
+    QVERIFY(lineEdit->hasFocus());
+    lineEdit->setText(QStringLiteral("guide"));
+    QTest::keyClick(lineEdit, Qt::Key_Escape);
+    QTest::qWait(250);
+    QCOMPARE(startedSpy.count(), prevStarted);
+    QFrame *popup = findCandidatePopup(widget);
+    QVERIFY(!popup || !popup->isVisible());
+  }
+
+  // 1. Direct URL replacement while widget search is active; unrelated search still finishes.
+  const QString unrelatedQuery =
+      LocationInputSearchHelper::buildFileSearchQueryJson(QStringLiteral("beta_file"), true, false);
+  const int unrelatedToken = fixture.searchSvc->searchFiles(fixture.nb2Id, unrelatedQuery);
+  QVERIFY(unrelatedToken > 0);
+
+  verifyActiveSearchInvalidation(QStringLiteral("guide"), [&]() {
+    lineEdit->setText(QStringLiteral("https://example.com/docs"));
+  });
+
+  QTRY_VERIFY_WITH_TIMEOUT(
+      [&]() {
+        for (const auto &args : finishedSpy) {
+          if (args.at(0).toInt() == unrelatedToken) {
+            return true;
+          }
+        }
+        return false;
+      }(),
+      3000);
+
+  // 2. Escape while widget search is active (popup is hidden while in-flight).
+  verifyActiveSearchInvalidation(QStringLiteral("root_note"),
+                                 [&]() { QTest::keyClick(lineEdit, Qt::Key_Escape); });
+
+  // 3. Focus loss to another widget (with null m_browseMenu) while widget search is active.
+  verifyActiveSearchInvalidation(QStringLiteral("docs"), [&]() {
+    otherFocus->setFocus();
+    QApplication::processEvents();
+  });
+
+  // 4. setReadOnly(true) while widget search is active.
+  verifyActiveSearchInvalidation(QStringLiteral("guide"), [&]() { widget->setReadOnly(true); });
+  widget->setReadOnly(false);
+
+  // 5. setSearchContext(nullptr, {}) while widget search is active.
+  verifyActiveSearchInvalidation(QStringLiteral("root_note"),
+                                 [&]() { widget->setSearchContext(nullptr, QString()); });
+}
+
+void TestLocationInputWithBrowseButton::
+    testCandidatePopupStaleRetirementFocusLossAndBrowseProvenance() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  // 1. Previous-query results must retire immediately on query edit so Return during debounce
+  //    cannot confirm a stale candidate.
+  {
+    QWidget host;
+    auto *layout = new QVBoxLayout(&host);
+    auto *input = new LocationInputWithBrowseButton(&host);
+    auto *otherFocus = new QLineEdit(&host);
+    // BrowseType::File -> m_browseMenu is nullptr.
+    input->setBrowseType(LocationInputWithBrowseButton::File);
+    input->setSearchContext(&fixture.services, fixture.nb1Id);
+    layout->addWidget(input);
+    layout->addWidget(otherFocus);
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+
+    auto *lineEdit = input->findChild<QLineEdit *>();
+    QVERIFY(lineEdit);
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("guide"));
+
+    QFrame *popup = findCandidatePopup(input);
+    QListWidget *list = findCandidateList(input);
+    QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1 &&
+                                 list->item(0)->text() == QStringLiteral("docs/guide.md"),
+                             3000);
+
+    // Change query -> old candidate row must be retired immediately (before debounce fires).
+    lineEdit->setText(QStringLiteral("nonexistent_xyz"));
+    QVERIFY(!popup->isVisible());
+    QCOMPARE(list->count(), 0);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QCOMPARE(input->text(), QStringLiteral("nonexistent_xyz"));
+
+    // Repopulate results, then move focus to otherFocus -> popup must dismiss even with null
+    // m_browseMenu.
+    lineEdit->setText(QStringLiteral("guide"));
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 1, 3000);
+    otherFocus->setFocus();
+    QTRY_VERIFY_WITH_TIMEOUT(!popup->isVisible(), 1000);
+  }
+
+  // 2. Browsing the exact same path that was previously confirmed via search must clear
+  //    selectedCandidateNotebookId() even though QLineEdit::textChanged does not fire.
+  {
+    LocationInputWithBrowseButton widget(nullptr, fixture.nb2Root);
+    widget.setBrowseType(LocationInputWithBrowseButton::File, QStringLiteral("Pick File"));
+    widget.setSearchContext(&fixture.services, fixture.nb1Id);
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+    auto *lineEdit = widget.findChild<QLineEdit *>();
+    QVERIFY(lineEdit);
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("@Second Notebook beta_file"));
+
+    QFrame *popup = findCandidatePopup(&widget);
+    QListWidget *list = findCandidateList(&widget);
+    QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QCOMPARE(widget.selectedCandidateNotebookId(), fixture.nb2Id);
+    const QString confirmedPath = widget.text();
+
+    auto *btn = widget.findChild<QPushButton *>();
+    QVERIFY(btn);
+
+    // Cancel browse preserves provenance.
+    {
+      DialogCapture capture;
+      ScopedDialogInterceptor interceptor(&capture, QString(), false);
+      btn->click();
+      QVERIFY(capture.opened);
+    }
+    QCOMPARE(widget.selectedCandidateNotebookId(), fixture.nb2Id);
+
+    // Confirming the exact same path via Browse clears search-candidate provenance.
+    {
+      DialogCapture capture;
+      ScopedDialogInterceptor interceptor(&capture, confirmedPath, true);
+      btn->click();
+      QVERIFY(capture.opened);
+    }
+    QCOMPARE(QDir::cleanPath(widget.text()), QDir::cleanPath(confirmedPath));
+    QCOMPARE(widget.selectedCandidateNotebookId(), QString());
+  }
+}
+
+void TestLocationInputWithBrowseButton::testNoContextAndReadOnlyHaveNoPopup() {
+  LocationInputWithBrowseButton widget;
+  widget.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+  auto *lineEdit = widget.findChild<QLineEdit *>();
+  QVERIFY(lineEdit);
+  lineEdit->setFocus();
+  lineEdit->setText(QStringLiteral("@"));
+  QTest::qWait(200);
+
+  QVERIFY(findCandidatePopup(&widget) == nullptr);
+}
+
+void TestLocationInputWithBrowseButton::testLinkInsertDialogRelativeVsAbsolutePolicy() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  const QString docsDir = QDir(fixture.nb1Root).filePath(QStringLiteral("docs"));
+  const QString sameNbSpecial =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/my note #1.md"));
+  const QString otherNbFile =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb2Id, QStringLiteral("beta_file.md"));
+  QVERIFY(!sameNbSpecial.isEmpty());
+  QVERIFY(!otherNbFile.isEmpty());
+
+  // 1. Same-notebook candidate -> relative URL (with spaces/# encoded and prependDot).
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    QVERIFY(urlInput);
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    QVERIFY(lineEdit);
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("my note #1"));
+
+    QFrame *popup = findCandidatePopup(urlInput);
+    QListWidget *list = findCandidateList(urlInput);
+    QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+
+    QCOMPARE(dialog.getLinkUrl(), QStringLiteral("./my%20note%20%231.md"));
+  }
+
+  // 2. Cross-notebook candidate -> absolute file:// URL.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("@Second Notebook beta_file"));
+
+    QFrame *popup = findCandidatePopup(urlInput);
+    QListWidget *list = findCandidateList(urlInput);
+    QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+
+    QCOMPARE(dialog.getLinkUrl(), QUrl::fromLocalFile(otherNbFile).toString(QUrl::EncodeSpaces));
+  }
+
+  // 3. Typed/browsed path inside current notebook vs ancestor directory outside notebook root.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, false);
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+
+    urlInput->setText(sameNbSpecial);
+    QCOMPARE(dialog.getLinkUrl(), QStringLiteral("my%20note%20%231.md"));
+
+    // Parent of nb1Root is an ancestor, NOT contained in nb1Root.
+    urlInput->setText(fixture.tempDir.path());
+    QCOMPARE(dialog.getLinkUrl(),
+             QUrl::fromLocalFile(fixture.tempDir.path()).toString(QUrl::EncodeSpaces));
+  }
+
+  // 4. Explicit absolute mode (empty baseDir) keeps same-notebook candidate absolute.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, QString(), true);
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    urlInput->setText(sameNbSpecial);
+    QCOMPARE(dialog.getLinkUrl(), QUrl::fromLocalFile(sameNbSpecial).toString(QUrl::EncodeSpaces));
+  }
+
+  // 5. File-only mode (Typst) excludes folders from search candidates.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), true);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id);
+    dialog.setBrowseType(LocationInputWithBrowseButton::File);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    QCOMPARE(urlInput->browseType(),
+             LocationInputWithBrowseButton::BrowseTypes(LocationInputWithBrowseButton::File));
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("guide"));
+
+    QFrame *popup = findCandidatePopup(urlInput);
+    QListWidget *list = findCandidateList(urlInput);
+    QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("docs/guide.md"));
   }
 }
 

@@ -112,6 +112,7 @@ target_sources(vnote PRIVATE
     linkpreviewoverlay.cpp linkpreviewoverlay.h
     listwidget.cpp listwidget.h
     locationinputwithbrowsebutton.cpp locationinputwithbrowsebutton.h
+    locationinputsearchhelper.cpp locationinputsearchhelper.h
     locationlist2.cpp locationlist2.h
     mainwindow2.cpp mainwindow2.h
     mainwindowtaskcontext.cpp mainwindowtaskcontext.h

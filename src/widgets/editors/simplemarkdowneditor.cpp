@@ -233,6 +233,7 @@ void SimpleMarkdownEditor::typeLink() {
   }
   // Keep modal inputs outside the host view's document-wide shortcut routing.
   LinkInsertDialog dialog(QObject::tr("Link"), text, QString(), false, nullptr);
+  dialog.setLocationSearchContext(&m_services, QString());
   const QPointer<SimpleMarkdownEditor> guard(this);
   connect(this, &QObject::destroyed, &dialog, &QDialog::reject);
   if (dialog.exec() != QDialog::Accepted || !guard || !isEnabled() || isReadOnly()) {

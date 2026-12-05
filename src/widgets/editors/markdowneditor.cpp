@@ -253,6 +253,12 @@ void MarkdownEditor::typeLink() {
   }
 
   LinkInsertDialog dialog(tr("Insert Link"), linkText, linkUrl, false, this);
+  const QString notebookId =
+      m_buffer2 && m_buffer2->isValid() ? m_buffer2->nodeId().notebookId : QString();
+  const QString baseDir =
+      m_contentPath.isEmpty() && m_buffer2 ? m_buffer2->getResourceBasePath() : m_contentPath;
+  dialog.setLocationSearchContext(&m_services, notebookId, baseDir,
+                                  m_config.getPrependDotInRelativeLink());
   if (dialog.exec() == QDialog::Accepted) {
     linkText = dialog.getLinkText();
     linkUrl = dialog.getLinkUrl();
@@ -1229,6 +1235,13 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
       }
 
       LinkInsertDialog linkDialog(tr("Insert Link"), linkText, linkUrl, false, this);
+      const QString notebookId =
+          m_buffer2 && m_buffer2->isValid() ? m_buffer2->nodeId().notebookId : QString();
+      const QString baseDir =
+          m_contentPath.isEmpty() && m_buffer2 ? m_buffer2->getResourceBasePath() : m_contentPath;
+      linkDialog.setLocationSearchContext(&m_services, notebookId,
+                                          relativeLink ? baseDir : QString(),
+                                          m_config.getPrependDotInRelativeLink());
       if (linkDialog.exec() == QDialog::Accepted) {
         linkText = linkDialog.getLinkText();
         linkUrl = linkDialog.getLinkUrl();

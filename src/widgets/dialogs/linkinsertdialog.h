@@ -3,11 +3,12 @@
 
 #include "scrolldialog.h"
 
+#include <widgets/locationinputwithbrowsebutton.h>
+
 class QLineEdit;
 
 namespace vnotex {
-class LocationInputWithBrowseButton;
-
+class ServiceLocator;
 class LinkInsertDialog : public ScrollDialog {
   Q_OBJECT
 public:
@@ -20,6 +21,12 @@ public:
 
   // Edit only the URL. An empty URL can optionally remove an existing link.
   void setUrlOnly(bool p_allowEmpty = false);
+
+  void setLocationSearchContext(ServiceLocator *p_services, const QString &p_currentNotebookId,
+                                const QString &p_relativeBaseDir = QString(),
+                                bool p_prependDotInRelativeLink = false);
+
+  void setBrowseType(LocationInputWithBrowseButton::BrowseTypes p_type);
 
 protected:
   void showEvent(QShowEvent *p_event) Q_DECL_OVERRIDE;
@@ -37,6 +44,11 @@ private:
   QLineEdit *m_linkTextEdit = nullptr;
 
   LocationInputWithBrowseButton *m_linkUrlEdit = nullptr;
+
+  ServiceLocator *m_services = nullptr;
+  QString m_currentNotebookId;
+  QString m_relativeBaseDir;
+  bool m_prependDotInRelativeLink = false;
 };
 } // namespace vnotex
 

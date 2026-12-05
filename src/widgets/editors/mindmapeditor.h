@@ -91,7 +91,7 @@ private:
   bool prepareImage(Insertion &p_insertion, const QString &p_source, const QImage &p_pixels,
                     int p_storage, QJsonObject &p_record);
   bool prepareLink(Insertion &p_insertion, const QString &p_url, bool p_allowEmpty,
-                   QJsonObject &p_record);
+                   QJsonObject &p_record, bool p_preferRelative = true);
   void applyInsertion(Insertion &p_insertion, const QJsonArray &p_records);
   bool canUseBuffer() const;
   bool canEdit() const;

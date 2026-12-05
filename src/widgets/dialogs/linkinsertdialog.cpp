@@ -1,11 +1,17 @@
 #include "linkinsertdialog.h"
 
 #include <QFormLayout>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QUrl>
 
+#include <core/servicelocator.h>
+#include <core/services/notebookcoreservice.h>
+#include <utils/pathutils.h>
 #include <utils/widgetutils.h>
+#include <vxcore/notebook_json_keys.h>
 #include <widgets/lineedit.h>
+#include <widgets/locationinputsearchhelper.h>
 #include <widgets/locationinputwithbrowsebutton.h>
 #include <widgets/widgetsfactory.h>
 using namespace vnotex;
@@ -52,6 +58,30 @@ void LinkInsertDialog::setUrlOnly(bool p_allowEmpty) {
   checkInput(false);
 }
 
+void LinkInsertDialog::setLocationSearchContext(ServiceLocator *p_services,
+                                                const QString &p_currentNotebookId,
+                                                const QString &p_relativeBaseDir,
+                                                bool p_prependDotInRelativeLink) {
+  m_services = p_services;
+  m_currentNotebookId = p_currentNotebookId;
+  m_relativeBaseDir = p_relativeBaseDir;
+  m_prependDotInRelativeLink = p_prependDotInRelativeLink;
+  m_linkUrlEdit->setSearchContext(p_services, p_currentNotebookId);
+}
+
+void LinkInsertDialog::setBrowseType(LocationInputWithBrowseButton::BrowseTypes p_type) {
+  QString title;
+  if (p_type.testFlag(LocationInputWithBrowseButton::File) &&
+      p_type.testFlag(LocationInputWithBrowseButton::Folder)) {
+    title = tr("Select File or Folder");
+  } else if (p_type.testFlag(LocationInputWithBrowseButton::File)) {
+    title = tr("Select File");
+  } else if (p_type.testFlag(LocationInputWithBrowseButton::Folder)) {
+    title = tr("Select Folder");
+  }
+  m_linkUrlEdit->setBrowseType(p_type, title);
+}
+
 void LinkInsertDialog::checkInput(bool p_autoCompleteText) {
   if (m_urlOnly) {
     setButtonEnabled(QDialogButtonBox::Ok, m_allowEmptyUrl || !m_linkUrlEdit->text().isEmpty());
@@ -86,17 +116,42 @@ void LinkInsertDialog::checkInput(bool p_autoCompleteText) {
 QString LinkInsertDialog::getLinkText() const { return m_linkTextEdit->text(); }
 
 QString LinkInsertDialog::getLinkUrl() const {
-  // For local file, translate to URL without spaces.
+  // For local file, translate to relative URL within current notebook (when configured)
+  // or file:// URL without spaces.
   auto text = m_linkUrlEdit->text();
   if (text.isEmpty()) {
     return text;
   }
 
   auto url = QUrl::fromUserInput(text);
-  if (url.isLocalFile()) {
-    return url.toString(QUrl::EncodeSpaces);
+  if (!url.isLocalFile()) {
+    return text;
   }
-  return text;
+
+  if (!m_currentNotebookId.isEmpty() && !m_relativeBaseDir.isEmpty()) {
+    bool inCurrentNotebook = false;
+    const QString selectedNbId = m_linkUrlEdit->selectedCandidateNotebookId();
+    if (!selectedNbId.isEmpty()) {
+      inCurrentNotebook = (selectedNbId == m_currentNotebookId);
+    } else if (m_services) {
+      if (auto *nbSvc = m_services->get<NotebookCoreService>()) {
+        const QJsonObject cfg = nbSvc->getNotebookConfig(m_currentNotebookId);
+        const QString rootFolder =
+            cfg.value(QString::fromLatin1(vxcore::kJsonKeyRootFolder)).toString();
+        if (!rootFolder.isEmpty()) {
+          inCurrentNotebook = PathUtils::pathContains(PathUtils::normalizePath(rootFolder),
+                                                      PathUtils::normalizePath(url.toLocalFile()));
+        }
+      }
+    }
+
+    if (inCurrentNotebook) {
+      return LocationInputSearchHelper::toRelativeLinkUrl(url, m_relativeBaseDir,
+                                                          m_prependDotInRelativeLink);
+    }
+  }
+
+  return url.toString(QUrl::EncodeSpaces);
 }
 
 void LinkInsertDialog::showEvent(QShowEvent *p_event) {

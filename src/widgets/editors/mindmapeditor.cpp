@@ -27,6 +27,7 @@
 #include <controllers/mindmapviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/markdowneditorconfig.h>
 #include <core/mindmapeditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
@@ -1013,12 +1014,21 @@ bool MindMapEditor::prepareImage(Insertion &p_insertion, const QString &p_source
 }
 
 bool MindMapEditor::prepareLink(Insertion &p_insertion, const QString &p_url, bool p_allowEmpty,
-                                QJsonObject &p_record) {
+                                QJsonObject &p_record, bool p_preferRelative) {
   const QPointer<MindMapEditor> guard(this);
   QPointer<LinkInsertDialog> dialog(
       new LinkInsertDialog(tr("Insert Link"), QString(), p_url, true, this));
   const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
   dialog->setUrlOnly(p_allowEmpty);
+  const QString notebookId = m_buffer.isValid() ? m_buffer.nodeId().notebookId : QString();
+  const QString baseDir =
+      p_preferRelative && m_buffer.isValid() ? m_buffer.getResourceBasePath() : QString();
+  bool prependDot = false;
+  if (auto *configMgr = m_services.get<ConfigMgr2>()) {
+    prependDot =
+        configMgr->getEditorConfig().getMarkdownEditorConfig().getPrependDotInRelativeLink();
+  }
+  dialog->setLocationSearchContext(&m_services, notebookId, baseDir, prependDot);
   const auto result = execInsertionDialog(p_insertion, dialog);
   if (!guard || !dialog || result != QDialog::Accepted || !insertionCurrent(p_insertion)) {
     return false;
@@ -1282,7 +1292,8 @@ void MindMapEditor::insertFromMimeData(const QString &p_nodeId, const QMimeData 
       }
       if (batch) {
         record.insert(QStringLiteral("hyperLink"), prepared);
-      } else if (!prepareLink(*operation, prepared, false, record)) {
+      } else if (!prepareLink(*operation, prepared, false, record,
+                              kind == InsertionKind::RelativeLink)) {
         return;
       }
     } else if (kind == InsertionKind::Attachment) {
