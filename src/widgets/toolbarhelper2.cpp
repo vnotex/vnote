@@ -28,6 +28,7 @@
 #include <core/nodeidentifier.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
+#include <core/services/snippetcoreservice.h>
 #include <core/sessionconfig.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/iconutils.h>
@@ -67,6 +68,14 @@ QString quickAccessModeSuffix(QuickAccessOpenMode p_mode) {
   default:
     return QString();
   }
+}
+
+QString resolveQuickAccessPath(const SnippetCoreService *p_snippetService, const QString &p_path) {
+  if (p_path.isEmpty() || !p_snippetService) {
+    return p_path;
+  }
+
+  return p_snippetService->applySnippetBySymbol(p_path);
 }
 
 } // namespace
@@ -357,10 +366,14 @@ void ToolBarHelper2::updateQuickAccessMenu(QMenu *p_menu) {
     auto act = p_menu->addAction(MainWindow2::tr("Quick Access Not Set"));
     act->setEnabled(false);
   } else {
+    const auto *snippetSvc = m_services.get<SnippetCoreService>();
     for (int i = 0; i < quickAccessItems.size(); ++i) {
       const auto &item = quickAccessItems[i];
-      QString displayName = PathUtils::fileName(item.m_path);
-      QString displayFullName = item.m_path + quickAccessModeSuffix(item.m_openMode);
+      const QString resolvedPath =
+          item.m_uuid.isEmpty() ? resolveQuickAccessPath(snippetSvc, item.m_path) : item.m_path;
+      const QString displayPath = resolvedPath.isEmpty() ? item.m_path : resolvedPath;
+      QString displayName = PathUtils::fileName(displayPath);
+      QString displayFullName = displayPath + quickAccessModeSuffix(item.m_openMode);
 
       auto act = p_menu->addAction(displayName);
       act->setToolTip(displayFullName);
@@ -690,7 +703,12 @@ void ToolBarHelper2::activateQuickAccessFilePath(const QString &p_file,
     return;
   }
 
+  const QString resolvedPath = resolveQuickAccessPath(m_services.get<SnippetCoreService>(), p_file);
+  if (resolvedPath.isEmpty()) {
+    return;
+  }
+
   NodeIdentifier nodeId;
-  nodeId.relativePath = p_file;
+  nodeId.relativePath = resolvedPath;
   bufferSvc->openBuffer(nodeId, p_settings);
 }

@@ -59,7 +59,9 @@ void QuickAccessPage::setupUI() {
     // Text edit.
     {
       m_quickAccessTextEdit = WidgetsFactory::createPlainTextEdit(this);
-      m_quickAccessTextEdit->setPlaceholderText(tr("One file per line: file_path, open_mode"));
+      m_quickAccessTextEdit->setPlaceholderText(
+          tr("One file per line: file_path, open_mode (snippets supported in file_path, e.g. "
+             "/path/to/%yyyy%/%MM%/%da%.md)"));
       m_quickAccessTextEdit->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
 
       cardLayout->addWidget(SettingsPageHelper::createSettingRow(

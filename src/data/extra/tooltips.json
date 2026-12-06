@@ -338,5 +338,10 @@
     "en_US": "Press Tab on a candidate in the Insert Link dialog to auto-complete it in place; completing a folder lists its children",
     "zh_CN": "在“插入链接”对话框的候选列表中按 Tab 可原地自动补全；补全文件夹时会自动列出其中的子项",
     "ko_KR": "링크 삽입 대화 상자의 후보 목록에서 Tab을 누르면 제자리에서 자동 완성되며, 폴더를 완성하면 하위 항목이 표시됩니다"
+  },
+  {
+    "en_US": "Use snippet variables like %yyyy%/%MM%/%da%.md in Quick Access file paths to jump straight to dynamic notes such as daily journals",
+    "zh_CN": "在快速访问文件路径中使用 %yyyy%/%MM%/%da%.md 等片段变量，可直接跳转到日记等动态笔记",
+    "ko_KR": "빠른 액세스 파일 경로에 %yyyy%/%MM%/%da%.md 같은 스니펫 변수를 사용하면 일일 저널과 같은 동적 노트로 바로 이동할 수 있습니다"
   }
 ]

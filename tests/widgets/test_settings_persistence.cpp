@@ -51,6 +51,7 @@ private slots:
   void test_clearingQuickAccessPersistsAnEmptyList();
   void test_reloadClearsTheBoxWhenTheConfigIsEmpty();
   void test_quickAccessRoundTripsItsItems();
+  void test_quickAccessSnippetPathsRoundTripAndClearEditedUuid();
   void test_reloadKeepsProgramRowsAboveTheAddButton();
   void test_generalPageLoadsAppNameAndRequiresRestartWhenEdited();
 
@@ -204,6 +205,44 @@ void TestSettingsPersistence::test_quickAccessRoundTripsItsItems() {
   QCOMPARE(items.size(), 2);
   QCOMPARE(items[0].m_path, QStringLiteral("/tmp/a.md"));
   QCOMPARE(items[1].m_path, QStringLiteral("/tmp/c.md"));
+}
+
+void TestSettingsPersistence::test_quickAccessSnippetPathsRoundTripAndClearEditedUuid() {
+  SessionConfig::QuickAccessItem pinned;
+  pinned.m_path = QStringLiteral("/tmp/pinned.md");
+  pinned.m_openMode = QuickAccessOpenMode::Default;
+  pinned.m_uuid = QStringLiteral("uuid-pinned");
+
+  SessionConfig::QuickAccessItem converted;
+  converted.m_path = QStringLiteral("/tmp/daily.md");
+  converted.m_openMode = QuickAccessOpenMode::Read;
+  converted.m_uuid = QStringLiteral("uuid-daily");
+
+  m_configMgr->getSessionConfig().setQuickAccessItems({pinned, converted});
+
+  QuickAccessPage page(*m_services);
+  page.load();
+
+  auto *edit = page.findChild<QPlainTextEdit *>();
+  QVERIFY(edit);
+  QVERIFY(edit->placeholderText().contains(QStringLiteral("%yyyy%")));
+
+  // Keep the first pin untouched, convert the second into a snippet path with an explicit mode.
+  edit->setPlainText(QStringLiteral("/tmp/pinned.md\n/tmp/journal/%yyyy%/%MM%/%da%.md, edit"));
+  QVERIFY(page.save());
+
+  const auto items = m_configMgr->getSessionConfig().getQuickAccessItems();
+  QCOMPARE(items.size(), 2);
+  QCOMPARE(items[0].m_path, QStringLiteral("/tmp/pinned.md"));
+  QCOMPARE(items[0].m_uuid, QStringLiteral("uuid-pinned"));
+  QCOMPARE(items[1].m_path, QStringLiteral("/tmp/journal/%yyyy%/%MM%/%da%.md"));
+  QCOMPARE(items[1].m_openMode, QuickAccessOpenMode::Edit);
+  QVERIFY(items[1].m_uuid.isEmpty());
+
+  // Reload must preserve the literal snippet expression and open mode.
+  page.load();
+  QCOMPARE(edit->toPlainText(),
+           QStringLiteral("/tmp/pinned.md\n/tmp/journal/%yyyy%/%MM%/%da%.md,edit"));
 }
 
 void TestSettingsPersistence::test_reloadKeepsProgramRowsAboveTheAddButton() {

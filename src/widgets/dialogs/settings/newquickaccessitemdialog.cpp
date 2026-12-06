@@ -25,7 +25,8 @@ void NewQuickAccessItemDialog::setupUI() {
 
   {
     m_pathInput = new LocationInputWithBrowseButton(widget);
-    m_pathInput->setPlaceholderText(tr("File path"));
+    m_pathInput->setPlaceholderText(
+        tr("File path (snippets supported, e.g. /path/to/%yyyy%/%MM%/%da%.md)"));
     m_pathInput->setBrowseType(LocationInputWithBrowseButton::File, tr("Select Quick Access File"));
     mainLayout->addRow(tr("File"), m_pathInput);
   }
