@@ -353,7 +353,6 @@ void MindMapViewWindow2::setupToolBar() {
   const auto insertionAction = [this, toolBar](const QString &p_label, const QString &p_icon) {
     auto *action =
         new QAction(ViewWindowToolBarHelper2::generateIcon(getServices(), p_icon), p_label, this);
-    action->setToolTip(p_label);
     action->setProperty("iconName", p_icon);
     toolBar->addAction(action);
     return action;

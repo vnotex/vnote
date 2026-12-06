@@ -223,6 +223,7 @@ private slots:
   void outlineRejectsUnavailable_data();
   void outlineRejectsUnavailable();
   void outlineRejectsProtectedLocking();
+  void insertionActionTooltipsReflectShortcuts();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_content, bool p_readOnly = false);
@@ -1120,6 +1121,51 @@ void TestMindMapViewWindowPrint::renderFailurePreservesState() {
   QCOMPARE(editor->toJson(), source);
   QCOMPARE(editor->selectedNodeIds(), selected);
   QCOMPARE(mapImage(*editor), expected);
+}
+
+void TestMindMapViewWindowPrint::insertionActionTooltipsReflectShortcuts() {
+  const auto buffer = openNote(QStringLiteral("insertion-tooltips.emind"), fixture());
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer);
+  QVERIFY(showWindow(window));
+
+  auto findToolButton = [&window](const QString &p_iconName) -> QToolButton * {
+    for (auto *button : window.findChildren<QToolButton *>()) {
+      auto *action = button->defaultAction();
+      if (action && action->property("iconName").toString() == p_iconName) {
+        return button;
+      }
+    }
+    return nullptr;
+  };
+
+  auto *linkButton = findToolButton(QStringLiteral("type_link_editor.svg"));
+  auto *imageButton = findToolButton(QStringLiteral("type_image_editor.svg"));
+  QVERIFY(linkButton);
+  QVERIFY(imageButton);
+
+  const auto defaultLinkKey =
+      QKeySequence(m_config->getEditorConfig().getShortcut(EditorConfig::Shortcut::TypeLink))
+          .toString(QKeySequence::NativeText);
+  QVERIFY(!defaultLinkKey.isEmpty());
+  QCOMPARE(linkButton->toolTip(), QStringLiteral("Insert Link\t%1").arg(defaultLinkKey));
+  QCOMPARE(imageButton->toolTip(), QStringLiteral("Insert Image"));
+
+  auto &editorConfig = m_config->getEditorConfig();
+  auto configJson = editorConfig.toJson();
+  auto coreJson = configJson.value(QStringLiteral("core")).toObject();
+  auto shortcuts = coreJson.value(QStringLiteral("shortcuts")).toObject();
+  shortcuts.insert(QStringLiteral("TypeLink"), QString());
+  shortcuts.insert(QStringLiteral("TypeImage"), QStringLiteral("Ctrl+Shift+I"));
+  coreJson.insert(QStringLiteral("shortcuts"), shortcuts);
+  configJson.insert(QStringLiteral("core"), coreJson);
+  editorConfig.fromJson(configJson);
+  window.handleEditorConfigChange();
+
+  const auto customImageKey =
+      QKeySequence(QStringLiteral("Ctrl+Shift+I")).toString(QKeySequence::NativeText);
+  QCOMPARE(linkButton->toolTip(), QStringLiteral("Insert Link"));
+  QCOMPARE(imageButton->toolTip(), QStringLiteral("Insert Image\t%1").arg(customImageKey));
 }
 } // namespace tests
 
