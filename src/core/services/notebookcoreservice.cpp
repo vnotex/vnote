@@ -616,13 +616,23 @@ QString NotebookCoreService::getNodePathById(const QString &p_notebookId,
   return cstrToQString(path);
 }
 
-bool NotebookCoreService::unindexNode(const QString &p_notebookId, const QString &p_nodePath) {
+bool NotebookCoreService::unindexNode(const QString &p_notebookId, const QString &p_nodePath,
+                                      VxCoreError *p_outErr) {
+  if (p_outErr) {
+    *p_outErr = VXCORE_OK;
+  }
   if (!checkContext()) {
+    if (p_outErr) {
+      *p_outErr = VXCORE_ERR_NOT_INITIALIZED;
+    }
     return false;
   }
 
   VxCoreError err = vxcore_node_unindex(m_context, p_notebookId.toUtf8().constData(),
                                         p_nodePath.toUtf8().constData());
+  if (p_outErr) {
+    *p_outErr = err;
+  }
   if (err != VXCORE_OK) {
     qWarning() << "unindexNode failed:" << QString::fromUtf8(vxcore_error_message(err))
                << "notebookId:" << p_notebookId << "nodePath:" << p_nodePath;

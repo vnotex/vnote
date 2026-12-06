@@ -83,6 +83,10 @@ private slots:
   // NotebookNodeController phantom handling in paste / pin (now-fixes).
   void testControllerPastePhantomSourceRoutesToRemoval();
   void testControllerPinPhantomRoutesToRemoval();
+  void testExternalVxJsonRemovalSuppressesMissingPrompt();
+  void testControllerConfirmWhenAlreadyRemovedExternallyNoErrorNoWrite();
+  void testControllerConfirmMissingFolderWithoutChildVxJson();
+  void testControllerOpenStaleExternallyRemovedFileRefreshesParent();
 
 private:
   // Create a fresh file in the notebook, then delete its on-disk content while
@@ -835,6 +839,231 @@ void TestMissingNodesQt::testControllerPinPhantomRoutesToRemoval() {
   QCOMPARE(removalIds.size(), 1);
   QCOMPARE(removalIds.first().relativePath, badRel);
   QCOMPARE(configMgr.getSessionConfig().getQuickAccessItems().size(), before);
+}
+
+void TestMissingNodesQt::testExternalVxJsonRemovalSuppressesMissingPrompt() {
+  const QString folder = QStringLiteral("syncf");
+  QVERIFY(!m_notebookService->createFolder(m_notebookId, QString(), folder).isEmpty());
+  QVERIFY(!m_notebookService->createFile(m_notebookId, folder, QStringLiteral("a.md")).isEmpty());
+  QVERIFY(!m_notebookService->createFile(m_notebookId, folder, QStringLiteral("b.md")).isEmpty());
+  QVERIFY(
+      !m_notebookService->createFile(m_notebookId, folder, QStringLiteral("keep.md")).isEmpty());
+
+  ServiceLocator services;
+  services.registerService<NotebookCoreService>(m_notebookService);
+  NotebookNodeModel model(services);
+  model.setNotebookId(m_notebookId);
+  NotebookNodeController controller(services);
+  controller.setModel(&model);
+  model.fetchMore(QModelIndex());
+  model.reloadNode(NodeIdentifier{m_notebookId, folder});
+
+  // Simulate PC A deleting a.md and b.md on disk and updating syncf/vx.json.
+  QVERIFY(QFile::remove(
+      m_coreService->getResolvedPath(m_notebookId, folder + QStringLiteral("/a.md"))));
+  QVERIFY(QFile::remove(
+      m_coreService->getResolvedPath(m_notebookId, folder + QStringLiteral("/b.md"))));
+
+  const QString vxJsonPath = m_notebookService->buildAbsolutePath(m_notebookId, QString()) +
+                             QStringLiteral("/vx_notebook/contents/%1/vx.json").arg(folder);
+  QFile cfgIn(vxJsonPath);
+  QVERIFY(cfgIn.open(QIODevice::ReadOnly));
+  QJsonObject obj = QJsonDocument::fromJson(cfgIn.readAll()).object();
+  cfgIn.close();
+  QJsonArray keptFiles;
+  for (const QJsonValue &v : obj.value(QStringLiteral("files")).toArray()) {
+    const QString name = v.toObject().value(QStringLiteral("name")).toString();
+    if (name == QStringLiteral("keep.md")) {
+      keptFiles.append(v);
+    }
+  }
+  obj.insert(QStringLiteral("files"), keptFiles);
+  QFile cfgOut(vxJsonPath);
+  QVERIFY(cfgOut.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  cfgOut.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+  cfgOut.close();
+
+  int modelMissingEmits = 0;
+  int controllerRemovalEmits = 0;
+  QObject::connect(&model, &NotebookNodeModel::missingNodesDetected, &model,
+                   [&](const QList<NodeIdentifier> &) { ++modelMissingEmits; });
+  QObject::connect(&controller, &NotebookNodeController::missingNodeRemovalRequested, &controller,
+                   [&](const QList<NodeIdentifier> &) { ++controllerRemovalEmits; });
+
+  model.reloadNode(NodeIdentifier{m_notebookId, folder});
+  QCOMPARE(modelMissingEmits, 0);
+  QCOMPARE(controllerRemovalEmits, 0);
+
+  VxCoreError err = VXCORE_ERR_UNKNOWN;
+  const auto listing = m_notebookService->listFolderChildren(m_notebookId, folder, &err);
+  QCOMPARE(err, VXCORE_OK);
+  QCOMPARE(listing.m_files.size(), 1);
+  QCOMPARE(listing.m_files.first().m_name, QStringLiteral("keep.md"));
+}
+
+void TestMissingNodesQt::testControllerConfirmWhenAlreadyRemovedExternallyNoErrorNoWrite() {
+  const QString folder = QStringLiteral("racef");
+  QVERIFY(!m_notebookService->createFolder(m_notebookId, QString(), folder).isEmpty());
+  const QString relA = makePhantomFileIn(folder, QStringLiteral("a.md"));
+  QVERIFY(!relA.isEmpty());
+  QVERIFY(
+      !m_notebookService->createFile(m_notebookId, folder, QStringLiteral("keep.md")).isEmpty());
+
+  ServiceLocator services;
+  services.registerService<NotebookCoreService>(m_notebookService);
+  NotebookNodeModel model(services);
+  model.setNotebookId(m_notebookId);
+  NotebookNodeController controller(services);
+  controller.setModel(&model);
+  model.fetchMore(QModelIndex());
+  model.reloadNode(NodeIdentifier{m_notebookId, folder});
+
+  // Simulate PC A's vx.json arriving while the confirmation dialog is open.
+  const QString vxJsonPath = m_notebookService->buildAbsolutePath(m_notebookId, QString()) +
+                             QStringLiteral("/vx_notebook/contents/%1/vx.json").arg(folder);
+  QFile cfgIn(vxJsonPath);
+  QVERIFY(cfgIn.open(QIODevice::ReadOnly));
+  QJsonObject obj = QJsonDocument::fromJson(cfgIn.readAll()).object();
+  cfgIn.close();
+  QJsonArray keptFiles;
+  for (const QJsonValue &v : obj.value(QStringLiteral("files")).toArray()) {
+    if (v.toObject().value(QStringLiteral("name")).toString() == QStringLiteral("keep.md")) {
+      keptFiles.append(v);
+    }
+  }
+  obj.insert(QStringLiteral("files"), keptFiles);
+  const QByteArray syncedBytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+  QFile cfgOut(vxJsonPath);
+  QVERIFY(cfgOut.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  cfgOut.write(syncedBytes);
+  cfgOut.close();
+
+  int errorEmits = 0;
+  QObject::connect(&controller, &NotebookNodeController::errorOccurred, &controller,
+                   [&](const QString &, const QString &) { ++errorEmits; });
+
+  controller.handleMissingRemovalConfirmed({NodeIdentifier{m_notebookId, relA}});
+  QCOMPARE(errorEmits, 0);
+
+  // vx.json on disk must NOT have been rewritten.
+  QFile cfgVerify(vxJsonPath);
+  QVERIFY(cfgVerify.open(QIODevice::ReadOnly));
+  QCOMPARE(cfgVerify.readAll(), syncedBytes);
+  cfgVerify.close();
+  // Verify the model itself refreshed to show only keep.md.
+  const QModelIndex folderIdx = model.indexFromNodeId(NodeIdentifier{m_notebookId, folder});
+  QVERIFY(folderIdx.isValid());
+  QCOMPARE(model.rowCount(folderIdx), 1);
+  QCOMPARE(model.data(model.index(0, 0, folderIdx), Qt::DisplayRole).toString(),
+           QStringLiteral("keep.md"));
+}
+
+void TestMissingNodesQt::testControllerConfirmMissingFolderWithoutChildVxJson() {
+  const QString parent = QStringLiteral("broken_parent");
+  const QString child = QStringLiteral("broken_dir");
+  const QString relFolder = parent + QLatin1Char('/') + child;
+  QVERIFY(!m_notebookService->createFolder(m_notebookId, QString(), parent).isEmpty());
+  QVERIFY(!m_notebookService->createFolder(m_notebookId, parent, child).isEmpty());
+  QVERIFY(
+      !m_notebookService->createFile(m_notebookId, relFolder, QStringLiteral("x.md")).isEmpty());
+
+  ServiceLocator services;
+  services.registerService<NotebookCoreService>(m_notebookService);
+  NotebookNodeModel model(services);
+  model.setNotebookId(m_notebookId);
+  NotebookNodeController controller(services);
+  controller.setModel(&model);
+  model.fetchMore(QModelIndex());
+  model.reloadNode(NodeIdentifier{m_notebookId, parent});
+
+  // Delete both folder content AND its child vx.json, leaving parent vx.json intact.
+  const QString nbRoot = m_notebookService->buildAbsolutePath(m_notebookId, QString());
+  QVERIFY(QDir(nbRoot + QLatin1Char('/') + relFolder).removeRecursively());
+  QVERIFY(
+      QFile::remove(nbRoot + QStringLiteral("/vx_notebook/contents/%1/vx.json").arg(relFolder)));
+
+  int errorEmits = 0;
+  int removalEmits = 0;
+  QList<NodeIdentifier> lastRemovalIds;
+  QObject::connect(&controller, &NotebookNodeController::errorOccurred, &controller,
+                   [&](const QString &, const QString &) { ++errorEmits; });
+  QObject::connect(&controller, &NotebookNodeController::missingNodeRemovalRequested, &controller,
+                   [&](const QList<NodeIdentifier> &ids) {
+                     ++removalEmits;
+                     lastRemovalIds = ids;
+                   });
+
+  // Reload parent after deletion: detects relFolder as missing and clears its child cache.
+  model.reloadNode(NodeIdentifier{m_notebookId, parent});
+  QCOMPARE(removalEmits, 1);
+  QCOMPARE(lastRemovalIds.size(), 1);
+  QCOMPARE(lastRemovalIds.first().relativePath, relFolder);
+
+  // Confirming with child vx.json absent from disk and cache must unindex cleanly.
+  removalEmits = 0;
+  controller.handleMissingRemovalConfirmed({NodeIdentifier{m_notebookId, relFolder}});
+  QCOMPARE(errorEmits, 0);
+  QCOMPARE(removalEmits, 0);
+  QVERIFY(!model.indexFromNodeId(NodeIdentifier{m_notebookId, relFolder}).isValid());
+  const QModelIndex parentIdx = model.indexFromNodeId(NodeIdentifier{m_notebookId, parent});
+  QVERIFY(parentIdx.isValid());
+  QCOMPARE(model.rowCount(parentIdx), 0);
+}
+
+void TestMissingNodesQt::testControllerOpenStaleExternallyRemovedFileRefreshesParent() {
+  const QString folder = QStringLiteral("stale_open");
+  QVERIFY(!m_notebookService->createFolder(m_notebookId, QString(), folder).isEmpty());
+  QVERIFY(
+      !m_notebookService->createFile(m_notebookId, folder, QStringLiteral("gone.md")).isEmpty());
+  QVERIFY(
+      !m_notebookService->createFile(m_notebookId, folder, QStringLiteral("stay.md")).isEmpty());
+
+  ServiceLocator services;
+  services.registerService<NotebookCoreService>(m_notebookService);
+  NotebookNodeModel model(services);
+  model.setNotebookId(m_notebookId);
+  NotebookNodeController controller(services);
+  controller.setModel(&model);
+  model.fetchMore(QModelIndex());
+  model.reloadNode(NodeIdentifier{m_notebookId, folder});
+
+  // Externally delete gone.md from both disk and vx.json without reloading model yet.
+  const QString relGone = folder + QStringLiteral("/gone.md");
+  QVERIFY(QFile::remove(m_coreService->getResolvedPath(m_notebookId, relGone)));
+  const QString vxJsonPath = m_notebookService->buildAbsolutePath(m_notebookId, QString()) +
+                             QStringLiteral("/vx_notebook/contents/%1/vx.json").arg(folder);
+  QFile cfgIn(vxJsonPath);
+  QVERIFY(cfgIn.open(QIODevice::ReadOnly));
+  QJsonObject obj = QJsonDocument::fromJson(cfgIn.readAll()).object();
+  cfgIn.close();
+  QJsonArray keptFiles;
+  for (const QJsonValue &v : obj.value(QStringLiteral("files")).toArray()) {
+    if (v.toObject().value(QStringLiteral("name")).toString() == QStringLiteral("stay.md")) {
+      keptFiles.append(v);
+    }
+  }
+  obj.insert(QStringLiteral("files"), keptFiles);
+  QFile cfgOut(vxJsonPath);
+  QVERIFY(cfgOut.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  cfgOut.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+  cfgOut.close();
+
+  int activated = 0;
+  int removalEmits = 0;
+  QObject::connect(&controller, &NotebookNodeController::nodeActivated, &controller,
+                   [&](const NodeIdentifier &, const FileOpenSettings &) { ++activated; });
+  QObject::connect(&controller, &NotebookNodeController::missingNodeRemovalRequested, &controller,
+                   [&](const QList<NodeIdentifier> &) { ++removalEmits; });
+
+  controller.openNodes({NodeIdentifier{m_notebookId, relGone}});
+  QCOMPARE(activated, 0);
+  QCOMPARE(removalEmits, 0);
+
+  const QModelIndex folderIdx = model.indexFromNodeId(NodeIdentifier{m_notebookId, folder});
+  QVERIFY(folderIdx.isValid());
+  QCOMPARE(model.rowCount(folderIdx), 1);
+  QCOMPARE(model.data(model.index(0, 0, folderIdx), Qt::DisplayRole).toString(),
+           QStringLiteral("stay.md"));
 }
 
 } // namespace tests

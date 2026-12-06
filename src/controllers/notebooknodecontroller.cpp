@@ -1606,8 +1606,11 @@ void NotebookNodeController::handleRemoveConfirmed(const QList<NodeIdentifier> &
 
     NodeIdentifier parentId = getParentFolder(nodeId);
     parentsToReload.insert(parentId);
-    // Use unindexNode to remove from metadata without deleting files on disk
-    if (!notebookService->unindexNode(nodeId.notebookId, nodeId.relativePath)) {
+    // Use unindexNode to remove from metadata without deleting files on disk.
+    // Treat VXCORE_ERR_NOT_FOUND as already removed (e.g. external vx.json sync).
+    VxCoreError unindexErr = VXCORE_OK;
+    if (!notebookService->unindexNode(nodeId.notebookId, nodeId.relativePath, &unindexErr) &&
+        unindexErr != VXCORE_ERR_NOT_FOUND) {
       emit errorOccurred(tr("Error"), tr("Failed to remove from notebook."));
     }
   }
@@ -1694,6 +1697,12 @@ void NotebookNodeController::handleMissingRemovalConfirmed(const QList<NodeIdent
       // Node reappeared on disk — do NOT unindex it.
       continue;
     }
+    if (revErr == VXCORE_ERR_NOT_FOUND) {
+      // Already removed from vx.json externally (e.g. cloud sync) while the
+      // prompt was open. Just reload the parent so the tree drops the row.
+      parentsToReload.insert(getParentFolder(nodeId));
+      continue;
+    }
 
     notifyBeforeNodeOperation(nodeId, QStringLiteral("remove"));
 
@@ -1702,7 +1711,9 @@ void NotebookNodeController::handleMissingRemovalConfirmed(const QList<NodeIdent
     // Metadata-only removal; disk content is never deleted. Unindexing a folder
     // cascades in vxcore (its whole subtree drops out of the navigable index),
     // so a batch of the reported ids is sufficient — no descendant enumeration.
-    if (!notebookService->unindexNode(nodeId.notebookId, nodeId.relativePath)) {
+    VxCoreError unindexErr = VXCORE_OK;
+    if (!notebookService->unindexNode(nodeId.notebookId, nodeId.relativePath, &unindexErr) &&
+        unindexErr != VXCORE_ERR_NOT_FOUND) {
       emit errorOccurred(tr("Error"), tr("Failed to remove from notebook."));
     }
   }
@@ -1783,6 +1794,7 @@ void NotebookNodeController::openNodes(const QList<NodeIdentifier> &p_ids, bool 
   // (T7) is therefore only a safety net. The authoritative file-open detection
   // is this getFileInfo PREFLIGHT.
   QList<NodeIdentifier> missingFileIds;
+  QSet<NodeIdentifier> staleParentsToReload;
 
   for (const auto &id : p_ids) {
     NoteOpenTrace perf("explorer.open_node");
@@ -1826,6 +1838,11 @@ void NotebookNodeController::openNodes(const QList<NodeIdentifier> &p_ids, bool 
         perf.checkpoint("missing_file");
         continue;
       }
+      if (preflightErr == VXCORE_ERR_NOT_FOUND) {
+        // Already removed from vx.json externally; refresh parent instead of activating.
+        staleParentsToReload.insert(getParentFolder(id));
+        continue;
+      }
     }
 
     FileOpenSettings settings;
@@ -1834,6 +1851,14 @@ void NotebookNodeController::openNodes(const QList<NodeIdentifier> &p_ids, bool 
     perf.checkpoint("activation_begin");
     emit nodeActivated(id, settings);
     perf.checkpoint("activation_returned");
+  }
+
+  if (!staleParentsToReload.isEmpty()) {
+    if (auto *nbModel = dynamic_cast<NotebookNodeModel *>(m_model)) {
+      for (const NodeIdentifier &parentId : staleParentsToReload) {
+        nbModel->reloadNode(parentId);
+      }
+    }
   }
 
   // After the loop, surface the (suppression-filtered) phantom files as ONE
@@ -1956,6 +1981,7 @@ void NotebookNodeController::pinNodesToQuickAccess(const QList<NodeIdentifier> &
   // Phantom nodes (indexed but content gone on disk): never pinned, collected
   // for a single batch missing-removal prompt after the loop.
   QList<NodeIdentifier> missingPinIds;
+  QSet<NodeIdentifier> staleParentsToReload;
 
   for (const auto &id : p_ids) {
     QString absolutePath = notebookSvc->buildAbsolutePath(id.notebookId, id.relativePath);
@@ -1979,6 +2005,7 @@ void NotebookNodeController::pinNodesToQuickAccess(const QList<NodeIdentifier> &
     }
 
     // Look up UUID from file info.
+    const NodeInfo nodeInfo = getNodeInfo(id);
     QString uuid;
     VxCoreError pinErr = VXCORE_OK;
     QJsonObject fileInfo = notebookSvc->getFileInfo(id.notebookId, id.relativePath, &pinErr);
@@ -1986,6 +2013,12 @@ void NotebookNodeController::pinNodesToQuickAccess(const QList<NodeIdentifier> &
       // Phantom: indexed but content deleted on disk. Do NOT pin a blank-UUID
       // entry; route it to the batch missing-removal prompt instead.
       missingPinIds.append(id);
+      continue;
+    }
+    if (pinErr == VXCORE_ERR_NOT_FOUND && !(nodeInfo.isValid() && nodeInfo.isExternal)) {
+      // Indexed node was removed from vx.json externally; refresh parent and skip pinning.
+      staleParentsToReload.insert(getParentFolder(id));
+      ++failures;
       continue;
     }
     if (!fileInfo.isEmpty() && fileInfo.contains(QLatin1String(vxcore::kJsonKeyId))) {
@@ -2002,6 +2035,13 @@ void NotebookNodeController::pinNodesToQuickAccess(const QList<NodeIdentifier> &
 
   if (pinned > 0) {
     sessionConfig.setQuickAccessItems(items);
+  }
+  if (!staleParentsToReload.isEmpty()) {
+    if (auto *nbModel = dynamic_cast<NotebookNodeModel *>(m_model)) {
+      for (const NodeIdentifier &parentId : staleParentsToReload) {
+        nbModel->reloadNode(parentId);
+      }
+    }
   }
 
   if (failures > 0) {

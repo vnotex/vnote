@@ -325,7 +325,8 @@ public:
 
   // Remove a node (file or folder) from the notebook index.
   // Files remain on disk - only metadata is removed.
-  bool unindexNode(const QString &p_notebookId, const QString &p_nodePath);
+  bool unindexNode(const QString &p_notebookId, const QString &p_nodePath,
+                   VxCoreError *p_outErr = nullptr);
 
   // Recycle bin operations (bundled notebooks only).
   QString getRecycleBinPath(const QString &p_notebookId) const;
