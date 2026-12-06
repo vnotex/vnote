@@ -23,7 +23,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
@@ -45,6 +44,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextEdit>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -68,6 +68,7 @@
 #include <core/services/notebookiogate.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <core/sessionconfig.h>
+#include <core/theme.h>
 #include <vxcore/vxcore.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/imagesizedialog.h>
@@ -3345,12 +3346,22 @@ void TestMindMapEditor::nodeNoteWidgetDisplaysAndUpdates() {
   const auto content = QByteArrayLiteral(R"({
     "schemaVersion":1,"rootId":"r","nodes":[
       {"id":"r","topic":"Root","children":["a","b","c"]},
-      {"id":"a","topic":"WithNote","note":"<b>Hello</b>\nSecond line"},
+      {"id":"a","topic":"WithNote","note":"<b>Hello</b>\nA few things to check before leaving"},
       {"id":"b","topic":"BlankNote","note":"   \n\t  "},
       {"id":"c","topic":"NoNote"}],
     "crossLinks":[]})");
   const auto buffer = openNote(QStringLiteral("node-note.mmm"), content);
   MindMapEditor editor(*m_services, buffer);
+  // Exercise real bundled light and dark theme stylesheets (including QAbstractScrollArea border
+  // and the nodeWidgetScrollArea / mindMapNodeNoteWidget overrides).
+  const QString themesRoot =
+      QStringLiteral(QT_TESTCASE_SOURCEDIR) + QStringLiteral("/../../src/data/extra/themes/");
+  std::unique_ptr<Theme> lightTheme(Theme::fromFolder(themesRoot + QStringLiteral("pure")));
+  std::unique_ptr<Theme> darkTheme(
+      Theme::fromFolder(themesRoot + QStringLiteral("everforest-dark")));
+  QVERIFY(lightTheme);
+  QVERIFY(darkTheme);
+  editor.setStyleSheet(lightTheme->fetchQtStyleSheet());
   QVERIFY(editor.loadContent(buffer.getContentRaw()));
   auto *view = showEditor(editor);
   QVERIFY(view);
@@ -3366,27 +3377,40 @@ void TestMindMapEditor::nodeNoteWidgetDisplaysAndUpdates() {
   QCoreApplication::processEvents();
   QVERIFY(!editor.nodeWidget());
 
-  // Non-empty note renders as plain text without stealing canvas focus.
+  // Non-empty note renders as readable plain text without stealing focus or spurious scrollbars.
   QVERIFY(editor.selectNode(QStringLiteral("a")));
   QTRY_VERIFY(editor.nodeWidget());
-  const QPointer<QLabel> label(qobject_cast<QLabel *>(editor.nodeWidget()));
-  QVERIFY(label);
-  QCOMPARE(label->objectName(), QStringLiteral("mindMapNodeNoteWidget"));
-  QCOMPARE(label->textFormat(), Qt::PlainText);
-  QCOMPARE(label->text(), QStringLiteral("<b>Hello</b>\nSecond line"));
-  QVERIFY(label->wordWrap());
-  QVERIFY(label->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
-  QTRY_VERIFY(label->isVisible());
+  const QPointer<QTextEdit> noteEdit(qobject_cast<QTextEdit *>(editor.nodeWidget()));
+  QVERIFY(noteEdit);
+  QCOMPARE(noteEdit->objectName(), QStringLiteral("mindMapNodeNoteWidget"));
+  QVERIFY(noteEdit->isReadOnly());
+  QCOMPARE(noteEdit->toPlainText(),
+           QStringLiteral("<b>Hello</b>\nA few things to check before leaving"));
+  QCOMPARE(noteEdit->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+  QTRY_VERIFY(noteEdit->isVisible());
   QCOMPARE(QApplication::focusWidget(), static_cast<QWidget *>(view));
+  QCOMPARE(noteEdit->verticalScrollBar()->maximum(), 0);
+  auto *outerScroll = editor.findChild<QScrollArea *>(QStringLiteral("nodeWidgetScrollArea"));
+  QVERIFY(outerScroll);
+  QCOMPARE(outerScroll->horizontalScrollBar()->maximum(), 0);
+  QCOMPARE(outerScroll->verticalScrollBar()->maximum(), 0);
+  QVERIFY(noteEdit->width() >= 200);
 
-  // Palette changes propagate to the active note widget.
+  // Live theme switch + palette update keeps readable sizing with no spurious scrollbars.
+  editor.setStyleSheet(darkTheme->fetchQtStyleSheet());
   QPalette customPalette = editor.palette();
   const QColor customFg(17, 134, 92);
-  customPalette.setColor(QPalette::WindowText, customFg);
+  customPalette.setColor(QPalette::Text, customFg);
   editor.setPalette(customPalette);
-  QCOMPARE(label->palette().color(QPalette::WindowText), customFg);
+  QCoreApplication::processEvents();
+  QCOMPARE(noteEdit->palette().color(QPalette::Text), customFg);
+  QCOMPARE(noteEdit->viewport()->palette().color(QPalette::Text), customFg);
+  QCOMPARE(noteEdit->verticalScrollBar()->maximum(), 0);
+  QCOMPARE(outerScroll->horizontalScrollBar()->maximum(), 0);
+  QCOMPARE(outerScroll->verticalScrollBar()->maximum(), 0);
 
-  // In-place update for non-empty -> non-empty keeps the same label instance and scrolls long text.
+  // In-place update for non-empty -> non-empty keeps the same widget instance and scrolls long text
+  // vertically inside the note widget without horizontal scrolling.
   QStringList longLines;
   for (int i = 0; i < 60; ++i) {
     longLines.append(
@@ -3398,11 +3422,10 @@ void TestMindMapEditor::nodeNoteWidgetDisplaysAndUpdates() {
                             QJsonDocument(QJsonObject{{QStringLiteral("note"), longNote}})
                                 .toJson(QJsonDocument::Compact)));
   QCoreApplication::processEvents();
-  QCOMPARE(editor.nodeWidget(), static_cast<QWidget *>(label.data()));
-  QCOMPARE(label->text(), longNote);
-  auto *scroll = editor.findChild<QScrollArea *>(QStringLiteral("nodeWidgetScrollArea"));
-  QVERIFY(scroll);
-  QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+  QCOMPARE(editor.nodeWidget(), static_cast<QWidget *>(noteEdit.data()));
+  QCOMPARE(noteEdit->toPlainText(), longNote);
+  QTRY_VERIFY(noteEdit->verticalScrollBar()->maximum() > 0);
+  QCOMPARE(noteEdit->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
 
   // Clearing the note retires the widget; undo restores it.
   QVERIFY(editor.updateNode(QStringLiteral("a"),
@@ -3411,9 +3434,9 @@ void TestMindMapEditor::nodeNoteWidgetDisplaysAndUpdates() {
   QTRY_VERIFY(!editor.nodeWidget());
   QVERIFY(editor.undo());
   QTRY_VERIFY(editor.nodeWidget());
-  auto *restored = qobject_cast<QLabel *>(editor.nodeWidget());
+  auto *restored = qobject_cast<QTextEdit *>(editor.nodeWidget());
   QVERIFY(restored);
-  QCOMPARE(restored->text(), longNote);
+  QCOMPARE(restored->toPlainText(), longNote);
 
   // Adding a note to a previously note-less selected node creates the widget.
   QVERIFY(editor.selectNode(QStringLiteral("c")));
@@ -3423,9 +3446,9 @@ void TestMindMapEditor::nodeNoteWidgetDisplaysAndUpdates() {
       QJsonDocument(QJsonObject{{QStringLiteral("note"), QStringLiteral("Added note")}})
           .toJson(QJsonDocument::Compact)));
   QTRY_VERIFY(editor.nodeWidget());
-  auto *added = qobject_cast<QLabel *>(editor.nodeWidget());
+  auto *added = qobject_cast<QTextEdit *>(editor.nodeWidget());
   QVERIFY(added);
-  QCOMPARE(added->text(), QStringLiteral("Added note"));
+  QCOMPARE(added->toPlainText(), QStringLiteral("Added note"));
 
   // Read-only mode still displays node notes.
   const auto roBuffer = openNote(QStringLiteral("node-note-ro.mmm"), content, true);
@@ -3434,9 +3457,10 @@ void TestMindMapEditor::nodeNoteWidgetDisplaysAndUpdates() {
   QVERIFY(showEditor(roEditor));
   QVERIFY(roEditor.selectNode(QStringLiteral("a")));
   QTRY_VERIFY(roEditor.nodeWidget());
-  auto *roLabel = qobject_cast<QLabel *>(roEditor.nodeWidget());
-  QVERIFY(roLabel);
-  QCOMPARE(roLabel->text(), QStringLiteral("<b>Hello</b>\nSecond line"));
+  auto *roEdit = qobject_cast<QTextEdit *>(roEditor.nodeWidget());
+  QVERIFY(roEdit);
+  QCOMPARE(roEdit->toPlainText(),
+           QStringLiteral("<b>Hello</b>\nA few things to check before leaving"));
 }
 
 void TestMindMapEditor::nodeNoteWidgetLifecycleAndProtection() {
@@ -3468,14 +3492,16 @@ void TestMindMapEditor::nodeNoteWidgetLifecycleAndProtection() {
   QVERIFY(drainedDuringLoad);
   QVERIFY(showEditor(editor));
   QTRY_VERIFY(editor.nodeWidget());
-  QCOMPARE(qobject_cast<QLabel *>(editor.nodeWidget())->text(), QStringLiteral("First note"));
+  QCOMPARE(qobject_cast<QTextEdit *>(editor.nodeWidget())->toPlainText(),
+           QStringLiteral("First note"));
 
   // Invalid load retires the existing note widget.
   QVERIFY(!editor.loadContent(QByteArrayLiteral("{not valid json")));
   QTRY_VERIFY(!editor.nodeWidget());
   QVERIFY(editor.loadContent(firstBuffer.getContentRaw()));
   QTRY_VERIFY(editor.nodeWidget());
-  QCOMPARE(qobject_cast<QLabel *>(editor.nodeWidget())->text(), QStringLiteral("First note"));
+  QCOMPARE(qobject_cast<QTextEdit *>(editor.nodeWidget())->toPlainText(),
+           QStringLiteral("First note"));
 
   // Replacing the buffer retires the old note widget; loading the replacement with the same node ID
   // shows only the replacement note.
@@ -3485,7 +3511,8 @@ void TestMindMapEditor::nodeNoteWidgetLifecycleAndProtection() {
   QTRY_VERIFY(!editor.nodeWidget());
   QVERIFY(editor.loadContent(secondBuffer.getContentRaw()));
   QTRY_VERIFY(editor.nodeWidget());
-  QCOMPARE(qobject_cast<QLabel *>(editor.nodeWidget())->text(), QStringLiteral("Second note"));
+  QCOMPARE(qobject_cast<QTextEdit *>(editor.nodeWidget())->toPlainText(),
+           QStringLiteral("Second note"));
 
   // Protected locking retires the note widget, prevents queued recreation while locked,
   // and cancelling locking restores it without reselection.
@@ -3496,7 +3523,7 @@ void TestMindMapEditor::nodeNoteWidgetLifecycleAndProtection() {
   QVERIFY(protectedEditor.loadContent(protectedBuffer.getContentRaw()));
   QVERIFY(showEditor(protectedEditor));
   QTRY_VERIFY(protectedEditor.nodeWidget());
-  QCOMPARE(qobject_cast<QLabel *>(protectedEditor.nodeWidget())->text(),
+  QCOMPARE(qobject_cast<QTextEdit *>(protectedEditor.nodeWidget())->toPlainText(),
            QStringLiteral("Secret note"));
 
   QVERIFY(m_buffers->beginProtectedLocking());
@@ -3506,7 +3533,7 @@ void TestMindMapEditor::nodeNoteWidgetLifecycleAndProtection() {
 
   m_buffers->cancelProtectedLocking();
   QTRY_VERIFY(protectedEditor.nodeWidget());
-  QCOMPARE(qobject_cast<QLabel *>(protectedEditor.nodeWidget())->text(),
+  QCOMPARE(qobject_cast<QTextEdit *>(protectedEditor.nodeWidget())->toPlainText(),
            QStringLiteral("Secret note"));
 }
 

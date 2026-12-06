@@ -12,7 +12,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLabel>
 #include <QMenu>
 #include <QMimeData>
 #include <QMimeDatabase>
@@ -20,7 +19,13 @@
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScopeGuard>
+#include <QScrollBar>
+#include <QStyle>
+#include <QTextDocument>
+#include <QTextEdit>
+#include <QTextOption>
 #include <QUrl>
+#include <QtMath>
 
 #include <memory>
 #include <stdexcept>
@@ -49,7 +54,9 @@
 using namespace vnotex;
 
 namespace {
-constexpr int c_maxNodeNoteWidgetWidth = 360;
+constexpr int c_maxNodeNoteWidgetWidth = 480;
+constexpr int c_maxNodeNoteWidgetHeight = 320;
+constexpr qreal c_nodeNoteDocumentMargin = 6.0;
 
 QString nodeNote(const m3::qt::MindMapEditor &p_editor, const QString &p_nodeId) {
   if (p_nodeId.isEmpty()) {
@@ -61,6 +68,96 @@ QString nodeNote(const m3::qt::MindMapEditor &p_editor, const QString &p_nodeId)
   }
   return QJsonDocument::fromJson(record).object().value(QStringLiteral("note")).toString();
 }
+
+class NodeNoteWidget final : public QTextEdit {
+public:
+  NodeNoteWidget() {
+    setObjectName(QStringLiteral("mindMapNodeNoteWidget"));
+    setReadOnly(true);
+    setFrameShape(QFrame::NoFrame);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    setAcceptRichText(false);
+    viewport()->setAutoFillBackground(false);
+    document()->setDocumentMargin(c_nodeNoteDocumentMargin);
+    setMaximumSize(c_maxNodeNoteWidgetWidth, c_maxNodeNoteWidgetHeight);
+    auto policy = sizePolicy();
+    policy.setHeightForWidth(true);
+    setSizePolicy(policy);
+  }
+
+  void setNoteText(const QString &p_note) {
+    setPlainText(p_note);
+    invalidateSizeHint();
+  }
+
+  QSize sizeHint() const override {
+    if (!m_cachedSizeHint.isValid()) {
+      const QSize measured = measureDocument(c_maxNodeNoteWidgetWidth);
+      int width = measured.width();
+      int height = measured.height();
+      if (height > c_maxNodeNoteWidgetHeight) {
+        const int scrollbar = style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this);
+        width = qMin(c_maxNodeNoteWidgetWidth, width + scrollbar);
+        height = c_maxNodeNoteWidgetHeight;
+      }
+      m_cachedSizeHint = QSize(qMax(1, width), qMax(1, height));
+    }
+    return m_cachedSizeHint;
+  }
+
+  QSize minimumSizeHint() const override {
+    const QSize hint = sizeHint();
+    const int minHeight = qCeil(fontMetrics().lineSpacing() + 2 * c_nodeNoteDocumentMargin) + 2;
+    return QSize(qMin(hint.width(), 120), qMin(hint.height(), minHeight));
+  }
+
+  bool hasHeightForWidth() const override { return true; }
+
+  int heightForWidth(int p_width) const override {
+    const int targetWidth = qBound(1, p_width, c_maxNodeNoteWidgetWidth);
+    const QSize measured = measureDocument(targetWidth);
+    return qMin(measured.height(), c_maxNodeNoteWidgetHeight);
+  }
+
+protected:
+  void changeEvent(QEvent *p_event) override {
+    QTextEdit::changeEvent(p_event);
+    switch (p_event->type()) {
+    case QEvent::FontChange:
+    case QEvent::ApplicationFontChange:
+    case QEvent::StyleChange:
+      document()->setDefaultFont(font());
+      invalidateSizeHint();
+      break;
+    default:
+      break;
+    }
+  }
+
+private:
+  void invalidateSizeHint() {
+    m_cachedSizeHint = QSize();
+    updateGeometry();
+  }
+
+  QSize measureDocument(int p_maxWidth) const {
+    QTextDocument doc;
+    doc.setDefaultFont(font());
+    doc.setDocumentMargin(c_nodeNoteDocumentMargin);
+    QTextOption option = doc.defaultTextOption();
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    doc.setDefaultTextOption(option);
+    doc.setPlainText(toPlainText());
+    doc.setTextWidth(p_maxWidth);
+    const int idealWidth = qCeil(doc.idealWidth()) + 2;
+    const int height = qCeil(doc.size().height()) + 2;
+    return QSize(qBound(1, idealWidth, p_maxWidth), qMax(1, height));
+  }
+
+  mutable QSize m_cachedSizeHint;
+};
 
 m3::qt::EditorConfig editorConfig(ServiceLocator &p_services, const Buffer2 &p_buffer) {
   m3::qt::EditorConfig config;
@@ -256,16 +353,11 @@ QWidget *MindMapEditor::createNodeWidget(const QString &p_nodeId) {
   if (note.trimmed().isEmpty()) {
     return nullptr;
   }
-  auto *label = new QLabel();
-  label->setObjectName(QStringLiteral("mindMapNodeNoteWidget"));
-  label->setTextFormat(Qt::PlainText);
-  label->setWordWrap(true);
-  label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-  label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-  label->setPalette(palette());
-  label->setMaximumWidth(c_maxNodeNoteWidgetWidth);
-  label->setText(note);
-  return label;
+  auto *noteWidget = new NodeNoteWidget();
+  noteWidget->setPalette(palette());
+  noteWidget->viewport()->setPalette(palette());
+  noteWidget->setNoteText(note);
+  return noteWidget;
 }
 
 void MindMapEditor::syncNodeNoteWidget() {
@@ -281,19 +373,19 @@ void MindMapEditor::syncNodeNoteWidget() {
   }
   const auto note = nodeNote(*this, nodeId);
   const bool hasNote = !note.trimmed().isEmpty();
-  auto *label = qobject_cast<QLabel *>(nodeWidget());
+  auto *noteWidget = dynamic_cast<NodeNoteWidget *>(nodeWidget());
   if (!hasNote) {
-    if (label) {
+    if (noteWidget) {
       refreshNodeWidget();
     }
     return;
   }
-  if (!label) {
+  if (!noteWidget) {
     refreshNodeWidget();
     return;
   }
-  if (label->text() != note) {
-    label->setText(note);
+  if (noteWidget->toPlainText() != note) {
+    noteWidget->setNoteText(note);
   }
 }
 
@@ -958,6 +1050,9 @@ void MindMapEditor::changeEvent(QEvent *p_event) {
                 p_event->type() == QEvent::ApplicationPaletteChange)) {
     if (auto *widget = nodeWidget()) {
       widget->setPalette(palette());
+      if (auto *edit = qobject_cast<QTextEdit *>(widget)) {
+        edit->viewport()->setPalette(palette());
+      }
     }
   }
 }

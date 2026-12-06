@@ -724,6 +724,14 @@ vte--TablePreviewSheet {
     background-color: transparent;
 }
 
+/* MindMap / Graph selection widget scroll host and read-only note bubble */
+QScrollArea#nodeWidgetScrollArea,
+QScrollArea#linkWidgetScrollArea,
+QTextEdit#mindMapNodeNoteWidget {
+    border: none;
+    background-color: transparent;
+}
+
 /* QTabWidget */
 QTabWidget {
     border: none;
