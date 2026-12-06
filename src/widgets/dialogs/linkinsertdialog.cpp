@@ -43,8 +43,14 @@ void LinkInsertDialog::setupUI(const QString &p_title, const QString &p_linkText
           [this]() { checkInput(true); });
 
   m_linkTextEdit = WidgetsFactory::createLineEdit(p_linkText, mainWidget);
+  m_userEditedLinkText = !p_linkText.isEmpty();
   mainLayout->addRow(tr("&Text"), m_linkTextEdit);
-  connect(m_linkTextEdit, &QLineEdit::textChanged, this, [this]() { checkInput(false); });
+  connect(m_linkTextEdit, &QLineEdit::textChanged, this, [this](const QString &p_text) {
+    if (!m_updatingLinkText) {
+      m_userEditedLinkText = !p_text.isEmpty();
+    }
+    checkInput(false);
+  });
 
   setDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 
@@ -100,21 +106,27 @@ void LinkInsertDialog::checkInput(bool p_autoCompleteText) {
 
   const auto linkUrl = m_linkUrlEdit->text();
   if (linkUrl.isEmpty()) {
+    if (p_autoCompleteText && !m_userEditedLinkText && !m_linkTextEdit->text().isEmpty()) {
+      m_updatingLinkText = true;
+      m_linkTextEdit->clear();
+      m_updatingLinkText = false;
+    }
     ok = false;
   } else {
-    const auto linkText = m_linkTextEdit->text();
-    if (linkText.isEmpty()) {
-      // Try to guess the text from url.
-      if (p_autoCompleteText) {
-        int idx = linkUrl.lastIndexOf(QRegularExpression(QStringLiteral("[/\\\\]")));
-        if (idx != -1 && idx != linkUrl.size() - 1) {
-          m_linkTextEdit->setText(linkUrl.mid(idx + 1));
-        } else {
-          ok = m_linkTextOptional;
-        }
-      } else {
-        ok = m_linkTextOptional;
+    if (p_autoCompleteText && !m_userEditedLinkText) {
+      QString guessed;
+      const int idx = linkUrl.lastIndexOf(QRegularExpression(QStringLiteral("[/\\\\]")));
+      if (idx != -1 && idx != linkUrl.size() - 1) {
+        guessed = linkUrl.mid(idx + 1);
       }
+      if (m_linkTextEdit->text() != guessed) {
+        m_updatingLinkText = true;
+        m_linkTextEdit->setText(guessed);
+        m_updatingLinkText = false;
+      }
+    }
+    if (m_linkTextEdit->text().isEmpty()) {
+      ok = m_linkTextOptional;
     }
   }
 

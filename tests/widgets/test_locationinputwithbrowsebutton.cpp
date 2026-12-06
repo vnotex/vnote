@@ -247,6 +247,7 @@ private slots:
   void testNoteCreationWhenNoMatchAndLifecycle();
   void testNoteCreationEdgeCasesAndContainment();
   void testTabAutoCompleteAndFolderChildrenListing();
+  void testLinkInsertDialogAutoCompletedTextUpdatesWithUrl();
 };
 void TestLocationInputWithBrowseButton::initTestCase() {
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -2659,6 +2660,54 @@ void TestLocationInputWithBrowseButton::testTabAutoCompleteAndFolderChildrenList
 
     fixture.notebookSvc->closeNotebook(nbAId);
     fixture.notebookSvc->closeNotebook(nbBId);
+  }
+}
+
+void TestLocationInputWithBrowseButton::testLinkInsertDialogAutoCompletedTextUpdatesWithUrl() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  const QString docsDir = QDir(fixture.nb1Root).filePath(QStringLiteral("docs"));
+
+  // 1. Typing incrementally through folders ("docs/g" -> "docs/guide_dir/final_note.md") updates
+  //    auto-completed Link Text instead of staying stuck on "g", and committing updates it too.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("docs/g"));
+      QApplication::processEvents();
+      QCOMPARE(dialog.getLinkText(), QStringLiteral("g"));
+
+      lineEdit->setText(QStringLiteral("docs/guide_dir/final_note.md"));
+      QApplication::processEvents();
+      QCOMPARE(dialog.getLinkText(), QStringLiteral("final_note.md"));
+
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      QVERIFY(urlInput->hasPendingNoteCreation());
+      QCOMPARE(dialog.getLinkText(), QStringLiteral("final_note.md"));
+      okBtn->click();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("final_note.md"));
+    QCOMPARE(dialog.getLinkUrl(), QStringLiteral("./guide_dir/final_note.md"));
+  }
+
+  // 2. Pre-populated or user-edited Link Text is preserved when URL changes.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QStringLiteral("Custom Title"),
+                            QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    urlInput->setText(QStringLiteral("docs/guide.md"));
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("Custom Title"));
   }
 }
 

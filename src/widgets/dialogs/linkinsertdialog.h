@@ -50,6 +50,8 @@ private:
 
   bool m_linkTextOptional = false;
   bool m_urlOnly = false;
+  bool m_userEditedLinkText = false;
+  bool m_updatingLinkText = false;
   bool m_allowEmptyUrl = false;
 
   QLineEdit *m_linkTextEdit = nullptr;
