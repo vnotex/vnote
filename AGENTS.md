@@ -82,9 +82,6 @@ Before pushing parent-repository or submodule changes, agents MUST:
    platform limits. If all unpushed changes are documentation-only, check the docs and
    state that no application/library targets are affected; compilation is not required.
 
-**Building and running tests are not required before pushing.** CI test requirements
-remain unchanged.
-
 **Do not push when required builds fail, time out or cannot run.** Fix the cause and
 verify again; never exclude required application/library targets just to obtain a successful
 build. If build verification is unavailable, report the exact blocker and obtain an
