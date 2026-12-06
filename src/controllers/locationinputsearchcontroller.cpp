@@ -201,6 +201,8 @@ void LocationInputSearchController::setContext(ServiceLocator *p_services,
   m_pendingCreation.clear();
   m_pinnedNotebookId.clear();
   m_pinnedNotebookName.clear();
+  m_activeQueryNotebookName.clear();
+  m_activeQueryNotebookPrefix.clear();
 
   m_services = p_services;
   m_currentNotebookId = p_currentNotebookId;
@@ -320,6 +322,14 @@ void LocationInputSearchController::requestCandidates(const QString &p_text, boo
     m_pinnedNotebookName.clear();
   }
 
+  if (parsed.mode == LocationInputParsedQuery::Mode::NodeSearch && !parsed.notebookName.isEmpty()) {
+    m_activeQueryNotebookName = parsed.notebookName;
+    m_activeQueryNotebookPrefix = QStringLiteral("@") + parsed.notebookName + QLatin1Char(' ');
+  } else {
+    m_activeQueryNotebookName.clear();
+    m_activeQueryNotebookPrefix.clear();
+  }
+
   if (parsed.mode == LocationInputParsedQuery::Mode::PassThrough) {
     cancelPendingSearch();
     emit dismissRequested();
@@ -349,6 +359,25 @@ void LocationInputSearchController::requestCandidates(const QString &p_text, boo
   if (targetNotebookId.isEmpty()) {
     emit candidatesReady(
         buildMessageCandidates(tr("No current notebook. Type @ to select a notebook")));
+    return;
+  }
+
+  // Trailing '/' (or '\'): synchronously list direct children of that folder.
+  if (parsed.keyword.endsWith(QLatin1Char('/')) || parsed.keyword.endsWith(QLatin1Char('\\'))) {
+    const QString folderPath =
+        LocationInputSearchHelper::normalizeAndValidateFolderPrefix(parsed.keyword);
+    if (folderPath.isEmpty()) {
+      emit candidatesReady(buildMessageCandidates(tr("No matching items found")));
+      return;
+    }
+    emit candidatesReady(buildFolderChildrenCandidates(targetNotebookId, folderPath));
+    return;
+  }
+
+  // Path-qualified keyword (contains '/' or '\'): name-only notebook search can never match a
+  // path separator, so resolve directly against the target folder without scanning the notebook.
+  if (parsed.keyword.contains(QLatin1Char('/')) || parsed.keyword.contains(QLatin1Char('\\'))) {
+    emit candidatesReady(buildFileCandidates(targetNotebookId, parsed.keyword, SearchResult()));
     return;
   }
 
@@ -541,7 +570,10 @@ QVector<LocationSearchCandidate> LocationInputSearchController::buildFileCandida
   }
 
   // Zero search hits: check whether p_keyword specifies a valid relative path in p_notebookId.
-  const QString normPath = LocationInputSearchHelper::normalizeAndValidateNotePath(p_keyword);
+  QString parentFolderPath;
+  QString fileName;
+  const QString normPath = LocationInputSearchHelper::normalizeAndValidateNotePath(
+      p_keyword, &parentFolderPath, &fileName);
   if (!normPath.isEmpty() && m_services) {
     if (auto *nbSvc = m_services->get<NotebookCoreService>()) {
       // Query once and branch on returned "type" ("file" vs "folder").
@@ -572,6 +604,24 @@ QVector<LocationSearchCandidate> LocationInputSearchController::buildFileCandida
         return buildMessageCandidates(tr("No matching items found"));
       }
 
+      // If parentFolderPath exists as a folder, filter its direct children by fileName before
+      // falling back to CreateNote (enables incremental filtering after Tab-completing a folder).
+      if (!parentFolderPath.isEmpty()) {
+        const QJsonObject parentInfo = nbSvc->getFileInfo(p_notebookId, parentFolderPath);
+        if (parentInfo.value(QString::fromLatin1(vxcore::kJsonKeyType)).toString() ==
+            QLatin1String("folder")) {
+          bool listFailed = false;
+          const auto childMatches =
+              buildFolderChildrenCandidates(p_notebookId, parentFolderPath, fileName, &listFailed);
+          if (listFailed) {
+            return buildMessageCandidates(tr("Failed to list folder contents"));
+          }
+          if (!childMatches.isEmpty()) {
+            return childMatches;
+          }
+        }
+      }
+
       // Path does not exist in notebook metadata: offer note creation if writable & safe.
       if (canCreateNoteInNotebook(p_notebookId)) {
         const QJsonObject nbCfg = nbSvc->getNotebookConfig(p_notebookId);
@@ -591,6 +641,91 @@ QVector<LocationSearchCandidate> LocationInputSearchController::buildFileCandida
   }
 
   return buildMessageCandidates(tr("No matching items found"));
+}
+
+QVector<LocationSearchCandidate> LocationInputSearchController::buildFolderChildrenCandidates(
+    const QString &p_notebookId, const QString &p_folderPath, const QString &p_nameFilter,
+    bool *p_outFailed) const {
+  if (p_outFailed) {
+    *p_outFailed = false;
+  }
+  if (!m_services || p_notebookId.isEmpty() || p_folderPath.isEmpty()) {
+    return p_nameFilter.isEmpty() ? buildMessageCandidates(tr("No matching items found"))
+                                  : QVector<LocationSearchCandidate>();
+  }
+
+  auto *nbSvc = m_services->get<NotebookCoreService>();
+  if (!nbSvc) {
+    return p_nameFilter.isEmpty() ? buildMessageCandidates(tr("No matching items found"))
+                                  : QVector<LocationSearchCandidate>();
+  }
+
+  const QJsonObject folderInfo = nbSvc->getFileInfo(p_notebookId, p_folderPath);
+  if (folderInfo.value(QString::fromLatin1(vxcore::kJsonKeyType)).toString() !=
+      QLatin1String("folder")) {
+    return p_nameFilter.isEmpty() ? buildMessageCandidates(tr("No matching items found"))
+                                  : QVector<LocationSearchCandidate>();
+  }
+
+  VxCoreError listErr = VXCORE_OK;
+  const auto children = nbSvc->listFolderChildren(p_notebookId, p_folderPath, &listErr);
+  if (listErr != VXCORE_OK) {
+    if (p_outFailed) {
+      *p_outFailed = true;
+    }
+    return p_nameFilter.isEmpty() ? buildMessageCandidates(tr("Failed to list folder contents"))
+                                  : QVector<LocationSearchCandidate>();
+  }
+
+  QVector<LocationSearchCandidate> result;
+  if (m_allowFolders) {
+    for (const auto &folder : children.m_folders) {
+      if (folder.m_name.isEmpty()) {
+        continue;
+      }
+      if (!p_nameFilter.isEmpty() && !folder.m_name.contains(p_nameFilter, Qt::CaseInsensitive)) {
+        continue;
+      }
+      const QString relPath = p_folderPath + QLatin1Char('/') + folder.m_name;
+      LocationSearchCandidate c;
+      c.kind = LocationSearchCandidate::Kind::Folder;
+      c.displayText = relPath;
+      c.toolTip = relPath;
+      c.notebookId = p_notebookId;
+      c.relativePath = relPath;
+      result.append(c);
+    }
+  }
+  if (m_allowFiles) {
+    for (const auto &file : children.m_files) {
+      if (file.m_name.isEmpty()) {
+        continue;
+      }
+      if (!p_nameFilter.isEmpty() && !file.m_name.contains(p_nameFilter, Qt::CaseInsensitive)) {
+        continue;
+      }
+      const QString relPath = p_folderPath + QLatin1Char('/') + file.m_name;
+      LocationSearchCandidate c;
+      c.kind = LocationSearchCandidate::Kind::File;
+      c.displayText = relPath;
+      c.toolTip = relPath;
+      c.notebookId = p_notebookId;
+      c.relativePath = relPath;
+      result.append(c);
+    }
+  }
+
+  if (!result.isEmpty()) {
+    return result;
+  }
+
+  if (!p_nameFilter.isEmpty()) {
+    return {};
+  }
+
+  return buildMessageCandidates(canCreateNoteInNotebook(p_notebookId)
+                                    ? tr("Folder is empty. Type a filename to create a note")
+                                    : tr("Folder is empty"));
 }
 
 QVector<LocationSearchCandidate>
@@ -729,6 +864,85 @@ LocationInputSearchController::confirmCandidate(const LocationSearchCandidate &p
 
     result.accepted = true;
     result.updatedInputText = absPath;
+    return result;
+  }
+
+  return result;
+}
+
+LocationConfirmResult
+LocationInputSearchController::completeCandidate(const LocationSearchCandidate &p_candidate) {
+  LocationConfirmResult result;
+  if (!p_candidate.isSelectable()) {
+    return result;
+  }
+
+  if (p_candidate.kind == LocationSearchCandidate::Kind::Notebook) {
+    return confirmCandidate(p_candidate);
+  }
+
+  if (p_candidate.kind == LocationSearchCandidate::Kind::Attachment ||
+      p_candidate.kind == LocationSearchCandidate::Kind::CreateAttachment) {
+    cancelPendingSearch();
+    m_pinnedNotebookId.clear();
+    m_pinnedNotebookName.clear();
+    m_selectedCandidateNotebookId.clear();
+    m_pendingCreation.clear();
+
+    result.accepted = true;
+    result.updatedInputText = QLatin1Char('!') + p_candidate.attachmentName;
+    result.moveCursorToEnd = true;
+    result.refreshImmediately = true;
+    return result;
+  }
+
+  if (p_candidate.kind == LocationSearchCandidate::Kind::Folder ||
+      p_candidate.kind == LocationSearchCandidate::Kind::File ||
+      p_candidate.kind == LocationSearchCandidate::Kind::CreateNote) {
+    cancelPendingSearch();
+    m_selectedCandidateNotebookId.clear();
+    m_pendingCreation.clear();
+
+    QString pathPart = p_candidate.relativePath;
+    if (p_candidate.kind == LocationSearchCandidate::Kind::Folder &&
+        !pathPart.endsWith(QLatin1Char('/'))) {
+      pathPart.append(QLatin1Char('/'));
+    }
+
+    QString prefix = m_activeQueryNotebookPrefix;
+    QString pinName = m_activeQueryNotebookName;
+
+    // Guard against unprefixed legal filenames/folders starting with '@', '!', '#', '~/', etc.
+    // that would switch query mode when reparsed.
+    const bool needsExplicitPrefix =
+        prefix.isEmpty() &&
+        (pathPart.startsWith(QLatin1Char('@')) || pathPart.startsWith(QLatin1Char('!')) ||
+         LocationInputSearchHelper::isDirectLocation(pathPart));
+    if (needsExplicitPrefix && m_services && !p_candidate.notebookId.isEmpty()) {
+      if (auto *nbSvc = m_services->get<NotebookCoreService>()) {
+        const QJsonObject cfg = nbSvc->getNotebookConfig(p_candidate.notebookId);
+        const QString nbName = cfg.value(QString::fromLatin1(vxcore::kJsonKeyName)).toString();
+        if (!nbName.isEmpty()) {
+          pinName = nbName;
+          prefix = QStringLiteral("@") + nbName + QLatin1Char(' ');
+        }
+      }
+    }
+
+    // Pin the candidate's notebook ID whenever an explicit '@' prefix is emitted so
+    // overlapping or duplicate notebook names cannot silently reparse into another notebook.
+    if (!prefix.isEmpty() && !p_candidate.notebookId.isEmpty() && !pinName.isEmpty()) {
+      m_pinnedNotebookId = p_candidate.notebookId;
+      m_pinnedNotebookName = pinName;
+    } else {
+      m_pinnedNotebookId.clear();
+      m_pinnedNotebookName.clear();
+    }
+
+    result.accepted = true;
+    result.updatedInputText = prefix + pathPart;
+    result.moveCursorToEnd = true;
+    result.refreshImmediately = true;
     return result;
   }
 

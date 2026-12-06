@@ -102,6 +102,7 @@ private:
   void showAndPositionPopup();
   void moveSelection(int p_delta);
   bool confirmCandidateItem(QListWidgetItem *p_item);
+  bool completeCandidateItem(QListWidgetItem *p_item);
   bool isSelectableItem(const QListWidgetItem *p_item) const;
   void selectFirstSelectableItem();
   QIcon iconForCandidateKind(LocationSearchCandidate::Kind p_kind) const;

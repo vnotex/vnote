@@ -246,6 +246,7 @@ private slots:
   void testAttachmentSearchEdgeCases();
   void testNoteCreationWhenNoMatchAndLifecycle();
   void testNoteCreationEdgeCasesAndContainment();
+  void testTabAutoCompleteAndFolderChildrenListing();
 };
 void TestLocationInputWithBrowseButton::initTestCase() {
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -759,6 +760,21 @@ void TestLocationInputWithBrowseButton::testSearchHelperParsingAndFiltering() {
     QVERIFY(LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("docs/../a.md"))
                 .isEmpty());
     QVERIFY(LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("docs/a:b.md"))
+                .isEmpty());
+  }
+
+  // Folder prefix normalization (trailing '/' or '\').
+  {
+    QCOMPARE(LocationInputSearchHelper::normalizeAndValidateFolderPrefix(QStringLiteral("docs/")),
+             QStringLiteral("docs"));
+    QCOMPARE(LocationInputSearchHelper::normalizeAndValidateFolderPrefix(
+                 QStringLiteral(" docs\\sub\\ ")),
+             QStringLiteral("docs/sub"));
+    QVERIFY(LocationInputSearchHelper::normalizeAndValidateFolderPrefix(QStringLiteral("docs"))
+                .isEmpty());
+    QVERIFY(
+        LocationInputSearchHelper::normalizeAndValidateFolderPrefix(QStringLiteral("/")).isEmpty());
+    QVERIFY(LocationInputSearchHelper::normalizeAndValidateFolderPrefix(QStringLiteral("../"))
                 .isEmpty());
   }
 
@@ -2402,6 +2418,247 @@ void TestLocationInputWithBrowseButton::testNoteCreationEdgeCasesAndContainment(
     QVERIFY(!controller.commitPendingCreation(&errMsg));
     QVERIFY(!errMsg.isEmpty());
     QVERIFY(QFileInfo(blockerFile).isFile());
+  }
+}
+
+void TestLocationInputWithBrowseButton::testTabAutoCompleteAndFolderChildrenListing() {
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+
+  // Seed special-prefix root files in nb1 to test ambiguous unprefixed Tab completion.
+  fixture.notebookSvc->createFile(fixture.nb1Id, QString(), QStringLiteral("#hash_note.md"));
+  fixture.notebookSvc->createFile(fixture.nb1Id, QString(), QStringLiteral("!bang_note.md"));
+
+  // 1. Folder Tab completion -> trailing '/' lists direct children -> incremental subfolder filter
+  //    -> nested empty folder -> Tab on CreateNote does not arm pending creation -> Enter arms it.
+  {
+    QWidget host;
+    auto *layout = new QVBoxLayout(&host);
+    auto *input = new LocationInputWithBrowseButton(&host);
+    auto *nextFocus = new QLineEdit(&host);
+    input->setBrowseType(LocationInputWithBrowseButton::File |
+                         LocationInputWithBrowseButton::Folder);
+    input->setSearchContext(&fixture.services, fixture.nb1Id);
+    layout->addWidget(input);
+    layout->addWidget(nextFocus);
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+
+    auto *lineEdit = input->findChild<QLineEdit *>();
+    QVERIFY(lineEdit);
+    lineEdit->setFocus();
+    QApplication::processEvents();
+
+    // Empty field shows non-selectable Usage popup: Tab must NOT be swallowed (moves focus).
+    QFrame *popup = findCandidatePopup(input);
+    QListWidget *list = findCandidateList(input);
+    QVERIFY(popup && popup->isVisible() && list && list->count() >= 3);
+    QTest::keyClick(lineEdit, Qt::Key_Tab);
+    QApplication::processEvents();
+    QVERIFY(!lineEdit->hasFocus());
+
+    // Focus back and search "docs" -> select folder "docs" -> press Tab -> "docs/" & direct
+    // children listed.
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("docs"));
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() >= 1 &&
+                                 list->item(0)->text() == QStringLiteral("docs"),
+                             3000);
+    QTest::keyClick(lineEdit, Qt::Key_Tab);
+    QCOMPARE(lineEdit->text(), QStringLiteral("docs/"));
+    QVERIFY(!input->hasPendingCreation());
+    QVERIFY(popup->isVisible());
+    QCOMPARE(list->count(), 3); // guide_dir, guide.md, my note #1.md
+
+    // Incremental filter inside docs/: "docs/g" -> matches guide_dir and guide.md.
+    lineEdit->setText(QStringLiteral("docs/g"));
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 2, 3000);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("docs/guide_dir"));
+    QCOMPARE(list->item(1)->text(), QStringLiteral("docs/guide.md"));
+
+    // Tab on docs/guide_dir -> "docs/guide_dir/" and shows empty folder message.
+    QTest::keyClick(lineEdit, Qt::Key_Tab);
+    QCOMPARE(lineEdit->text(), QStringLiteral("docs/guide_dir/"));
+    QVERIFY(popup->isVisible());
+    QCOMPARE(list->count(), 1);
+    QCOMPARE(list->item(0)->flags(), Qt::NoItemFlags);
+    QVERIFY(list->item(0)->text().contains(QStringLiteral("empty"), Qt::CaseInsensitive));
+
+    // Typing a new note name inside empty folder -> CreateNote; Tab keeps search mode without
+    // arming pending creation; Enter arms pending creation.
+    lineEdit->setText(QStringLiteral("docs/guide_dir/new_child.md"));
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 1 &&
+                                 list->item(0)->flags() != Qt::NoItemFlags,
+                             3000);
+    QTest::keyClick(lineEdit, Qt::Key_Tab);
+    QCOMPARE(lineEdit->text(), QStringLiteral("docs/guide_dir/new_child.md"));
+    QVERIFY(!input->hasPendingCreation());
+
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 1 &&
+                                 list->item(0)->flags() != Qt::NoItemFlags,
+                             3000);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QVERIFY(input->hasPendingNoteCreation());
+    QCOMPARE(input->pendingNoteRelativePath(), QStringLiteral("docs/guide_dir/new_child.md"));
+
+    // Tab on File candidate completes to relative path without expanding to absolute path.
+    lineEdit->setText(QStringLiteral("guide.md"));
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 1 &&
+                                 list->item(0)->text() == QStringLiteral("docs/guide.md"),
+                             3000);
+    QTest::keyClick(lineEdit, Qt::Key_Tab);
+    QCOMPARE(lineEdit->text(), QStringLiteral("docs/guide.md"));
+    QVERIFY(!QDir::isAbsolutePath(lineEdit->text()));
+
+    // Shift+Tab must NOT be swallowed even with selectable candidate visible.
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 1 &&
+                                 list->item(0)->flags() != Qt::NoItemFlags,
+                             3000);
+    QTest::keyClick(lineEdit, Qt::Key_Backtab);
+    QApplication::processEvents();
+    QVERIFY(!lineEdit->hasFocus());
+  }
+
+  // 2. Tab on Notebook & cross-notebook Folder preserves "@Second Notebook " prefix.
+  {
+    LocationInputWithBrowseButton widget;
+    widget.setBrowseType(LocationInputWithBrowseButton::File |
+                         LocationInputWithBrowseButton::Folder);
+    widget.setSearchContext(&fixture.services, fixture.nb1Id);
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+    auto *lineEdit = widget.findChild<QLineEdit *>();
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("@Sec"));
+    QApplication::processEvents();
+    QFrame *popup = findCandidatePopup(&widget);
+    QListWidget *list = findCandidateList(&widget);
+    QVERIFY(popup && popup->isVisible() && list && list->count() == 1);
+
+    QTest::keyClick(lineEdit, Qt::Key_Tab);
+    QCOMPARE(lineEdit->text(), QStringLiteral("@Second Notebook "));
+
+    lineEdit->setText(QStringLiteral("@Second Notebook beta_dir"));
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 1 &&
+                                 list->item(0)->text() == QStringLiteral("beta_dir"),
+                             3000);
+    QTest::keyClick(lineEdit, Qt::Key_Tab);
+    QCOMPARE(lineEdit->text(), QStringLiteral("@Second Notebook beta_dir/"));
+    QVERIFY(popup->isVisible());
+    QCOMPARE(list->count(), 1);
+    QCOMPARE(list->item(0)->flags(), Qt::NoItemFlags);
+  }
+
+  // 3. Tab on Attachment ("!rep") completes to "!report.pdf" without exiting '!' mode.
+  {
+    Buffer2 buf =
+        bufferSvc.openBuffer(NodeIdentifier{fixture.nb1Id, QStringLiteral("docs/guide.md")});
+    QVERIFY(buf.isValid());
+    QTemporaryDir seedDir;
+    QVERIFY(seedDir.isValid());
+    const QString seedFile = seedDir.filePath(QStringLiteral("report.pdf"));
+    {
+      QFile f(seedFile);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("pdf");
+    }
+    QCOMPARE(buf.insertAttachment(seedFile), QStringLiteral("report.pdf"));
+
+    LocationInputWithBrowseButton widget;
+    widget.setSearchContext(&fixture.services, fixture.nb1Id, buf.id());
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+    auto *lineEdit = widget.findChild<QLineEdit *>();
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("!rep"));
+    QApplication::processEvents();
+    QTest::keyClick(lineEdit, Qt::Key_Tab);
+    QCOMPARE(lineEdit->text(), QStringLiteral("!report.pdf"));
+    QVERIFY(!widget.hasPendingCreation());
+
+    bufferSvc.closeBuffer(buf.id());
+  }
+
+  // 4. Unprefixed legal filenames starting with '#' or '!' get explicit "@<notebook> " prefix
+  //    on Tab so reparsing stays in NodeSearch (does not switch to PassThrough or Attachment).
+  {
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, fixture.nb1Id);
+    QVector<LocationSearchCandidate> lastCandidates;
+    connect(&controller, &LocationInputSearchController::candidatesReady, &controller,
+            [&](const QVector<LocationSearchCandidate> &p_cands) { lastCandidates = p_cands; });
+
+    controller.requestCandidates(QStringLiteral("hash_note"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.first().relativePath, QStringLiteral("#hash_note.md"));
+    const auto hashDone = controller.completeCandidate(lastCandidates.first());
+    QVERIFY(hashDone.accepted);
+    QCOMPARE(hashDone.updatedInputText, QStringLiteral("@Alpha Notes #hash_note.md"));
+
+    // Reparsing the completed text stays in NodeSearch on nb1Id.
+    lastCandidates.clear();
+    controller.requestCandidates(hashDone.updatedInputText, true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::File);
+    QCOMPARE(lastCandidates.first().notebookId, fixture.nb1Id);
+    QCOMPARE(lastCandidates.first().relativePath, QStringLiteral("#hash_note.md"));
+
+    // Same for "!bang_note.md".
+    lastCandidates.clear();
+    controller.requestCandidates(QStringLiteral("bang_note"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.first().relativePath, QStringLiteral("!bang_note.md"));
+    const auto bangDone = controller.completeCandidate(lastCandidates.first());
+    QVERIFY(bangDone.accepted);
+    QCOMPARE(bangDone.updatedInputText, QStringLiteral("@Alpha Notes !bang_note.md"));
+  }
+
+  // 5. Overlapping notebook names ("Notes" vs "Notes Work"): completing a file named
+  //    "Work plan.md" inside "Notes" pins "Notes" ID so reparsing does not switch to "Notes Work".
+  {
+    const QString nbARoot = fixture.tempDir.filePath(QStringLiteral("nb_notes"));
+    const QString nbBRoot = fixture.tempDir.filePath(QStringLiteral("nb_notes_work"));
+    QDir().mkpath(nbARoot);
+    QDir().mkpath(nbBRoot);
+    const QString nbAId = fixture.notebookSvc->createNotebook(
+        nbARoot, QStringLiteral(R"({"name":"Notes"})"), NotebookType::Bundled);
+    const QString nbBId = fixture.notebookSvc->createNotebook(
+        nbBRoot, QStringLiteral(R"({"name":"Notes Work"})"), NotebookType::Bundled);
+    QVERIFY(!nbAId.isEmpty() && !nbBId.isEmpty());
+    fixture.notebookSvc->createFile(nbAId, QString(), QStringLiteral("Work plan.md"));
+
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, fixture.nb1Id);
+    QVector<LocationSearchCandidate> lastCandidates;
+    connect(&controller, &LocationInputSearchController::candidatesReady, &controller,
+            [&](const QVector<LocationSearchCandidate> &p_cands) { lastCandidates = p_cands; });
+
+    controller.requestCandidates(QStringLiteral("@Notes plan"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.first().notebookId, nbAId);
+    QCOMPARE(lastCandidates.first().relativePath, QStringLiteral("Work plan.md"));
+
+    const auto done = controller.completeCandidate(lastCandidates.first());
+    QVERIFY(done.accepted);
+    QCOMPARE(done.updatedInputText, QStringLiteral("@Notes Work plan.md"));
+
+    // Reparsing must stay pinned to nbAId ("Notes"), NOT switch to nbBId ("Notes Work").
+    lastCandidates.clear();
+    controller.requestCandidates(done.updatedInputText, true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::File);
+    QCOMPARE(lastCandidates.first().notebookId, nbAId);
+    QCOMPARE(lastCandidates.first().relativePath, QStringLiteral("Work plan.md"));
+
+    fixture.notebookSvc->closeNotebook(nbAId);
+    fixture.notebookSvc->closeNotebook(nbBId);
   }
 }
 

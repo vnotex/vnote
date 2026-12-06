@@ -51,6 +51,8 @@ public:
                                               QString *p_parentFolderPath = nullptr,
                                               QString *p_fileName = nullptr);
 
+  static QString normalizeAndValidateFolderPrefix(const QString &p_rawPath);
+
   static QString buildFileSearchQueryJson(const QString &p_keyword, bool p_includeFiles,
                                           bool p_includeFolders, int p_maxResults = 50);
 

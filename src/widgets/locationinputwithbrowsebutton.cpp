@@ -261,6 +261,13 @@ bool LocationInputWithBrowseButton::eventFilter(QObject *p_watched, QEvent *p_ev
           moveSelection(-1);
           return true;
         }
+        if (key == Qt::Key_Tab && mods == Qt::NoModifier) {
+          if (auto *item = m_candidateList->currentItem(); isSelectableItem(item)) {
+            completeCandidateItem(item);
+            return true;
+          }
+          return false;
+        }
         if (key == Qt::Key_Return || key == Qt::Key_Enter) {
           if (auto *item = m_candidateList->currentItem(); isSelectableItem(item)) {
             confirmCandidateItem(item);
@@ -532,6 +539,36 @@ bool LocationInputWithBrowseButton::confirmCandidateItem(QListWidgetItem *p_item
   m_suppressSearch = true;
   setText(result.updatedInputText);
   m_suppressSearch = false;
+  return true;
+}
+
+bool LocationInputWithBrowseButton::completeCandidateItem(QListWidgetItem *p_item) {
+  if (!isSelectableItem(p_item)) {
+    return false;
+  }
+
+  const int idx = p_item->data(kCandidateIndexRole).toInt();
+  if (idx < 0 || idx >= m_candidates.size()) {
+    return false;
+  }
+
+  const LocationSearchCandidate candidate = m_candidates.at(idx);
+  const LocationConfirmResult result = m_searchController->completeCandidate(candidate);
+  if (!result.accepted) {
+    return false;
+  }
+
+  m_suppressSearch = true;
+  m_lineEdit->setText(result.updatedInputText);
+  if (result.moveCursorToEnd) {
+    m_lineEdit->setCursorPosition(m_lineEdit->text().size());
+  }
+  m_suppressSearch = false;
+
+  m_lineEdit->setFocus();
+  if (result.refreshImmediately) {
+    m_searchController->requestCandidates(m_lineEdit->text(), true);
+  }
   return true;
 }
 

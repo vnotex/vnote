@@ -188,6 +188,16 @@ QString LocationInputSearchHelper::normalizeAndValidateNotePath(const QString &p
   return normalized;
 }
 
+QString LocationInputSearchHelper::normalizeAndValidateFolderPrefix(const QString &p_rawPath) {
+  QString normalized = p_rawPath.trimmed();
+  normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+  if (!normalized.endsWith(QLatin1Char('/'))) {
+    return QString();
+  }
+  normalized.chop(1);
+  return normalizeAndValidateNotePath(normalized);
+}
+
 QString LocationInputSearchHelper::buildFileSearchQueryJson(const QString &p_keyword,
                                                             bool p_includeFiles,
                                                             bool p_includeFolders,

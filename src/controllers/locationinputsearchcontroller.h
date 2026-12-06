@@ -83,6 +83,8 @@ public:
 
   LocationConfirmResult confirmCandidate(const LocationSearchCandidate &p_candidate);
 
+  LocationConfirmResult completeCandidate(const LocationSearchCandidate &p_candidate);
+
   void clearSelectionProvenance();
 
   QString selectedCandidateNotebookId() const;
@@ -138,6 +140,10 @@ private:
   QVector<LocationSearchCandidate> buildFileCandidates(const QString &p_notebookId,
                                                        const QString &p_keyword,
                                                        const SearchResult &p_result) const;
+  QVector<LocationSearchCandidate>
+  buildFolderChildrenCandidates(const QString &p_notebookId, const QString &p_folderPath,
+                                const QString &p_nameFilter = QString(),
+                                bool *p_outFailed = nullptr) const;
   static QVector<LocationSearchCandidate> buildMessageCandidates(const QString &p_message);
 
   bool canSearchAttachments(bool *p_canCreate = nullptr) const;
@@ -158,6 +164,8 @@ private:
   QString m_selectedCandidateNotebookId;
   QString m_pinnedNotebookId;
   QString m_pinnedNotebookName;
+  QString m_activeQueryNotebookName;
+  QString m_activeQueryNotebookPrefix;
   QString m_pendingSearchNotebookId;
   QString m_pendingSearchKeyword;
   PendingCreation m_pendingCreation;
