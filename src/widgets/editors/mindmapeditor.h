@@ -48,6 +48,7 @@ signals:
 
 protected:
   QPlainTextEdit *createNoteEditor(QWidget *p_parent) override;
+  QWidget *createNodeWidget(const QString &p_nodeId) override;
   void onNodeClicked(const QString &p_nodeId) override;
   void onNodeDoubleClicked(const QString &p_nodeId) override;
   // Edit Note targets the captured node in this source's preview. Only explicit
@@ -101,6 +102,7 @@ private:
   void closeImageViewer(bool p_restoreFocus = false);
   void markModified();
   void invalidateContent(const QString &p_error);
+  void syncNodeNoteWidget();
 
   ServiceLocator &m_services;
   Buffer2 m_buffer;

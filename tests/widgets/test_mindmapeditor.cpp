@@ -23,6 +23,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
@@ -35,6 +36,7 @@
 #include <QRadioButton>
 #include <QScopeGuard>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -586,6 +588,8 @@ private slots:
   void attachmentFailureDoesNotFallback();
   void oversizedImageDoesNotPreview();
   void contextInsertionUsesSharedDialogs();
+  void nodeNoteWidgetDisplaysAndUpdates();
+  void nodeNoteWidgetLifecycleAndProtection();
 
 private:
   Buffer2 openNote(const QString &p_relativePath, const QByteArray &p_content,
@@ -3335,6 +3339,175 @@ void TestMindMapEditor::contextInsertionUsesSharedDialogs() {
   QCOMPARE(node(editor, QStringLiteral("a")).value(QStringLiteral("topic")), topic);
   QCOMPARE(node(editor, QStringLiteral("a")).value(QStringLiteral("hyperLink")).toString(),
            QStringLiteral("https://example.test/context"));
+}
+
+void TestMindMapEditor::nodeNoteWidgetDisplaysAndUpdates() {
+  const auto content = QByteArrayLiteral(R"({
+    "schemaVersion":1,"rootId":"r","nodes":[
+      {"id":"r","topic":"Root","children":["a","b","c"]},
+      {"id":"a","topic":"WithNote","note":"<b>Hello</b>\nSecond line"},
+      {"id":"b","topic":"BlankNote","note":"   \n\t  "},
+      {"id":"c","topic":"NoNote"}],
+    "crossLinks":[]})");
+  const auto buffer = openNote(QStringLiteral("node-note.mmm"), content);
+  MindMapEditor editor(*m_services, buffer);
+  QVERIFY(editor.loadContent(buffer.getContentRaw()));
+  auto *view = showEditor(editor);
+  QVERIFY(view);
+  view->setFocus();
+  QCoreApplication::processEvents();
+  QVERIFY(!editor.nodeWidget());
+
+  // Whitespace-only and empty notes produce no widget.
+  QVERIFY(editor.selectNode(QStringLiteral("b")));
+  QCoreApplication::processEvents();
+  QVERIFY(!editor.nodeWidget());
+  QVERIFY(editor.selectNode(QStringLiteral("c")));
+  QCoreApplication::processEvents();
+  QVERIFY(!editor.nodeWidget());
+
+  // Non-empty note renders as plain text without stealing canvas focus.
+  QVERIFY(editor.selectNode(QStringLiteral("a")));
+  QTRY_VERIFY(editor.nodeWidget());
+  const QPointer<QLabel> label(qobject_cast<QLabel *>(editor.nodeWidget()));
+  QVERIFY(label);
+  QCOMPARE(label->objectName(), QStringLiteral("mindMapNodeNoteWidget"));
+  QCOMPARE(label->textFormat(), Qt::PlainText);
+  QCOMPARE(label->text(), QStringLiteral("<b>Hello</b>\nSecond line"));
+  QVERIFY(label->wordWrap());
+  QVERIFY(label->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+  QTRY_VERIFY(label->isVisible());
+  QCOMPARE(QApplication::focusWidget(), static_cast<QWidget *>(view));
+
+  // Palette changes propagate to the active note widget.
+  QPalette customPalette = editor.palette();
+  const QColor customFg(17, 134, 92);
+  customPalette.setColor(QPalette::WindowText, customFg);
+  editor.setPalette(customPalette);
+  QCOMPARE(label->palette().color(QPalette::WindowText), customFg);
+
+  // In-place update for non-empty -> non-empty keeps the same label instance and scrolls long text.
+  QStringList longLines;
+  for (int i = 0; i < 60; ++i) {
+    longLines.append(
+        QStringLiteral("Line %1: a sufficiently long note line for wrapping and scrolling.")
+            .arg(i));
+  }
+  const QString longNote = longLines.join(QLatin1Char('\n'));
+  QVERIFY(editor.updateNode(QStringLiteral("a"),
+                            QJsonDocument(QJsonObject{{QStringLiteral("note"), longNote}})
+                                .toJson(QJsonDocument::Compact)));
+  QCoreApplication::processEvents();
+  QCOMPARE(editor.nodeWidget(), static_cast<QWidget *>(label.data()));
+  QCOMPARE(label->text(), longNote);
+  auto *scroll = editor.findChild<QScrollArea *>(QStringLiteral("nodeWidgetScrollArea"));
+  QVERIFY(scroll);
+  QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+
+  // Clearing the note retires the widget; undo restores it.
+  QVERIFY(editor.updateNode(QStringLiteral("a"),
+                            QJsonDocument(QJsonObject{{QStringLiteral("note"), QString()}})
+                                .toJson(QJsonDocument::Compact)));
+  QTRY_VERIFY(!editor.nodeWidget());
+  QVERIFY(editor.undo());
+  QTRY_VERIFY(editor.nodeWidget());
+  auto *restored = qobject_cast<QLabel *>(editor.nodeWidget());
+  QVERIFY(restored);
+  QCOMPARE(restored->text(), longNote);
+
+  // Adding a note to a previously note-less selected node creates the widget.
+  QVERIFY(editor.selectNode(QStringLiteral("c")));
+  QTRY_VERIFY(!editor.nodeWidget());
+  QVERIFY(editor.updateNode(
+      QStringLiteral("c"),
+      QJsonDocument(QJsonObject{{QStringLiteral("note"), QStringLiteral("Added note")}})
+          .toJson(QJsonDocument::Compact)));
+  QTRY_VERIFY(editor.nodeWidget());
+  auto *added = qobject_cast<QLabel *>(editor.nodeWidget());
+  QVERIFY(added);
+  QCOMPARE(added->text(), QStringLiteral("Added note"));
+
+  // Read-only mode still displays node notes.
+  const auto roBuffer = openNote(QStringLiteral("node-note-ro.mmm"), content, true);
+  MindMapEditor roEditor(*m_services, roBuffer);
+  QVERIFY(roEditor.loadContent(roBuffer.getContentRaw()));
+  QVERIFY(showEditor(roEditor));
+  QVERIFY(roEditor.selectNode(QStringLiteral("a")));
+  QTRY_VERIFY(roEditor.nodeWidget());
+  auto *roLabel = qobject_cast<QLabel *>(roEditor.nodeWidget());
+  QVERIFY(roLabel);
+  QCOMPARE(roLabel->text(), QStringLiteral("<b>Hello</b>\nSecond line"));
+}
+
+void TestMindMapEditor::nodeNoteWidgetLifecycleAndProtection() {
+  const auto rootNoteContent = [](const QString &p_note) {
+    return QJsonDocument(QJsonObject{{QStringLiteral("schemaVersion"), 1},
+                                     {QStringLiteral("rootId"), QStringLiteral("r")},
+                                     {QStringLiteral("nodes"),
+                                      QJsonArray{QJsonObject{
+                                          {QStringLiteral("id"), QStringLiteral("r")},
+                                          {QStringLiteral("topic"), QStringLiteral("Root")},
+                                          {QStringLiteral("note"), p_note}}}},
+                                     {QStringLiteral("crossLinks"), QJsonArray{}}})
+        .toJson(QJsonDocument::Compact);
+  };
+
+  // Nested event processing during load notification must not strand a cached null widget.
+  const auto firstBuffer =
+      openNote(QStringLiteral("lifecycle-1.mmm"), rootNoteContent(QStringLiteral("First note")));
+  MindMapEditor editor(*m_services, firstBuffer);
+  bool drainedDuringLoad = false;
+  QObject::connect(&editor, &m3::qt::MindMapEditor::selectionChanged, &editor,
+                   [&drainedDuringLoad](const QString &, const QString &) {
+                     if (!drainedDuringLoad) {
+                       drainedDuringLoad = true;
+                       QCoreApplication::processEvents();
+                     }
+                   });
+  QVERIFY(editor.loadContent(firstBuffer.getContentRaw()));
+  QVERIFY(drainedDuringLoad);
+  QVERIFY(showEditor(editor));
+  QTRY_VERIFY(editor.nodeWidget());
+  QCOMPARE(qobject_cast<QLabel *>(editor.nodeWidget())->text(), QStringLiteral("First note"));
+
+  // Invalid load retires the existing note widget.
+  QVERIFY(!editor.loadContent(QByteArrayLiteral("{not valid json")));
+  QTRY_VERIFY(!editor.nodeWidget());
+  QVERIFY(editor.loadContent(firstBuffer.getContentRaw()));
+  QTRY_VERIFY(editor.nodeWidget());
+  QCOMPARE(qobject_cast<QLabel *>(editor.nodeWidget())->text(), QStringLiteral("First note"));
+
+  // Replacing the buffer retires the old note widget; loading the replacement with the same node ID
+  // shows only the replacement note.
+  const auto secondBuffer =
+      openNote(QStringLiteral("lifecycle-2.mmm"), rootNoteContent(QStringLiteral("Second note")));
+  editor.setBuffer(secondBuffer);
+  QTRY_VERIFY(!editor.nodeWidget());
+  QVERIFY(editor.loadContent(secondBuffer.getContentRaw()));
+  QTRY_VERIFY(editor.nodeWidget());
+  QCOMPARE(qobject_cast<QLabel *>(editor.nodeWidget())->text(), QStringLiteral("Second note"));
+
+  // Protected locking retires the note widget, prevents queued recreation while locked,
+  // and cancelling locking restores it without reselection.
+  auto protectedBuffer = openProtectedNote(rootNoteContent(QStringLiteral("Secret note")));
+  QVERIFY(protectedBuffer.isValid());
+  QVERIFY(protectedBuffer.isEncrypted());
+  MindMapEditor protectedEditor(*m_services, protectedBuffer);
+  QVERIFY(protectedEditor.loadContent(protectedBuffer.getContentRaw()));
+  QVERIFY(showEditor(protectedEditor));
+  QTRY_VERIFY(protectedEditor.nodeWidget());
+  QCOMPARE(qobject_cast<QLabel *>(protectedEditor.nodeWidget())->text(),
+           QStringLiteral("Secret note"));
+
+  QVERIFY(m_buffers->beginProtectedLocking());
+  QTRY_VERIFY(!protectedEditor.nodeWidget());
+  QCoreApplication::processEvents();
+  QVERIFY(!protectedEditor.nodeWidget());
+
+  m_buffers->cancelProtectedLocking();
+  QTRY_VERIFY(protectedEditor.nodeWidget());
+  QCOMPARE(qobject_cast<QLabel *>(protectedEditor.nodeWidget())->text(),
+           QStringLiteral("Secret note"));
 }
 
 } // namespace tests

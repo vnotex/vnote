@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMenu>
 #include <QMimeData>
 #include <QMimeDatabase>
@@ -48,6 +49,19 @@
 using namespace vnotex;
 
 namespace {
+constexpr int c_maxNodeNoteWidgetWidth = 360;
+
+QString nodeNote(const m3::qt::MindMapEditor &p_editor, const QString &p_nodeId) {
+  if (p_nodeId.isEmpty()) {
+    return {};
+  }
+  const auto record = p_editor.nodeJson(p_nodeId);
+  if (record.isEmpty()) {
+    return {};
+  }
+  return QJsonDocument::fromJson(record).object().value(QStringLiteral("note")).toString();
+}
+
 m3::qt::EditorConfig editorConfig(ServiceLocator &p_services, const Buffer2 &p_buffer) {
   m3::qt::EditorConfig config;
   config.separateNodePropertiesPanel = true;
@@ -145,6 +159,7 @@ MindMapEditor::MindMapEditor(ServiceLocator &p_services, const Buffer2 &p_buffer
   connect(this, &m3::qt::MindMapEditor::documentChanged, this,
           &MindMapEditor::invalidateImageContext);
   connect(this, &m3::qt::MindMapEditor::documentChanged, this, &MindMapEditor::markModified);
+  connect(this, &m3::qt::MindMapEditor::documentChanged, this, &MindMapEditor::syncNodeNoteWidget);
   connect(this, &m3::qt::MindMapEditor::pendingEditChanged, this, [this](bool p_pending) {
     if (p_pending) {
       markModified();
@@ -232,6 +247,56 @@ MindMapEditor::~MindMapEditor() { closeImageViewer(); }
 QPlainTextEdit *MindMapEditor::createNoteEditor(QWidget *p_parent) {
   return new PlainTextEdit(p_parent);
 }
+
+QWidget *MindMapEditor::createNodeWidget(const QString &p_nodeId) {
+  if (!m_contentLoaded || m_loading || !canUseBuffer()) {
+    return nullptr;
+  }
+  const auto note = nodeNote(*this, p_nodeId);
+  if (note.trimmed().isEmpty()) {
+    return nullptr;
+  }
+  auto *label = new QLabel();
+  label->setObjectName(QStringLiteral("mindMapNodeNoteWidget"));
+  label->setTextFormat(Qt::PlainText);
+  label->setWordWrap(true);
+  label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+  label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+  label->setPalette(palette());
+  label->setMaximumWidth(c_maxNodeNoteWidgetWidth);
+  label->setText(note);
+  return label;
+}
+
+void MindMapEditor::syncNodeNoteWidget() {
+  if (!m_contentLoaded || m_loading || !canUseBuffer()) {
+    if (nodeWidget()) {
+      refreshNodeWidget();
+    }
+    return;
+  }
+  const auto nodeId = selectedNodeId();
+  if (nodeId.isEmpty()) {
+    return;
+  }
+  const auto note = nodeNote(*this, nodeId);
+  const bool hasNote = !note.trimmed().isEmpty();
+  auto *label = qobject_cast<QLabel *>(nodeWidget());
+  if (!hasNote) {
+    if (label) {
+      refreshNodeWidget();
+    }
+    return;
+  }
+  if (!label) {
+    refreshNodeWidget();
+    return;
+  }
+  if (label->text() != note) {
+    label->setText(note);
+  }
+}
+
 void MindMapEditor::setViewWindow(ViewWindow2 *p_viewWindow) { m_viewWindow = p_viewWindow; }
 
 void MindMapEditor::onNodeClicked(const QString &p_nodeId) {
@@ -562,6 +627,9 @@ void MindMapEditor::invalidateContent(const QString &p_error) {
     return;
   }
   hide();
+  if (guard && generation == m_generation && nodeWidget()) {
+    refreshNodeWidget();
+  }
   if (guard && generation == m_generation) {
     emit statusMessageRequested(p_error);
   }
@@ -620,6 +688,9 @@ void MindMapEditor::setBuffer(const Buffer2 &p_buffer) {
     setEnabled(false);
     if (guard) {
       hide();
+    }
+    if (guard && generation == m_generation && nodeWidget()) {
+      refreshNodeWidget();
     }
   }
 }
@@ -680,6 +751,9 @@ bool MindMapEditor::loadContent(const QByteArray &p_content) {
     return false;
   }
   show();
+  if (guard && generation == m_generation) {
+    syncNodeNoteWidget();
+  }
   return guard && generation == m_generation;
 }
 
@@ -732,6 +806,9 @@ void MindMapEditor::onProtectedLockingChanged(bool p_locking) {
     ++m_generation;
     // Cache refresh preserves drafts/history; ViewWindow2 owns locking's UI freeze and save.
     reloadImages();
+    if (guard) {
+      refreshNodeWidget();
+    }
     if (guard) {
       emit insertionAvailabilityChanged();
     }
@@ -875,6 +952,12 @@ void MindMapEditor::changeEvent(QEvent *p_event) {
     invalidateInsertion();
     if (guard) {
       emit insertionAvailabilityChanged();
+    }
+  }
+  if (guard && (p_event->type() == QEvent::PaletteChange ||
+                p_event->type() == QEvent::ApplicationPaletteChange)) {
+    if (auto *widget = nodeWidget()) {
+      widget->setPalette(palette());
     }
   }
 }
