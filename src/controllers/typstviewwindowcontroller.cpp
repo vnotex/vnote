@@ -1,4 +1,5 @@
 #include "typstviewwindowcontroller.h"
+#include "notelinkcontroller.h"
 
 #include <QBuffer>
 #include <QDesktopServices>
@@ -289,7 +290,11 @@ bool rollbackResource(ServiceLocator &p_services, Buffer2 &p_buffer, const QStri
 } // namespace
 
 TypstViewWindowController::TypstViewWindowController(ServiceLocator &p_services, QObject *p_parent)
-    : TextViewWindowController(p_services, p_parent), m_services(p_services) {}
+    : TextViewWindowController(p_services, p_parent), m_services(p_services),
+      m_noteLinkController(new NoteLinkController(p_services, this)) {
+  connect(m_noteLinkController, &NoteLinkController::statusMessage, this,
+          &TypstViewWindowController::errorOccurred);
+}
 
 bool TypstViewWindowController::setBuffer(const Buffer2 &p_buffer, QString *p_error) {
   const auto previousRoot = m_project.root;
@@ -625,7 +630,8 @@ void TypstViewWindowController::requestOpenSource(const QString &p_file, int p_s
 }
 
 void TypstViewWindowController::requestOpenLink(const QUrl &p_url,
-                                                const FileOpenSettings &p_settings) {
+                                                const FileOpenSettings &p_settings,
+                                                const QString &p_rawUrl) {
   if (m_externalConfirmationActive || !bufferAvailable() || p_url.isEmpty() ||
       !m_pendingExternalLink.isEmpty()) {
     return;
@@ -641,6 +647,12 @@ void TypstViewWindowController::requestOpenLink(const QUrl &p_url,
   if ((!p_url.scheme().isEmpty() && !p_url.isLocalFile()) || !p_url.authority().isEmpty()) {
     emit errorOccurred(tr("This link is not allowed for this note"));
     return;
+  }
+  if (!m_buffer.isEncrypted() && m_noteLinkController) {
+    const QString destination = p_rawUrl.isEmpty() ? p_url.toString(QUrl::FullyEncoded) : p_rawUrl;
+    if (m_noteLinkController->openRegisteredLink(m_buffer, destination, p_settings)) {
+      return;
+    }
   }
 
   const auto path = p_url.isLocalFile() ? p_url.toLocalFile() : p_url.path(QUrl::FullyDecoded);

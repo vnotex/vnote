@@ -169,6 +169,8 @@ private:
   void applyPendingSourcePosition();
   void showSourceError(const QString &p_error);
   void finalizeBufferImages();
+  void finalizeBufferNoteLinks();
+  bool isLastWindowForBuffer() const;
   int getEditorMaxContentWidth() const;
 
   TypstViewWindowController *m_controller = nullptr;

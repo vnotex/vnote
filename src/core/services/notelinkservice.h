@@ -57,6 +57,8 @@ struct NoteLinkOccurrence {
   int lineNumber = 0;
   bool isImage = false;
   bool isReference = false;
+  QString nodeId;
+  QString context;
 };
 
 struct NoteLinkReplacement {
@@ -102,6 +104,7 @@ struct NoteLinkRow {
   int sourceEnd = -1;
   int occurrenceCount = 0;
   bool needsRefresh = false;
+  QString nodeId;
 };
 
 // Owns relationship policy and transient draft identity; vx.json owns persisted links.
@@ -114,6 +117,8 @@ public:
 
   bool supports(const Buffer2 &p_buffer) const;
   QVector<NoteLinkOccurrence> parseLinks(const QString &p_text, QString *p_error = nullptr) const;
+  QVector<NoteLinkOccurrence> parseLinks(const QString &p_fileTypeName, const QString &p_text,
+                                         QString *p_error = nullptr) const;
   QVector<NoteLinkBinding> bindings(const Buffer2 &p_buffer, QString *p_error = nullptr) const;
   QByteArray persistedBindings(const Buffer2 &p_buffer, QString *p_error = nullptr) const;
   NoteLinkLocation resolve(const QString &p_targetId) const;

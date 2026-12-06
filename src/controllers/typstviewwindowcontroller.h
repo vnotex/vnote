@@ -12,6 +12,7 @@
 
 namespace vnotex {
 
+class NoteLinkController;
 class TypstViewWindowController : public TextViewWindowController {
   Q_OBJECT
 public:
@@ -36,7 +37,8 @@ public:
   void requestOpenSource(const QString &p_file, int p_start, int p_end, bool p_focus = true);
   // Apply caller routing only after resolving an allowed local file; external consent
   // and internal source-location navigation retain their existing policy.
-  void requestOpenLink(const QUrl &p_url, const FileOpenSettings &p_settings = FileOpenSettings());
+  void requestOpenLink(const QUrl &p_url, const FileOpenSettings &p_settings = FileOpenSettings(),
+                       const QString &p_rawUrl = QString());
   void openConfirmedExternalLink(const QUrl &p_url);
 
   // Read-only context actions decode the compiler's captured bytes, never a live-file
@@ -87,6 +89,7 @@ private:
   void confirmExternalLink(const QUrl &p_url);
 
   ServiceLocator &m_services;
+  NoteLinkController *m_noteLinkController = nullptr;
   Buffer2 m_buffer;
   Project m_project;
   QString m_initialImageSource;

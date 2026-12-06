@@ -43,6 +43,7 @@ private slots:
   void autoSaveStopsAtMaxFailuresAndRecoversOnManualSave();
   void saveSucceedsWithMalformedUnrelatedFolderAndSyncSkipsWhenGateBusy();
   void linkEdgesReadsNoSourceFilesUntilExpandOccurrences();
+  void pluggableExtractorsSupportMindMapAndTypstOccurrences();
 
 private:
   QString create(const QString &p_name);
@@ -501,6 +502,59 @@ void TestNoteLinkService::linkEdgesReadsNoSourceFilesUntilExpandOccurrences() {
   QCOMPARE(expanded.first().context, m_text.trimmed());
   QVERIFY(expanded.first().sourceStart >= 0);
   QVERIFY(expanded.last().sourceStart > expanded.first().sourceStart);
+}
+
+void TestNoteLinkService::pluggableExtractorsSupportMindMapAndTypstOccurrences() {
+  auto mindMapExtractor = [](const char *p_utf8, size_t p_size, VxCoreNoteLinkEmitFn p_emit,
+                             void *p_emitCtx, void *) -> VxCoreError {
+    const auto doc = QJsonDocument::fromJson(QByteArray(p_utf8, static_cast<qsizetype>(p_size)));
+    if (!doc.isArray())
+      return VXCORE_ERR_JSON_PARSE;
+    for (const auto &v : doc.array()) {
+      const auto obj = v.toObject();
+      const auto url = obj.value(QStringLiteral("url")).toString().toUtf8();
+      const auto nodeId = obj.value(QStringLiteral("nodeId")).toString().toUtf8();
+      const auto topic = obj.value(QStringLiteral("topic")).toString().toUtf8();
+      VxCoreNoteLinkExtractedSpan span{};
+      span.url = url.constData();
+      span.url_size = static_cast<size_t>(url.size());
+      span.source_start = std::numeric_limits<size_t>::max();
+      span.source_end = std::numeric_limits<size_t>::max();
+      span.destination_start = std::numeric_limits<size_t>::max();
+      span.destination_end = std::numeric_limits<size_t>::max();
+      span.node_id = nodeId.constData();
+      span.node_id_size = static_cast<size_t>(nodeId.size());
+      span.context = topic.constData();
+      span.context_size = static_cast<size_t>(topic.size());
+      const auto err = p_emit(p_emitCtx, &span);
+      if (err != VXCORE_OK)
+        return err;
+    }
+    return VXCORE_OK;
+  };
+  QVERIFY(m_notebooks->registerNoteLinkExtractor(QStringLiteral("MindMap"), mindMapExtractor));
+  const auto mapId = create(QStringLiteral("board.mmm"));
+  QVERIFY(!mapId.isEmpty());
+  auto mapBuf = m_buffers->openBuffer({m_notebook, QStringLiteral("board.mmm")});
+  QVERIFY(mapBuf.isValid());
+  QVERIFY(m_links->supports(mapBuf));
+  const QByteArray mapContent =
+      R"([{"nodeId":"n1","topic":"First Node","url":"target.md"},{"nodeId":"n2","topic":"Second Node","url":"target.md"}])";
+  QVERIFY(mapBuf.setContentRaw(mapContent));
+  QVERIFY(m_buffers->saveBuffer(mapBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(mapBuf.id()), 5000);
+  QVERIFY(m_links->syncBufferLinks(mapBuf));
+
+  QString error;
+  const auto rows = m_links->links(m_target, true, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(rows.size(), 2);
+  QCOMPARE(rows.at(0).nodeId, QStringLiteral("n1"));
+  QCOMPARE(rows.at(0).context, QStringLiteral("First Node"));
+  QCOMPARE(rows.at(0).sourceStart, -1);
+  QCOMPARE(rows.at(1).nodeId, QStringLiteral("n2"));
+  QCOMPARE(rows.at(1).context, QStringLiteral("Second Node"));
+  QVERIFY(m_notebooks->registerNoteLinkExtractor(QStringLiteral("MindMap"), nullptr));
 }
 
 QTEST_GUILESS_MAIN(TestNoteLinkService)

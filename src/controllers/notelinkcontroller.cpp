@@ -166,21 +166,39 @@ void NoteLinkController::activate(const QString &p_rootId, const NoteLinkRow &p_
     const auto fresh = links->expandOccurrences(matching);
     if (!guard)
       return;
-    for (const auto &row : fresh) {
-      if (row.sourceId == p_row.sourceId && row.url == p_row.url &&
-          row.targetId == p_row.targetId && !row.needsRefresh && row.lineNumber > 0 &&
-          row.lineNumber == p_row.lineNumber && row.columnStart == p_row.columnStart &&
-          row.columnEnd == p_row.columnEnd && row.context == p_row.context &&
-          row.sourceStart >= 0 && row.sourceStart == p_row.sourceStart &&
-          row.sourceEnd == p_row.sourceEnd) {
-        settings.m_sourcePosition = {row.sourceStart, row.sourceEnd};
-        break;
+    bool matched = false;
+    if (!p_row.nodeId.isEmpty()) {
+      for (const auto &row : fresh) {
+        if (row.sourceId == p_row.sourceId && row.url == p_row.url &&
+            row.targetId == p_row.targetId && !row.needsRefresh && row.nodeId == p_row.nodeId) {
+          settings.m_anchor = row.nodeId;
+          matched = true;
+          break;
+        }
       }
-    }
-    if (!settings.m_sourcePosition.isValid()) {
-      emit statusMessage(tr("The source passage changed; refresh link metadata to reconcile it"));
-      if (!guard)
-        return;
+      if (!matched) {
+        emit statusMessage(tr("The source node changed; refresh link metadata to reconcile it"));
+        if (!guard)
+          return;
+      }
+    } else {
+      for (const auto &row : fresh) {
+        if (row.sourceId == p_row.sourceId && row.url == p_row.url &&
+            row.targetId == p_row.targetId && !row.needsRefresh && row.lineNumber > 0 &&
+            row.lineNumber == p_row.lineNumber && row.columnStart == p_row.columnStart &&
+            row.columnEnd == p_row.columnEnd && row.context == p_row.context &&
+            row.sourceStart >= 0 && row.sourceStart == p_row.sourceStart &&
+            row.sourceEnd == p_row.sourceEnd) {
+          settings.m_sourcePosition = {row.sourceStart, row.sourceEnd};
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        emit statusMessage(tr("The source passage changed; refresh link metadata to reconcile it"));
+        if (!guard)
+          return;
+      }
     }
   } else {
     settings.m_anchor = QUrl(p_row.url).fragment(QUrl::FullyDecoded);

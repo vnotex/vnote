@@ -34,6 +34,7 @@ private slots:
   void backlinksRetainExactCanonicalRanges();
   void changedSourceDoesNotNavigateToAnOldRange();
   void identityActivationRejectsUnrelatedRoots();
+  void mindMapBacklinkActivatesNodeIdAndDetectsStaleNode();
 
 private:
   QTemporaryDir m_directory;
@@ -292,6 +293,81 @@ void TestNoteLinkController::identityActivationRejectsUnrelatedRoots() {
   QCOMPARE(warnings.size(), 1);
   controller.activate(m_target, rows.first(), true);
   QCOMPARE(opened, 1);
+}
+
+void TestNoteLinkController::mindMapBacklinkActivatesNodeIdAndDetectsStaleNode() {
+  auto mindMapExtractor = [](const char *p_utf8, size_t p_size, VxCoreNoteLinkEmitFn p_emit,
+                             void *p_emitCtx, void *) -> VxCoreError {
+    const auto doc = QJsonDocument::fromJson(QByteArray(p_utf8, static_cast<qsizetype>(p_size)));
+    if (!doc.isArray())
+      return VXCORE_ERR_JSON_PARSE;
+    for (const auto &v : doc.array()) {
+      const auto obj = v.toObject();
+      const auto url = obj.value(QStringLiteral("url")).toString().toUtf8();
+      const auto nodeId = obj.value(QStringLiteral("nodeId")).toString().toUtf8();
+      const auto topic = obj.value(QStringLiteral("topic")).toString().toUtf8();
+      VxCoreNoteLinkExtractedSpan span{};
+      span.url = url.constData();
+      span.url_size = static_cast<size_t>(url.size());
+      span.source_start = std::numeric_limits<size_t>::max();
+      span.source_end = std::numeric_limits<size_t>::max();
+      span.destination_start = std::numeric_limits<size_t>::max();
+      span.destination_end = std::numeric_limits<size_t>::max();
+      span.node_id = nodeId.constData();
+      span.node_id_size = static_cast<size_t>(nodeId.size());
+      span.context = topic.constData();
+      span.context_size = static_cast<size_t>(topic.size());
+      const auto err = p_emit(p_emitCtx, &span);
+      if (err != VXCORE_OK)
+        return err;
+    }
+    return VXCORE_OK;
+  };
+  QVERIFY(m_notebooks->registerNoteLinkExtractor(QStringLiteral("MindMap"), mindMapExtractor));
+  const auto unregister = qScopeGuard(
+      [this]() { m_notebooks->registerNoteLinkExtractor(QStringLiteral("MindMap"), nullptr); });
+  const auto mapId = m_notebooks->createFile(m_notebook, QString(), QStringLiteral("map.mmm"));
+  QVERIFY(!mapId.isEmpty());
+  auto mapBuf = m_buffers->openBuffer({m_notebook, QStringLiteral("map.mmm")});
+  QVERIFY(mapBuf.isValid());
+  QVERIFY(mapBuf.setContentRaw(R"([{"nodeId":"node-42","topic":"Design","url":"target.md"}])"));
+  QVERIFY(m_buffers->saveBuffer(mapBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(mapBuf.id()), 5000);
+  QVERIFY(m_links->syncBufferLinks(mapBuf));
+  QVERIFY(m_buffers->closeBuffer(mapBuf.id()));
+
+  NoteLinkController controller(m_services);
+  const auto rows = controller.links(m_target, true);
+  NoteLinkRow mapRow;
+  for (const auto &row : rows) {
+    if (row.sourceId == mapId) {
+      mapRow = row;
+      break;
+    }
+  }
+  QCOMPARE(mapRow.nodeId, QStringLiteral("node-42"));
+
+  QVector<FileOpenEvent> opened;
+  const auto hook = m_hooks->addAction<FileOpenEvent>(
+      HookNames::FileAfterOpen,
+      [&](HookContext &, const FileOpenEvent &event) { opened.append(event); });
+  const auto removeHook = qScopeGuard([&]() { m_hooks->removeAction(hook); });
+  controller.activate(m_target, mapRow, true);
+  QCOMPARE(opened.size(), 1);
+  QCOMPARE(opened.last().filePath, QStringLiteral("map.mmm"));
+  QCOMPARE(opened.last().anchor, QStringLiteral("node-42"));
+  QVERIFY(!opened.last().sourcePosition.isValid());
+
+  // Delete the node from disk; activation warns and clears anchor.
+  QFile mapFile(m_notebooks->buildAbsolutePath(m_notebook, QStringLiteral("map.mmm")));
+  QVERIFY(mapFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  QVERIFY(mapFile.write("[]") > 0);
+  mapFile.close();
+  QSignalSpy warning(&controller, &NoteLinkController::statusMessage);
+  controller.activate(m_target, mapRow, true);
+  QCOMPARE(opened.size(), 2);
+  QVERIFY(opened.last().anchor.isEmpty());
+  QCOMPARE(warning.size(), 1);
 }
 
 int main(int argc, char **argv) {

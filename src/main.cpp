@@ -15,6 +15,7 @@
 #include <QTextCodec>
 #include <QTranslator>
 
+#include "notelinkextractors.h"
 #include <controllers/imagehostcontroller.h>
 #include <core/configmgr2.h>
 #include <core/constants.h>
@@ -447,6 +448,7 @@ int main(int argc, char *argv[]) {
     NoteLinkService noteLinkService(serviceLocator);
     serviceLocator.registerService<NoteLinkService>(&noteLinkService);
     bufferService.setNoteLinkService(&noteLinkService);
+    registerNoteLinkExtractors(notebookService);
 
     // comments.json is written with a plain QSaveFile, so vxcore emits no
     // file event for it. Feed the fact into the ordinary auto-sync debounce or

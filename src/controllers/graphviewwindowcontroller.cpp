@@ -19,8 +19,11 @@ using namespace vnotex;
 
 namespace {
 QString occurrenceId(const NoteLinkRow &p_row) {
-  const QJsonArray identity{p_row.sourceId, p_row.targetId, p_row.url, p_row.sourceStart,
-                            p_row.sourceEnd};
+  QJsonArray identity{p_row.sourceId, p_row.targetId, p_row.url, p_row.sourceStart,
+                      p_row.sourceEnd};
+  if (!p_row.nodeId.isEmpty()) {
+    identity.append(p_row.nodeId);
+  }
   return QStringLiteral("link-") +
          QString::fromLatin1(
              QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
@@ -38,19 +41,23 @@ QString linkId(const QPair<QString, QString> &p_endpoints) {
 }
 
 QJsonObject occurrenceData(const NoteLinkRow &p_row) {
-  return {{QStringLiteral("sourceId"), p_row.sourceId},
-          {QStringLiteral("targetId"), p_row.targetId},
-          {QStringLiteral("url"), p_row.url},
-          {QStringLiteral("context"), p_row.context},
-          {QStringLiteral("lineNumber"), p_row.lineNumber},
-          {QStringLiteral("columnStart"), p_row.columnStart},
-          {QStringLiteral("columnEnd"), p_row.columnEnd},
-          {QStringLiteral("sourceStart"), p_row.sourceStart},
-          {QStringLiteral("sourceEnd"), p_row.sourceEnd},
-          {QStringLiteral("status"), static_cast<int>(p_row.target.status)},
-          {QStringLiteral("error"), p_row.target.error},
-          {QStringLiteral("pendingTransferId"), p_row.target.pendingTransferId},
-          {QStringLiteral("needsRefresh"), p_row.needsRefresh}};
+  QJsonObject data{{QStringLiteral("sourceId"), p_row.sourceId},
+                   {QStringLiteral("targetId"), p_row.targetId},
+                   {QStringLiteral("url"), p_row.url},
+                   {QStringLiteral("context"), p_row.context},
+                   {QStringLiteral("lineNumber"), p_row.lineNumber},
+                   {QStringLiteral("columnStart"), p_row.columnStart},
+                   {QStringLiteral("columnEnd"), p_row.columnEnd},
+                   {QStringLiteral("sourceStart"), p_row.sourceStart},
+                   {QStringLiteral("sourceEnd"), p_row.sourceEnd},
+                   {QStringLiteral("status"), static_cast<int>(p_row.target.status)},
+                   {QStringLiteral("error"), p_row.target.error},
+                   {QStringLiteral("pendingTransferId"), p_row.target.pendingTransferId},
+                   {QStringLiteral("needsRefresh"), p_row.needsRefresh}};
+  if (!p_row.nodeId.isEmpty()) {
+    data.insert(QStringLiteral("nodeId"), p_row.nodeId);
+  }
+  return data;
 }
 
 QJsonObject edgeData(const NoteLinkRow &p_row, bool p_incoming) {
@@ -78,10 +85,14 @@ void sortOccurrences(QStringList &p_ids,
             [&p_occurrences](const QString &first, const QString &second) {
               const auto &a = p_occurrences.constFind(first)->row;
               const auto &b = p_occurrences.constFind(second)->row;
-              if ((a.sourceStart >= 0) != (b.sourceStart >= 0))
-                return a.sourceStart >= 0;
-              if (a.sourceStart >= 0 && a.sourceStart != b.sourceStart)
+              const bool aHasLoc = a.sourceStart >= 0 || !a.nodeId.isEmpty();
+              const bool bHasLoc = b.sourceStart >= 0 || !b.nodeId.isEmpty();
+              if (aHasLoc != bHasLoc)
+                return aHasLoc;
+              if (a.sourceStart >= 0 && b.sourceStart >= 0 && a.sourceStart != b.sourceStart)
                 return a.sourceStart < b.sourceStart;
+              if (a.nodeId != b.nodeId)
+                return a.nodeId < b.nodeId;
               if (a.url != b.url)
                 return a.url < b.url;
               return first < second;
@@ -607,9 +618,14 @@ QString GraphViewWindowController::occurrenceText(const QString &p_id) const {
   if (!entry)
     return {};
   const auto &row = entry->row;
-  QString text = !row.needsRefresh && row.lineNumber > 0 && !row.context.isEmpty()
-                     ? tr("Line %1: %2").arg(row.lineNumber).arg(row.context)
-                     : tr("Source passage unavailable — metadata refresh needed");
+  QString text;
+  if (!row.needsRefresh && !row.nodeId.isEmpty()) {
+    text = row.context.isEmpty() ? tr("Node %1").arg(row.nodeId) : row.context;
+  } else if (!row.needsRefresh && row.lineNumber > 0 && !row.context.isEmpty()) {
+    text = tr("Line %1: %2").arg(row.lineNumber).arg(row.context);
+  } else {
+    text = tr("Source passage unavailable — metadata refresh needed");
+  }
   if (row.target.status != NoteLinkStatus::Unique)
     text += QLatin1Char('\n') + NoteLinkController::statusText(row.target.status);
   if (!row.target.error.isEmpty())

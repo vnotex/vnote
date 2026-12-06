@@ -15,6 +15,7 @@ namespace vnotex {
 
 class ServiceLocator;
 class MindMapImageLoader;
+class NoteLinkController;
 
 class MindMapViewWindowController : public QObject {
   Q_OBJECT
@@ -64,6 +65,7 @@ private:
   ServiceLocator &m_services;
   Buffer2 m_buffer;
   MindMapImageLoader *m_imageLoader = nullptr;
+  NoteLinkController *m_noteLinkController = nullptr;
   quint64 m_generation = 0;
   QUrl m_pendingExternalLink;
   quint64 m_pendingExternalGeneration = 0;

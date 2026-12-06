@@ -1,4 +1,5 @@
 #include "mindmapviewwindowcontroller.h"
+#include "notelinkcontroller.h"
 
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -58,10 +59,13 @@ MindMapViewWindowController::MindMapViewWindowController(ServiceLocator &p_servi
                                                          QObject *p_parent)
     : QObject(p_parent), m_services(p_services),
       m_imageLoader(new MindMapImageLoader(p_services, this)),
+      m_noteLinkController(new NoteLinkController(p_services, this)),
       m_noteAddressPrefix(c_noteAddressPrefix + QUuid::createUuid().toString(QUuid::WithoutBraces) +
                           QLatin1Char('/')) {
   connect(m_services.get<BufferService>()->asQObject(), SIGNAL(protectedLockingChanged(bool)), this,
           SLOT(onProtectedLockingChanged(bool)));
+  connect(m_noteLinkController, &NoteLinkController::statusMessage, this,
+          &MindMapViewWindowController::errorOccurred);
   connect(m_imageLoader, &MindMapImageLoader::imageReady, this,
           [this](const QString &p_url, quint64 p_requestId, const QImage &p_image) {
             // Loader cancellation rejects prior generations. Recheck authorization
@@ -481,6 +485,10 @@ void MindMapViewWindowController::requestOpenLink(const QString &p_url,
                       : (!url.scheme().isEmpty() && !url.isLocalFile()) ||
                             (url.isRelative() && !url.authority().isEmpty())) {
     emit errorOccurred(tr("This link is not allowed for this note"));
+    return;
+  }
+  if (!protectedBuffer && m_noteLinkController &&
+      m_noteLinkController->openRegisteredLink(m_buffer, p_url, p_settings)) {
     return;
   }
 

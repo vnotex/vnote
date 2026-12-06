@@ -113,7 +113,12 @@ QString relocatedUrl(const QString &p_old, const QString &p_base, const QString 
   return destination.toString(QUrl::FullyEncoded) + suffix;
 }
 
-QString spellDestination(QString p_url, const QString &p_oldRaw) {
+QString spellDestination(QString p_url, const QString &p_oldRaw, const QString &p_fileTypeName) {
+  if (p_fileTypeName.compare(QLatin1String("Typst"), Qt::CaseInsensitive) == 0) {
+    p_url.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+    p_url.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    return QLatin1Char('"') + p_url + QLatin1Char('"');
+  }
   p_url.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
   p_url.replace(QLatin1Char('<'), QStringLiteral("\\<"));
   p_url.replace(QLatin1Char('>'), QStringLiteral("\\>"));
@@ -149,21 +154,32 @@ NoteLinkService::~NoteLinkService() {
 
 bool NoteLinkService::supports(const Buffer2 &p_buffer) const {
   const auto *buffers = m_services.get<BufferService>();
-  const auto *types = m_services.get<FileTypeCoreService>();
+  const auto *notebooks = m_services.get<NotebookCoreService>();
   return p_buffer.isValid() && p_buffer.isFileBacked() && !p_buffer.isEncrypted() && buffers &&
-         types && buffers->isNotebookBundled(p_buffer.nodeId().notebookId) &&
-         types->getFileType(p_buffer.nodeId().relativePath)
-                 .m_typeName.compare(QLatin1String("Markdown"), Qt::CaseInsensitive) == 0;
+         notebooks && buffers->isNotebookBundled(p_buffer.nodeId().notebookId) &&
+         notebooks->isNoteLinkTrackable(p_buffer.nodeId().relativePath);
 }
 
 QVector<NoteLinkOccurrence> NoteLinkService::parseLinks(const QString &p_text,
+                                                        QString *p_error) const {
+  return parseLinks(QStringLiteral("Markdown"), p_text, p_error);
+}
+
+QVector<NoteLinkOccurrence> NoteLinkService::parseLinks(const QString &p_fileTypeName,
+                                                        const QString &p_text,
                                                         QString *p_error) const {
   if (p_error)
     p_error->clear();
   const auto bytes = p_text.toUtf8();
   VxCoreNoteLinkParseResult *raw = nullptr;
-  const auto error =
-      vxcore_note_links_parse(bytes.constData(), static_cast<size_t>(bytes.size()), &raw);
+  VxCoreError error = VXCORE_OK;
+  if (auto *notebooks = m_services.get<NotebookCoreService>()) {
+    error = notebooks->parseNoteLinksForType(p_fileTypeName, bytes, &raw);
+  } else if (p_fileTypeName.compare(QLatin1String("Markdown"), Qt::CaseInsensitive) == 0) {
+    error = vxcore_note_links_parse(bytes.constData(), static_cast<size_t>(bytes.size()), &raw);
+  } else {
+    error = VXCORE_ERR_UNSUPPORTED;
+  }
   const std::unique_ptr<VxCoreNoteLinkParseResult, decltype(&vxcore_note_link_parse_result_free)>
       owner(raw, vxcore_note_link_parse_result_free);
   if (error != VXCORE_OK) {
@@ -226,9 +242,12 @@ QVector<NoteLinkOccurrence> NoteLinkService::parseLinks(const QString &p_text,
     occurrence.lineNumber = span.line_number;
     occurrence.isImage = span.is_image != 0;
     occurrence.isReference = span.is_reference != 0;
-    if (occurrence.sourceStart < 0 || occurrence.sourceEnd < occurrence.sourceStart) {
+    occurrence.nodeId = fromView(span.node_id);
+    occurrence.context = fromView(span.context);
+    if (occurrence.nodeId.isEmpty() &&
+        (occurrence.sourceStart < 0 || occurrence.sourceEnd < occurrence.sourceStart)) {
       if (p_error)
-        *p_error = tr("The Markdown link positions do not match the displayed text.");
+        *p_error = tr("The note link positions do not match the displayed text.");
       return {};
     }
     result.append(std::move(occurrence));
@@ -243,7 +262,7 @@ QVector<NoteLinkBinding> NoteLinkService::bindings(const Buffer2 &p_buffer,
   auto *notebooks = m_services.get<NotebookCoreService>();
   if (!supports(p_buffer) || !notebooks) {
     if (p_error)
-      *p_error = tr("Link tracking requires an ordinary Markdown note in a bundled notebook.");
+      *p_error = tr("Link tracking requires an ordinary supported note in a bundled notebook.");
     return {};
   }
   const auto id = sourceId(notebooks, p_buffer, p_error);
@@ -422,8 +441,11 @@ bool NoteLinkService::updateDraft(const Buffer2 &p_buffer, const QString &p_text
               : metadataError;
     return false;
   }
+  const auto *types = m_services.get<FileTypeCoreService>();
+  const auto typeName = types ? types->getFileType(p_buffer.nodeId().relativePath).m_typeName
+                              : QStringLiteral("Markdown");
   QString error;
-  const auto occurrences = parseLinks(p_text, &error);
+  const auto occurrences = parseLinks(typeName, p_text, &error);
   if (!error.isEmpty()) {
     if (p_error)
       *p_error = error;
@@ -684,7 +706,10 @@ NoteLinkRepairPlan NoteLinkService::prepareRepair(const Buffer2 &p_buffer, const
   plan.metadataFingerprint = metadataFingerprint(p_buffer, &plan.error);
   if (!plan.error.isEmpty())
     return plan;
-  const auto occurrences = parseLinks(p_text, &plan.error);
+  const auto *types = m_services.get<FileTypeCoreService>();
+  const auto typeName = types ? types->getFileType(p_buffer.nodeId().relativePath).m_typeName
+                              : QStringLiteral("Markdown");
+  const auto occurrences = parseLinks(typeName, p_text, &plan.error);
   if (!plan.error.isEmpty())
     return plan;
   auto resulting = state->currentBindings;
@@ -720,7 +745,7 @@ NoteLinkRepairPlan NoteLinkService::prepareRepair(const Buffer2 &p_buffer, const
         continue;
       if (occurrence.destinationStart < 0 ||
           occurrence.destinationEnd <= occurrence.destinationStart) {
-        plan.error = tr("A registered link has no safely editable Markdown destination.");
+        plan.error = tr("A registered link has no safely editable destination.");
         plan.replacements.clear();
         return plan;
       }
@@ -736,7 +761,7 @@ NoteLinkRepairPlan NoteLinkService::prepareRepair(const Buffer2 &p_buffer, const
       replacement.start = occurrence.destinationStart;
       replacement.end = occurrence.destinationEnd;
       replacement.rawBefore = p_text.mid(replacement.start, replacement.end - replacement.start);
-      replacement.rawAfter = spellDestination(replacementUrl, replacement.rawBefore);
+      replacement.rawAfter = spellDestination(replacementUrl, replacement.rawBefore, typeName);
       for (const auto &use : occurrences) {
         if (use.destinationStart == replacement.start && use.destinationEnd == replacement.end) {
           ++replacement.occurrenceCount;
@@ -791,7 +816,7 @@ bool NoteLinkService::validateRepair(const Buffer2 &p_buffer, const QString &p_t
   for (const auto &replacement : p_plan.replacements) {
     if (replacement.start < 0 || replacement.end > previousStart ||
         p_text.mid(replacement.start, replacement.end - replacement.start) != replacement.rawBefore)
-      return fail(tr("The reviewed Markdown destination no longer matches the source."));
+      return fail(tr("The reviewed link destination no longer matches the source."));
     previousStart = replacement.start;
     if (!locations.contains(replacement.targetId))
       locations.insert(replacement.targetId, resolve(replacement.targetId));
@@ -895,7 +920,10 @@ QVector<NoteLinkRow> NoteLinkService::expandOccurrences(const QVector<NoteLinkRo
         QString error;
         if (!protectedSource &&
             buffers->readTextSnapshot(edge.source, &source.text, &readOnly, &error)) {
-          source.occurrences = parseLinks(source.text, &error);
+          const auto *types = m_services.get<FileTypeCoreService>();
+          const auto typeName = types ? types->getFileType(edge.source.relativePath).m_typeName
+                                      : QStringLiteral("Markdown");
+          source.occurrences = parseLinks(typeName, source.text, &error);
           source.valid = error.isEmpty();
         }
       }
@@ -907,20 +935,31 @@ QVector<NoteLinkRow> NoteLinkService::expandOccurrences(const QVector<NoteLinkRo
         if (occurrence.isImage || occurrence.url != edge.url)
           continue;
         auto row = edge;
-        const int start =
-            occurrence.sourceStart > 0
-                ? snapshot->text.lastIndexOf(QLatin1Char('\n'), occurrence.sourceStart - 1) + 1
-                : 0;
-        int end = snapshot->text.indexOf(QLatin1Char('\n'), occurrence.sourceStart);
-        if (end < 0)
-          end = snapshot->text.size();
-        row.context = snapshot->text.mid(start, end - start);
-        row.lineNumber = occurrence.lineNumber;
-        row.columnStart = occurrence.sourceStart - start;
-        row.columnEnd = std::min(occurrence.sourceEnd, end) - start;
-        row.sourceStart = occurrence.sourceStart;
-        row.sourceEnd = occurrence.sourceEnd;
-        row.occurrenceCount = 1;
+        if (!occurrence.nodeId.isEmpty()) {
+          row.nodeId = occurrence.nodeId;
+          row.context = occurrence.context;
+          row.lineNumber = 0;
+          row.columnStart = 0;
+          row.columnEnd = 0;
+          row.sourceStart = -1;
+          row.sourceEnd = -1;
+          row.occurrenceCount = 1;
+        } else {
+          const int start =
+              occurrence.sourceStart > 0
+                  ? snapshot->text.lastIndexOf(QLatin1Char('\n'), occurrence.sourceStart - 1) + 1
+                  : 0;
+          int end = snapshot->text.indexOf(QLatin1Char('\n'), occurrence.sourceStart);
+          if (end < 0)
+            end = snapshot->text.size();
+          row.context = snapshot->text.mid(start, end - start);
+          row.lineNumber = occurrence.lineNumber;
+          row.columnStart = occurrence.sourceStart - start;
+          row.columnEnd = std::min(occurrence.sourceEnd, end) - start;
+          row.sourceStart = occurrence.sourceStart;
+          row.sourceEnd = occurrence.sourceEnd;
+          row.occurrenceCount = 1;
+        }
         result.append(std::move(row));
         found = true;
       }

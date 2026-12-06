@@ -586,6 +586,12 @@ public:
   bool updateFileMetadata(const QString &p_notebookId, const QString &p_filePath,
                           const QString &p_metadataJson);
 
+  bool registerNoteLinkExtractor(const QString &p_fileTypeName,
+                                 VxCoreNoteLinkExtractorFn p_extractor,
+                                 void *p_userData = nullptr) const;
+  bool isNoteLinkTrackable(const QString &p_relativePath) const;
+  VxCoreError parseNoteLinksForType(const QString &p_fileTypeName, const QByteArray &p_utf8,
+                                    VxCoreNoteLinkParseResult **p_outResult) const;
   QVector<NoteLinkBinding> noteLinkBindings(const NodeIdentifier &p_source,
                                             const QString &p_sourceId,
                                             QString *p_error = nullptr) const;

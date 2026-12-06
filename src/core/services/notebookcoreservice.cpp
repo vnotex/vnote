@@ -2679,6 +2679,25 @@ NoteLinkLocation noteLinkLocation(const VxCoreNoteLinkLocationView &p_view) {
 }
 } // namespace
 
+bool NotebookCoreService::registerNoteLinkExtractor(const QString &p_fileTypeName,
+                                                    VxCoreNoteLinkExtractorFn p_extractor,
+                                                    void *p_userData) const {
+  return vxcore_note_links_register_extractor(m_context, p_fileTypeName.toUtf8().constData(),
+                                              p_extractor, p_userData) == VXCORE_OK;
+}
+
+bool NotebookCoreService::isNoteLinkTrackable(const QString &p_relativePath) const {
+  return vxcore_note_links_is_trackable_path(m_context, p_relativePath.toUtf8().constData()) != 0;
+}
+
+VxCoreError
+NotebookCoreService::parseNoteLinksForType(const QString &p_fileTypeName, const QByteArray &p_utf8,
+                                           VxCoreNoteLinkParseResult **p_outResult) const {
+  return vxcore_note_links_parse_for_type(m_context, p_fileTypeName.toUtf8().constData(),
+                                          p_utf8.constData(), static_cast<size_t>(p_utf8.size()),
+                                          p_outResult);
+}
+
 QVector<NoteLinkBinding> NotebookCoreService::noteLinkBindings(const NodeIdentifier &p_source,
                                                                const QString &p_sourceId,
                                                                QString *p_error) const {

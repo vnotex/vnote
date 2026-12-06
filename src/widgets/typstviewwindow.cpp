@@ -47,6 +47,8 @@
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notelinkservice.h>
+#include <core/services/workspacecoreservice.h>
 #include <core/sessionconfig.h>
 #include <core/texteditorconfig.h>
 #include <core/widgetconfig.h>
@@ -1672,11 +1674,12 @@ void TypstViewWindow::connectEditorSignals() {
               m_controller->requestOpenSource(p_file, p_start, p_end);
             }
           });
-  connect(m_typstEditor, &vte::VTypstEditor::externalLinkRequested, this,
-          [this](const QUrl &p_url, bool p_fromContextMenu) {
+  connect(m_typstEditor, &vte::VTypstEditor::linkNavigationRequested, this,
+          [this](const QUrl &p_url, const QString &p_rawUrl, bool p_fromContextMenu) {
             if (m_sourceAvailable && isEnabled()) {
               const auto interaction = retainNativeInteraction();
-              m_controller->requestOpenLink(p_url, getLinkOpenSettings(p_fromContextMenu));
+              m_controller->requestOpenLink(p_url, getLinkOpenSettings(p_fromContextMenu),
+                                            p_rawUrl);
             }
           });
   connect(m_typstEditor, &vte::VTypstEditor::pdfNavigationChanged, this,
@@ -1713,6 +1716,7 @@ void TypstViewWindow::releaseBufferResources() {
     return;
   }
   finalizeBufferImages();
+  finalizeBufferNoteLinks();
   const QScopedValueRollback<bool> guard(m_propagateEditorToBuffer, false);
   m_sourceAvailable = false;
   // Invalidate controller-owned navigation and any consent still on a modal stack.
@@ -1875,6 +1879,7 @@ bool TypstViewWindow::aboutToClose(bool p_force) {
   if (accepted && guard && guard->getBufferGeneration() == generation && controller) {
     m_pendingSourcePosition = {};
     finalizeBufferImages();
+    finalizeBufferNoteLinks();
     controller->setBuffer(Buffer2{});
     syncInsertionActions();
   }
@@ -1885,6 +1890,36 @@ void TypstViewWindow::finalizeBufferImages() {
   if (m_sourceAvailable && m_typstEditor && m_controller) {
     m_controller->clearObsoleteImages();
   }
+}
+
+void TypstViewWindow::finalizeBufferNoteLinks() {
+  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
+    return;
+  }
+  if (auto *links = getServices().get<NoteLinkService>()) {
+    links->syncBufferLinks(getBuffer());
+  }
+}
+
+bool TypstViewWindow::isLastWindowForBuffer() const {
+  auto *wsSvc = getServices().get<WorkspaceCoreService>();
+  if (!wsSvc || !getBuffer().isValid()) {
+    return true;
+  }
+  const auto bufferId = getBuffer().id();
+  if (bufferId.isEmpty()) {
+    return true;
+  }
+  int count = 0;
+  for (const auto &workspaceValue : wsSvc->listWorkspaces()) {
+    const auto bufferIds = workspaceValue.toObject().value(QStringLiteral("bufferIds")).toArray();
+    for (const auto &bufferIdValue : bufferIds) {
+      if (bufferIdValue.toString() == bufferId && ++count > 1) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 QString TypstViewWindow::getLatestContent() const {
