@@ -456,8 +456,18 @@ public:
           url = input;
         }
       }
-      if (!url || !url->hasFocus()) {
+      if (!url) {
         return false;
+      }
+      if (!url->hasFocus()) {
+        if (!dialog->isActiveWindow()) {
+          dialog->activateWindow();
+          QApplication::setActiveWindow(dialog);
+        }
+        url->setFocus();
+        if (!url->hasFocus()) {
+          return false;
+        }
       }
       if (p_replace) {
         url->setText(p_url);
@@ -466,8 +476,8 @@ public:
       if (!ok->isEnabled()) {
         return false;
       }
-      QTest::mouseClick(ok, Qt::LeftButton);
-      return true;
+      ok->click();
+      return !dialog->isVisible();
     };
   }
 

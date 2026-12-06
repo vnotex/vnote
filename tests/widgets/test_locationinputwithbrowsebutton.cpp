@@ -78,7 +78,11 @@ public:
 
                        if (p_accept) {
                          if (!p_selectPath.isEmpty()) {
-                           dlg->selectFile(p_selectPath);
+                           if (dlg->fileMode() == QFileDialog::Directory) {
+                             dlg->setDirectory(p_selectPath);
+                           } else {
+                             dlg->selectFile(p_selectPath);
+                           }
                          }
                          static_cast<QDialog *>(dlg)->accept();
                        } else {
@@ -1403,5 +1407,10 @@ void TestLocationInputWithBrowseButton::testLinkInsertDialogRelativeVsAbsolutePo
   }
 }
 
-QTEST_MAIN(TestLocationInputWithBrowseButton)
+int main(int argc, char *argv[]) {
+  QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+  QApplication app(argc, argv);
+  TestLocationInputWithBrowseButton tc;
+  return QTest::qExec(&tc, argc, argv);
+}
 #include "test_locationinputwithbrowsebutton.moc"

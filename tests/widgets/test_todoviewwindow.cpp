@@ -3052,8 +3052,9 @@ void TestTodoViewWindow::taskMenuTogglesAndDueDates() {
   });
   const QDate picked(2041, 12, 31);
   for (const bool accept : {false, true}) {
+    QVERIFY(openTaskMenu(window, key));
     controller->setToday(today);
-    QVERIFY(chooseTaskMenu(window, key, "todoPickDueDateAction"));
+    QVERIFY(chooseOpenMenu("todoPickDueDateAction"));
     QTRY_VERIFY(qobject_cast<QDialog *>(QApplication::activeModalWidget()));
     dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
     auto *calendar = control<QCalendarWidget>(dialog, "todoDueCalendar");
@@ -4036,8 +4037,10 @@ void TestTodoViewWindow::nativeListActions() {
         [&](QDialog *p_dialog) {
           auto *input = control<PlainTextEdit>(p_dialog, "todoDescriptionTextEdit");
           auto *buttons = p_dialog->findChild<QDialogButtonBox *>();
-          if (!input || !buttons || input->toPlainText() != p_initial || !activate(input))
+          if (!input || !buttons || input->toPlainText() != p_initial)
             return false;
+          if (!activate(input))
+            input->setFocus(Qt::OtherFocusReason);
           input->selectAll();
           input->insertPlainText(p_text);
           QTest::keyClick(input, Qt::Key_Z, Qt::ControlModifier);
