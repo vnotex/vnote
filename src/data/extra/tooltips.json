@@ -318,5 +318,25 @@
     "en_US": "To customize a theme, copy its folder into the themes folder in your user configuration and give the copy a new name",
     "zh_CN": "自定义主题时，将主题文件夹复制到用户配置的 themes 文件夹中，并为副本取一个新名称",
     "ko_KR": "테마를 사용자 지정하려면 테마 폴더를 사용자 구성의 themes 폴더로 복사하고 복사본에 새 이름을 지정하세요"
+  },
+  {
+    "en_US": "In the Insert Link dialog, type a keyword in the URL field to search notes and folders, or type @ to search another notebook",
+    "zh_CN": "在“插入链接”对话框的 URL 输入框中，输入关键词可搜索当前笔记本的笔记和文件夹，输入 @ 可切换到其他笔记本搜索",
+    "ko_KR": "링크 삽입 대화 상자의 URL 입력란에 키워드를 입력하여 노트와 폴더를 검색하거나, @를 입력하여 다른 노트북을 검색하세요"
+  },
+  {
+    "en_US": "In the Insert Link dialog, type ! to search the current note's attachments, or enter a new filename to create and link one",
+    "zh_CN": "在“插入链接”对话框中输入 ! 可搜索当前笔记的附件；若无匹配项，输入新文件名即可创建并链接新附件",
+    "ko_KR": "링크 삽입 대화 상자에서 !를 입력하여 현재 노트의 첨부 파일을 검색하거나, 새 파일 이름을 입력해 첨부 파일을 만들어 연결하세요"
+  },
+  {
+    "en_US": "In the Insert Link dialog, type a non-existent note path to create the note and any missing parent folders when confirming",
+    "zh_CN": "在“插入链接”对话框中输入尚不存在的笔记路径，确认时即可自动创建该笔记及缺失的父文件夹",
+    "ko_KR": "링크 삽입 대화 상자에 아직 없는 노트 경로를 입력하면 확인할 때 해당 노트와 없는 상위 폴더가 자동으로 생성됩니다"
+  },
+  {
+    "en_US": "Press Tab on a candidate in the Insert Link dialog to auto-complete it in place; completing a folder lists its children",
+    "zh_CN": "在“插入链接”对话框的候选列表中按 Tab 可原地自动补全；补全文件夹时会自动列出其中的子项",
+    "ko_KR": "링크 삽입 대화 상자의 후보 목록에서 Tab을 누르면 제자리에서 자동 완성되며, 폴더를 완성하면 하위 항목이 표시됩니다"
   }
 ]
