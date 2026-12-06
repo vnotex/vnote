@@ -1028,6 +1028,29 @@ target_include_directories(test_notebook_sync_info_dialog2_readonly PRIVATE
 )
 target_compile_definitions(test_notebook_sync_info_dialog2_readonly PRIVATE VNOTE_TESTING)
 
+# CalendarSticker dashboard sticker test. NOT GUILESS — constructs a real
+# QCalendarWidget (needs QApplication).
+add_qt_test(test_calendarsticker
+  SOURCES
+    test_calendarsticker.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dashboard/calendarsticker.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dashboard/sticker.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/services/themeservice.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/commentcolorswatch.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/iconutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/themeutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/data/core/core.qrc
+  LINKS
+    core_services
+    core_configs
+    Qt6::Widgets
+    Qt6::Svg
+)
+target_include_directories(test_calendarsticker PRIVATE
+  ${CMAKE_SOURCE_DIR}/src/gui
+)
+
 # HistorySticker dashboard sticker test. NOT GUILESS — constructs a real
 # QListView + FileNodeDelegate (needs QApplication). Compiles the sticker +
 # its model/view/factory deps inline (there is no widgets static library) plus

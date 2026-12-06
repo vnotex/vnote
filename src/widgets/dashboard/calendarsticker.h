@@ -7,6 +7,7 @@
 #include <QString>
 
 class QCalendarWidget;
+class QToolButton;
 
 namespace vnotex {
 
@@ -26,6 +27,7 @@ public:
 
 private slots:
   void onSelectionChanged();
+  void onTodayClicked();
 
 private:
   // Fire the calendar date intent hook. Deliberately fired from the widget
@@ -34,7 +36,10 @@ private:
   // wrap. See plan / AGENTS.md hook-emission rule.
   void broadcastDate(const QDate &p_date, QLatin1String p_hookName);
 
+  void refreshTodayIcon();
+
   QCalendarWidget *m_calendar = nullptr;
+  QToolButton *m_todayButton = nullptr;
 };
 
 } // namespace vnotex
