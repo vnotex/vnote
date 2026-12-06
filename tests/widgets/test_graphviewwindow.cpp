@@ -3,6 +3,8 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -26,6 +28,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QUuid>
 #include <QWheelEvent>
 #include <QWidgetAction>
@@ -57,6 +60,7 @@
 #include <widgets/editors/graphvieweditor.h>
 #include <widgets/findandreplacewidget2.h>
 #include <widgets/graphviewwindow.h>
+#include <widgets/inlinebanner.h>
 #include <widgets/notificationtoast.h>
 #include <widgets/propertydefs.h>
 
@@ -94,6 +98,7 @@ private slots:
   void toolbarUsesThemedIconsAndSharedZoom();
   void findAndReadableWidthKeepGraphReadonly();
   void lazySnippetLoadingDefersSourceReadsAndHandlesReentrancy();
+  void unavailableTargetsBannerDetailsAndClose();
 
 private:
   void openGraph(const Buffer2 &p_root);
@@ -2442,6 +2447,104 @@ void TestGraphViewWindow::lazySnippetLoadingDefersSourceReadsAndHandlesReentranc
   });
   editor()->selectLink(backEdge);
   QVERIFY(!m_graph);
+}
+
+void TestGraphViewWindow::unavailableTargetsBannerDetailsAndClose() {
+  const auto targetId = nodeId(m_target);
+  const auto foreignPath = m_directory.filePath(
+      QStringLiteral("foreign-missing-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
+  const auto foreignNotebook = m_notebooks->createNotebook(
+      foreignPath, QStringLiteral("{\"name\":\"Foreign missing\"}"), NotebookType::Bundled);
+  QVERIFY(!foreignNotebook.isEmpty());
+  const auto foreign1 =
+      createNote(QStringLiteral("missing1.md"), "Missing one.\n", foreignNotebook);
+  const auto foreign2 =
+      createNote(QStringLiteral("missing2.md"), "Missing two.\n", foreignNotebook);
+  QVERIFY(foreign1.isValid() && foreign2.isValid());
+  const auto foreign1Id = nodeId(foreign1);
+  const auto foreign2Id = nodeId(foreign2);
+  QVERIFY(m_source.setContentRaw(m_text + "[m1](missing1.md)\n[m2](missing2.md)\n"));
+  QVERIFY(setBindings(m_source,
+                      QJsonArray{QJsonObject{{"url", "target.md"}, {"targetId", targetId}},
+                                 QJsonObject{{"url", "missing1.md"}, {"targetId", foreign1Id}},
+                                 QJsonObject{{"url", "missing2.md"}, {"targetId", foreign2Id}}}));
+  QVERIFY(m_buffers->closeBuffer(foreign1.id()));
+  QVERIFY(m_buffers->closeBuffer(foreign2.id()));
+  QVERIFY(m_notebooks->closeNotebook(foreignNotebook));
+
+  m_graph->show();
+  auto *controller = m_graph->findChild<GraphViewWindowController *>();
+  auto *banner = m_graph->findChild<InlineBanner *>(QStringLiteral("graphActionResult"));
+  auto *detailsBtn = m_graph->findChild<QPushButton *>(QStringLiteral("graphBannerDetailsButton"));
+  auto *closeBtn = m_graph->findChild<QPushButton *>(QStringLiteral("graphBannerCloseButton"));
+  QVERIFY(controller && banner && detailsBtn && closeBtn);
+
+  // Opening a graph with unavailable targets shows the warning banner with Details and Close.
+  QTRY_VERIFY(banner->isVisible());
+  QCOMPARE(banner->getSeverity(), InlineBanner::Severity::Warning);
+  QVERIFY(detailsBtn->isVisible());
+  QVERIFY(closeBtn->isVisible());
+  QCOMPARE(controller->unavailableTargetCount(), 2);
+  QCOMPARE(controller->unavailableTargets().size(), 2);
+
+  // Clicking Details opens a dialog listing all missing targets.
+  bool sawDialog = false;
+  QStringList dialogRows;
+  QTimer driver;
+  driver.setInterval(10);
+  connect(&driver, &QTimer::timeout, m_graph.get(), [&]() {
+    auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+    if (!dialog || dialog->objectName() != QStringLiteral("graphUnavailableTargetsDialog"))
+      return;
+    sawDialog = true;
+    auto *tree = dialog->findChild<QTreeWidget *>(QStringLiteral("graphUnavailableTargetsTree"));
+    if (tree) {
+      for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        const auto *item = tree->topLevelItem(i);
+        dialogRows.append(item->text(0) + QLatin1Char('|') + item->text(1) + QLatin1Char('|') +
+                          item->text(2));
+      }
+    }
+    driver.stop();
+    dialog->reject();
+  });
+  driver.start();
+  detailsBtn->click();
+  QVERIFY(sawDialog);
+  QCOMPARE(dialogRows, (QStringList{QStringLiteral("missing1.md|source.md|") + foreign1Id,
+                                    QStringLiteral("missing2.md|source.md|") + foreign2Id}));
+
+  // Clicking Close hides the banner; expanding an unrelated valid node keeps it dismissed.
+  closeBtn->click();
+  QVERIFY(!banner->isVisible());
+  controller->expandNode(targetId);
+  QTRY_VERIFY(controller->isTraversedNode(targetId));
+  QVERIFY(!banner->isVisible());
+
+  // Activating a missing target shows the error banner with Details and Close, and restoring all
+  // targets automatically hides that unavailable-target banner.
+  controller->activateNode(foreign1Id);
+  QTRY_VERIFY(banner->isVisible());
+  QCOMPARE(banner->getSeverity(), InlineBanner::Severity::Error);
+  QVERIFY(detailsBtn->isVisible());
+  QVERIFY(closeBtn->isVisible());
+
+  QCOMPARE(m_notebooks->openNotebook(foreignPath), foreignNotebook);
+  QCOMPARE(vxcore_notebook_rebuild_cache(m_context, foreignNotebook.toUtf8().constData()),
+           VXCORE_OK);
+  QTRY_VERIFY(controller->unavailableTargets().isEmpty());
+  QTRY_VERIFY(!banner->isVisible());
+  QVERIFY(!detailsBtn->isVisible());
+
+  // Unrelated action errors remain visible even when unavailable targets are empty, and Close hides
+  // them.
+  controller->activateNode(QStringLiteral("non-existent-node-id"));
+  QTRY_VERIFY(banner->isVisible());
+  QCOMPARE(banner->getSeverity(), InlineBanner::Severity::Error);
+  QVERIFY(!detailsBtn->isVisible());
+  QVERIFY(closeBtn->isVisible());
+  closeBtn->click();
+  QVERIFY(!banner->isVisible());
 }
 
 int main(int argc, char **argv) {

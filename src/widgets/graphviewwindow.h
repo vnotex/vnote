@@ -4,6 +4,7 @@
 #include "viewwindow2.h"
 
 class QLabel;
+class QPushButton;
 class QShowEvent;
 class QHideEvent;
 
@@ -50,6 +51,8 @@ protected:
   QString selectedText() const override;
 
 private:
+  enum class BannerKind { None, Action, UnavailableSummary, UnavailableAction };
+
   void setupToolBar();
   void syncZoomControls();
   void findText(const QString &p_text, FindOptions p_options, bool p_incremental);
@@ -58,15 +61,23 @@ private:
   void updateActions();
   void activateNode(const QString &p_id);
   void confirmRefresh();
+  void syncUnavailableTargetsBanner();
+  void dismissBanner();
+  void showUnavailableTargetsDialog();
 
   GraphViewWindowController *m_controller = nullptr;
   GraphViewEditor *m_editor = nullptr;
   ZoomToolBar *m_zoomToolBar = nullptr;
   QLabel *m_queryError = nullptr;
   InlineBanner *m_banner = nullptr;
+  QPushButton *m_bannerDetailsButton = nullptr;
+  QPushButton *m_bannerCloseButton = nullptr;
   QAction *m_refreshAction = nullptr;
   QAction *m_resumeAction = nullptr;
   QByteArray m_descriptor;
+  QString m_lastUnavailableKey;
+  QString m_dismissedUnavailableKey;
+  BannerKind m_bannerKind = BannerKind::None;
   bool m_loading = false;
   bool m_contentLoaded = false;
 };

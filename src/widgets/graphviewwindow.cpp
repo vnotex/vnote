@@ -6,6 +6,9 @@
 #include "viewwindowtoolbarhelper2.h"
 #include "zoomtoolbar.h"
 #include <QAction>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QHeaderView>
 #include <QHideEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -15,9 +18,24 @@
 #include <QPushButton>
 #include <QShowEvent>
 #include <QToolBar>
+#include <QTreeWidget>
+#include <QVBoxLayout>
 #include <controllers/graphviewwindowcontroller.h>
 
 using namespace vnotex;
+
+namespace {
+QString
+unavailableTargetsKey(const QVector<GraphViewWindowController::UnavailableTarget> &p_targets) {
+  QStringList parts;
+  parts.reserve(p_targets.size());
+  for (const auto &entry : p_targets) {
+    parts.append(entry.sourcePath + QLatin1Char('\x1f') + entry.url + QLatin1Char('\x1f') +
+                 entry.targetId);
+  }
+  return parts.join(QLatin1Char('\x1e'));
+}
+} // namespace
 
 GraphViewWindow::GraphViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                  QWidget *p_parent)
@@ -42,6 +60,14 @@ GraphViewWindow::GraphViewWindow(ServiceLocator &p_services, const Buffer2 &p_bu
   m_banner = new InlineBanner(this);
   m_banner->setObjectName(QStringLiteral("graphActionResult"));
   m_banner->hide();
+  m_bannerDetailsButton = m_banner->addActionButton(tr("Details"));
+  m_bannerDetailsButton->setObjectName(QStringLiteral("graphBannerDetailsButton"));
+  m_bannerDetailsButton->hide();
+  m_bannerCloseButton = m_banner->addActionButton(tr("Close"));
+  m_bannerCloseButton->setObjectName(QStringLiteral("graphBannerCloseButton"));
+  connect(m_bannerDetailsButton, &QPushButton::clicked, this,
+          &GraphViewWindow::showUnavailableTargetsDialog);
+  connect(m_bannerCloseButton, &QPushButton::clicked, this, &GraphViewWindow::dismissBanner);
   addTopWidget(m_banner);
   setCentralWidget(m_editor);
   setFocusProxy(m_editor);
@@ -52,10 +78,15 @@ GraphViewWindow::GraphViewWindow(ServiceLocator &p_services, const Buffer2 &p_bu
   connect(m_controller, &GraphViewWindowController::actionStateChanged, this,
           &GraphViewWindow::updateActions);
   connect(m_controller, &GraphViewWindowController::message, this,
-          [this](const QString &text, bool error) {
+          [this](const QString &text, bool error, bool unavailableTarget) {
+            m_bannerKind =
+                (error && unavailableTarget) ? BannerKind::UnavailableAction : BannerKind::Action;
             m_banner->setText(text);
             m_banner->setSeverity(error ? InlineBanner::Severity::Error
                                         : InlineBanner::Severity::Info);
+            m_bannerDetailsButton->setVisible(error && unavailableTarget &&
+                                              !m_controller->unavailableTargets().isEmpty());
+            m_bannerCloseButton->setVisible(true);
             m_banner->show();
           });
   connect(m_editor, &GraphViewEditor::nodeOpenRequested, this, &GraphViewWindow::activateNode);
@@ -178,9 +209,95 @@ void GraphViewWindow::applyGraph() {
   syncZoomControls();
   m_queryError->setText(loaded ? m_controller->queryError() : m_editor->lastError());
   m_queryError->setVisible(!m_queryError->text().isEmpty());
+  syncUnavailableTargetsBanner();
   syncOccurrenceSelection();
   if (guard)
     emit nameChanged();
+}
+
+void GraphViewWindow::syncUnavailableTargetsBanner() {
+  const auto &unavailable = m_controller->unavailableTargets();
+  if (!m_contentLoaded || !m_controller->queryError().isEmpty() || unavailable.isEmpty()) {
+    m_lastUnavailableKey.clear();
+    m_dismissedUnavailableKey.clear();
+    if (m_bannerKind == BannerKind::UnavailableSummary ||
+        m_bannerKind == BannerKind::UnavailableAction) {
+      m_bannerKind = BannerKind::None;
+      m_banner->hide();
+    }
+    m_bannerDetailsButton->setVisible(false);
+    return;
+  }
+  const auto key = unavailableTargetsKey(unavailable);
+  const bool changed = key != m_lastUnavailableKey;
+  m_lastUnavailableKey = key;
+  if (key == m_dismissedUnavailableKey) {
+    return;
+  }
+  if (!m_banner->isVisible() || m_bannerKind == BannerKind::UnavailableSummary || changed) {
+    const int count = m_controller->unavailableTargetCount();
+    m_banner->setText(tr("%n link target(s) unavailable (missing or closed notebook)", "", count));
+    m_banner->setSeverity(InlineBanner::Severity::Warning);
+    m_bannerDetailsButton->setVisible(true);
+    m_bannerCloseButton->setVisible(true);
+    m_bannerKind = BannerKind::UnavailableSummary;
+    m_banner->show();
+  }
+}
+
+void GraphViewWindow::dismissBanner() {
+  if (m_bannerKind == BannerKind::UnavailableSummary ||
+      m_bannerKind == BannerKind::UnavailableAction) {
+    m_dismissedUnavailableKey = m_lastUnavailableKey;
+  }
+  m_bannerKind = BannerKind::None;
+  m_banner->hide();
+}
+
+void GraphViewWindow::showUnavailableTargetsDialog() {
+  const auto unavailable = m_controller->unavailableTargets();
+  if (unavailable.isEmpty())
+    return;
+  const QPointer<QDialog> dialog(new QDialog(this));
+  dialog->setObjectName(QStringLiteral("graphUnavailableTargetsDialog"));
+  dialog->setWindowTitle(tr("Unavailable Link Targets"));
+  dialog->resize(640, 360);
+
+  auto *layout = new QVBoxLayout(dialog);
+  auto *summary = new QLabel(
+      tr("The following link targets are unavailable (deleted or in a closed notebook):"), dialog);
+  summary->setTextFormat(Qt::PlainText);
+  summary->setWordWrap(true);
+  layout->addWidget(summary);
+
+  auto *tree = new QTreeWidget(dialog);
+  tree->setObjectName(QStringLiteral("graphUnavailableTargetsTree"));
+  tree->setColumnCount(3);
+  tree->setHeaderLabels({tr("Link"), tr("Source Note"), tr("Target ID")});
+  tree->setRootIsDecorated(false);
+  tree->setAlternatingRowColors(true);
+  tree->setSelectionMode(QAbstractItemView::SingleSelection);
+  tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  tree->setAllColumnsShowFocus(true);
+  tree->setUniformRowHeights(true);
+  tree->header()->setStretchLastSection(true);
+  for (const auto &entry : unavailable) {
+    auto *item = new QTreeWidgetItem(tree, {entry.url, entry.sourcePath, entry.targetId});
+    item->setToolTip(0, entry.url);
+    item->setToolTip(1, entry.sourcePath);
+    item->setToolTip(2, entry.targetId);
+  }
+  tree->resizeColumnToContents(0);
+  tree->resizeColumnToContents(1);
+  layout->addWidget(tree, 1);
+
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  layout->addWidget(buttons);
+
+  dialog->exec();
+  if (dialog)
+    dialog->deleteLater();
 }
 
 void GraphViewWindow::syncOccurrenceSelection() {

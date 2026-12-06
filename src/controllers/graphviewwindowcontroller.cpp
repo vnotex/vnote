@@ -96,8 +96,9 @@ GraphViewWindowController::GraphViewWindowController(ServiceLocator &p_services,
   m_pendingNodes.insert(m_rootId);
   m_links = new NoteLinkController(p_services, this);
   connect(m_links, &NoteLinkController::linksChanged, this, &GraphViewWindowController::invalidate);
-  connect(m_links, &NoteLinkController::statusMessage, this,
-          [this](const QString &text) { emit message(text, true); });
+  connect(m_links, &NoteLinkController::statusMessage, this, [this](const QString &text) {
+    emit message(text, true, text == NoteLinkController::statusText(NoteLinkStatus::Unavailable));
+  });
   connect(m_links, &NoteLinkController::refreshFinished, this,
           &GraphViewWindowController::actionStateChanged);
   connect(m_links, &NoteLinkController::moveResumeFinished, this,
@@ -146,7 +147,7 @@ bool GraphViewWindowController::validateRoot(NoteLinkService &p_service) {
   if (root.status == NoteLinkStatus::Unique)
     return true;
   emit message(root.error.isEmpty() ? NoteLinkController::statusText(root.status) : root.error,
-               true);
+               true, root.status == NoteLinkStatus::Unavailable);
   return false;
 }
 
@@ -167,7 +168,7 @@ void GraphViewWindowController::expandNode(const QString &p_id) {
   if (target.status != NoteLinkStatus::Unique) {
     emit message(target.error.isEmpty() ? NoteLinkController::statusText(target.status)
                                         : target.error,
-                 true);
+                 true, target.status == NoteLinkStatus::Unavailable);
     return;
   }
   if (!m_requestedNodes.contains(p_id))
@@ -313,6 +314,7 @@ void GraphViewWindowController::rebuild() {
   QJsonArray edges;
   QHash<QString, QVector<EdgeEntry>> linkEdges;
   QHash<QString, QPair<QString, QString>> linkEndpoints;
+  QVector<UnavailableTarget> unavailableTargets;
   if (error.isEmpty()) {
     struct LinkGroup {
       QString id;
@@ -359,6 +361,26 @@ void GraphViewWindowController::rebuild() {
       linkEndpoints.insert(group.id, group.endpoints);
       linkEdges.insert(group.id, group.entries);
     }
+    for (const auto &group : groups) {
+      for (const auto &entry : group.entries) {
+        if (entry.row.target.status != NoteLinkStatus::Unavailable)
+          continue;
+        const auto sourcePath = entry.row.source.relativePath.isEmpty()
+                                    ? entry.row.sourceId
+                                    : entry.row.source.relativePath;
+        unavailableTargets.append({sourcePath, entry.row.url, entry.row.targetId});
+      }
+    }
+    std::sort(unavailableTargets.begin(), unavailableTargets.end(),
+              [](const UnavailableTarget &a, const UnavailableTarget &b) {
+                if (a.url != b.url)
+                  return a.url < b.url;
+                if (a.sourcePath != b.sourcePath)
+                  return a.sourcePath < b.sourcePath;
+                return a.targetId < b.targetId;
+              });
+    unavailableTargets.erase(std::unique(unavailableTargets.begin(), unavailableTargets.end()),
+                             unavailableTargets.end());
     // Invalidate lazy occurrence caches for links that disappeared or whose endpoints were
     // re-queried.
     for (auto it = loadedLinks.begin(); it != loadedLinks.end();) {
@@ -474,7 +496,8 @@ void GraphViewWindowController::rebuild() {
                                                     {QStringLiteral("nodes"), nodes},
                                                     {QStringLiteral("crossLinks"), edges}})
                               .toJson(QJsonDocument::Compact);
-  const bool changed = projection != m_projection || error != m_queryError;
+  const bool changed = projection != m_projection || error != m_queryError ||
+                       unavailableTargets != m_unavailableTargets;
   m_rootLabel = rootLabel;
   m_queryError = error;
   m_projection = projection;
@@ -486,6 +509,7 @@ void GraphViewWindowController::rebuild() {
   m_linkEndpoints = std::move(linkEndpoints);
   m_linkOccurrences = std::move(linkOccurrences);
   m_loadedLinks = std::move(loadedLinks);
+  m_unavailableTargets = std::move(unavailableTargets);
   ++m_cacheRevision;
   for (const auto &id : processed)
     m_pendingNodes.remove(id);
@@ -509,6 +533,13 @@ void GraphViewWindowController::rebuild() {
   emit actionStateChanged();
   if (guard)
     scheduleRebuild();
+}
+
+int GraphViewWindowController::unavailableTargetCount() const {
+  QSet<QString> distinct;
+  for (const auto &entry : m_unavailableTargets)
+    distinct.insert(entry.targetId.isEmpty() ? entry.url : entry.targetId);
+  return static_cast<int>(distinct.size());
 }
 
 void GraphViewWindowController::ensureLinkLoaded(const QString &p_linkId) const {
@@ -616,7 +647,7 @@ void GraphViewWindowController::activateNode(const QString &p_id) {
   if (target.status != NoteLinkStatus::Unique) {
     emit message(target.error.isEmpty() ? NoteLinkController::statusText(target.status)
                                         : target.error,
-                 true);
+                 true, target.status == NoteLinkStatus::Unavailable);
     return;
   }
   // A node opens the note itself; exact passages and URL anchors belong to LinkWidget rows.
@@ -728,7 +759,7 @@ void GraphViewWindowController::refreshNotebook(const QString &p_id, quint64 p_c
   const auto root = m_services.get<NoteLinkService>()->resolve(m_rootId);
   if (root.status != NoteLinkStatus::Unique) {
     emit message(root.error.isEmpty() ? NoteLinkController::statusText(root.status) : root.error,
-                 true);
+                 true, root.status == NoteLinkStatus::Unavailable);
     return;
   }
   const QPointer<GraphViewWindowController> guard(this);

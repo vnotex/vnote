@@ -22,6 +22,16 @@ public:
     bool incoming = false;
   };
 
+  struct UnavailableTarget {
+    QString sourcePath;
+    QString url;
+    QString targetId;
+
+    bool operator==(const UnavailableTarget &p_other) const {
+      return sourcePath == p_other.sourcePath && url == p_other.url && targetId == p_other.targetId;
+    }
+  };
+
   GraphViewWindowController(ServiceLocator &p_services, const QString &p_rootId,
                             QObject *p_parent = nullptr);
   ~GraphViewWindowController() override;
@@ -31,6 +41,8 @@ public:
   const QString &queryError() const { return m_queryError; }
   const QByteArray &projection() const { return m_projection; }
   quint64 generation() const { return m_generation; }
+  const QVector<UnavailableTarget> &unavailableTargets() const { return m_unavailableTargets; }
+  int unavailableTargetCount() const;
   const Occurrence *occurrence(const QString &p_id) const;
   QStringList occurrencesForLink(const QString &p_linkId) const;
   QString occurrenceText(const QString &p_id) const;
@@ -56,7 +68,7 @@ public:
 signals:
   void graphChanged();
   void actionStateChanged();
-  void message(const QString &p_text, bool p_error);
+  void message(const QString &p_text, bool p_error, bool p_unavailableTarget = false);
 
 private:
   struct EdgeEntry {
@@ -94,6 +106,7 @@ private:
   QHash<QString, QPair<QString, QString>> m_linkEndpoints;
   mutable QHash<QString, QStringList> m_linkOccurrences;
   mutable QSet<QString> m_loadedLinks;
+  QVector<UnavailableTarget> m_unavailableTargets;
   QString m_selectedLink;
   QString m_selectedOccurrence;
   QString m_refreshNotebookId;
