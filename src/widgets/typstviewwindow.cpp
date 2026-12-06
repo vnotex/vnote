@@ -242,7 +242,9 @@ struct TypstViewWindow::Insertion {
   int position = -1;
   int anchor = -1;
   quint64 serial = 0;
+  ServiceLocator *services = nullptr;
   QVector<Resource> resources;
+  QVector<LocationCreatedResource> createdNotes;
   QString text;
   bool acquiring = true;
   bool committed = false;
@@ -257,9 +259,10 @@ struct TypstViewWindow::Insertion {
     if (target.document() != edit->document()) {
       return;
     }
-    buffers = view->getServices().get<BufferService>();
+    services = &view->getServices();
+    buffers = services->get<BufferService>();
     serviceLifetime = buffers->asQObject();
-    notebooks = view->getServices().get<NotebookCoreService>();
+    notebooks = services->get<NotebookCoreService>();
     buffer = buffers->getBufferHandle(view->getBuffer().id());
     path = buffer.resolvedPath();
     document = edit->document();
@@ -302,6 +305,18 @@ struct TypstViewWindow::Insertion {
           const auto error =
               TypstViewWindow::tr("Unable to clean up an uncommitted Typst resource");
           qWarning() << error << it->identifier;
+          if (view) {
+            view->showMessage(error);
+          }
+        }
+      }
+      for (auto it = createdNotes.crbegin(); it != createdNotes.crend(); ++it) {
+        const bool removed = serviceLifetime && services &&
+                             LocationInputSearchController::rollbackCreatedResource(services, *it);
+        if (!removed) {
+          const auto error =
+              TypstViewWindow::tr("Unable to clean up an uncommitted Typst resource");
+          qWarning() << error << it->relativePath;
           if (view) {
             view->showMessage(error);
           }
@@ -480,10 +495,13 @@ bool TypstViewWindow::Insertion::prepareLink(const QString &p_source, const QStr
   const QString notebookId = buffer.isValid() ? buffer.nodeId().notebookId : QString();
   const QString bufferId = buffer.isValid() ? buffer.id() : QString();
   dialog->setLocationSearchContext(&view->getServices(), notebookId, QString(), false, bufferId);
-  dialog->setAttachmentCreatedCallback(
-      [this](const QString &p_filename, const QString &p_absolutePath) {
-        track(p_filename, p_absolutePath, true);
-      });
+  dialog->setResourceCreatedCallback([this](const LocationCreatedResource &p_resource) {
+    if (p_resource.kind == LocationCreatedResource::Kind::Attachment) {
+      track(p_resource.relativePath, p_resource.absolutePath, true);
+    } else {
+      createdNotes.append(p_resource);
+    }
+  });
   dialog->setBrowseType(LocationInputWithBrowseButton::File);
   if (exec(dialog) != QDialog::Accepted || !dialog || !current()) {
     return false;

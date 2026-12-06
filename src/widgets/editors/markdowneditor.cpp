@@ -254,6 +254,7 @@ void MarkdownEditor::typeLink() {
   }
 
   const QPointer<MarkdownEditor> guard(this);
+  ServiceLocator *services = &m_services;
   Buffer2 bufferSnapshot = m_buffer2 ? *m_buffer2 : Buffer2();
   QPointer<LinkInsertDialog> dialog(
       new LinkInsertDialog(tr("Insert Link"), linkText, linkUrl, false, this));
@@ -263,19 +264,18 @@ void MarkdownEditor::typeLink() {
   const QString bufferId = bufferSnapshot.isValid() ? bufferSnapshot.id() : QString();
   const QString baseDir =
       m_contentPath.isEmpty() && m_buffer2 ? m_buffer2->getResourceBasePath() : m_contentPath;
-  dialog->setLocationSearchContext(&m_services, notebookId, baseDir,
+  dialog->setLocationSearchContext(services, notebookId, baseDir,
                                    m_config.getPrependDotInRelativeLink(), bufferId);
-  QString createdAttachment;
-  dialog->setAttachmentCreatedCallback(
-      [&createdAttachment](const QString &p_filename, const QString &) {
-        createdAttachment = p_filename;
+  QVector<LocationCreatedResource> createdResources;
+  dialog->setResourceCreatedCallback(
+      [&createdResources](const LocationCreatedResource &p_resource) {
+        createdResources.append(p_resource);
       });
   const int result = dialog->exec();
   if (result != QDialog::Accepted || !guard || !dialog || isReadOnly() ||
       (m_protectedBuffer && m_protectedResourcesRevoked)) {
-    if (!createdAttachment.isEmpty() && bufferSnapshot.isValid() &&
-        !bufferSnapshot.deleteAttachment(createdAttachment)) {
-      qWarning() << "Unable to clean up an uncommitted Markdown attachment" << createdAttachment;
+    for (const auto &resource : createdResources) {
+      LocationInputSearchController::rollbackCreatedResource(services, resource, bufferSnapshot);
     }
     return;
   }
@@ -1266,6 +1266,7 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
         linkUrl = url.toString(QUrl::EncodeSpaces);
       }
 
+      ServiceLocator *services = &m_services;
       Buffer2 bufferSnapshot = m_buffer2 ? *m_buffer2 : Buffer2();
       QPointer<LinkInsertDialog> linkDialog(
           new LinkInsertDialog(tr("Insert Link"), linkText, linkUrl, false, this));
@@ -1275,21 +1276,19 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
       const QString bufferId = bufferSnapshot.isValid() ? bufferSnapshot.id() : QString();
       const QString baseDir =
           m_contentPath.isEmpty() && m_buffer2 ? m_buffer2->getResourceBasePath() : m_contentPath;
-      linkDialog->setLocationSearchContext(&m_services, notebookId,
-                                           relativeLink ? baseDir : QString(),
+      linkDialog->setLocationSearchContext(services, notebookId, relativeLink ? baseDir : QString(),
                                            m_config.getPrependDotInRelativeLink(), bufferId);
-      QString createdAttachment;
-      linkDialog->setAttachmentCreatedCallback(
-          [&createdAttachment](const QString &p_filename, const QString &) {
-            createdAttachment = p_filename;
+      QVector<LocationCreatedResource> createdResources;
+      linkDialog->setResourceCreatedCallback(
+          [&createdResources](const LocationCreatedResource &p_resource) {
+            createdResources.append(p_resource);
           });
       const int result = linkDialog->exec();
       if (result != QDialog::Accepted || !guard || !linkDialog || isReadOnly() ||
           (m_protectedBuffer && m_protectedResourcesRevoked)) {
-        if (!createdAttachment.isEmpty() && bufferSnapshot.isValid() &&
-            !bufferSnapshot.deleteAttachment(createdAttachment)) {
-          qWarning() << "Unable to clean up an uncommitted Markdown attachment"
-                     << createdAttachment;
+        for (const auto &resource : createdResources) {
+          LocationInputSearchController::rollbackCreatedResource(services, resource,
+                                                                 bufferSnapshot);
         }
         return true;
       }

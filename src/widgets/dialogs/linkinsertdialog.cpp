@@ -72,9 +72,9 @@ void LinkInsertDialog::setLocationSearchContext(ServiceLocator *p_services,
   m_linkUrlEdit->setSearchContext(p_services, p_currentNotebookId, p_currentBufferId);
 }
 
-void LinkInsertDialog::setAttachmentCreatedCallback(
-    std::function<void(const QString &p_filename, const QString &p_absolutePath)> p_callback) {
-  m_linkUrlEdit->setAttachmentCreatedCallback(std::move(p_callback));
+void LinkInsertDialog::setResourceCreatedCallback(
+    std::function<void(const LocationCreatedResource &p_resource)> p_callback) {
+  m_linkUrlEdit->setResourceCreatedCallback(std::move(p_callback));
 }
 
 void LinkInsertDialog::setBrowseType(LocationInputWithBrowseButton::BrowseTypes p_type) {
@@ -167,16 +167,16 @@ void LinkInsertDialog::accept() { commitAndAccept(); }
 void LinkInsertDialog::acceptedButtonClicked() { commitAndAccept(); }
 
 void LinkInsertDialog::commitAndAccept() {
-  if (m_linkUrlEdit->hasPendingAttachmentCreation()) {
+  if (m_linkUrlEdit->hasPendingCreation()) {
     const QPointer<LinkInsertDialog> guard(this);
     const bool wasVisible = isVisible();
-    const QString requestedName = m_linkUrlEdit->pendingAttachmentName();
+    const QString requestedName = m_linkUrlEdit->pendingCreationLeafName();
     QString errorMsg;
-    if (!m_linkUrlEdit->commitPendingAttachment(&errorMsg)) {
+    if (!m_linkUrlEdit->commitPendingCreation(&errorMsg)) {
       if (guard && (!wasVisible || isVisible())) {
-        MessageBoxHelper::notify(MessageBoxHelper::Warning,
-                                 errorMsg.isEmpty() ? tr("Failed to create attachment.") : errorMsg,
-                                 this);
+        MessageBoxHelper::notify(
+            MessageBoxHelper::Warning,
+            errorMsg.isEmpty() ? tr("Failed to create target file.") : errorMsg, this);
       }
       return;
     }

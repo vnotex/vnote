@@ -244,6 +244,8 @@ private slots:
   void testAttachmentSearchAndSelectInLinkInsertDialog();
   void testAttachmentCreateWhenNoMatchAndLifecycle();
   void testAttachmentSearchEdgeCases();
+  void testNoteCreationWhenNoMatchAndLifecycle();
+  void testNoteCreationEdgeCasesAndContainment();
 };
 void TestLocationInputWithBrowseButton::initTestCase() {
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -727,6 +729,37 @@ void TestLocationInputWithBrowseButton::testSearchHelperParsingAndFiltering() {
     QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("a\\b.txt")));
     QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("a:b.txt")));
     QVERIFY(!LocationInputSearchHelper::isValidAttachmentFileName(QStringLiteral("a*b.txt")));
+  }
+
+  // Note relative path normalization and validation.
+  {
+    QString parent;
+    QString file;
+    QCOMPARE(LocationInputSearchHelper::normalizeAndValidateNotePath(
+                 QStringLiteral("  docs\\sub/new note.md "), &parent, &file),
+             QStringLiteral("docs/sub/new note.md"));
+    QCOMPARE(parent, QStringLiteral("docs/sub"));
+    QCOMPARE(file, QStringLiteral("new note.md"));
+
+    QCOMPARE(LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("root.md"),
+                                                                     &parent, &file),
+             QStringLiteral("root.md"));
+    QCOMPARE(parent, QString());
+    QCOMPARE(file, QStringLiteral("root.md"));
+
+    QVERIFY(LocationInputSearchHelper::normalizeAndValidateNotePath(QString()).isEmpty());
+    QVERIFY(LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("/abs.md"))
+                .isEmpty());
+    QVERIFY(
+        LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("docs/")).isEmpty());
+    QVERIFY(LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("docs//a.md"))
+                .isEmpty());
+    QVERIFY(LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("../escape.md"))
+                .isEmpty());
+    QVERIFY(LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("docs/../a.md"))
+                .isEmpty());
+    QVERIFY(LocationInputSearchHelper::normalizeAndValidateNotePath(QStringLiteral("docs/a:b.md"))
+                .isEmpty());
   }
 
   // Notebook filtering.
@@ -1591,9 +1624,10 @@ void TestLocationInputWithBrowseButton::testAttachmentCreateWhenNoMatchAndLifecy
     dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
     QString callbackName;
     QString callbackPath;
-    dialog.setAttachmentCreatedCallback([&](const QString &p_name, const QString &p_path) {
-      callbackName = p_name;
-      callbackPath = p_path;
+    dialog.setResourceCreatedCallback([&](const LocationCreatedResource &p_resource) {
+      QCOMPARE(p_resource.kind, LocationCreatedResource::Kind::Attachment);
+      callbackName = p_resource.relativePath;
+      callbackPath = p_resource.absolutePath;
     });
 
     auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
@@ -1750,8 +1784,9 @@ void TestLocationInputWithBrowseButton::testAttachmentCreateWhenNoMatchAndLifecy
     LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
     dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
     QString createdInHook;
-    dialog.setAttachmentCreatedCallback(
-        [&](const QString &p_name, const QString &) { createdInHook = p_name; });
+    dialog.setResourceCreatedCallback([&](const LocationCreatedResource &p_resource) {
+      createdInHook = p_resource.relativePath;
+    });
 
     const int hookId =
         hookMgr.addAction(HookNames::AttachmentAfterAdd,
@@ -1785,8 +1820,9 @@ void TestLocationInputWithBrowseButton::testAttachmentCreateWhenNoMatchAndLifecy
         new LinkInsertDialog(QStringLiteral("Insert Link"), QString(), QString(), false, owner));
     dialog->setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true, buf.id());
     QString createdInHook;
-    dialog->setAttachmentCreatedCallback(
-        [&](const QString &p_name, const QString &) { createdInHook = p_name; });
+    dialog->setResourceCreatedCallback([&](const LocationCreatedResource &p_resource) {
+      createdInHook = p_resource.relativePath;
+    });
 
     const int hookId =
         hookMgr.addAction(HookNames::AttachmentAfterAdd,
@@ -1934,6 +1970,438 @@ void TestLocationInputWithBrowseButton::testAttachmentSearchEdgeCases() {
     QVERIFY(!list->item(0)->text().contains(QStringLiteral("Create"), Qt::CaseInsensitive));
 
     bufferSvc.closeBuffer(roBuf.id());
+  }
+}
+
+void TestLocationInputWithBrowseButton::testNoteCreationWhenNoMatchAndLifecycle() {
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  fixture.notebookSvc->setHookManager(&hookMgr);
+  fixture.services.registerService<HookManager>(&hookMgr);
+  fixture.services.registerService<NotebookIoGate>(&ioGate);
+  const QString docsDir = QDir(fixture.nb1Root).filePath(QStringLiteral("docs"));
+
+  // 1. Existing nested file path ("docs/guide.md") selects existing File, NOT CreateNote.
+  //    Existing nested folder path ("docs/guide_dir") selects Folder when allowed, NOT File.
+  {
+    LocationInputWithBrowseButton widget;
+    widget.setBrowseType(LocationInputWithBrowseButton::File);
+    widget.setSearchContext(&fixture.services, fixture.nb1Id);
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+    auto *lineEdit = widget.findChild<QLineEdit *>();
+    QVERIFY(lineEdit);
+    lineEdit->setFocus();
+
+    lineEdit->setText(QStringLiteral("docs/guide.md"));
+    QFrame *popup = findCandidatePopup(&widget);
+    QListWidget *list = findCandidateList(&widget);
+    QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("docs/guide.md"));
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QVERIFY(!widget.hasPendingCreation());
+    QCOMPARE(QDir::cleanPath(widget.text()), QDir::cleanPath(fixture.notebookSvc->buildAbsolutePath(
+                                                 fixture.nb1Id, QStringLiteral("docs/guide.md"))));
+
+    // Existing folder in File-only mode must NOT be selectable or offered as CreateNote.
+    lineEdit->setText(QStringLiteral("docs/guide_dir"));
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 1, 3000);
+    QCOMPARE(list->item(0)->flags(), Qt::NoItemFlags);
+    QVERIFY(!list->item(0)->text().contains(QStringLiteral("Create"), Qt::CaseInsensitive));
+
+    // Existing folder in Folder-only mode IS selectable as Folder.
+    widget.setBrowseType(LocationInputWithBrowseButton::Folder);
+    lineEdit->clear();
+    lineEdit->setText(QStringLiteral("docs/guide_dir"));
+    QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && list->count() == 1 &&
+                                 list->item(0)->text() == QStringLiteral("docs/guide_dir"),
+                             3000);
+    QVERIFY(list->item(0)->flags() != Qt::NoItemFlags);
+  }
+
+  // 2. Non-existent nested note in current notebook: deferred until accept, cancel leaves no
+  //    folder or file on disk; Browse cancel preserves pending creation; OK creates folder+note.
+  {
+    const QString relPath = QStringLiteral("new_dir/sub_dir/plan.md");
+    const QString absNotePath = fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, relPath);
+    const QString absTopFolder =
+        fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("new_dir"));
+
+    // 2a. Confirm CreateNote then Reject -> nothing created on disk.
+    {
+      LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+      dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+      auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+      auto *lineEdit = urlInput->findChild<QLineEdit *>();
+
+      bool sawCreateRow = false;
+      bool pendingBeforeReject = false;
+      QTimer::singleShot(30, &dialog, [&]() {
+        lineEdit->setFocus();
+        lineEdit->setText(relPath);
+        QFrame *popup = findCandidatePopup(urlInput);
+        QListWidget *list = findCandidateList(urlInput);
+        QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+        sawCreateRow = list->item(0)->text().contains(relPath);
+        QTest::keyClick(lineEdit, Qt::Key_Return);
+        pendingBeforeReject = urlInput->hasPendingNoteCreation();
+        dialog.reject();
+      });
+
+      QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Rejected));
+      QVERIFY(sawCreateRow);
+      QVERIFY(pendingBeforeReject);
+      QVERIFY(!QFileInfo::exists(absNotePath));
+      QVERIFY(!QFileInfo::exists(absTopFolder));
+    }
+
+    // 2b. Confirm CreateNote -> Browse Cancel preserves pending -> OK creates folders+note & link.
+    {
+      LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+      dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+      LocationCreatedResource recorded;
+      bool callbackCalled = false;
+      dialog.setResourceCreatedCallback([&](const LocationCreatedResource &p_res) {
+        callbackCalled = true;
+        recorded = p_res;
+      });
+
+      auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+      auto *lineEdit = urlInput->findChild<QLineEdit *>();
+      auto *box = dialog.findChild<QDialogButtonBox *>();
+      QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+      bool browsePreservedPending = false;
+      QTimer::singleShot(30, &dialog, [&]() {
+        lineEdit->setFocus();
+        lineEdit->setText(relPath);
+        QFrame *popup = findCandidatePopup(urlInput);
+        QListWidget *list = findCandidateList(urlInput);
+        QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+        QTest::keyClick(lineEdit, Qt::Key_Return);
+        QVERIFY(urlInput->hasPendingNoteCreation());
+
+        urlInput->setBrowseType(LocationInputWithBrowseButton::File, QStringLiteral("Pick File"));
+        auto *browseBtn = urlInput->findChild<QPushButton *>();
+        {
+          DialogCapture capture;
+          ScopedDialogInterceptor interceptor(&capture, QString(), false);
+          browseBtn->click();
+          browsePreservedPending = capture.opened && urlInput->hasPendingNoteCreation();
+        }
+        okBtn->click();
+      });
+
+      QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+      QVERIFY(browsePreservedPending);
+      QVERIFY(callbackCalled);
+      QCOMPARE(recorded.kind, LocationCreatedResource::Kind::Note);
+      QCOMPARE(recorded.notebookId, fixture.nb1Id);
+      QCOMPARE(recorded.relativePath, relPath);
+      QCOMPARE(recorded.createdTopFolder, QStringLiteral("new_dir"));
+      QVERIFY(QFileInfo::exists(absNotePath));
+      QCOMPARE(dialog.getLinkText(), QStringLiteral("plan.md"));
+      QCOMPARE(dialog.getLinkUrl(), QStringLiteral("../new_dir/sub_dir/plan.md"));
+    }
+  }
+
+  // 3. Create note under specified notebook ("@Second Notebook ...") -> absolute file:// URL.
+  {
+    const QString relPath = QStringLiteral("other_folder/remote_note.md");
+    const QString expectedAbs = fixture.notebookSvc->buildAbsolutePath(fixture.nb2Id, relPath);
+
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("@Second Notebook ") + relPath);
+      QFrame *popup = findCandidatePopup(urlInput);
+      QListWidget *list = findCandidateList(urlInput);
+      QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      okBtn->click();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+    QVERIFY(QFileInfo::exists(expectedAbs));
+    QCOMPARE(dialog.getLinkUrl(), QUrl::fromLocalFile(expectedAbs).toString(QUrl::EncodeSpaces));
+  }
+
+  // 4. Busy NotebookIoGate: commit fails, warning shown, dialog stays open, nothing created.
+  {
+    const QString relPath = QStringLiteral("busy_folder/busy_note.md");
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    bool warningShown = false;
+    bool stillVisibleAfterFail = false;
+    QTimer dismissMsgTimer;
+    dismissMsgTimer.setInterval(15);
+    connect(&dismissMsgTimer, &QTimer::timeout, &dismissMsgTimer, [&]() {
+      for (QWidget *w : QApplication::topLevelWidgets()) {
+        if (auto *mb = qobject_cast<QMessageBox *>(w)) {
+          if (mb->isVisible()) {
+            warningShown = true;
+            dismissMsgTimer.stop();
+            mb->accept();
+            return;
+          }
+        }
+      }
+    });
+
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(relPath);
+      QFrame *popup = findCandidatePopup(urlInput);
+      QListWidget *list = findCandidateList(urlInput);
+      QTRY_VERIFY_WITH_TIMEOUT(popup && popup->isVisible() && list && list->count() == 1, 3000);
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      QVERIFY(urlInput->hasPendingNoteCreation());
+
+      dismissMsgTimer.start();
+      {
+        NotebookIoGate::ScopedTryLock busyLock(ioGate, fixture.nb1Id, 0);
+        QVERIFY(busyLock.isLocked());
+        okBtn->click();
+      }
+      stillVisibleAfterFail = dialog.isVisible() && urlInput->hasPendingNoteCreation();
+      dialog.reject();
+    });
+
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Rejected));
+    QVERIFY(warningShown);
+    QVERIFY(stillVisibleAfterFail);
+    QVERIFY(!QFileInfo::exists(fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, relPath)));
+  }
+
+  // 5. Hook destroying parent/dialog during NodeAfterCreate: callback still records created note
+  //    including createdTopFolder, and rollbackCreatedResource deletes note & empty nested dirs
+  //    while preserving pre-existing folders.
+  {
+    const QString relPath = QStringLiteral("docs/ephemeral_a/ephemeral_b/hook_note.md");
+    QPointer<QWidget> owner(new QWidget());
+    QPointer<LinkInsertDialog> dialog(
+        new LinkInsertDialog(QStringLiteral("Insert Link"), QString(), QString(), false, owner));
+    dialog->setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+    LocationCreatedResource recorded;
+    bool callbackCalled = false;
+    dialog->setResourceCreatedCallback([&](const LocationCreatedResource &p_res) {
+      callbackCalled = true;
+      recorded = p_res;
+    });
+
+    const int hookId =
+        hookMgr.addAction(HookNames::NodeAfterCreate,
+                          [&owner](HookContext &, const QVariantMap &) { delete owner.data(); });
+
+    auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog->findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    QTimer::singleShot(30, dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(relPath);
+      QElapsedTimer timer;
+      timer.start();
+      while (timer.elapsed() < 3000) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QFrame *popup = findCandidatePopup(urlInput);
+        QListWidget *list = findCandidateList(urlInput);
+        if (popup && popup->isVisible() && list && list->count() == 1 &&
+            list->item(0)->flags() != Qt::NoItemFlags) {
+          break;
+        }
+      }
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      okBtn->click();
+    });
+
+    const int result = dialog->exec();
+    hookMgr.removeAction(hookId);
+    QVERIFY(!owner);
+    QVERIFY(!dialog);
+    QVERIFY(result != QDialog::Accepted);
+    QVERIFY(callbackCalled);
+    QCOMPARE(recorded.kind, LocationCreatedResource::Kind::Note);
+    QCOMPARE(recorded.relativePath, relPath);
+    QCOMPARE(recorded.createdTopFolder, QStringLiteral("docs/ephemeral_a"));
+
+    QVERIFY(LocationInputSearchController::rollbackCreatedResource(&fixture.services, recorded));
+    QVERIFY(!QFileInfo::exists(fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, relPath)));
+    QVERIFY(!QFileInfo::exists(
+        fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/ephemeral_a"))));
+    // Pre-existing 'docs' folder and 'docs/guide.md' must be preserved!
+    QVERIFY(QFileInfo::exists(
+        fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/guide.md"))));
+  }
+}
+
+void TestLocationInputWithBrowseButton::testNoteCreationEdgeCasesAndContainment() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  // 1. Read-only notebook does NOT offer CreateNote.
+  {
+    const QString roRoot = fixture.tempDir.filePath(QStringLiteral("nb_ro"));
+    QDir().mkpath(roRoot);
+    const QString roId = fixture.notebookSvc->createNotebook(
+        roRoot, QStringLiteral(R"({"name":"ReadOnly NB"})"), NotebookType::Bundled);
+    QVERIFY(!roId.isEmpty());
+    QVERIFY(fixture.notebookSvc->closeNotebook(roId));
+    const QString reopenedRoId =
+        fixture.notebookSvc->openNotebookEx(roRoot, QStringLiteral(R"({"readOnly":true})"));
+    QVERIFY(!reopenedRoId.isEmpty());
+
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, reopenedRoId);
+    QVector<LocationSearchCandidate> lastCandidates;
+    connect(&controller, &LocationInputSearchController::candidatesReady, &controller,
+            [&](const QVector<LocationSearchCandidate> &p_cands) { lastCandidates = p_cands; });
+
+    controller.requestCandidates(QStringLiteral("cannot_create.md"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.size(), 1);
+    QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::Message);
+
+    fixture.notebookSvc->closeNotebook(reopenedRoId);
+  }
+
+  // 2. Folder-only browse mode does NOT offer CreateNote.
+  {
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, fixture.nb1Id);
+    controller.setBrowsePermissions(false, true);
+    QVector<LocationSearchCandidate> lastCandidates;
+    connect(&controller, &LocationInputSearchController::candidatesReady, &controller,
+            [&](const QVector<LocationSearchCandidate> &p_cands) { lastCandidates = p_cands; });
+
+    controller.requestCandidates(QStringLiteral("only_folders.md"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.size(), 1);
+    QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::Message);
+  }
+
+  // 3. Unindexed on-disk file collision does NOT offer CreateNote and commitPendingCreation
+  //    refuses to overwrite if created concurrently.
+  {
+    const QString collisionRel = QStringLiteral("unindexed_existing.md");
+    const QString collisionAbs = QDir(fixture.nb1Root).filePath(collisionRel);
+    {
+      QFile f(collisionAbs);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("keep me");
+    }
+
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, fixture.nb1Id);
+    QVector<LocationSearchCandidate> lastCandidates;
+    connect(&controller, &LocationInputSearchController::candidatesReady, &controller,
+            [&](const QVector<LocationSearchCandidate> &p_cands) { lastCandidates = p_cands; });
+
+    controller.requestCandidates(collisionRel, true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.size(), 1);
+    QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::Message);
+
+    // Concurrent collision after confirming CreateNote: commitPendingCreation must fail and
+    // preserve existing file bytes.
+    const QString raceRel = QStringLiteral("race_note.md");
+    const QString raceAbs = QDir(fixture.nb1Root).filePath(raceRel);
+    lastCandidates.clear();
+    controller.requestCandidates(raceRel, true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::CreateNote);
+    QVERIFY(controller.confirmCandidate(lastCandidates.first()).accepted);
+
+    {
+      QFile f(raceAbs);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("preexisting");
+    }
+    QString errMsg;
+    QVERIFY(!controller.commitPendingCreation(&errMsg));
+    QVERIFY(!errMsg.isEmpty());
+    QFile check(raceAbs);
+    QVERIFY(check.open(QIODevice::ReadOnly));
+    QCOMPARE(check.readAll(), QByteArray("preexisting"));
+  }
+
+  // 4. Rollback must preserve newly created parent folder if an unindexed disk file exists inside.
+  {
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, fixture.nb1Id);
+    QVector<LocationSearchCandidate> lastCandidates;
+    connect(&controller, &LocationInputSearchController::candidatesReady, &controller,
+            [&](const QVector<LocationSearchCandidate> &p_cands) { lastCandidates = p_cands; });
+
+    LocationCreatedResource recorded;
+    controller.setResourceCreatedCallback(
+        [&](const LocationCreatedResource &p_res) { recorded = p_res; });
+
+    const QString nestedRel = QStringLiteral("keep_parent/empty_child/temp_note.md");
+    controller.requestCandidates(nestedRel, true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::CreateNote);
+    QVERIFY(controller.confirmCandidate(lastCandidates.first()).accepted);
+    QVERIFY(controller.commitPendingCreation());
+
+    // Place an unindexed file in keep_parent; rollback should delete temp_note.md and
+    // empty_child, but preserve keep_parent and the unindexed file.
+    const QString unindexedFile =
+        QDir(fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("keep_parent")))
+            .filePath(QStringLiteral("keep_unindexed.txt"));
+    {
+      QFile f(unindexedFile);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("important");
+    }
+
+    QVERIFY(LocationInputSearchController::rollbackCreatedResource(&fixture.services, recorded));
+    QVERIFY(!QFileInfo::exists(fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, nestedRel)));
+    QVERIFY(!QFileInfo::exists(fixture.notebookSvc->buildAbsolutePath(
+        fixture.nb1Id, QStringLiteral("keep_parent/empty_child"))));
+    QVERIFY(QFileInfo::exists(unindexedFile));
+  }
+
+  // 5. Ancestor replaced by a regular file between confirmation and commit fails safely.
+  {
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, fixture.nb1Id);
+    QVector<LocationSearchCandidate> lastCandidates;
+    connect(&controller, &LocationInputSearchController::candidatesReady, &controller,
+            [&](const QVector<LocationSearchCandidate> &p_cands) { lastCandidates = p_cands; });
+
+    const QString relPath = QStringLiteral("replaced_ancestor/note.md");
+    controller.requestCandidates(relPath, true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+    QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::CreateNote);
+    QVERIFY(controller.confirmCandidate(lastCandidates.first()).accepted);
+
+    const QString blockerFile = QDir(fixture.nb1Root).filePath(QStringLiteral("replaced_ancestor"));
+    {
+      QFile f(blockerFile);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("file-not-dir");
+    }
+
+    QString errMsg;
+    QVERIFY(!controller.commitPendingCreation(&errMsg));
+    QVERIFY(!errMsg.isEmpty());
+    QVERIFY(QFileInfo(blockerFile).isFile());
   }
 }
 

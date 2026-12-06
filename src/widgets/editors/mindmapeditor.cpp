@@ -781,6 +781,8 @@ struct MindMapEditor::Insertion {
   QByteArray record;
   QStringList assets;
   QStringList attachments;
+  ServiceLocator *services = nullptr;
+  QVector<LocationCreatedResource> createdNotes;
   bool committed = false;
 
   ~Insertion() {
@@ -794,6 +796,9 @@ struct MindMapEditor::Insertion {
         if (!buffer.deleteAttachment(attachment)) {
           qWarning() << "Unable to clean up an uncommitted mind-map attachment";
         }
+      }
+      for (const auto &note : createdNotes) {
+        LocationInputSearchController::rollbackCreatedResource(services, note);
       }
     }
   }
@@ -1030,8 +1035,13 @@ bool MindMapEditor::prepareLink(Insertion &p_insertion, const QString &p_url, bo
         configMgr->getEditorConfig().getMarkdownEditorConfig().getPrependDotInRelativeLink();
   }
   dialog->setLocationSearchContext(&m_services, notebookId, baseDir, prependDot, bufferId);
-  dialog->setAttachmentCreatedCallback([&p_insertion](const QString &p_filename, const QString &) {
-    p_insertion.attachments.append(p_filename);
+  p_insertion.services = &m_services;
+  dialog->setResourceCreatedCallback([&p_insertion](const LocationCreatedResource &p_resource) {
+    if (p_resource.kind == LocationCreatedResource::Kind::Attachment) {
+      p_insertion.attachments.append(p_resource.relativePath);
+    } else {
+      p_insertion.createdNotes.append(p_resource);
+    }
   });
   const auto result = execInsertionDialog(p_insertion, dialog);
   if (!guard || !dialog || result != QDialog::Accepted || !insertionCurrent(p_insertion)) {

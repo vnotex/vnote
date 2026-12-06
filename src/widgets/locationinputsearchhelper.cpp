@@ -152,6 +152,42 @@ bool LocationInputSearchHelper::isValidAttachmentFileName(const QString &p_name)
   return PathUtils::isLegalFileName(p_name);
 }
 
+QString LocationInputSearchHelper::normalizeAndValidateNotePath(const QString &p_rawPath,
+                                                                QString *p_parentFolderPath,
+                                                                QString *p_fileName) {
+  if (p_parentFolderPath) {
+    p_parentFolderPath->clear();
+  }
+  if (p_fileName) {
+    p_fileName->clear();
+  }
+
+  QString normalized = p_rawPath.trimmed();
+  normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+  if (normalized.isEmpty() || normalized.startsWith(QLatin1Char('/')) ||
+      normalized.endsWith(QLatin1Char('/'))) {
+    return QString();
+  }
+
+  const QStringList segments = normalized.split(QLatin1Char('/'), Qt::KeepEmptyParts);
+  if (segments.isEmpty()) {
+    return QString();
+  }
+  for (const QString &seg : segments) {
+    if (!isValidAttachmentFileName(seg)) {
+      return QString();
+    }
+  }
+
+  if (p_fileName) {
+    *p_fileName = segments.last();
+  }
+  if (p_parentFolderPath && segments.size() > 1) {
+    *p_parentFolderPath = segments.mid(0, segments.size() - 1).join(QLatin1Char('/'));
+  }
+  return normalized;
+}
+
 QString LocationInputSearchHelper::buildFileSearchQueryJson(const QString &p_keyword,
                                                             bool p_includeFiles,
                                                             bool p_includeFolders,

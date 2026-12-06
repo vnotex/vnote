@@ -3,14 +3,11 @@
 #include <QApplication>
 #include <QDir>
 #include <QEvent>
-#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QJsonArray>
-#include <QJsonObject>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
@@ -19,36 +16,19 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QStyle>
-#include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
 
-#include <core/error.h>
-#include <core/searchresulttypes.h>
-#include <core/servicelocator.h>
-#include <core/services/buffer2.h>
-#include <core/services/bufferservice.h>
-#include <core/services/notebookcoreservice.h>
-#include <core/services/searchservice.h>
 #include <gui/utils/widgetutils.h>
-#include <vxcore/notebook_json_keys.h>
-#include <widgets/locationinputsearchhelper.h>
 #include <widgets/widgetsfactory.h>
+
 using namespace vnotex;
 
 namespace {
 
-enum class CandidateKind { Usage, Message, Notebook, File, Folder, Attachment, CreateAttachment };
-
-constexpr int kCandidateKindRole = Qt::UserRole;
-constexpr int kCandidateNotebookIdRole = Qt::UserRole + 1;
-constexpr int kCandidateNotebookNameRole = Qt::UserRole + 2;
-constexpr int kCandidateRelativePathRole = Qt::UserRole + 3;
-constexpr int kCandidateAttachmentNameRole = Qt::UserRole + 4;
-constexpr int kSearchDebounceMs = 150;
+constexpr int kCandidateIndexRole = Qt::UserRole;
 constexpr int kPopupMinWidth = 360;
 constexpr int kPopupMaxHeight = 240;
-constexpr int kMaxSearchResults = 50;
 
 } // namespace
 
@@ -60,6 +40,17 @@ LocationInputWithBrowseButton::LocationInputWithBrowseButton(QWidget *p_parent,
   auto layout = new QHBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
 
+  m_searchController = new LocationInputSearchController(this);
+  connect(m_searchController, &LocationInputSearchController::candidatesReady, this,
+          [this](const QVector<LocationSearchCandidate> &p_candidates) {
+            if (m_lineEdit->isReadOnly() || !m_lineEdit->hasFocus() || !isVisible()) {
+              return;
+            }
+            applyCandidates(p_candidates);
+          });
+  connect(m_searchController, &LocationInputSearchController::dismissRequested, this,
+          &LocationInputWithBrowseButton::dismissPopup);
+
   m_lineEdit = WidgetsFactory::createLineEdit(this);
   setFocusProxy(m_lineEdit);
   setFocusPolicy(m_lineEdit->focusPolicy());
@@ -67,10 +58,10 @@ LocationInputWithBrowseButton::LocationInputWithBrowseButton(QWidget *p_parent,
   m_lineEdit->installEventFilter(this);
   connect(m_lineEdit, &QLineEdit::textChanged, this, [this](const QString &p_text) {
     if (!m_suppressSearch) {
-      m_selectedCandidateNotebookId.clear();
-      m_pendingCreateAttachmentName.clear();
-      if (m_services && !m_lineEdit->isReadOnly() && m_lineEdit->hasFocus() && isVisible()) {
-        refreshCandidates(false);
+      m_searchController->clearSelectionProvenance();
+      if (m_searchController->hasContext() && !m_lineEdit->isReadOnly() && m_lineEdit->hasFocus() &&
+          isVisible()) {
+        m_searchController->requestCandidates(p_text, false);
       }
     }
     emit textChanged(p_text);
@@ -99,9 +90,6 @@ LocationInputWithBrowseButton::LocationInputWithBrowseButton(QWidget *p_parent,
 
 LocationInputWithBrowseButton::~LocationInputWithBrowseButton() {
   dismissAndInvalidateSearch();
-  disconnect(m_searchFinishedConn);
-  disconnect(m_searchFailedConn);
-  disconnect(m_searchCancelledConn);
   if (qApp) {
     qApp->removeEventFilter(this);
   }
@@ -148,6 +136,7 @@ void LocationInputWithBrowseButton::setBrowseType(BrowseTypes p_type, const QStr
   m_browseTitle = p_title;
   m_browseFilter = p_filter;
   updateBrowseMenu();
+  syncBrowsePermissions();
 }
 
 LocationInputWithBrowseButton::BrowseTypes LocationInputWithBrowseButton::browseType() const {
@@ -158,146 +147,64 @@ void LocationInputWithBrowseButton::setSearchContext(ServiceLocator *p_services,
                                                      const QString &p_currentNotebookId,
                                                      const QString &p_currentBufferId) {
   dismissAndInvalidateSearch();
-  disconnect(m_searchFinishedConn);
-  disconnect(m_searchFailedConn);
-  disconnect(m_searchCancelledConn);
+  m_searchController->setContext(p_services, p_currentNotebookId, p_currentBufferId);
+  syncBrowsePermissions();
 
-  m_selectedCandidateNotebookId.clear();
-  m_pendingCreateAttachmentName.clear();
-  m_pinnedNotebookId.clear();
-  m_pinnedNotebookName.clear();
-
-  m_services = p_services;
-  m_currentNotebookId = p_currentNotebookId;
-  m_currentBufferId = p_currentBufferId;
   if (qApp) {
     qApp->removeEventFilter(this);
-    if (m_services) {
+    if (p_services) {
       qApp->installEventFilter(this);
     }
   }
+}
 
-  if (m_services) {
-    if (auto *searchSvc = m_services->get<SearchService>()) {
-      m_searchFinishedConn = connect(searchSvc, &SearchService::searchFinished, this,
-                                     &LocationInputWithBrowseButton::handleSearchFinished);
-      m_searchFailedConn = connect(searchSvc, &SearchService::searchFailed, this,
-                                   &LocationInputWithBrowseButton::handleSearchFailed);
-      m_searchCancelledConn = connect(searchSvc, &SearchService::searchCancelled, this,
-                                      &LocationInputWithBrowseButton::handleSearchCancelled);
-    }
-  }
+void LocationInputWithBrowseButton::setResourceCreatedCallback(
+    std::function<void(const LocationCreatedResource &p_resource)> p_callback) {
+  m_searchController->setResourceCreatedCallback(std::move(p_callback));
 }
 
 QString LocationInputWithBrowseButton::selectedCandidateNotebookId() const {
-  return m_selectedCandidateNotebookId;
+  return m_searchController->selectedCandidateNotebookId();
 }
 
-void LocationInputWithBrowseButton::setAttachmentCreatedCallback(
-    std::function<void(const QString &p_filename, const QString &p_absolutePath)> p_callback) {
-  m_attachmentCreatedCallback = std::move(p_callback);
+bool LocationInputWithBrowseButton::hasPendingCreation() const {
+  return m_searchController->hasPendingCreation();
+}
+
+QString LocationInputWithBrowseButton::pendingCreationLeafName() const {
+  return m_searchController->pendingCreationLeafName();
 }
 
 bool LocationInputWithBrowseButton::hasPendingAttachmentCreation() const {
-  return !m_pendingCreateAttachmentName.isEmpty();
+  return m_searchController->hasPendingAttachmentCreation();
 }
 
 QString LocationInputWithBrowseButton::pendingAttachmentName() const {
-  return m_pendingCreateAttachmentName;
+  return m_searchController->pendingAttachmentName();
 }
 
-bool LocationInputWithBrowseButton::commitPendingAttachment(QString *p_errorMsg) {
-  if (m_pendingCreateAttachmentName.isEmpty()) {
-    return true;
-  }
+bool LocationInputWithBrowseButton::hasPendingNoteCreation() const {
+  return m_searchController->hasPendingNoteCreation();
+}
 
-  const QString requestedName = m_pendingCreateAttachmentName;
-  if (!LocationInputSearchHelper::isValidAttachmentFileName(requestedName)) {
-    if (p_errorMsg) {
-      *p_errorMsg = tr("Invalid attachment filename.");
-    }
-    return false;
-  }
+QString LocationInputWithBrowseButton::pendingNoteRelativePath() const {
+  return m_searchController->pendingNoteRelativePath();
+}
 
-  auto *bufferSvc = m_services ? m_services->get<BufferService>() : nullptr;
-  auto *nbSvc = m_services ? m_services->get<NotebookCoreService>() : nullptr;
-  if (!bufferSvc || m_currentBufferId.isEmpty()) {
-    if (p_errorMsg) {
-      *p_errorMsg = tr("Attachments are not available for the current note.");
-    }
-    return false;
-  }
-
-  Buffer2 buf = bufferSvc->getBufferHandle(m_currentBufferId);
-  if (!buf.isValid() || !buf.isAttachmentSupported() || buf.isReadOnly()) {
-    if (p_errorMsg) {
-      *p_errorMsg = tr("Attachments cannot be created for the current note.");
-    }
-    return false;
-  }
-
-  QTemporaryDir tempDir;
-  if (!tempDir.isValid()) {
-    if (p_errorMsg) {
-      *p_errorMsg =
-          tr("Failed to prepare temporary file for attachment \"%1\".").arg(requestedName);
-    }
-    return false;
-  }
-
-  const QString tempFilePath = tempDir.filePath(requestedName);
-  {
-    QFile tempFile(tempFilePath);
-    if (!tempFile.open(QIODevice::WriteOnly)) {
-      if (p_errorMsg) {
-        *p_errorMsg =
-            tr("Failed to prepare temporary file for attachment \"%1\".").arg(requestedName);
-      }
-      return false;
-    }
-    tempFile.close();
-  }
-
-  const auto nodeId = buf.nodeId();
-  const auto onCreated = m_attachmentCreatedCallback;
+bool LocationInputWithBrowseButton::commitPendingCreation(QString *p_errorMsg) {
   const QPointer<LocationInputWithBrowseButton> guard(this);
-
-  const QString actualFilename = buf.insertAttachment(tempFilePath);
-  if (actualFilename.isEmpty()) {
-    if (p_errorMsg) {
-      *p_errorMsg = tr("Failed to create attachment \"%1\".").arg(requestedName);
-    }
+  QString resolvedAbsPath;
+  if (!m_searchController->commitPendingCreation(p_errorMsg, &resolvedAbsPath)) {
     return false;
   }
-
-  QString folder =
-      nbSvc ? nbSvc->getAttachmentsFolder(nodeId.notebookId, nodeId.relativePath) : QString();
-  if (folder.isEmpty()) {
-    folder = buf.getAttachmentsFolder();
-  }
-  const QString actualAbsPath =
-      folder.isEmpty() ? QString() : QDir(folder).filePath(actualFilename);
-
-  if (onCreated) {
-    onCreated(actualFilename, actualAbsPath);
-  }
-
   if (!guard) {
     return false;
   }
-
-  m_pendingCreateAttachmentName.clear();
-  if (actualAbsPath.isEmpty()) {
-    if (p_errorMsg) {
-      *p_errorMsg = tr("Unable to resolve created attachment path.");
-    }
-    return false;
+  if (!resolvedAbsPath.isEmpty()) {
+    m_suppressSearch = true;
+    setText(resolvedAbsPath);
+    m_suppressSearch = false;
   }
-
-  m_selectedCandidateNotebookId = nodeId.notebookId;
-  m_suppressSearch = true;
-  setText(actualAbsPath);
-  m_suppressSearch = false;
   return true;
 }
 
@@ -312,13 +219,13 @@ bool LocationInputWithBrowseButton::eventFilter(QObject *p_watched, QEvent *p_ev
   if (p_watched == m_lineEdit) {
     switch (p_event->type()) {
     case QEvent::FocusIn:
-      if (m_services && !m_lineEdit->isReadOnly() && isVisible()) {
-        refreshCandidates(true);
+      if (m_searchController->hasContext() && !m_lineEdit->isReadOnly() && isVisible()) {
+        m_searchController->requestCandidates(m_lineEdit->text(), true);
       }
       break;
 
     case QEvent::FocusOut:
-      if (m_services) {
+      if (m_searchController->hasContext()) {
         QTimer::singleShot(0, this, [this]() {
           QWidget *focus = QApplication::focusWidget();
           const bool focusInSelf =
@@ -338,8 +245,7 @@ bool LocationInputWithBrowseButton::eventFilter(QObject *p_watched, QEvent *p_ev
       const int key = keyEvent->key();
       const auto mods = keyEvent->modifiers();
       const bool popupVisible = m_candidatePopup && m_candidatePopup->isVisible();
-      const bool searchPending =
-          (m_searchTimer && m_searchTimer->isActive()) || m_activeSearchToken != 0;
+      const bool searchPending = m_searchController->isSearchPending();
 
       if (key == Qt::Key_Escape && (popupVisible || searchPending)) {
         dismissAndInvalidateSearch();
@@ -395,6 +301,12 @@ void LocationInputWithBrowseButton::updateBrowseMenu() {
   }
 }
 
+void LocationInputWithBrowseButton::syncBrowsePermissions() {
+  const bool allowFiles = m_browseType == BrowseType::None || m_browseType.testFlag(File);
+  const bool allowFolders = m_browseType == BrowseType::None || m_browseType.testFlag(Folder);
+  m_searchController->setBrowsePermissions(allowFiles, allowFolders);
+}
+
 void LocationInputWithBrowseButton::browse(BrowseType p_type) {
   dismissAndInvalidateSearch();
   auto initPath = m_defaultPath.isEmpty() ? defaultBrowsePath() : m_defaultPath;
@@ -407,8 +319,7 @@ void LocationInputWithBrowseButton::browse(BrowseType p_type) {
   }
 
   if (!result.isEmpty()) {
-    m_selectedCandidateNotebookId.clear();
-    m_pendingCreateAttachmentName.clear();
+    m_searchController->clearSelectionProvenance();
     setText(result);
   }
 }
@@ -449,34 +360,10 @@ void LocationInputWithBrowseButton::ensureCandidatePopup() {
       confirmCandidateItem(p_item);
     }
   });
-
-  m_searchTimer = new QTimer(this);
-  m_searchTimer->setSingleShot(true);
-  m_searchTimer->setInterval(kSearchDebounceMs);
-  connect(m_searchTimer, &QTimer::timeout, this, [this]() {
-    if (!m_services || m_lineEdit->isReadOnly() || !m_lineEdit->hasFocus() || !isVisible()) {
-      return;
-    }
-    executeNodeSearch(m_pendingSearchNotebookId, m_pendingSearchKeyword, m_searchRequestId);
-  });
 }
 
-void LocationInputWithBrowseButton::dismissAndInvalidateSearch() {
-  if (m_searchTimer) {
-    m_searchTimer->stop();
-  }
-  ++m_searchRequestId;
-
-  if (m_activeSearchToken != 0) {
-    const int token = m_activeSearchToken;
-    m_activeSearchToken = 0;
-    if (m_services) {
-      if (auto *searchSvc = m_services->get<SearchService>()) {
-        searchSvc->cancel(token);
-      }
-    }
-  }
-
+void LocationInputWithBrowseButton::dismissPopup() {
+  m_candidates.clear();
   if (m_candidateList) {
     m_candidateList->clear();
   }
@@ -485,306 +372,62 @@ void LocationInputWithBrowseButton::dismissAndInvalidateSearch() {
   }
 }
 
-void LocationInputWithBrowseButton::refreshCandidates(bool p_immediate) {
-  if (!m_services || m_lineEdit->isReadOnly() || !isVisible()) {
-    dismissAndInvalidateSearch();
-    return;
+void LocationInputWithBrowseButton::dismissAndInvalidateSearch() {
+  if (m_searchController) {
+    m_searchController->cancelPendingSearch();
   }
+  dismissPopup();
+}
 
-  QVector<LocationInputNotebook> notebooks;
-  if (auto *nbSvc = m_services->get<NotebookCoreService>()) {
-    const QJsonArray nbArray = nbSvc->listNotebooks();
-    notebooks.reserve(nbArray.size());
-    for (const QJsonValue &val : nbArray) {
-      const QJsonObject obj = val.toObject();
-      LocationInputNotebook nb;
-      nb.id = obj.value(QString::fromLatin1(vxcore::kJsonKeyId)).toString();
-      nb.name = obj.value(QString::fromLatin1(vxcore::kJsonKeyName)).toString();
-      if (!nb.id.isEmpty()) {
-        notebooks.append(nb);
-      }
-    }
-  }
-
-  const auto parsed = LocationInputSearchHelper::parse(m_lineEdit->text(), notebooks,
-                                                       m_pinnedNotebookId, m_pinnedNotebookName);
-  if (parsed.mode != LocationInputParsedQuery::Mode::NodeSearch ||
-      parsed.notebookId != m_pinnedNotebookId) {
-    m_pinnedNotebookId.clear();
-    m_pinnedNotebookName.clear();
-  }
-
-  if (parsed.mode == LocationInputParsedQuery::Mode::PassThrough) {
-    dismissAndInvalidateSearch();
+void LocationInputWithBrowseButton::applyCandidates(
+    const QVector<LocationSearchCandidate> &p_candidates) {
+  if (p_candidates.isEmpty()) {
+    dismissPopup();
     return;
   }
 
   ensureCandidatePopup();
+  m_candidates = p_candidates;
+  m_candidateList->clear();
 
-  // Cancel any prior search before handling the new query.
-  if (m_searchTimer) {
-    m_searchTimer->stop();
-  }
-  ++m_searchRequestId;
-  if (m_activeSearchToken != 0) {
-    const int token = m_activeSearchToken;
-    m_activeSearchToken = 0;
-    if (auto *searchSvc = m_services->get<SearchService>()) {
-      searchSvc->cancel(token);
+  for (int i = 0; i < m_candidates.size(); ++i) {
+    const auto &c = m_candidates.at(i);
+    const QIcon icon = iconForCandidateKind(c.kind);
+    auto *item = icon.isNull() ? new QListWidgetItem(c.displayText, m_candidateList)
+                               : new QListWidgetItem(icon, c.displayText, m_candidateList);
+    if (!c.isSelectable()) {
+      item->setFlags(Qt::NoItemFlags);
+    }
+    if (!c.toolTip.isEmpty()) {
+      item->setToolTip(c.toolTip);
+    }
+    item->setData(kCandidateIndexRole, i);
+    if (!c.notebookId.isEmpty()) {
+      item->setData(Qt::UserRole + 1, c.notebookId);
     }
   }
 
-  if (parsed.mode == LocationInputParsedQuery::Mode::Usage) {
-    populateUsageCandidates();
-    showAndPositionPopup();
-    return;
-  }
-
-  if (parsed.mode == LocationInputParsedQuery::Mode::NotebookSelect) {
-    populateNotebookCandidates(parsed.notebookFilter);
-    showAndPositionPopup();
-    return;
-  }
-
-  if (parsed.mode == LocationInputParsedQuery::Mode::AttachmentSearch) {
-    populateAttachmentCandidates(parsed.keyword);
-    showAndPositionPopup();
-    return;
-  }
-
-  // Mode::NodeSearch.
-  const QString targetNotebookId =
-      parsed.notebookId.isEmpty() ? m_currentNotebookId : parsed.notebookId;
-  if (targetNotebookId.isEmpty()) {
-    populateMessageCandidate(tr("No current notebook. Type @ to select a notebook"));
-    showAndPositionPopup();
-    return;
-  }
-
-  // Immediately retire selectable rows from any previous query so Return or clicks during
-  // debounce/in-flight search cannot confirm stale results.
-  m_candidateList->clear();
-  m_candidatePopup->hide();
-
-  m_pendingSearchNotebookId = targetNotebookId;
-  m_pendingSearchKeyword = parsed.keyword;
-  if (p_immediate) {
-    executeNodeSearch(m_pendingSearchNotebookId, m_pendingSearchKeyword, m_searchRequestId);
-  } else {
-    m_searchTimer->start();
-  }
-}
-
-void LocationInputWithBrowseButton::executeNodeSearch(const QString &p_notebookId,
-                                                      const QString &p_keyword,
-                                                      quint64 p_requestId) {
-  if (p_requestId != m_searchRequestId || !m_services || m_lineEdit->isReadOnly() ||
-      !m_lineEdit->hasFocus() || !isVisible()) {
-    return;
-  }
-
-  auto *searchSvc = m_services->get<SearchService>();
-  if (!searchSvc) {
-    populateMessageCandidate(tr("Search service is unavailable"));
-    showAndPositionPopup();
-    return;
-  }
-
-  const bool includeFiles = m_browseType == BrowseType::None || m_browseType.testFlag(File);
-  const bool includeFolders = m_browseType == BrowseType::None || m_browseType.testFlag(Folder);
-  const QString queryJson = LocationInputSearchHelper::buildFileSearchQueryJson(
-      p_keyword, includeFiles, includeFolders, kMaxSearchResults);
-
-  m_pendingSearchNotebookId = p_notebookId;
-  m_activeSearchToken = searchSvc->searchFiles(p_notebookId, queryJson);
-  if (m_activeSearchToken <= 0) {
-    m_activeSearchToken = 0;
-    populateMessageCandidate(tr("No matching items found"));
-    showAndPositionPopup();
-  }
-}
-
-void LocationInputWithBrowseButton::populateUsageCandidates() {
-  m_candidateList->clear();
-  QStringList hints;
-  hints << tr("@: Select a notebook");
-  bool canCreateAttachment = false;
-  if (canSearchAttachments(&canCreateAttachment)) {
-    hints << (canCreateAttachment ? tr("!: Search or create an attachment for current note")
-                                  : tr("!: Search attachments in current note"));
-  }
-  hints << tr("<keyword>: Search files and folders in current notebook")
-        << tr("Or enter a URL / path directly");
-  for (const QString &hint : hints) {
-    auto *item = new QListWidgetItem(hint, m_candidateList);
-    item->setFlags(Qt::NoItemFlags);
-    item->setData(kCandidateKindRole, static_cast<int>(CandidateKind::Usage));
-  }
-  m_candidateList->setCurrentRow(-1);
-}
-
-bool LocationInputWithBrowseButton::canSearchAttachments(bool *p_canCreate) const {
-  if (p_canCreate) {
-    *p_canCreate = false;
-  }
-  const bool allowFiles = m_browseType == BrowseType::None || m_browseType.testFlag(File);
-  if (!allowFiles || !m_services || m_currentBufferId.isEmpty()) {
-    return false;
-  }
-  auto *bufferSvc = m_services->get<BufferService>();
-  if (!bufferSvc) {
-    return false;
-  }
-  const Buffer2 buf = bufferSvc->getBufferHandle(m_currentBufferId);
-  if (!buf.isValid() || !buf.isAttachmentSupported()) {
-    return false;
-  }
-  if (p_canCreate) {
-    *p_canCreate = !buf.isReadOnly();
-  }
-  return true;
-}
-
-void LocationInputWithBrowseButton::populateAttachmentCandidates(const QString &p_filter) {
-  m_candidateList->clear();
-  const bool allowFiles = m_browseType == BrowseType::None || m_browseType.testFlag(File);
-  if (!allowFiles || !m_services || m_currentBufferId.isEmpty()) {
-    populateMessageCandidate(tr("Attachments are not available for the current note"));
-    return;
-  }
-
-  auto *bufferSvc = m_services->get<BufferService>();
-  if (!bufferSvc) {
-    populateMessageCandidate(tr("Attachments are not available for the current note"));
-    return;
-  }
-
-  const Buffer2 buf = bufferSvc->getBufferHandle(m_currentBufferId);
-  if (!buf.isValid()) {
-    populateMessageCandidate(tr("Attachments are not available for the current note"));
-    return;
-  }
-  if (!buf.isAttachmentSupported()) {
-    populateMessageCandidate(tr("Attachments are not supported for the current note"));
-    return;
-  }
-
-  const QJsonArray attArray = buf.listAttachments();
-  QStringList attachments;
-  attachments.reserve(attArray.size());
-  for (const QJsonValue &val : attArray) {
-    const QString name = val.toString();
-    if (!name.isEmpty()) {
-      attachments.append(name);
-    }
-  }
-
-  const QStringList filtered = LocationInputSearchHelper::filterAttachments(attachments, p_filter);
-  const QIcon fileIcon = style()->standardIcon(QStyle::SP_FileIcon);
-  const QString nbId = buf.nodeId().notebookId;
-
-  if (!filtered.isEmpty()) {
-    for (const QString &name : filtered) {
-      auto *item = new QListWidgetItem(fileIcon, name, m_candidateList);
-      item->setData(kCandidateKindRole, static_cast<int>(CandidateKind::Attachment));
-      item->setData(kCandidateNotebookIdRole, nbId);
-      item->setData(kCandidateAttachmentNameRole, name);
-      item->setToolTip(name);
-    }
-    selectFirstSelectableItem();
-    return;
-  }
-
-  if (p_filter.isEmpty()) {
-    populateMessageCandidate(buf.isReadOnly()
-                                 ? tr("No attachments found")
-                                 : tr("No attachments found. Type a filename to create one"));
-    return;
-  }
-
-  if (buf.isReadOnly()) {
-    populateMessageCandidate(tr("No matching attachments found"));
-    return;
-  }
-
-  if (!LocationInputSearchHelper::isValidAttachmentFileName(p_filter)) {
-    populateMessageCandidate(tr("Invalid attachment filename"));
-    return;
-  }
-
-  auto *item =
-      new QListWidgetItem(fileIcon, tr("Create attachment: %1").arg(p_filter), m_candidateList);
-  item->setData(kCandidateKindRole, static_cast<int>(CandidateKind::CreateAttachment));
-  item->setData(kCandidateNotebookIdRole, nbId);
-  item->setData(kCandidateAttachmentNameRole, p_filter);
-  item->setToolTip(p_filter);
   selectFirstSelectableItem();
+  showAndPositionPopup();
 }
 
-void LocationInputWithBrowseButton::populateNotebookCandidates(const QString &p_filter) {
-  m_candidateList->clear();
-  QVector<LocationInputNotebook> notebooks;
-  if (auto *nbSvc = m_services->get<NotebookCoreService>()) {
-    const QJsonArray nbArray = nbSvc->listNotebooks();
-    notebooks.reserve(nbArray.size());
-    for (const QJsonValue &val : nbArray) {
-      const QJsonObject obj = val.toObject();
-      LocationInputNotebook nb;
-      nb.id = obj.value(QString::fromLatin1(vxcore::kJsonKeyId)).toString();
-      nb.name = obj.value(QString::fromLatin1(vxcore::kJsonKeyName)).toString();
-      if (!nb.id.isEmpty()) {
-        notebooks.append(nb);
-      }
-    }
+QIcon LocationInputWithBrowseButton::iconForCandidateKind(
+    LocationSearchCandidate::Kind p_kind) const {
+  switch (p_kind) {
+  case LocationSearchCandidate::Kind::Notebook:
+    return style()->standardIcon(QStyle::SP_DriveHDIcon);
+  case LocationSearchCandidate::Kind::Folder:
+    return style()->standardIcon(QStyle::SP_DirIcon);
+  case LocationSearchCandidate::Kind::File:
+  case LocationSearchCandidate::Kind::Attachment:
+  case LocationSearchCandidate::Kind::CreateAttachment:
+  case LocationSearchCandidate::Kind::CreateNote:
+    return style()->standardIcon(QStyle::SP_FileIcon);
+  case LocationSearchCandidate::Kind::Usage:
+  case LocationSearchCandidate::Kind::Message:
+  default:
+    return QIcon();
   }
-
-  const auto filtered = LocationInputSearchHelper::filterNotebooks(notebooks, p_filter);
-  if (filtered.isEmpty()) {
-    populateMessageCandidate(tr("No matching notebooks found"));
-    return;
-  }
-
-  const QIcon nbIcon = style()->standardIcon(QStyle::SP_DriveHDIcon);
-  for (const auto &nb : filtered) {
-    auto *item = new QListWidgetItem(nbIcon, nb.name, m_candidateList);
-    item->setData(kCandidateKindRole, static_cast<int>(CandidateKind::Notebook));
-    item->setData(kCandidateNotebookIdRole, nb.id);
-    item->setData(kCandidateNotebookNameRole, nb.name);
-  }
-  selectFirstSelectableItem();
-}
-
-void LocationInputWithBrowseButton::populateMessageCandidate(const QString &p_message) {
-  m_candidateList->clear();
-  auto *item = new QListWidgetItem(p_message, m_candidateList);
-  item->setFlags(Qt::NoItemFlags);
-  item->setData(kCandidateKindRole, static_cast<int>(CandidateKind::Message));
-  m_candidateList->setCurrentRow(-1);
-}
-
-void LocationInputWithBrowseButton::populateFileCandidates(const QString &p_notebookId,
-                                                           const SearchResult &p_result) {
-  m_candidateList->clear();
-  if (p_result.m_fileResults.isEmpty()) {
-    populateMessageCandidate(tr("No matching items found"));
-    return;
-  }
-
-  const QIcon fileIcon = style()->standardIcon(QStyle::SP_FileIcon);
-  const QIcon folderIcon = style()->standardIcon(QStyle::SP_DirIcon);
-
-  for (const auto &entry : p_result.m_fileResults) {
-    const bool isFolder = entry.m_type == SearchResultType::Folder;
-    const QString nbId = entry.m_notebookId.isEmpty() ? p_notebookId : entry.m_notebookId;
-    auto *item =
-        new QListWidgetItem(isFolder ? folderIcon : fileIcon, entry.m_path, m_candidateList);
-    item->setData(kCandidateKindRole,
-                  static_cast<int>(isFolder ? CandidateKind::Folder : CandidateKind::File));
-    item->setData(kCandidateNotebookIdRole, nbId);
-    item->setData(kCandidateRelativePathRole, entry.m_path);
-    item->setToolTip(entry.m_path);
-  }
-  selectFirstSelectableItem();
 }
 
 void LocationInputWithBrowseButton::showAndPositionPopup() {
@@ -861,102 +504,43 @@ bool LocationInputWithBrowseButton::confirmCandidateItem(QListWidgetItem *p_item
     return false;
   }
 
-  const auto kind = static_cast<CandidateKind>(p_item->data(kCandidateKindRole).toInt());
-  const QString notebookId = p_item->data(kCandidateNotebookIdRole).toString();
+  const int idx = p_item->data(kCandidateIndexRole).toInt();
+  if (idx < 0 || idx >= m_candidates.size()) {
+    return false;
+  }
 
-  if (kind == CandidateKind::Notebook) {
-    const QString notebookName = p_item->data(kCandidateNotebookNameRole).toString();
-    m_pinnedNotebookId = notebookId;
-    m_pinnedNotebookName = notebookName;
-    m_selectedCandidateNotebookId.clear();
-    m_pendingCreateAttachmentName.clear();
+  const LocationSearchCandidate candidate = m_candidates.at(idx);
+  const LocationConfirmResult result = m_searchController->confirmCandidate(candidate);
+  if (!result.accepted) {
+    return false;
+  }
 
+  if (result.refreshImmediately) {
     m_suppressSearch = true;
-    m_lineEdit->setText(QStringLiteral("@") + notebookName + QLatin1Char(' '));
-    m_lineEdit->setCursorPosition(m_lineEdit->text().size());
+    m_lineEdit->setText(result.updatedInputText);
+    if (result.moveCursorToEnd) {
+      m_lineEdit->setCursorPosition(m_lineEdit->text().size());
+    }
     m_suppressSearch = false;
 
     m_lineEdit->setFocus();
-    refreshCandidates(true);
+    m_searchController->requestCandidates(m_lineEdit->text(), true);
     return true;
   }
 
-  if (kind == CandidateKind::File || kind == CandidateKind::Folder) {
-    const QString relativePath = p_item->data(kCandidateRelativePathRole).toString();
-    QString absPath;
-    if (m_services) {
-      if (auto *nbSvc = m_services->get<NotebookCoreService>()) {
-        absPath = nbSvc->buildAbsolutePath(notebookId, relativePath);
-      }
-    }
-    if (absPath.isEmpty()) {
-      populateMessageCandidate(tr("Unable to resolve selected item path"));
-      showAndPositionPopup();
-      return false;
-    }
-
-    dismissAndInvalidateSearch();
-    m_pinnedNotebookId.clear();
-    m_pinnedNotebookName.clear();
-    m_pendingCreateAttachmentName.clear();
-    m_selectedCandidateNotebookId = notebookId;
-
-    m_suppressSearch = true;
-    setText(absPath);
-    m_suppressSearch = false;
-    return true;
-  }
-
-  if (kind == CandidateKind::Attachment || kind == CandidateKind::CreateAttachment) {
-    const QString filename = p_item->data(kCandidateAttachmentNameRole).toString();
-    QString absPath;
-    QString resolvedNbId = notebookId;
-    if (m_services && !m_currentBufferId.isEmpty()) {
-      auto *bufferSvc = m_services->get<BufferService>();
-      auto *nbSvc = m_services->get<NotebookCoreService>();
-      if (bufferSvc && nbSvc) {
-        const Buffer2 buf = bufferSvc->getBufferHandle(m_currentBufferId);
-        if (buf.isValid() && buf.isAttachmentSupported()) {
-          const auto nodeId = buf.nodeId();
-          const QString folder =
-              nbSvc->getAttachmentsFolder(nodeId.notebookId, nodeId.relativePath);
-          if (!folder.isEmpty()) {
-            absPath = QDir(folder).filePath(filename);
-            resolvedNbId = nodeId.notebookId;
-          }
-        }
-      }
-    }
-    if (absPath.isEmpty()) {
-      populateMessageCandidate(tr("Unable to resolve attachment path"));
-      showAndPositionPopup();
-      return false;
-    }
-
-    dismissAndInvalidateSearch();
-    m_pinnedNotebookId.clear();
-    m_pinnedNotebookName.clear();
-    m_selectedCandidateNotebookId = resolvedNbId;
-    m_pendingCreateAttachmentName =
-        (kind == CandidateKind::CreateAttachment) ? filename : QString();
-
-    m_suppressSearch = true;
-    setText(absPath);
-    m_suppressSearch = false;
-    return true;
-  }
-
-  return false;
+  dismissPopup();
+  m_suppressSearch = true;
+  setText(result.updatedInputText);
+  m_suppressSearch = false;
+  return true;
 }
 
 bool LocationInputWithBrowseButton::isSelectableItem(const QListWidgetItem *p_item) const {
   if (!p_item) {
     return false;
   }
-  const auto kind = static_cast<CandidateKind>(p_item->data(kCandidateKindRole).toInt());
-  return kind == CandidateKind::Notebook || kind == CandidateKind::File ||
-         kind == CandidateKind::Folder || kind == CandidateKind::Attachment ||
-         kind == CandidateKind::CreateAttachment;
+  const int idx = p_item->data(kCandidateIndexRole).toInt();
+  return idx >= 0 && idx < m_candidates.size() && m_candidates.at(idx).isSelectable();
 }
 
 void LocationInputWithBrowseButton::selectFirstSelectableItem() {
@@ -970,43 +554,4 @@ void LocationInputWithBrowseButton::selectFirstSelectableItem() {
     }
   }
   m_candidateList->setCurrentRow(-1);
-}
-
-void LocationInputWithBrowseButton::handleSearchFinished(int p_token,
-                                                         const SearchResult &p_result) {
-  if (p_token == 0 || p_token != m_activeSearchToken) {
-    return;
-  }
-  m_activeSearchToken = 0;
-
-  if (!m_lineEdit->hasFocus() || m_lineEdit->isReadOnly() || !isVisible()) {
-    return;
-  }
-
-  ensureCandidatePopup();
-  populateFileCandidates(m_pendingSearchNotebookId, p_result);
-  showAndPositionPopup();
-}
-
-void LocationInputWithBrowseButton::handleSearchFailed(int p_token, const Error &p_error) {
-  if (p_token == 0 || p_token != m_activeSearchToken) {
-    return;
-  }
-  m_activeSearchToken = 0;
-
-  if (!m_lineEdit->hasFocus() || m_lineEdit->isReadOnly() || !isVisible()) {
-    return;
-  }
-
-  ensureCandidatePopup();
-  const QString msg = p_error.message().isEmpty() ? tr("Search failed") : p_error.message();
-  populateMessageCandidate(msg);
-  showAndPositionPopup();
-}
-
-void LocationInputWithBrowseButton::handleSearchCancelled(int p_token) {
-  if (p_token == 0 || p_token != m_activeSearchToken) {
-    return;
-  }
-  m_activeSearchToken = 0;
 }

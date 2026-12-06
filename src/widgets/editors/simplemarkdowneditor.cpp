@@ -232,11 +232,19 @@ void SimpleMarkdownEditor::typeLink() {
     }
   }
   // Keep modal inputs outside the host view's document-wide shortcut routing.
+  ServiceLocator *services = &m_services;
   LinkInsertDialog dialog(QObject::tr("Link"), text, QString(), false, nullptr);
-  dialog.setLocationSearchContext(&m_services, QString());
+  dialog.setLocationSearchContext(services, QString());
+  QVector<LocationCreatedResource> createdResources;
+  dialog.setResourceCreatedCallback([&createdResources](const LocationCreatedResource &p_resource) {
+    createdResources.append(p_resource);
+  });
   const QPointer<SimpleMarkdownEditor> guard(this);
   connect(this, &QObject::destroyed, &dialog, &QDialog::reject);
   if (dialog.exec() != QDialog::Accepted || !guard || !isEnabled() || isReadOnly()) {
+    for (const auto &resource : createdResources) {
+      LocationInputSearchController::rollbackCreatedResource(services, resource);
+    }
     return;
   }
   getTextEdit()->setFocus();

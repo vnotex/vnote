@@ -47,6 +47,10 @@ public:
 
   static bool isValidAttachmentFileName(const QString &p_name);
 
+  static QString normalizeAndValidateNotePath(const QString &p_rawPath,
+                                              QString *p_parentFolderPath = nullptr,
+                                              QString *p_fileName = nullptr);
+
   static QString buildFileSearchQueryJson(const QString &p_keyword, bool p_includeFiles,
                                           bool p_includeFolders, int p_maxResults = 50);
 

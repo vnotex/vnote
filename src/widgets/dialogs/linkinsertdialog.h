@@ -29,9 +29,8 @@ public:
                                 bool p_prependDotInRelativeLink = false,
                                 const QString &p_currentBufferId = QString());
 
-  void setAttachmentCreatedCallback(
-      std::function<void(const QString &p_filename, const QString &p_absolutePath)> p_callback);
-
+  void setResourceCreatedCallback(
+      std::function<void(const LocationCreatedResource &p_resource)> p_callback);
   void setBrowseType(LocationInputWithBrowseButton::BrowseTypes p_type);
 
 public slots:

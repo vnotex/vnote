@@ -2,8 +2,10 @@
 #define LOCATIONINPUTWITHBROWSEBUTTON_H
 
 #include <QFlags>
-#include <QMetaObject>
+#include <QVector>
 #include <QWidget>
+
+#include <controllers/locationinputsearchcontroller.h>
 
 #include <functional>
 
@@ -13,11 +15,9 @@ class QListWidget;
 class QListWidgetItem;
 class QMenu;
 class QPushButton;
-class QTimer;
+
 namespace vnotex {
-class Error;
 class ServiceLocator;
-struct SearchResult;
 
 class LocationInputWithBrowseButton : public QWidget {
   Q_OBJECT
@@ -55,16 +55,24 @@ public:
   void setSearchContext(ServiceLocator *p_services, const QString &p_currentNotebookId,
                         const QString &p_currentBufferId = QString());
 
-  void setAttachmentCreatedCallback(
-      std::function<void(const QString &p_filename, const QString &p_absolutePath)> p_callback);
+  void setResourceCreatedCallback(
+      std::function<void(const LocationCreatedResource &p_resource)> p_callback);
 
   QString selectedCandidateNotebookId() const;
+
+  bool hasPendingCreation() const;
+
+  QString pendingCreationLeafName() const;
 
   bool hasPendingAttachmentCreation() const;
 
   QString pendingAttachmentName() const;
 
-  bool commitPendingAttachment(QString *p_errorMsg = nullptr);
+  bool hasPendingNoteCreation() const;
+
+  QString pendingNoteRelativePath() const;
+
+  bool commitPendingCreation(QString *p_errorMsg = nullptr);
 
 protected:
   bool eventFilter(QObject *p_watched, QEvent *p_event) override;
@@ -82,28 +90,21 @@ private:
 
   void updateBrowseMenu();
 
+  void syncBrowsePermissions();
+
   // Returns cached browse path, or QDir::homePath() if none.
   static QString defaultBrowsePath();
 
   void ensureCandidatePopup();
+  void dismissPopup();
   void dismissAndInvalidateSearch();
-  void refreshCandidates(bool p_immediate);
-  void executeNodeSearch(const QString &p_notebookId, const QString &p_keyword,
-                         quint64 p_requestId);
-  void populateUsageCandidates();
-  void populateNotebookCandidates(const QString &p_filter);
-  void populateAttachmentCandidates(const QString &p_filter);
-  bool canSearchAttachments(bool *p_canCreate = nullptr) const;
-  void populateMessageCandidate(const QString &p_message);
-  void populateFileCandidates(const QString &p_notebookId, const SearchResult &p_result);
+  void applyCandidates(const QVector<LocationSearchCandidate> &p_candidates);
   void showAndPositionPopup();
   void moveSelection(int p_delta);
   bool confirmCandidateItem(QListWidgetItem *p_item);
   bool isSelectableItem(const QListWidgetItem *p_item) const;
   void selectFirstSelectableItem();
-  void handleSearchFinished(int p_token, const SearchResult &p_result);
-  void handleSearchFailed(int p_token, const Error &p_error);
-  void handleSearchCancelled(int p_token);
+  QIcon iconForCandidateKind(LocationSearchCandidate::Kind p_kind) const;
 
   QLineEdit *m_lineEdit = nullptr;
   QPushButton *m_browseButton = nullptr;
@@ -114,27 +115,11 @@ private:
   QString m_browseFilter;
   QString m_defaultPath;
 
-  ServiceLocator *m_services = nullptr;
-  QString m_currentNotebookId;
-  QString m_currentBufferId;
-  QString m_pendingCreateAttachmentName;
-  std::function<void(const QString &, const QString &)> m_attachmentCreatedCallback;
-  QString m_selectedCandidateNotebookId;
-  QString m_pinnedNotebookId;
-  QString m_pinnedNotebookName;
-  QString m_pendingSearchNotebookId;
-  QString m_pendingSearchKeyword;
+  LocationInputSearchController *m_searchController = nullptr;
+  QVector<LocationSearchCandidate> m_candidates;
 
   QFrame *m_candidatePopup = nullptr;
   QListWidget *m_candidateList = nullptr;
-  QTimer *m_searchTimer = nullptr;
-
-  QMetaObject::Connection m_searchFinishedConn;
-  QMetaObject::Connection m_searchFailedConn;
-  QMetaObject::Connection m_searchCancelledConn;
-
-  int m_activeSearchToken = 0;
-  quint64 m_searchRequestId = 0;
   bool m_suppressSearch = false;
 
   static QString s_lastBrowsePath;

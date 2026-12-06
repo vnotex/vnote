@@ -54,6 +54,7 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/tableinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
@@ -109,6 +110,7 @@ add_qt_test(test_locationinputwithbrowsebutton
     test_locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
@@ -402,6 +404,7 @@ add_qt_test(test_settings_persistence
     ${CMAKE_SOURCE_DIR}/src/widgets/lineeditwithsnippet.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/messageboxhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/propertydefs.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/utils/widgetutils.cpp
@@ -470,6 +473,7 @@ add_qt_test(test_syncservice_lifecycle
     ${CMAKE_SOURCE_DIR}/src/widgets/listwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/styleditemdelegate.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/simplesegmenthighlighter.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/navigationmode.cpp
@@ -682,6 +686,7 @@ add_qt_test(test_import_folder_dialog2
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/selectionitemwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/plaintextedit.cpp
@@ -740,6 +745,7 @@ add_qt_test(test_open_notebook_dialog2
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/plaintextedit.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/combobox.cpp
@@ -782,6 +788,7 @@ add_qt_test(test_open_notebook_dialog2_cancel
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/plaintextedit.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/combobox.cpp
@@ -1697,6 +1704,7 @@ add_qt_test(test_mindmapeditor
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/selectdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
