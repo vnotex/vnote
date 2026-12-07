@@ -104,6 +104,7 @@
 #include <gui/services/themeservice.h>
 #include <gui/services/viewwindowfactory.h>
 #include <models/todomodels.h>
+#include <vtextedit/markdownhighlighter.h>
 #include <vtextedit/vtextedit.h>
 #include <vxcore/notebook_json_keys.h>
 #include <vxcore/vxcore.h>
@@ -115,6 +116,7 @@
 #include <widgets/editors/todoeditor.h>
 #include <widgets/editors/todotaskview.h>
 #include <widgets/inlinebanner.h>
+#include <widgets/linkpreviewoverlay.h>
 #include <widgets/locationinputwithbrowsebutton.h>
 #include <widgets/plaintextedit.h>
 #include <widgets/todoviewwindow.h>
@@ -989,6 +991,7 @@ private slots:
   void pasteNewlinesInDialogsAndSticker();
   void reportViewAndMoreMenuCopyExport();
   void noteLinkInsertContextAttachmentsAndGuards();
+  void noteLinkActivationUsesPreviewForCtrlClickAndTabForContextMenu();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source = c_source,
@@ -9762,6 +9765,244 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
     QVERIFY(note->toPlainText().contains(QLatin1String("[raw-target.md](raw-target.md)")) ||
             note->toPlainText().contains(QLatin1String("[raw-target.md](./raw-target.md)")));
   }
+}
+
+void TestTodoViewWindow::noteLinkActivationUsesPreviewForCtrlClickAndTabForContextMenu() {
+  createArea();
+  QVERIFY(!m_notebooks->createFile(m_notebook, QString(), QStringLiteral("target.md")).isEmpty());
+  QVERIFY(writeBytes(absolute(QStringLiteral("target.md")),
+                     QByteArrayLiteral("# Target\n\nBody text\n")));
+
+  const auto todoBuf = openNote(QStringLiteral("links.todo"));
+  QVERIFY(todoBuf.isValid());
+  auto *window = current();
+  QVERIFY(window);
+  QVERIFY(openTask(window, QStringLiteral("id:alpha")));
+
+  auto *note = control<SimpleMarkdownEditor>(window, "todoNote");
+  QVERIFY(note);
+  QTRY_VERIFY(note->isVisible());
+  note->setPlainText(QStringLiteral("See [Target](target.md)\n\n"
+                                    "And [Missing](missing.md)\n\n"
+                                    "And [Anchor](#heading)"));
+  auto *textEdit = note->getTextEdit();
+  auto *viewport = textEdit->viewport();
+  auto *highlighter = note->getHighlighter();
+  highlighter->updateHighlight();
+  QTRY_COMPARE(highlighter->getLinks().size(), 3);
+
+  const auto pointInNote = [&](const QString &p_needle) {
+    const QString text = note->toPlainText();
+    const int pos = text.indexOf(p_needle) + 1;
+    auto cursor = textEdit->textCursor();
+    cursor.setPosition(pos);
+    return textEdit->cursorRect(cursor).center();
+  };
+
+  // 1. Ctrl+Click on notebook link opens LinkPreviewOverlay hosting target.md.
+  QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier,
+                    pointInNote(QStringLiteral("Target")));
+  LinkPreviewOverlay *overlay = nullptr;
+  QTRY_VERIFY((overlay = window->findChild<LinkPreviewOverlay *>()) != nullptr &&
+              overlay->isVisible());
+  auto *previewSplit = overlay->getViewSplit();
+  QVERIFY(previewSplit);
+  QTRY_COMPARE(previewSplit->count(), 1);
+  auto *previewWindow = qobject_cast<ViewWindow2 *>(previewSplit->widget(0));
+  QVERIFY(previewWindow);
+  QCOMPARE(previewWindow->getBuffer().nodeId().relativePath, QStringLiteral("target.md"));
+  // Main split still has only the TODO window, while previewWindow is active inside overlay.
+  auto *mainSplit = m_area->findChild<ViewSplit2 *>();
+  QVERIFY(mainSplit && mainSplit != previewSplit);
+  QCOMPARE(mainSplit->count(), 1);
+  QCOMPARE(mainSplit->currentWidget(), window);
+  QCOMPARE(m_area->getCurrentViewWindow(), previewWindow);
+
+  // 2. Ctrl+Z on LinkPreviewOverlay chrome is not intercepted by TodoViewWindow::eventFilter.
+  const QString noteBeforeOverlayKey = note->toPlainText();
+  auto *promoteBtn =
+      overlay->findChild<QToolButton *>(QStringLiteral("openLinkPreviewInNewTabsButton"));
+  QVERIFY(promoteBtn);
+  promoteBtn->setFocus();
+  QTest::keyClick(promoteBtn, Qt::Key_Z, Qt::ControlModifier);
+  QCoreApplication::processEvents();
+  QCOMPARE(note->toPlainText(), noteBeforeOverlayKey);
+
+  // Close the preview overlay before testing context-menu Open Link.
+  emit overlay->closeRequested();
+  QTRY_VERIFY(!window->findChild<LinkPreviewOverlay *>());
+
+  // 3. Context menu on link preserves TODO's Undo/Redo and prepends Open Link / Copy Link.
+  const auto runNoteContextMenu = [&](const QPoint &p_pos, const QString &p_actionText,
+                                      bool &p_hasOpen, bool &p_hasCopy, bool &p_hasTodoUndo) {
+    bool inspected = false;
+    p_hasOpen = false;
+    p_hasCopy = false;
+    p_hasTodoUndo = false;
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, window, [&]() {
+      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+      if (!menu) {
+        return;
+      }
+      driver.stop();
+      inspected = true;
+      QAction *selected = nullptr;
+      for (auto *action : menu->actions()) {
+        p_hasOpen |= action->text() == QStringLiteral("Open Link") && action->isEnabled();
+        p_hasCopy |= action->text() == QStringLiteral("Copy Link") && action->isEnabled();
+        p_hasTodoUndo |= action->objectName() == QLatin1String("todoNativeUndoAction");
+        if (!p_actionText.isEmpty() && action->text() == p_actionText) {
+          selected = action;
+        }
+      }
+      if (selected) {
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                          menu->actionGeometry(selected).center());
+      } else {
+        menu->close();
+      }
+    });
+    driver.start(10);
+    QContextMenuEvent event(QContextMenuEvent::Mouse, p_pos, viewport->mapToGlobal(p_pos));
+    QCoreApplication::sendEvent(viewport, &event);
+    QTRY_VERIFY(inspected);
+  };
+
+  bool hasOpen = false;
+  bool hasCopy = false;
+  bool hasTodoUndo = false;
+  runNoteContextMenu(pointInNote(QStringLiteral("Target")), QStringLiteral("Open Link"), hasOpen,
+                     hasCopy, hasTodoUndo);
+  QVERIFY(hasOpen);
+  QVERIFY(hasCopy);
+  QVERIFY(hasTodoUndo);
+  // Regular tab opens target.md (no LinkPreviewOverlay).
+  QTRY_VERIFY(m_area->getCurrentViewWindow() && m_area->getCurrentViewWindow() != window &&
+              m_area->getCurrentViewWindow()->getBuffer().nodeId().relativePath ==
+                  QStringLiteral("target.md"));
+  QVERIFY(!window->findChild<LinkPreviewOverlay *>());
+
+  // Switch back to TODO window and test missing file, self-anchor, and Read mode.
+  mainSplit->setCurrentWidget(window);
+  QTRY_COMPARE(m_area->getCurrentViewWindow(), window);
+  const int tabCountBefore = mainSplit->count();
+
+  QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier,
+                    pointInNote(QStringLiteral("Missing")));
+  QCoreApplication::processEvents();
+  QVERIFY(!window->findChild<LinkPreviewOverlay *>());
+  QCOMPARE(mainSplit->count(), tabCountBefore);
+
+  QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier,
+                    pointInNote(QStringLiteral("Anchor")));
+  QCoreApplication::processEvents();
+  QVERIFY(!window->findChild<LinkPreviewOverlay *>());
+  QCOMPARE(mainSplit->count(), tabCountBefore);
+
+  // Read mode still supports Ctrl+Click preview.
+  window->setMode(ViewWindowMode::Read);
+  QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier,
+                    pointInNote(QStringLiteral("Target")));
+  QTRY_VERIFY((overlay = window->findChild<LinkPreviewOverlay *>()) != nullptr &&
+              overlay->isVisible());
+  emit overlay->closeRequested();
+  QTRY_VERIFY(!window->findChild<LinkPreviewOverlay *>());
+
+  // Memory buffer with empty resource base rejects relative links without opening anything.
+  MemoryBufferSource memSource;
+  memSource.address = QStringLiteral("vx://test/mem-links.todo");
+  memSource.displayName = QStringLiteral("mem.todo");
+  memSource.editorType = QStringLiteral("todo");
+  memSource.content = window->getLatestContent().toUtf8();
+  const auto memBuf = m_buffers->openMemoryBuffer(memSource);
+  QVERIFY(memBuf.isValid());
+  QTRY_VERIFY(current() && current()->getBuffer().id() == memBuf.id());
+  auto *memWindow = current();
+  QVERIFY(openTask(memWindow, QStringLiteral("id:alpha")));
+  auto *memNote = control<SimpleMarkdownEditor>(memWindow, "todoNote");
+  QVERIFY(memNote);
+  memNote->getHighlighter()->updateHighlight();
+  QTRY_COMPARE(memNote->getHighlighter()->getLinks().size(), 3);
+  const int memTabsBefore = mainSplit->count();
+  auto memCursor = memNote->getTextEdit()->textCursor();
+  memCursor.setPosition(memNote->toPlainText().indexOf(QStringLiteral("Target")) + 1);
+  const QPoint memTargetPt = memNote->getTextEdit()->cursorRect(memCursor).center();
+  QTest::mouseClick(memNote->getTextEdit()->viewport(), Qt::LeftButton, Qt::ControlModifier,
+                    memTargetPt);
+  QCoreApplication::processEvents();
+  QVERIFY(!memWindow->findChild<LinkPreviewOverlay *>());
+  QCOMPARE(mainSplit->count(), memTabsBefore);
+
+  // External-link confirmation dialog does not expose TODO undo shortcuts.
+  mainSplit->setCurrentWidget(window);
+  QTRY_COMPARE(m_area->getCurrentViewWindow(), window);
+  window->setMode(ViewWindowMode::Edit);
+  const QString noteWithExt = QStringLiteral("See [Target](target.md)\n\n"
+                                             "And [Web](https://example.com)\n\n"
+                                             "And [Anchor](#heading)");
+  note->setPlainText(noteWithExt);
+  highlighter->updateHighlight();
+  QTRY_COMPARE(highlighter->getLinks().size(), 3);
+  bool sawExtDialog = false;
+  QTimer extDriver;
+  connect(&extDriver, &QTimer::timeout, window, [&]() {
+    for (auto *w : QApplication::topLevelWidgets()) {
+      auto *box = qobject_cast<QMessageBox *>(w);
+      if (box && box->isVisible()) {
+        extDriver.stop();
+        sawExtDialog = true;
+        QWidget *focusTarget = box->focusWidget() ? box->focusWidget() : box;
+        QTest::keyClick(focusTarget, Qt::Key_Z, Qt::ControlModifier);
+        QCoreApplication::processEvents();
+        box->reject();
+        return;
+      }
+    }
+  });
+  extDriver.start(10);
+  QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier,
+                    pointInNote(QStringLiteral("Web")));
+  QVERIFY(sawExtDialog);
+  QCOMPARE(note->toPlainText(), noteWithExt);
+
+  // Stale link-menu actions are suppressed after document context changes.
+  const int tabsBeforeStale = mainSplit->count();
+  const QString clipSentinel = QStringLiteral("stale-sentinel");
+  QApplication::clipboard()->setText(clipSentinel);
+  bool testedStale = false;
+  QTimer staleDriver;
+  connect(&staleDriver, &QTimer::timeout, window, [&]() {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu) {
+      return;
+    }
+    staleDriver.stop();
+    QAction *openAct = nullptr;
+    QAction *copyAct = nullptr;
+    for (auto *action : menu->actions()) {
+      if (action->text() == QStringLiteral("Open Link")) {
+        openAct = action;
+      } else if (action->text() == QStringLiteral("Copy Link")) {
+        copyAct = action;
+      }
+    }
+    QVERIFY(openAct && copyAct);
+    // Invalidate document context before triggering the already-open menu actions.
+    window->getTodoEditor()->setDocumentContext(QString());
+    openAct->trigger();
+    copyAct->trigger();
+    menu->close();
+    testedStale = true;
+  });
+  staleDriver.start(10);
+  const QPoint targetPt = pointInNote(QStringLiteral("Target"));
+  QContextMenuEvent staleEvent(QContextMenuEvent::Mouse, targetPt, viewport->mapToGlobal(targetPt));
+  QCoreApplication::sendEvent(viewport, &staleEvent);
+  QTRY_VERIFY(testedStale);
+  QVERIFY(!window->findChild<LinkPreviewOverlay *>());
+  QCOMPARE(mainSplit->count(), tabsBeforeStale);
+  QCOMPARE(QApplication::clipboard()->text(), clipSentinel);
 }
 
 } // namespace tests

@@ -47,6 +47,12 @@ public:
   using InsertionGuardFactory = std::function<std::function<bool()>()>;
   void setInsertionGuardFactory(InsertionGuardFactory p_factory);
 
+  // Prepend Open Link / Copy Link actions to p_menu before p_before when viewport position
+  // p_viewportPos lies on a parsed Markdown link and there is no active selection.
+  // Optional p_guard is rechecked before executing Open Link or Copy Link.
+  bool prependLinkMenuAt(QMenu *p_menu, QAction *p_before, const QPoint &p_viewportPos,
+                         std::function<bool()> p_guard = {});
+
 public slots:
   void setPlainText(const QString &p_text);
 
@@ -67,7 +73,8 @@ private:
   void handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_handled,
                               QScopedPointer<QMenu> *p_menu);
   void handleMouseReleased(QMouseEvent *p_event);
-  bool prependLinkMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos);
+  bool prependLinkMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
+                       std::function<bool()> p_guard = {});
   QString resolveLinkUrlAt(int p_cursorPos) const;
   QString resolveLinkUrl(const QString &p_linkText) const;
   QString resolveBaseDir() const;

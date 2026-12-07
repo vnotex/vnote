@@ -761,6 +761,13 @@ separate `SimpleMarkdownEditor` input with local undo disabled and source-histor
 Its body font size follows the resolved `todoCreatedDate` details-label font (rounded to whole
 points), including font changes and theme refreshes, through `setFontPointSize()`. The hidden
 source engine is unaffected. No configuration migration is needed: no saved values change.
+Task-note links forward `SimpleMarkdownEditor::linkActivated()` through `TodoEditor` to
+`TodoViewWindow`, which opens registered/notebook targets via `getLinkOpenSettings()` (preview
+window on `Ctrl+Click`, regular tab on context-menu **Open Link**) and guards external URL/file
+confirmations against buffer replacement and invalidation. `TodoEditor::showTextMenu()` prepends
+the note editor's **Open Link** / **Copy Link** actions while retaining TODO's source-history
+Undo/Redo and stale-gesture guards; `TodoViewWindow::ownsWidget()` excludes `LinkPreviewOverlay`
+chrome from host shortcut interception.
 Typing coalesces by field until focus, selection, mode or another command ends the group.
 The details panel has a right-aligned close icon, then completion/title/My Day/star, inline
 steps, Add a step, due date and Markdown note, in that order. The note placeholder is

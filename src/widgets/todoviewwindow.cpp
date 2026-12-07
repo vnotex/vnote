@@ -1,6 +1,9 @@
 #include "todoviewwindow.h"
 
 #include <QApplication>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
 #include <QHideEvent>
 #include <QKeyEvent>
 #include <QListView>
@@ -12,19 +15,27 @@
 #include <QTextCodec>
 #include <QTextDocument>
 #include <QTimer>
+#include <QUrl>
 
 #include <stdexcept>
 
+#include <controllers/notelinkcontroller.h>
 #include <controllers/todoviewwindowcontroller.h>
+#include <core/configmgr2.h>
 #include <core/logging.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
+#include <core/services/notebookcoreservice.h>
+#include <gui/utils/externallinkconfirmation.h>
+#include <utils/urlutils.h>
 #include <vtextedit/textutils.h>
 #include <vtextedit/vtextedit.h>
+#include <vxcore/notebook_json_keys.h>
 
 #include "editors/simplemarkdowneditor.h"
 #include "editors/todoeditor.h"
 #include "inlinebanner.h"
+#include "linkpreviewoverlay.h"
 
 using namespace vnotex;
 
@@ -64,6 +75,9 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
 
   m_controller = new TodoViewWindowController(p_services, textEdit->document(), p_buffer, this);
   perf.checkpoint("controller_done");
+  m_noteLinkController = new NoteLinkController(p_services, this);
+  connect(m_noteLinkController, &NoteLinkController::statusMessage, this,
+          [this](const QString &p_message) { showMessage(p_message); });
   m_controller->setMutationGuard([this]() { return admitMutation(); });
   m_controller->setArchiveContext(reinterpret_cast<quintptr>(this), [this](const QString &p_text) {
     QString text = p_text;
@@ -117,6 +131,11 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   connect(m_todoEditor, &TodoEditor::redoRequested, this, &TodoViewWindow::redo);
   connect(m_todoEditor, &TodoEditor::messageRequested, this,
           [this](const QString &p_message) { showMessage(p_message); });
+  connect(m_todoEditor, &TodoEditor::linkActivated, this,
+          [this](const QString &p_url, SimpleMarkdownEditor::LinkActivationType p_activationType) {
+            handleOpenLink(p_url, p_activationType ==
+                                      SimpleMarkdownEditor::LinkActivationType::ContextMenu);
+          });
   connect(this, &ViewWindow2::statusChanged, this, [this]() { updateEditability(); });
   connect(this, &ViewWindow2::focused, this, [this](ViewWindow2 *) {
     updateToday();
@@ -499,7 +518,13 @@ void TodoViewWindow::changeEvent(QEvent *p_event) {
 }
 
 bool TodoViewWindow::ownsWidget(const QWidget *p_widget) const {
+  if (!p_widget || p_widget->window() != window()) {
+    return false;
+  }
   for (auto *widget = p_widget; widget; widget = widget->parentWidget()) {
+    if (qobject_cast<const LinkPreviewOverlay *>(widget)) {
+      return false;
+    }
     if (auto *view = qobject_cast<const ViewWindow2 *>(widget)) {
       return view == this;
     }
@@ -516,6 +541,9 @@ bool TodoViewWindow::eventFilter(QObject *p_object, QEvent *p_event) {
     m_controller->endCoalescing();
   }
   if (p_event->type() == QEvent::ShortcutOverride || p_event->type() == QEvent::KeyPress) {
+    if (const auto *focused = QApplication::focusWidget(); focused && !ownsWidget(focused)) {
+      return ViewWindow2::eventFilter(p_object, p_event);
+    }
     auto *key = static_cast<QKeyEvent *>(p_event);
     const bool undoKey = key->matches(QKeySequence::Undo);
     const bool redoKey = key->matches(QKeySequence::Redo);
@@ -766,4 +794,104 @@ void TodoViewWindow::updateNoteDocumentContext() {
   }
   m_todoEditor->setDocumentContext(buffer.nodeId().notebookId, buffer.getResourceBasePath(),
                                    buffer.id());
+}
+
+void TodoViewWindow::handleOpenLink(const QString &p_url, bool p_fromContextMenu) {
+  if (!m_sourceAvailable || m_bindingBuffer || m_loading || !isEnabled() || p_url.isEmpty()) {
+    return;
+  }
+  if (p_url.startsWith(QLatin1Char('#'))) {
+    return;
+  }
+
+  if (m_noteLinkController && m_noteLinkController->openRegisteredLink(
+                                  getBuffer(), p_url, getLinkOpenSettings(p_fromContextMenu))) {
+    return;
+  }
+
+  const QUrl url(p_url);
+  const auto scheme = url.scheme();
+  if (scheme == QStringLiteral("http") || scheme == QStringLiteral("https") ||
+      scheme == QStringLiteral("ftp") || scheme == QStringLiteral("mailto")) {
+    confirmAndOpenExternalUrl(url);
+    return;
+  }
+
+  const bool isDrivePath = scheme.size() == 1 && QDir::isAbsolutePath(p_url);
+  if (!scheme.isEmpty() && !url.isLocalFile() && !isDrivePath) {
+    return;
+  }
+
+  auto result = splitUrlFragment(p_url);
+  if (url.isLocalFile()) {
+    result.path = url.toLocalFile();
+    result.fragment = url.fragment(QUrl::FullyDecoded);
+  } else if (QDir::isAbsolutePath(result.path)) {
+    const QString rawPath = QDir::cleanPath(result.path);
+    if (!QFileInfo::exists(rawPath)) {
+      result.path = QUrl::fromPercentEncoding(result.path.toUtf8());
+    }
+  } else if (url.isRelative()) {
+    result.path = url.path(QUrl::FullyDecoded);
+  }
+  if (result.path.isEmpty()) {
+    return;
+  }
+
+  const QString basePath = getBuffer().getResourceBasePath();
+  if (basePath.isEmpty() && QDir::isRelativePath(result.path)) {
+    return;
+  }
+
+  const QString absPath = QDir::cleanPath(QDir::isAbsolutePath(result.path)
+                                              ? result.path
+                                              : QDir(basePath).absoluteFilePath(result.path));
+  if (!QFileInfo::exists(absPath)) {
+    qWarning() << "Cross-file link target not found:" << absPath;
+    showMessage(tr("The linked file does not exist"));
+    return;
+  }
+
+  auto *nbSvc = getServices().get<NotebookCoreService>();
+  if (!nbSvc) {
+    return;
+  }
+  const QJsonObject resolved = nbSvc->resolvePathToNotebook(absPath);
+  if (resolved.isEmpty()) {
+    qWarning() << "File not in any notebook:" << absPath;
+    confirmAndOpenExternalUrl(QUrl::fromLocalFile(absPath));
+    return;
+  }
+
+  NodeIdentifier nodeId;
+  nodeId.notebookId = resolved[QLatin1String(vxcore::kJsonKeyNotebookId)].toString();
+  nodeId.relativePath = resolved[QStringLiteral("relativePath")].toString();
+  auto settings = getLinkOpenSettings(p_fromContextMenu);
+  settings.m_anchor = result.fragment;
+  if (m_buffers) {
+    m_buffers->openBuffer(nodeId, settings);
+  }
+}
+
+void TodoViewWindow::confirmAndOpenExternalUrl(const QUrl &p_url) {
+  if (m_externalLinkConfirmationActive) {
+    return;
+  }
+  const QPointer<TodoViewWindow> guard(this);
+  const auto generation = getBufferGeneration();
+  const auto bufferId = m_boundBufferId;
+  m_externalLinkConfirmationActive = true;
+  const auto confirmation =
+      ExternalLinkConfirmation::ask(p_url, getServices().get<ConfigMgr2>(), this);
+  if (!guard) {
+    return;
+  }
+  m_externalLinkConfirmationActive = false;
+  if (generation != getBufferGeneration() || m_boundBufferId != bufferId || !m_sourceAvailable ||
+      m_bindingBuffer || m_loading || !isEnabled()) {
+    return;
+  }
+  if (confirmation.accept()) {
+    QDesktopServices::openUrl(p_url);
+  }
 }

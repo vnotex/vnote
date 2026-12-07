@@ -278,14 +278,21 @@ void SimpleMarkdownEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bo
   p_menu->reset(m_textEdit->createStandardContextMenu(p_event->pos()));
   auto *menu = p_menu->data();
 
-  if (!m_textEdit->hasSelection()) {
-    const auto actions = menu->actions();
-    QAction *firstAct = actions.isEmpty() ? nullptr : actions.first();
-    const auto cursor = m_textEdit->cursorForPosition(p_event->pos());
-    prependLinkMenu(menu, firstAct, cursor.position());
-  }
+  const auto actions = menu->actions();
+  QAction *firstAct = actions.isEmpty() ? nullptr : actions.first();
+  prependLinkMenuAt(menu, firstAct, p_event->pos());
 
   appendSpellCheckMenu(p_event, menu);
+}
+
+bool SimpleMarkdownEditor::prependLinkMenuAt(QMenu *p_menu, QAction *p_before,
+                                             const QPoint &p_viewportPos,
+                                             std::function<bool()> p_guard) {
+  if (!p_menu || m_textEdit->hasSelection()) {
+    return false;
+  }
+  const auto cursor = m_textEdit->cursorForPosition(p_viewportPos);
+  return prependLinkMenu(p_menu, p_before, cursor.position(), std::move(p_guard));
 }
 
 void SimpleMarkdownEditor::handleMouseReleased(QMouseEvent *p_event) {
@@ -310,19 +317,40 @@ void SimpleMarkdownEditor::handleMouseReleased(QMouseEvent *p_event) {
   p_event->accept();
 }
 
-bool SimpleMarkdownEditor::prependLinkMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos) {
+bool SimpleMarkdownEditor::prependLinkMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
+                                           std::function<bool()> p_guard) {
   const QString linkUrl = resolveLinkUrlAt(p_cursorPos);
   if (linkUrl.isEmpty()) {
     return false;
   }
 
+  const QString storedNotebookId = m_documentNotebookId;
+  const QString storedBaseDir = resolveBaseDir();
+  const QString storedBufferId = m_documentBufferId;
+  const int storedRevision = document()->revision();
+  const auto isValid = [this, storedNotebookId, storedBaseDir, storedBufferId, storedRevision,
+                        guard = std::move(p_guard)]() {
+    if (guard && !guard()) {
+      return false;
+    }
+    return document()->revision() == storedRevision && m_documentNotebookId == storedNotebookId &&
+           m_documentBufferId == storedBufferId && resolveBaseDir() == storedBaseDir;
+  };
+
   auto *openAct = new QAction(tr("Open Link"), p_menu);
-  connect(openAct, &QAction::triggered, this,
-          [this, linkUrl]() { emit linkActivated(linkUrl, LinkActivationType::ContextMenu); });
+  connect(openAct, &QAction::triggered, this, [this, linkUrl, isValid]() {
+    if (!isValid()) {
+      return;
+    }
+    emit linkActivated(linkUrl, LinkActivationType::ContextMenu);
+  });
   p_menu->insertAction(p_before, openAct);
 
   auto *copyAct = new QAction(tr("Copy Link"), p_menu);
-  connect(copyAct, &QAction::triggered, this, [this, linkUrl]() {
+  connect(copyAct, &QAction::triggered, this, [this, linkUrl, isValid]() {
+    if (!isValid()) {
+      return;
+    }
     const QString resolved = resolveLinkUrl(linkUrl);
     if (!resolved.isEmpty()) {
       ClipboardUtils::setLinkToClipboard(resolved);

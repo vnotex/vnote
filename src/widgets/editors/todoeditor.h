@@ -9,6 +9,8 @@
 #include <functional>
 #include <optional>
 
+#include "simplemarkdowneditor.h"
+
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -59,6 +61,8 @@ signals:
   void undoRequested();
   void redoRequested();
   void messageRequested(const QString &p_message);
+  void linkActivated(const QString &p_url,
+                     SimpleMarkdownEditor::LinkActivationType p_activationType);
 
 protected:
   bool eventFilter(QObject *p_object, QEvent *p_event) override;

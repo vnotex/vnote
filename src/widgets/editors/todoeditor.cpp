@@ -1239,6 +1239,7 @@ void TodoEditor::createDetails() {
       updateTask([&](TodoTaskFields &p_fields) { p_fields.m_note = text; }, m_note->getTextEdit());
     }
   });
+  connect(m_note, &SimpleMarkdownEditor::linkActivated, this, &TodoEditor::linkActivated);
   connect(m_addStep, &QLineEdit::returnPressed, this, [this]() {
     const auto *item = selectedItem();
     const auto title = m_addStep->text().trimmed();
@@ -3274,6 +3275,13 @@ void TodoEditor::showTextMenu(QWidget *p_widget, const QPoint &p_position) {
       text->selectAll();
     }
   });
+  if (text == m_note->getTextEdit()) {
+    const auto actions = menu->actions();
+    QAction *firstAct = actions.isEmpty() ? nullptr : actions.first();
+    const QPoint viewportPos = text->viewport()->mapFromGlobal(p_position);
+    m_note->prependLinkMenuAt(menu, firstAct, viewportPos,
+                              [this, token]() { return acceptsNavigation(token); });
+  }
   menu->popup(p_position);
 }
 

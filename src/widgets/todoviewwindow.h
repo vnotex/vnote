@@ -6,10 +6,12 @@
 #include <vtextedit/global.h>
 
 class QTimer;
+class QUrl;
 
 namespace vnotex {
 class BufferService;
 class InlineBanner;
+class NoteLinkController;
 class SimpleMarkdownEditor;
 class TodoEditor;
 class TodoViewWindowController;
@@ -80,9 +82,12 @@ private:
   void requestSourceRefresh() const;
   bool ownsWidget(const QWidget *p_widget) const;
   bool navigateToSourceOffset(int p_position);
+  void handleOpenLink(const QString &p_url, bool p_fromContextMenu);
+  void confirmAndOpenExternalUrl(const QUrl &p_url);
 
   BufferService *m_buffers = nullptr;
   TodoViewWindowController *m_controller = nullptr;
+  NoteLinkController *m_noteLinkController = nullptr;
   SimpleMarkdownEditor *m_sourceEditor = nullptr;
   TodoEditor *m_todoEditor = nullptr;
   InlineBanner *m_diagnosticBanner = nullptr;
@@ -103,6 +108,7 @@ private:
   bool m_bindingBuffer = false;
   bool m_loading = true;
   bool m_updatingEditability = false;
+  bool m_externalLinkConfirmationActive = false;
 };
 } // namespace vnotex
 
