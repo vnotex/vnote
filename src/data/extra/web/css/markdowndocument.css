@@ -1,9 +1,28 @@
-ul.contains-task-list {
+/* Hide the marker on task items only, so plain items in a mixed list keep
+ * their bullet or number. */
+li.task-list-item {
     list-style-type: none;
+}
+
+/* Hang the checkbox in the bullet gutter so task text lines up with normal
+ * list text and wrapped lines align with the first line. Sizes are in em so
+ * the box follows the body font size and zoom. */
+input.task-list-item-checkbox {
+    width: 1.1em;
+    height: 1.1em;
+    margin: 0 0.15em 0 -1.5em;
+    vertical-align: -0.18em;
 }
 
 input.task-list-item-checkbox:not([disabled]) {
     cursor: pointer;
+}
+
+/* A soft ring on hover shows the box is clickable without enlarging it.
+ * Deriving it from currentColor keeps it visible on light and dark themes. */
+input.task-list-item-checkbox:not([disabled]):hover {
+    border-radius: 3px;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 15%, transparent);
 }
 
 /* Alert */
