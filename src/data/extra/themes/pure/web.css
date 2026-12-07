@@ -72,16 +72,19 @@ ul, ol {
 }
 
 li {
-    line-height: 24px;
+    line-height: inherit;
 }
 
+/* Nested lists already indent through padding-left; an extra margin pushed
+ * them twice as far as the first level. */
 li ul, li ol {
-    margin-left: 16px;
+    margin-left: 0;
 }
 
+/* Relative line height reads better for CJK text and follows zoom. */
 p, ul, ol {
     font-size: 16px;
-    line-height: 24px;
+    line-height: 1.7;
 }
 
 pre {
@@ -95,16 +98,20 @@ pre {
 
 code {
     font-family: "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, "Andale Mono", Monospace, "Courier New";
+    font-size: 0.9em;
     color: @palette#fg_inline_code;
+    background-color: @palette#bg3_5;
+    padding: 0.15em 0.35em;
+    border-radius: 4px;
     word-break: break-word;
 }
 
 pre code {
     display: block;
-    padding-left: 0.5em;
-    padding-right: 0.5em;
+    padding: 0.8em 1em;
+    border-radius: 6px;
     color: @base#normal#fg;
-    background-color: @palette#bg_code_block;
+    background-color: @palette#bg3_5;
     line-height: 1.5;
     font-family: "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, "Andale Mono", Monospace, "Courier New";
     white-space: pre;
@@ -121,7 +128,7 @@ aside {
 
 blockquote {
     color: @palette#fg_blockquote;
-    border-left: .5em solid @palette#fg3_7;
+    border-left: 4px solid @palette#fg3_10;
     padding: 0 1em;
 }
 
@@ -134,13 +141,13 @@ hr {
     text-align: left;
     margin: 1em 0;
     border: none;
-    height: 2px;
-    background-color: @palette#bg_hr;
+    height: 1px;
+    background-color: @palette#bg3_41;
 }
 
 table {
    padding: 0;
-   margin: 1rem 0.5rem;
+   margin: 1rem 0;
    border-collapse: collapse;
 }
 
@@ -152,11 +159,12 @@ table tr {
 }
 
 table tr:hover {
-   background-color: @palette#bg3_4;
+   background-color: @palette#bg3_5;
 }
 
 table tr th {
    font-weight: bold;
+   background-color: @palette#bg3_5;
    border: 1px solid @palette#border_table;
    margin: 0;
    padding: 6px 13px;
