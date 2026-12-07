@@ -108,6 +108,7 @@
 #include <vtextedit/vtextedit.h>
 #include <vxcore/notebook_json_keys.h>
 #include <vxcore/vxcore.h>
+#include <widgets/attachmentpopup2.h>
 #include <widgets/dashboard/calendarsticker.h>
 #include <widgets/dashboard/todosticker.h>
 #include <widgets/dialogs/linkinsertdialog.h>
@@ -115,6 +116,7 @@
 #include <widgets/editors/simplemarkdowneditor.h>
 #include <widgets/editors/todoeditor.h>
 #include <widgets/editors/todotaskview.h>
+#include <widgets/graphviewwindow.h>
 #include <widgets/inlinebanner.h>
 #include <widgets/linkpreviewoverlay.h>
 #include <widgets/locationinputwithbrowsebutton.h>
@@ -992,6 +994,7 @@ private slots:
   void reportViewAndMoreMenuCopyExport();
   void noteLinkInsertContextAttachmentsAndGuards();
   void noteLinkActivationUsesPreviewForCtrlClickAndTabForContextMenu();
+  void toolbarExposesOnlyAttachmentsAndGraph();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source = c_source,
@@ -10003,6 +10006,111 @@ void TestTodoViewWindow::noteLinkActivationUsesPreviewForCtrlClickAndTabForConte
   QVERIFY(!window->findChild<LinkPreviewOverlay *>());
   QCOMPARE(mainSplit->count(), tabsBeforeStale);
   QCOMPARE(QApplication::clipboard()->text(), clipSentinel);
+}
+
+void TestTodoViewWindow::toolbarExposesOnlyAttachmentsAndGraph() {
+  createArea();
+  m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(false);
+  const QString rawRoot = m_directory->filePath(QStringLiteral("raw_toolbar_nb"));
+  QVERIFY(QDir().mkpath(rawRoot));
+  const QString rawNb = m_notebooks->createNotebook(
+      rawRoot, QStringLiteral("{\"name\":\"RawToolbar\"}"), NotebookType::Raw);
+  QVERIFY(!rawNb.isEmpty());
+  const auto closeRaw = qScopeGuard([&]() { m_notebooks->closeNotebook(rawNb); });
+  const QString rawPath = QDir(rawRoot).filePath(QStringLiteral("raw.todo"));
+  QVERIFY(writeBytes(rawPath, QByteArrayLiteral("<!-- vnote:todo v1 -->\n## Tasks\n- [ ] Raw\n")));
+
+  QVERIFY(
+      !m_notebooks->createFile(m_notebook, QString(), QStringLiteral("bundled.todo")).isEmpty());
+  QVERIFY(writeBytes(absolute(QStringLiteral("bundled.todo")),
+                     QByteArrayLiteral("<!-- vnote:todo v1 -->\n## Tasks\n- [ ] Bundled\n")));
+
+  const auto inspectToolBar = [](TodoViewWindow *p_window, QAction **p_attachment,
+                                 QAction **p_graph) {
+    *p_attachment = nullptr;
+    *p_graph = nullptr;
+    auto *tb = p_window->findChild<QToolBar *>(QStringLiteral("todoViewToolBar"));
+    if (!tb) {
+      return;
+    }
+    for (auto *action : tb->actions()) {
+      if (auto *btn = qobject_cast<QToolButton *>(tb->widgetForAction(action))) {
+        if (qobject_cast<AttachmentPopup2 *>(btn->menu())) {
+          *p_attachment = action;
+        } else {
+          *p_graph = action;
+        }
+      }
+    }
+  };
+
+  // 1. Open raw TODO first: toolbar visible, no Attachment button, Graph disabled.
+  const FileOpenSettings ordinary;
+  const auto rawBuf = m_buffers->openBuffer({rawNb, QStringLiteral("raw.todo")}, ordinary);
+  QVERIFY(rawBuf.isValid());
+  QVERIFY(!rawBuf.isAttachmentSupported());
+  auto *window = current();
+  QVERIFY(window);
+  auto *toolBar = window->findChild<QToolBar *>(QStringLiteral("todoViewToolBar"));
+  QVERIFY(toolBar);
+  QTRY_VERIFY(toolBar->isVisible());
+  QAction *attachmentAct = nullptr;
+  QAction *graphAct = nullptr;
+  inspectToolBar(window, &attachmentAct, &graphAct);
+  QVERIFY(!attachmentAct);
+  QVERIFY(graphAct && graphAct->isVisible() && !graphAct->isEnabled());
+
+  // 2. Same-tab reuse raw -> bundled: Attachments lazily created before spacer, Graph enabled.
+  const auto bundledBuf =
+      m_buffers->openBuffer({m_notebook, QStringLiteral("bundled.todo")}, ordinary);
+  QVERIFY(bundledBuf.isValid());
+  QVERIFY(bundledBuf.isAttachmentSupported());
+  QCOMPARE(current(), window);
+  QCOMPARE(window->getBuffer().id(), bundledBuf.id());
+  inspectToolBar(window, &attachmentAct, &graphAct);
+  QVERIFY(attachmentAct && attachmentAct->isVisible() && attachmentAct->isEnabled());
+  QVERIFY(graphAct && graphAct->isVisible() && graphAct->isEnabled());
+  QVERIFY(toolBar->actions().indexOf(attachmentAct) < toolBar->actions().indexOf(graphAct));
+
+  // Triggering Graph opens GraphViewWindow inside LinkPreviewOverlay.
+  graphAct->trigger();
+  LinkPreviewOverlay *overlay = nullptr;
+  QTRY_VERIFY((overlay = window->findChild<LinkPreviewOverlay *>()) != nullptr &&
+              overlay->isVisible());
+  QTRY_VERIFY(overlay->findChild<GraphViewWindow *>() != nullptr);
+  emit overlay->closeRequested();
+  QTRY_VERIFY(!window->findChild<LinkPreviewOverlay *>());
+
+  // 3. Same-tab reuse bundled -> raw: Attachments hidden, Graph disabled.
+  const auto rawBuf2 = m_buffers->openBuffer({rawNb, QStringLiteral("raw.todo")}, ordinary);
+  QVERIFY(rawBuf2.isValid());
+  QCOMPARE(current(), window);
+  inspectToolBar(window, &attachmentAct, &graphAct);
+  QVERIFY(attachmentAct && !attachmentAct->isVisible());
+  QVERIFY(graphAct && graphAct->isVisible() && !graphAct->isEnabled());
+
+  // 4. Same-tab reuse raw -> bundled again: Attachments restored and enabled.
+  const auto bundledBuf2 =
+      m_buffers->openBuffer({m_notebook, QStringLiteral("bundled.todo")}, ordinary);
+  QVERIFY(bundledBuf2.isValid());
+  QCOMPARE(current(), window);
+  inspectToolBar(window, &attachmentAct, &graphAct);
+  QVERIFY(attachmentAct && attachmentAct->isVisible() && attachmentAct->isEnabled());
+  QVERIFY(graphAct && graphAct->isVisible() && graphAct->isEnabled());
+
+  // 5. Memory buffer hides both actions and the toolbar itself.
+  MemoryBufferSource memSource;
+  memSource.address = QStringLiteral("vx://test/mem-toolbar.todo");
+  memSource.displayName = QStringLiteral("mem-toolbar.todo");
+  memSource.editorType = QStringLiteral("todo");
+  memSource.content = window->getLatestContent().toUtf8();
+  const auto memBuf = m_buffers->openMemoryBuffer(memSource);
+  QVERIFY(memBuf.isValid());
+  QTRY_VERIFY(current() && current()->getBuffer().id() == memBuf.id());
+  auto *memWindow = current();
+  auto *memToolBar = memWindow->findChild<QToolBar *>(QStringLiteral("todoViewToolBar"));
+  QVERIFY(memToolBar);
+  QVERIFY(!memToolBar->isVisible());
 }
 
 } // namespace tests

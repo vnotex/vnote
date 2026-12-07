@@ -5,6 +5,8 @@
 
 #include <vtextedit/global.h>
 
+class QAction;
+class QToolBar;
 class QTimer;
 class QUrl;
 
@@ -84,6 +86,8 @@ private:
   bool navigateToSourceOffset(int p_position);
   void handleOpenLink(const QString &p_url, bool p_fromContextMenu);
   void confirmAndOpenExternalUrl(const QUrl &p_url);
+  void setupToolBar();
+  void updateToolBarState();
 
   BufferService *m_buffers = nullptr;
   TodoViewWindowController *m_controller = nullptr;
@@ -91,6 +95,10 @@ private:
   SimpleMarkdownEditor *m_sourceEditor = nullptr;
   TodoEditor *m_todoEditor = nullptr;
   InlineBanner *m_diagnosticBanner = nullptr;
+  QToolBar *m_todoToolBar = nullptr;
+  QAction *m_todoAttachmentAction = nullptr;
+  QAction *m_todoToolBarSpacer = nullptr;
+  QAction *m_todoGraphAction = nullptr;
   QTimer *m_dayTimer = nullptr;
   QString m_boundBufferId;
   quint64 m_boundGeneration = 0;

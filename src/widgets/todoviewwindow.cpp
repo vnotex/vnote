@@ -15,6 +15,7 @@
 #include <QTextCodec>
 #include <QTextDocument>
 #include <QTimer>
+#include <QToolBar>
 #include <QUrl>
 
 #include <stdexcept>
@@ -36,6 +37,7 @@
 #include "editors/todoeditor.h"
 #include "inlinebanner.h"
 #include "linkpreviewoverlay.h"
+#include "viewwindowtoolbarhelper2.h"
 
 using namespace vnotex;
 
@@ -98,6 +100,7 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   updateNoteDocumentContext();
   setCentralWidget(m_todoEditor);
   setFocusProxy(m_todoEditor);
+  setupToolBar();
 
   m_diagnosticBanner = new InlineBanner(this);
   m_diagnosticBanner->setObjectName(QStringLiteral("todoDiagnosticBanner"));
@@ -776,6 +779,7 @@ void TodoViewWindow::bindBufferResources() {
   m_controller->setBuffer(getBuffer());
   registerSnapshotWriter();
   updateNoteDocumentContext();
+  updateToolBarState();
 }
 
 void TodoViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
@@ -794,6 +798,46 @@ void TodoViewWindow::updateNoteDocumentContext() {
   }
   m_todoEditor->setDocumentContext(buffer.nodeId().notebookId, buffer.getResourceBasePath(),
                                    buffer.id());
+}
+
+void TodoViewWindow::setupToolBar() {
+  m_todoToolBar = createToolBar(this);
+  m_todoToolBar->setObjectName(QStringLiteral("todoViewToolBar"));
+  addToolBar(m_todoToolBar);
+  if (getBuffer().isAttachmentSupported()) {
+    m_todoAttachmentAction = addAction(m_todoToolBar, ViewWindowToolBarHelper2::Attachment);
+  }
+  const int beforeSpacer = m_todoToolBar->actions().size();
+  ViewWindowToolBarHelper2::addSpacer(m_todoToolBar);
+  m_todoToolBarSpacer = m_todoToolBar->actions().value(beforeSpacer);
+  m_todoGraphAction = addGraphToolBarAction(m_todoToolBar);
+  updateToolBarState();
+}
+
+void TodoViewWindow::updateToolBarState() {
+  const auto &buffer = getBuffer();
+  const bool attachmentVisible = buffer.isAttachmentSupported();
+  if (attachmentVisible && !m_todoAttachmentAction && m_todoToolBar) {
+    if (m_todoToolBarSpacer) {
+      m_todoToolBar->removeAction(m_todoToolBarSpacer);
+    }
+    if (m_todoGraphAction) {
+      m_todoToolBar->removeAction(m_todoGraphAction);
+    }
+    m_todoAttachmentAction = addAction(m_todoToolBar, ViewWindowToolBarHelper2::Attachment);
+    if (m_todoToolBarSpacer) {
+      m_todoToolBar->addAction(m_todoToolBarSpacer);
+    }
+    if (m_todoGraphAction) {
+      m_todoToolBar->addAction(m_todoGraphAction);
+    }
+  }
+  if (m_todoAttachmentAction) {
+    m_todoAttachmentAction->setVisible(attachmentVisible);
+  }
+  if (m_todoToolBar) {
+    m_todoToolBar->setVisible(attachmentVisible || buffer.isFileBacked());
+  }
 }
 
 void TodoViewWindow::handleOpenLink(const QString &p_url, bool p_fromContextMenu) {

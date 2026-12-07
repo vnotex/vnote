@@ -8,10 +8,10 @@ Many existing files here carry a `2` suffix (e.g., `MainWindow2`, `NotebookExplo
 
 ## Note graph and source repair
 
-File-backed viewers except TODO expose **Graph** (`graph_star_editor.svg`, Lucide graph-star),
+File-backed viewers (including TODO) expose **Graph** (`graph_star_editor.svg`, Lucide graph-star),
 immediately before **Mind Map** where present. Image and locked-note placeholders use the same
-shared launcher; TODO has no view-window toolbar or graph launcher. Unindexed external/raw files
-cannot open a graph; memory views do not show the launcher. `GraphViewWindow` replaces the former
+shared launcher. Unindexed external/raw files cannot open a graph; memory views do not show the
+launcher. `GraphViewWindow` replaces the former
 Links dock and is a source-bound preview, never an ordinary tab or a persisted document. Its
 memory buffer is read-only and has no loader, saver or active writer. Closing/replacing the
 source retires its preview.
@@ -741,9 +741,11 @@ and `test_pdfvieweradapter_viewer` covers new-document versus same-document repl
 open mode; explicit modes and an existing tab's mode remain authoritative. Tasks is the sole
 visible surface; there is no raw Source mode or Tasks/Source switch. Printing and encrypted-note
 support are not advertised or extended.
-The view window has no toolbar and uses a local FullWidth override regardless of the global
-Readable Width preference or maximum width. The override survives resize, theme/config changes
-and same-tab replacement; task controls and keyboard undo/redo remain available.
+The view window has a minimal toolbar exposing only **Attachments** (hidden when unsupported) and
+**Graph** (shared launcher; toolbar hidden on memory buffers where neither action is visible) and
+uses a local FullWidth override regardless of the global Readable Width preference or maximum
+width. The override survives resize, theme/config changes and same-tab replacement; task controls
+and keyboard undo/redo remain available.
 Every bound TODO buffer opts into `BufferService::forceAutoSave()`, overriding global None
 and BackupFile policies for timer and focus-loss synchronization. The transient override
 belongs to the buffer, survives split/focus changes, is applied again on tab replacement,
