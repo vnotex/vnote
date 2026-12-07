@@ -34,7 +34,6 @@
 #include <gui/utils/externallinkconfirmation.h>
 #include <utils/urlutils.h>
 #include <vtextedit/textutils.h>
-#include <vtextedit/vtextedit.h>
 #include <vxcore/notebook_json_keys.h>
 
 #include "editors/simplemarkdowneditor.h"
@@ -68,18 +67,10 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   m_boundBufferId = p_buffer.id();
   m_boundGeneration = getBufferGeneration();
 
-  perf.checkpoint("source_editor_begin");
-  m_sourceEditor =
-      new SimpleMarkdownEditor(p_services, this, SimpleMarkdownEditor::SourcePolicy::Literal);
-  perf.checkpoint("source_editor_done");
-  m_sourceEditor->setFocusPolicy(Qt::NoFocus);
-  m_sourceEditor->hide();
-  m_sourceEditor->setObjectName(QStringLiteral("todoSourceEditor"));
-  auto *textEdit = m_sourceEditor->getTextEdit();
-  textEdit->setObjectName(QStringLiteral("todoSourceTextEdit"));
-  textEdit->setFocusPolicy(Qt::NoFocus);
+  m_sourceDocument = new QTextDocument(this);
+  m_sourceDocument->setObjectName(QStringLiteral("todoSourceDocument"));
 
-  m_controller = new TodoViewWindowController(p_services, textEdit->document(), p_buffer, this);
+  m_controller = new TodoViewWindowController(p_services, m_sourceDocument, p_buffer, this);
   perf.checkpoint("controller_done");
   m_noteLinkController = new NoteLinkController(p_services, this);
   connect(m_noteLinkController, &NoteLinkController::statusMessage, this,
@@ -113,7 +104,7 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   addTopWidget(m_diagnosticBanner);
   m_diagnosticBanner->hide();
 
-  connect(textEdit, &vte::VTextEdit::contentsChanged, this, [this]() {
+  connect(m_sourceDocument, &QTextDocument::contentsChanged, this, [this]() {
     if (!m_loading && m_sourceAvailable) {
       onEditorContentsChanged();
     }
@@ -318,10 +309,10 @@ void TodoViewWindow::syncEditorFromBuffer() {
   m_lineEnding = m_originalSource.isEmpty() ? vte::LineEnding::LF
                                             : vte::TextUtils::detectLineEnding(m_originalSource);
   perf.checkpoint("detect_endings_done");
-  m_sourceEditor->setPlainText(m_originalNormalizedSource);
+  m_sourceDocument->setPlainText(m_originalNormalizedSource);
   perf.checkpoint("set_text_done");
-  m_sourceEditor->getTextEdit()->document()->clearUndoRedoStacks();
-  m_sourceEditor->setModified(m_sourceAvailable && getBuffer().isModified());
+  m_sourceDocument->clearUndoRedoStacks();
+  m_sourceDocument->setModified(m_sourceAvailable && getBuffer().isModified());
   if (m_sourceAvailable) {
     m_bufferEpoch = after.bufferEpoch;
     m_sourceBufferRevision = after.coreRevision;
@@ -378,7 +369,7 @@ QString TodoViewWindow::getLatestContent() const {
     throw std::runtime_error(
         "The TODO source is changing in another view; please retry after refresh");
   }
-  auto source = m_sourceEditor->toPlainText();
+  auto source = m_sourceDocument->toPlainText();
   // Modified flags are cleared by save/autosave; only actual text equality
   // proves that returning the original line-ending spelling is still correct.
   if (source == m_originalNormalizedSource)
@@ -390,9 +381,8 @@ QString TodoViewWindow::getLatestContent() const {
 bool TodoViewWindow::canEditSource() const {
   const auto &buffer = getBuffer();
   if (m_loading || m_bindingBuffer || !m_sourceAvailable || !isEnabled() ||
-      !m_sourceEditor->isEnabled() || getMode() != ViewWindowMode::Edit || !buffer.isValid() ||
-      buffer.isReadOnly() || buffer.id() != m_boundBufferId ||
-      getBufferGeneration() != m_boundGeneration || !m_buffers)
+      getMode() != ViewWindowMode::Edit || !buffer.isValid() || buffer.isReadOnly() ||
+      buffer.id() != m_boundBufferId || getBufferGeneration() != m_boundGeneration || !m_buffers)
     return false;
   const auto publication = m_buffers->snapshotPublication(m_boundBufferId, m_snapshotWriterToken);
   return publication.live && !publication.foreignPending &&
@@ -426,7 +416,6 @@ void TodoViewWindow::updateEditability() {
     }
   }
   const bool editable = canEditSource();
-  m_sourceEditor->setReadOnly(!editable);
   const bool tasksEditable = editable && m_controller->getDocument().isValid();
   m_controller->setEditable(tasksEditable);
   m_todoEditor->setEditable(tasksEditable);
@@ -450,10 +439,10 @@ bool TodoViewWindow::admitMutation() {
 }
 
 void TodoViewWindow::setModified(bool p_modified) {
-  if (!m_sourceEditor) {
+  if (!m_sourceDocument) {
     return;
   }
-  m_sourceEditor->setModified(p_modified);
+  m_sourceDocument->setModified(p_modified);
   if (!m_loading) {
     updateEditability();
   }
@@ -494,7 +483,7 @@ void TodoViewWindow::undo() {
     return;
   }
   m_controller->endCoalescing();
-  m_sourceEditor->getTextEdit()->undo();
+  m_sourceDocument->undo();
   m_controller->refreshFromSource();
   updateDiagnostics();
   updateEditability();
@@ -505,7 +494,7 @@ void TodoViewWindow::redo() {
     return;
   }
   m_controller->endCoalescing();
-  m_sourceEditor->getTextEdit()->redo();
+  m_sourceDocument->redo();
   m_controller->refreshFromSource();
   updateDiagnostics();
   updateEditability();
@@ -654,7 +643,7 @@ bool TodoViewWindow::navigateToSourcePosition(const SourcePosition &p_position) 
   if (!m_sourceAvailable || !m_controller->getDocument().isValid()) {
     return false;
   }
-  const auto cursor = sourcePositionCursor(m_sourceEditor->document(), p_position);
+  const auto cursor = sourcePositionCursor(m_sourceDocument, p_position);
   if (cursor.isNull()) {
     return false;
   }
@@ -725,13 +714,13 @@ void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
   }
   int position = -1;
   if (p_settings.m_cursorOffset >= 0) {
-    position = qMin(p_settings.m_cursorOffset, m_sourceEditor->document()->characterCount() - 1);
+    position = qMin(p_settings.m_cursorOffset, m_sourceDocument->characterCount() - 1);
   } else {
     const int line = p_settings.m_searchHighlight.m_isValid &&
                              p_settings.m_searchHighlight.m_currentMatchLine >= 0
                          ? p_settings.m_searchHighlight.m_currentMatchLine
                          : p_settings.m_lineNumber;
-    const auto block = m_sourceEditor->document()->findBlockByNumber(line);
+    const auto block = m_sourceDocument->findBlockByNumber(line);
     if (block.isValid()) {
       position = block.position();
     }

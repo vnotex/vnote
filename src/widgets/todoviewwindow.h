@@ -7,6 +7,7 @@
 
 class QAction;
 class QToolBar;
+class QTextDocument;
 class QTimer;
 class QUrl;
 
@@ -14,7 +15,6 @@ namespace vnotex {
 class BufferService;
 class InlineBanner;
 class NoteLinkController;
-class SimpleMarkdownEditor;
 class TodoEditor;
 class TodoViewWindowController;
 
@@ -28,7 +28,7 @@ public:
   ~TodoViewWindow() override;
 
   TodoViewWindowController *getController() const { return m_controller; }
-  SimpleMarkdownEditor *getSourceEditor() const { return m_sourceEditor; }
+  QTextDocument *getSourceDocument() const { return m_sourceDocument; }
   TodoEditor *getTodoEditor() const { return m_todoEditor; }
 
   void setMode(ViewWindowMode p_mode) override;
@@ -97,7 +97,7 @@ private:
   BufferService *m_buffers = nullptr;
   TodoViewWindowController *m_controller = nullptr;
   NoteLinkController *m_noteLinkController = nullptr;
-  SimpleMarkdownEditor *m_sourceEditor = nullptr;
+  QTextDocument *m_sourceDocument = nullptr;
   TodoEditor *m_todoEditor = nullptr;
   InlineBanner *m_diagnosticBanner = nullptr;
   QToolBar *m_todoToolBar = nullptr;

@@ -996,6 +996,7 @@ private slots:
   void noteLinkActivationUsesPreviewForCtrlClickAndTabForContextMenu();
   void toolbarExposesOnlyAttachmentsAndGraph();
   void deferredAnchorRevealsAfterPublicationAndCancelsOnReplacement();
+  void lazyNoteEditorDefersConstructionPreservesTabOrderAndContextOnReplacement();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source = c_source,
@@ -1425,7 +1426,7 @@ void TestTodoViewWindow::emptyAndAllTasksQuickAdd() {
   focusTasks(window);
   QVERIFY(window->getController()->getDocument().m_lists.isEmpty());
   QVERIFY(!window->isModified());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   QCOMPARE(window->getLatestContent(), QStringLiteral(""));
   auto *add = control<QLineEdit>(window, "todoAddTask");
   QVERIFY(add);
@@ -1899,7 +1900,7 @@ void TestTodoViewWindow::quickAddPopupsRejectStaleOwner() {
   }
   const auto destinationTooltip = destination->toolTip();
   const auto dateTooltip = due->toolTip();
-  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
   // A dismissed popup is already safe. If still visible, use its actual stale control.
   if (dialog && dialog->isVisible()) {
     auto *accept = control<QPushButton>(dialog, "todoAddDueDateAccept");
@@ -1911,7 +1912,7 @@ void TestTodoViewWindow::quickAddPopupsRejectStaleOwner() {
   QCOMPARE(destination->toolTip(), destinationTooltip);
   QCOMPARE(due->toolTip(), dateTooltip);
   QCOMPARE(window->getLatestContent().toUtf8(), expected);
-  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+  QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
   if (dialog)
     dialog->reject();
   if (menu)
@@ -2113,7 +2114,6 @@ void TestTodoViewWindow::nativeTypingSharesSourceUndo() {
   QCOMPARE(window->getLatestContent().toUtf8(), source);
   QCOMPARE(title->text(), QStringLiteral("Original"));
   QVERIFY(title->hasFocus());
-  QVERIFY(!window->getSourceEditor()->getTextEdit()->hasFocus());
   pressRedoShortcut(title);
   QCOMPARE(window->getLatestContent(), typed);
   QCOMPARE(title->text(), QStringLiteral("Typed title"));
@@ -2514,11 +2514,11 @@ void TestTodoViewWindow::dueDateMenuAndPicker() {
   const QDate picked(2041, 12, 31);
   calendar->setSelectedDate(picked);
   QCOMPARE(window->getLatestContent(), original);
-  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
   QTest::mouseClick(cancel, Qt::LeftButton);
   QTRY_VERIFY(!dialog || !dialog->isVisible());
   QCOMPARE(window->getLatestContent(), original);
-  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+  QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
 
   dialog = openPicker();
   QVERIFY(dialog);
@@ -2611,7 +2611,7 @@ void TestTodoViewWindow::detailsGesturesRejectStaleOwner() {
         QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), fields));
         expected = window->getLatestContent().toUtf8();
       }
-      const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+      const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
       if (picker && dialog) {
         // Even a queued acceptance must not authorize the obsolete gesture.
         dialog->accept();
@@ -2619,7 +2619,7 @@ void TestTodoViewWindow::detailsGesturesRejectStaleOwner() {
         action->trigger();
       }
       QCOMPARE(window->getLatestContent().toUtf8(), expected);
-      QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+      QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
       QCOMPARE(controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_steps.size(), 2);
       QVERIFY(!controller->getDocument()
                    .findItem(QStringLiteral("id:alpha"))
@@ -2714,7 +2714,7 @@ void TestTodoViewWindow::globalSortOrderPersists() {
   for (auto *window : {first, second}) {
     QCOMPARE(window->getLatestContent().toUtf8(), c_source);
     QVERIFY(!window->isModified());
-    QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+    QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   }
   QCOMPARE(readBytes(absolute(QStringLiteral("sort-first.todo"))), c_source);
   QCOMPARE(readBytes(absolute(QStringLiteral("sort-second.todo"))), c_source);
@@ -2771,7 +2771,7 @@ void TestTodoViewWindow::filteringSortingAndDayRollover() {
   QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), alpha));
   controller->setToday(QDate(2026, 11, 12));
   const auto before = window->getLatestContent();
-  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
   QVERIFY(selectView(window, TodoViewKind::MyDay));
   QCOMPARE(taskTitles(window), QStringList({QStringLiteral("Alpha")}));
   controller->setToday(QDate(2026, 11, 13));
@@ -2824,7 +2824,7 @@ void TestTodoViewWindow::filteringSortingAndDayRollover() {
   QVERIFY(typeText(search, QStringLiteral("opaque-metadata-only")));
   QVERIFY(taskTitles(window).isEmpty());
   QCOMPARE(window->getLatestContent(), before);
-  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+  QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
   QTimer *dayTimer = nullptr;
   for (auto *timer : window->findChildren<QTimer *>(QString(), Qt::FindDirectChildrenOnly)) {
     if (timer->interval() == 60000)
@@ -2842,7 +2842,7 @@ void TestTodoViewWindow::filteringSortingAndDayRollover() {
   window->show();
   QCOMPARE(controller->getProjection().m_today, QDate::currentDate());
   QCOMPARE(window->getLatestContent(), before);
-  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+  QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
 }
 
 void TestTodoViewWindow::completedToggleKeepsNativeSelection_data() {
@@ -2929,7 +2929,7 @@ void TestTodoViewWindow::completedToggleKeepsNativeSelection() {
   QVERIFY(tasks->hasFocus());
   QCOMPARE(window->getLatestContent(), source);
   QVERIFY(!window->isModified());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
 }
 
 void TestTodoViewWindow::nativeMoveReorderAndDeletion() {
@@ -2946,7 +2946,7 @@ void TestTodoViewWindow::nativeMoveReorderAndDeletion() {
   });
   QVERIFY(menu);
   // A delayed source layout update must not cancel an unchanged owner.
-  QTextCursor sourceCursor(window->getSourceEditor()->document());
+  QTextCursor sourceCursor(window->getSourceDocument());
   QTextBlockFormat format;
   format.setLeftMargin(12);
   sourceCursor.mergeBlockFormat(format);
@@ -3077,14 +3077,14 @@ void TestTodoViewWindow::taskMenuTogglesAndDueDates() {
     QCOMPARE(calendar->selectedDate(), today);
     calendar->setSelectedDate(picked);
     QCOMPARE(window->getLatestContent(), original);
-    const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+    const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
     QTest::mouseClick(button, Qt::LeftButton);
     QTRY_VERIFY(!dialog || !dialog->isVisible());
     if (accept) {
       QCOMPARE(fields().m_due, picked);
       window->undo();
     } else {
-      QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+      QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
     }
     QCOMPARE(window->getLatestContent(), original);
   }
@@ -3103,7 +3103,7 @@ void TestTodoViewWindow::taskMenuTogglesAndDueDates() {
     QVERIFY(rolloverMenu);
     auto *action = control<QAction>(rolloverMenu, "todoToggleMyDayAction");
     QVERIFY(action);
-    const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+    const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
     // Deliver the offered action after the projection's clock rolls over, without a new focus
     // event.
     controller->setToday(menuToday.addDays(1));
@@ -3115,7 +3115,7 @@ void TestTodoViewWindow::taskMenuTogglesAndDueDates() {
     } else {
       QCOMPARE(fields().m_myDay, menuToday.addDays(1));
       QCOMPARE(window->getLatestContent(), offeredSource);
-      QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+      QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
     }
     rolloverMenu->close();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
@@ -3311,7 +3311,7 @@ void TestTodoViewWindow::taskMenuGoToList() {
   QCOMPARE(window->getMode(), settings.m_mode);
   QCOMPARE(window->getLatestContent().toUtf8(), source);
   QVERIFY(!window->isModified());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   menu = openTaskMenu(window, key);
   QVERIFY(menu);
   QVERIFY(!control<QAction>(menu, "todoGoToListAction"));
@@ -3357,7 +3357,7 @@ void TestTodoViewWindow::taskMenuNavigationRejectsStaleOwner() {
   const auto selection = controller->getSelectedItemKey();
   const auto source = window->getLatestContent();
   const auto modified = window->isModified();
-  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
   const auto sidebarRow = control<QListView>(window, "todoLists")->currentIndex().row();
   if (action)
     action->trigger();
@@ -3370,7 +3370,7 @@ void TestTodoViewWindow::taskMenuNavigationRejectsStaleOwner() {
   QCOMPARE(control<QListView>(window, "todoLists")->currentIndex().row(), sidebarRow);
   QCOMPARE(window->getLatestContent(), source);
   QCOMPARE(window->isModified(), modified);
-  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+  QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
 }
 
 void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
@@ -3439,7 +3439,7 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
         QVERIFY(controller->updateTask(key, fields));
         expected = window->getLatestContent().toUtf8();
       }
-      const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+      const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
       bool prompted = false;
       {
         DialogAnswers unexpected({QMessageBox::No}, [&](QMessageBox *) { prompted = true; });
@@ -3450,7 +3450,7 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
       }
       QVERIFY(!prompted);
       QCOMPARE(window->getLatestContent().toUtf8(), expected);
-      QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+      QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
       if (dialog)
         dialog->reject();
       if (menu)
@@ -3772,7 +3772,7 @@ void TestTodoViewWindow::listIconsPersistAndUndo() {
       [&] { button->click(); }));
   QCOMPARE(window->getLatestContent(), original);
   QVERIFY(!window->isModified());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   QVERIFY(answerDialog(
       "todoListIconDialog",
       [](QDialog *p_dialog) { return pickListIcon(p_dialog, QStringLiteral("rocket")); },
@@ -3864,7 +3864,7 @@ void TestTodoViewWindow::listIconPickerRejectsStaleOwner() {
       [&] { button->click(); }));
   QCOMPARE(window->getLatestContent().toUtf8(), expected);
   QVERIFY(!window->isModified());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
 }
 
 void TestTodoViewWindow::listNameCommitBoundaries() {
@@ -3883,7 +3883,7 @@ void TestTodoViewWindow::listNameCommitBoundaries() {
   QCOMPARE(title->text(), QString());
   QCOMPARE(window->getLatestContent().toUtf8(), c_source);
   QVERIFY(!window->isModified());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
 
   QTest::keyClicks(title, "Renamed");
   QCOMPARE(window->getLatestContent().toUtf8(), c_source);
@@ -3894,7 +3894,7 @@ void TestTodoViewWindow::listNameCommitBoundaries() {
   QTest::keyClick(title, Qt::Key_Return);
   window->undo();
   QCOMPARE(window->getLatestContent().toUtf8(), c_source);
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   window->redo();
   QCOMPARE(window->getLatestContent(), renamed);
 
@@ -4006,7 +4006,7 @@ void TestTodoViewWindow::emptyListNameCancels() {
   QCOMPARE(window->getLatestContent(), committed);
   window->undo();
   QCOMPARE(window->getLatestContent().toUtf8(), c_source);
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
 }
 
 void TestTodoViewWindow::nativeListActions() {
@@ -4208,7 +4208,7 @@ void TestTodoViewWindow::descriptionDialogRejectsStaleOwner() {
   QVERIFY(chosen);
   QCOMPARE(window->getLatestContent().toUtf8(), expected);
   QVERIFY(!window->isModified());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
 }
 
 void TestTodoViewWindow::sidebarDropEvents_data() {
@@ -4388,7 +4388,7 @@ void TestTodoViewWindow::sidebarGroupDropEvents() {
   QCOMPARE(model->rowForGroup(QStringLiteral("id:projects")), 8);
   window->undo();
   QCOMPARE(window->getLatestContent().toUtf8(), source);
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   window->redo();
   QCOMPARE(window->getLatestContent().toUtf8(), reordered);
   window->undo();
@@ -4396,7 +4396,7 @@ void TestTodoViewWindow::sidebarGroupDropEvents() {
   // Adjacent unchanged gaps are accepted without adding an undo command.
   QVERIFY(dropOnSidebar(lists, groupIndex("id:projects"), target("id:leisure", false)));
   QCOMPARE(window->getLatestContent().toUtf8(), source);
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
 
   std::unique_ptr<QMimeData> stale(model->mimeData({groupIndex("id:leisure")}));
   QVERIFY(stale);
@@ -4585,7 +4585,7 @@ void TestTodoViewWindow::sidebarMenusAndDuplication() {
            QStringLiteral("Alpha"));
   // Autosave may separate typing groups; undo must still reach the pre-copy document.
   while (window->getLatestContent() != beforeCopy &&
-         window->getSourceEditor()->document()->isUndoAvailable()) {
+         window->getSourceDocument()->isUndoAvailable()) {
     const auto beforeUndo = window->getLatestContent();
     window->undo();
     QVERIFY(window->getLatestContent() != beforeUndo);
@@ -4844,18 +4844,18 @@ void TestTodoViewWindow::keyboardGroupsSkipDefault() {
   const QStringList originalOrder = {QStringLiteral("id:a"), QStringLiteral("id:b"),
                                      QStringLiteral("id:c")};
   QCOMPARE(groupOrder(), originalOrder);
-  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
   editor->focusGroup(QStringLiteral("id:a"));
   QVERIFY(activate(lists));
   QTest::keyClick(lists, Qt::Key_Up, Qt::AltModifier);
   QCOMPARE(window->getLatestContent().toUtf8(), source);
-  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+  QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
   QVERIFY(!window->isModified());
   editor->focusGroup(QStringLiteral("id:c"));
   QVERIFY(activate(lists));
   QTest::keyClick(lists, Qt::Key_Down, Qt::AltModifier);
   QCOMPARE(window->getLatestContent().toUtf8(), source);
-  QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+  QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
   QVERIFY(!window->isModified());
 
   struct Move {
@@ -4925,7 +4925,7 @@ void TestTodoViewWindow::keyboardListsSkipDefault() {
   const QStringList originalOrder = {QStringLiteral("id:a"), QStringLiteral("id:b")};
   QCOMPARE(listOrder(), originalOrder);
   QCOMPARE(model->rowForKey(QStringLiteral("id:inbox")), model->rowForView(TodoViewKind::Tasks));
-  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
   for (const auto direction : {Qt::Key_Up, Qt::Key_Down}) {
     const auto key = direction == Qt::Key_Up ? QStringLiteral("id:a") : QStringLiteral("id:b");
     QVERIFY(selectView(window, TodoViewKind::List, key));
@@ -4933,7 +4933,7 @@ void TestTodoViewWindow::keyboardListsSkipDefault() {
     QVERIFY(activate(lists));
     QTest::keyClick(lists, direction, Qt::AltModifier);
     QCOMPARE(window->getLatestContent().toUtf8(), source);
-    QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+    QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
   }
   for (const auto direction : {Qt::Key_Down, Qt::Key_Up}) {
     const auto key = direction == Qt::Key_Down ? QStringLiteral("id:a") : QStringLiteral("id:b");
@@ -5263,7 +5263,6 @@ void TestTodoViewWindow::nativeGroupsWideAndNarrow() {
   QVERIFY(saved.contains(QStringLiteral("\"version\":1")));
   QVERIFY(saved.contains(QStringLiteral("# Reference\n")));
   QVERIFY(saved.contains(QStringLiteral("## Work\n")));
-  QVERIFY(window->getSourceEditor()->isHidden());
   QVERIFY(window->save());
   QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
   QCOMPARE(readBytes(absolute(QStringLiteral("groups.todo"))), saved.toUtf8());
@@ -5495,7 +5494,6 @@ void TestTodoViewWindow::invalidSourceRecovery() {
   auto *controller = window->getController();
   QVERIFY(banner);
   QTRY_VERIFY(window->getTodoEditor()->isVisible());
-  QVERIFY(window->getSourceEditor()->isHidden());
   QTRY_VERIFY(banner->isVisible());
   QVERIFY(!banner->getText().isEmpty());
   QVERIFY(!controller->getDocument().isValid());
@@ -5510,12 +5508,11 @@ void TestTodoViewWindow::invalidSourceRecovery() {
   QVERIFY(window->reload());
   QVERIFY(controller->getDocument().isValid());
   QVERIFY(!banner->isVisible());
-  QVERIFY(window->getSourceEditor()->isHidden());
   QCOMPARE(window->getLatestContent().toUtf8(), c_source);
   QVERIFY(quickAdd(window, QStringLiteral("Recovered task")));
   window->undo();
   QCOMPARE(window->getLatestContent().toUtf8(), c_source);
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   QVERIFY(window->save());
 }
 
@@ -5548,7 +5545,7 @@ void TestTodoViewWindow::repeatedSaveAutosaveAndReopen() {
   QVERIFY(window);
   focusTasks(window);
   QCOMPARE(window->getLatestContent(), initial);
-  QVERIFY(!window->getSourceEditor()->toPlainText().contains(QLatin1Char('\r')));
+  QVERIFY(!window->getSourceDocument()->toPlainText().contains(QLatin1Char('\r')));
   auto *controller = window->getController();
   auto fields = controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields;
   fields.m_checked = true;
@@ -5606,7 +5603,7 @@ void TestTodoViewWindow::repeatedSaveAutosaveAndReopen() {
   QVERIFY(window);
   QCOMPARE(window->getLatestContent(), expected);
   QVERIFY(!window->isModified());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   QCOMPARE(
       window->getController()->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields.m_title,
       fields.m_title);
@@ -5727,7 +5724,7 @@ void TestTodoViewWindow::dirtyReplacement() {
   QVERIFY(window && openTask(window, QStringLiteral("id:alpha")));
   QVERIFY(typeText(control<QLineEdit>(window, "todoTitle"), QStringLiteral("Outgoing draft")));
   const auto draft = window->getLatestContent();
-  const auto undoSteps = window->getSourceEditor()->document()->availableUndoSteps();
+  const auto undoSteps = window->getSourceDocument()->availableUndoSteps();
   const QByteArray incoming = "# Default\n\n## Incoming\n\n- [ ] Replacement task\n";
   DialogAnswers dialog({static_cast<QMessageBox::StandardButton>(answer)});
   const auto second = openNote(QStringLiteral("replace-second.todo"), incoming);
@@ -5737,7 +5734,7 @@ void TestTodoViewWindow::dirtyReplacement() {
   if (answer == int(QMessageBox::Cancel)) {
     QCOMPARE(window->getBuffer().id(), first.id());
     QCOMPARE(window->getLatestContent(), draft);
-    QCOMPARE(window->getSourceEditor()->document()->availableUndoSteps(), undoSteps);
+    QCOMPARE(window->getSourceDocument()->availableUndoSteps(), undoSteps);
     QVERIFY(window->isModified());
     // Cancellation must restore controller binding/editability, not only pixels.
     focusTasks(window);
@@ -5746,7 +5743,7 @@ void TestTodoViewWindow::dirtyReplacement() {
     QVERIFY(second.isValid());
     QCOMPARE(window->getBuffer().id(), second.id());
     QCOMPARE(window->getLatestContent().toUtf8(), incoming);
-    QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+    QVERIFY(!window->getSourceDocument()->isUndoAvailable());
     QVERIFY(!window->getController()->getDocument().findItem(QStringLiteral("id:alpha")));
     QVERIFY(quickAdd(window, QStringLiteral("Only the replacement")));
     QVERIFY(window->save());
@@ -5851,7 +5848,7 @@ void TestTodoViewWindow::navigationModeListsAndTasks() {
   QVERIFY(activateTodoHint(lists->viewport(), lists->visualRect(group)));
   QTRY_VERIFY(!controller->getProjection().m_collapsedGroups.contains(groupKey));
   QCOMPARE(window->getLatestContent().toUtf8(), source);
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   QVERIFY(controller->getDocument().findItem(QStringLiteral("id:done"))->m_fields.m_checked);
   QVERIFY(!controller->getDocument().findItem(QStringLiteral("id:gamma"))->m_fields.m_checked);
 }
@@ -6046,7 +6043,6 @@ void TestTodoViewWindow::readOnlyNavigation() {
   auto *search = control<QLineEdit>(window, "todoSearch");
   QVERIFY(typeText(search, QStringLiteral("Gamma")));
   QCOMPARE(taskTitles(window), QStringList({QStringLiteral("Gamma")}));
-  QVERIFY(window->getSourceEditor()->isHidden());
   QVERIFY(window->getTodoEditor()->isVisible());
   QCOMPARE(window->getLatestContent(), before);
   QVERIFY(!window->isModified());
@@ -6096,9 +6092,9 @@ void TestTodoViewWindow::sharedBufferRejectsStaleGestures() {
   // do not let an earlier rejected gesture accidentally perform this refresh.
   m_area->getController()->focusWindow(secondWorkspace, buffer.id());
   focusTasks(second);
-  QTRY_COMPARE(second->getSourceEditor()->toPlainText(), autoSaved);
+  QTRY_COMPARE(second->getSourceDocument()->toPlainText(), autoSaved);
   QVERIFY(taskTitles(second).contains(QStringLiteral("Written in first split")));
-  QVERIFY(!second->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!second->getSourceDocument()->isUndoAvailable());
   const auto staleIndex = secondModel->index(secondModel->rowForKey(QStringLiteral("id:alpha")));
   const int staleRevision = secondModel->getRevision();
   std::unique_ptr<QMimeData> staleDrag(secondModel->mimeData({staleIndex}));
@@ -6122,7 +6118,7 @@ void TestTodoViewWindow::sharedBufferRejectsStaleGestures() {
                ->getDocument()
                .findItem(QStringLiteral("id:alpha"))
                ->m_fields.m_checked);
-  QVERIFY(!second->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!second->getSourceDocument()->isUndoAvailable());
   secondModel->setData(secondModel->index(secondModel->rowForKey(QStringLiteral("id:alpha"))),
                        Qt::Checked, Qt::CheckStateRole);
   QVERIFY(second->getController()
@@ -6157,7 +6153,7 @@ void TestTodoViewWindow::foreignReloadAndSameTypeReplacement() {
   QVERIFY(window->reload());
   QCOMPARE(window->getLatestContent().toUtf8(), replacement);
   QCOMPARE(title->text(), QStringLiteral("Authoritative reload"));
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   QSignalSpy rejected(window->getController(), &TodoViewWindowController::operationRejected);
   model->checkedChangeRequested(QStringLiteral("id:alpha"), true, oldRevision);
   QVERIFY(!rejected.isEmpty());
@@ -6175,7 +6171,7 @@ void TestTodoViewWindow::foreignReloadAndSameTypeReplacement() {
   QCOMPARE(window->getBuffer().id(), next.id());
   QVERIFY(window->supportsBufferReplacement());
   QCOMPARE(window->getLatestContent().toUtf8(), nextSource);
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   QVERIFY(!window->getController()->getDocument().findItem(QStringLiteral("id:alpha")));
   QVERIFY(!window->getController()->removeTask(QStringLiteral("id:alpha")));
   model->checkedChangeRequested(QStringLiteral("id:alpha"), true, oldRevision);
@@ -6421,12 +6417,10 @@ void TestTodoViewWindow::noteFontTracksDetailsLabel() {
   QTRY_COMPARE(note->getTextEdit()->font().pointSize(), QFontInfo(label->font()).pointSize());
   const auto source = window->getLatestContent();
   const auto noteText = note->toPlainText();
-  const auto sourceFont = window->getSourceEditor()->editorFontPointSize();
   auto labelFont = label->font();
   labelFont.setPointSize(15);
   label->setFont(labelFont);
   QTRY_COMPARE(note->getTextEdit()->font().pointSize(), 15);
-  QCOMPARE(window->getSourceEditor()->editorFontPointSize(), sourceFont);
   label->setStyleSheet(QStringLiteral("font-size: 20px;"));
   QTRY_COMPARE(note->getTextEdit()->font().pointSize(), QFontInfo(label->font()).pointSize());
   m_theme->switchTheme(QStringLiteral("latex-light"));
@@ -6451,19 +6445,6 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   QVERIFY(openNote(QStringLiteral("layout.todo")).isValid());
   auto *window = current();
   QVERIFY(window);
-  const auto sourceMarkersVisible = [window]() {
-    auto *doc = window->getSourceEditor()->document();
-    const auto position = doc->toPlainText().indexOf(QStringLiteral("# Default"));
-    if (position < 0) {
-      return false;
-    }
-    const auto block = doc->findBlock(position);
-    doc->documentLayout()->blockBoundingRect(block);
-    const int offset = position - block.position();
-    const auto line = block.layout()->lineForTextPosition(offset);
-    return line.isValid() && line.cursorToX(offset + 2) - line.cursorToX(offset) > 1;
-  };
-  QTRY_VERIFY(sourceMarkersVisible());
   auto *sidebar = control<QWidget>(window, "todoSidebar");
   auto *listsButton = control<QPushButton>(window, "todoListsButton");
   auto *tasks = control<QListView>(window, "todoTasks");
@@ -6563,12 +6544,12 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   QTRY_VERIFY(tasks->isVisible() && tasks->hasFocus());
   window->getTodoEditor()->focusSearch();
   QTRY_VERIFY(sidebar->isVisible());
-  const auto light = window->getSourceEditor()->getTextEdit()->palette().color(QPalette::Text);
+  auto *note = control<SimpleMarkdownEditor>(window, "todoNote");
+  QVERIFY(note);
+  const auto light = note->getTextEdit()->palette().color(QPalette::Text);
   m_theme->switchTheme(QStringLiteral("everforest-dark"));
-  QTRY_VERIFY(window->getSourceEditor()->getTextEdit()->palette().color(QPalette::Text) != light);
-  QTRY_VERIFY(sourceMarkersVisible());
+  QTRY_VERIFY(note->getTextEdit()->palette().color(QPalette::Text) != light);
   m_theme->refreshCurrentTheme();
-  QTRY_VERIFY(sourceMarkersVisible());
   m_area->resize(1000, 760);
   QTRY_VERIFY(sidebar->isVisible() && !listsButton->isVisible());
   QTRY_COMPARE(window->getTodoEditor()->width(), window->contentsRect().width());
@@ -6579,7 +6560,6 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   QTRY_VERIFY2(titleReadable(), qPrintable(selectedTitle.description()));
   // Native's inactive alternate-base can be transparent black; selection must stay readable.
   m_theme->switchTheme(QStringLiteral("native"));
-  QTRY_VERIFY(sourceMarkersVisible());
   QVERIFY(activate(tasks));
   QTRY_VERIFY2(titleReadable(), qPrintable(selectedTitle.description()));
   {
@@ -6592,8 +6572,7 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   }
   QVERIFY(activate(tasks));
   m_theme->switchTheme(QStringLiteral("pure"));
-  QTRY_COMPARE(window->getSourceEditor()->getTextEdit()->palette().color(QPalette::Text), light);
-  QTRY_VERIFY(sourceMarkersVisible());
+  QTRY_COMPARE(note->getTextEdit()->palette().color(QPalette::Text), light);
   QCOMPARE(window->getLatestContent(), source);
   QCOMPARE(window->getController()->getSelectedItemKey(), selection);
   QVERIFY(!window->isModified());
@@ -6615,7 +6594,6 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
   QCOMPARE(window->getController()->getDocument().findItem(narrowKey)->m_fields.m_title,
            QStringLiteral("Edited in narrow details"));
   window->undo();
-  QVERIFY(window->getSourceEditor()->isHidden());
   QCOMPARE(window->getController()->getDocument().findItem(narrowKey)->m_fields.m_title,
            QStringLiteral("Added in a narrow split"));
   QTRY_VERIFY(back->isVisible());
@@ -6769,7 +6747,6 @@ void TestTodoViewWindow::groupSourceNavigation() {
   QVERIFY(controller->getProjection().m_search.isEmpty());
   QCOMPARE(window->getMode(), ViewWindowMode::Read);
   QCOMPARE(window->getLatestContent().toUtf8(), source);
-  QVERIFY(window->getSourceEditor()->isHidden());
   QVERIFY(!window->isModified());
 }
 
@@ -6814,7 +6791,7 @@ void TestTodoViewWindow::sourcePositionNavigation() {
   QVERIFY(m_buffers->openMemoryBuffer(source, settings).isValid());
   auto *window = current();
   QVERIFY(window);
-  QCOMPARE(window->getSourceEditor()->toPlainText(), canonical);
+  QCOMPARE(window->getSourceDocument()->toPlainText(), canonical);
   auto *controller = window->getController();
   QVERIFY(controller->getDocument().isValid());
   controller->setView(TodoViewKind::MyDay);
@@ -6823,7 +6800,7 @@ void TestTodoViewWindow::sourcePositionNavigation() {
   controller->setCompletedExpanded(false);
   focusTasks(window);
   auto *focus = QApplication::focusWidget();
-  const auto before = window->getSourceEditor()->toPlainText();
+  const auto before = window->getSourceDocument()->toPlainText();
   const int start = canonical.indexOf(needle);
   QVERIFY(start >= 0);
   settings.m_forceMode = false;
@@ -6836,8 +6813,6 @@ void TestTodoViewWindow::sourcePositionNavigation() {
   window->applyFileOpenSettings(settings);
   QCOMPARE(window->getMode(), ViewWindowMode::Read);
   QCOMPARE(QApplication::focusWidget(), focus);
-  QVERIFY(window->getSourceEditor()->isHidden());
-  QVERIFY(window->getSourceEditor()->isReadOnly());
   if (listKey.isEmpty()) {
     QCOMPARE(window->getTodoEditor()->selectedGroupKey(), QStringLiteral("id:empty"));
   } else {
@@ -6862,7 +6837,7 @@ void TestTodoViewWindow::sourcePositionNavigation() {
   QVERIFY(!window->navigateToSourcePosition({0, int(canonical.size() + 1)}));
   QCOMPARE(controller->getSelectedItemKey(), selected);
   QCOMPARE(window->getTodoEditor()->selectedGroupKey(), group);
-  QCOMPARE(window->getSourceEditor()->toPlainText(), before);
+  QCOMPARE(window->getSourceDocument()->toPlainText(), before);
 }
 
 void TestTodoViewWindow::tasksOnlyNavigation_data() {
@@ -6944,7 +6919,6 @@ void TestTodoViewWindow::tasksOnlyNavigation() {
   QCOMPARE(window->getLatestContent(), text);
   QVERIFY(!window->isModified());
   QVERIFY(window->getTodoEditor()->isVisible());
-  QVERIFY(window->getSourceEditor()->isHidden());
   if (listKey.isEmpty()) {
     QCOMPARE(controller->getProjection().m_view, before.m_view);
     QCOMPARE(controller->getProjection().m_search, before.m_search);
@@ -6982,7 +6956,6 @@ void TestTodoViewWindow::tasksOnlyFindAndReplace() {
   window->replaceAll(QStringLiteral("Gamma"), FindNone, QStringLiteral("Not a raw edit"));
   QTest::keyClick(search, Qt::Key_H, Qt::ControlModifier);
   QCOMPARE(window->getLatestContent().toUtf8(), c_source);
-  QVERIFY(window->getSourceEditor()->isHidden());
   QVERIFY(window->getTodoEditor()->isVisible());
   QVERIFY(!window->isModified());
   QVERIFY(openTask(window, QStringLiteral("id:gamma")));
@@ -7093,11 +7066,11 @@ void TestTodoViewWindow::storedMyDayRemainsVisible() {
   const auto oldDay = QLocale().toString(fields.m_myDay, QLocale::ShortFormat);
   QVERIFY(day->toolTip().contains(oldDay));
   QVERIFY(day->accessibleDescription().contains(oldDay));
-  const auto before = window->getSourceEditor()->toPlainText();
+  const auto before = window->getSourceDocument()->toPlainText();
   controller->setToday(today.addDays(1));
   QVERIFY(day->toolTip().contains(oldDay));
   QVERIFY(day->accessibleDescription().contains(oldDay));
-  QCOMPARE(window->getSourceEditor()->toPlainText(), before);
+  QCOMPARE(window->getSourceDocument()->toPlainText(), before);
   controller->setToday(today);
   day->click();
   QCOMPARE(controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields.m_myDay, today);
@@ -7111,7 +7084,7 @@ void TestTodoViewWindow::storedMyDayRemainsVisible() {
   QVERIFY(!day->accessibleDescription().contains(storedToday));
   window->undo();
   window->undo();
-  QCOMPARE(window->getSourceEditor()->toPlainText(), before);
+  QCOMPARE(window->getSourceDocument()->toPlainText(), before);
   QVERIFY(day->toolTip().contains(oldDay));
   QVERIFY(day->accessibleDescription().contains(oldDay));
 
@@ -7172,17 +7145,17 @@ void TestTodoViewWindow::ownPendingSaveKeepsNewerEdits() {
   QVERIFY(m_buffers->isSaveQueueBusy(buffer.id()));
   QVERIFY(!m_buffers->isDirty(buffer.id()));
   window->undo();
-  QCOMPARE(window->getSourceEditor()->toPlainText().toUtf8(), c_source);
+  QCOMPARE(window->getSourceDocument()->toPlainText().toUtf8(), c_source);
   QVERIFY(quickAdd(window, QStringLiteral("Newer local task")));
-  const auto newest = window->getSourceEditor()->toPlainText();
+  const auto newest = window->getSourceDocument()->toPlainText();
   QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
   barrier.release();
   QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
   QTRY_COMPARE(readBytes(absolute(QStringLiteral("pending-own.todo"))), newest.toUtf8());
-  QCOMPARE(window->getSourceEditor()->toPlainText(), newest);
-  QVERIFY(window->getSourceEditor()->document()->isUndoAvailable());
+  QCOMPARE(window->getSourceDocument()->toPlainText(), newest);
+  QVERIFY(window->getSourceDocument()->isUndoAvailable());
   window->undo();
-  QCOMPARE(window->getSourceEditor()->toPlainText().toUtf8(), c_source);
+  QCOMPARE(window->getSourceDocument()->toPlainText().toUtf8(), c_source);
   QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
   QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
   QTRY_COMPARE(readBytes(absolute(QStringLiteral("pending-own.todo"))), c_source);
@@ -7208,7 +7181,7 @@ void TestTodoViewWindow::manualSaveJoinsPriorAutosave() {
   m_buffers->setAutoSavePolicy(AutoSavePolicy::AutoSave);
   SaveGateBarrier barrier(*m_gate, m_notebook);
   QVERIFY(quickAdd(window, QStringLiteral("Must be durable before Save returns")));
-  const auto expected = window->getSourceEditor()->toPlainText().toUtf8();
+  const auto expected = window->getSourceDocument()->toPlainText().toUtf8();
   QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
   QVERIFY(m_buffers->isSaveQueueBusy(buffer.id()));
   QVERIFY(!m_buffers->isDirty(buffer.id()));
@@ -7234,7 +7207,7 @@ void TestTodoViewWindow::manualSaveJoinsPriorAutosave() {
   QVERIFY(duplicateRan && duplicateSaved);
   QVERIFY(saved);
   QCOMPARE(readBytes(absolute(QStringLiteral("join-autosave.todo"))), expected);
-  QCOMPARE(window->getSourceEditor()->toPlainText().toUtf8(), expected);
+  QCOMPARE(window->getSourceDocument()->toPlainText().toUtf8(), expected);
 }
 
 void TestTodoViewWindow::activeStaleSnapshotCannotAuthorizeHistory() {
@@ -7259,14 +7232,14 @@ void TestTodoViewWindow::activeStaleSnapshotCannotAuthorizeHistory() {
   QCOMPARE(window->getLatestContent().toUtf8(), c_source);
   barrier.release();
   QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
-  QCOMPARE(window->getSourceEditor()->toPlainText().toUtf8(), c_source);
+  QCOMPARE(window->getSourceDocument()->toPlainText().toUtf8(), c_source);
   // A real foreign core publication deliberately equals an earlier observation.
   // Do not call getLatestContent before Save: that used to prune the faulty history.
   QVERIFY(buffer.setContentRaw(observed.toUtf8()));
   QVERIFY(!window->save());
-  QTRY_COMPARE(window->getSourceEditor()->toPlainText(), observed);
+  QTRY_COMPARE(window->getSourceDocument()->toPlainText(), observed);
   QCOMPARE(buffer.getContentRaw(), observed.toUtf8());
-  QVERIFY(!window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
   QVERIFY(window->save());
   QCOMPARE(readBytes(absolute(QStringLiteral("historical-snapshot.todo"))), observed.toUtf8());
 }
@@ -7285,7 +7258,7 @@ void TestTodoViewWindow::foreignPendingSplitWaitsForPublication() {
   m_buffers->setAutoSavePolicy(AutoSavePolicy::AutoSave);
   SaveGateBarrier barrier(*m_gate, m_notebook);
   QVERIFY(quickAdd(first, QStringLiteral("Pending handoff body")));
-  const auto expected = first->getSourceEditor()->toPlainText();
+  const auto expected = first->getSourceDocument()->toPlainText();
   QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
   QVERIFY(m_buffers->isSaveQueueBusy(buffer.id()));
   m_area->getController()->splitViewSplit(workspace, Direction::Right, true);
@@ -7296,7 +7269,7 @@ void TestTodoViewWindow::foreignPendingSplitWaitsForPublication() {
   QVERIFY(!second->tryGetLatestContent(&unavailable));
   barrier.release();
   QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
-  QTRY_COMPARE(second->getSourceEditor()->toPlainText(), expected);
+  QTRY_COMPARE(second->getSourceDocument()->toPlainText(), expected);
   QVERIFY(second->getController()->getDocument().isValid());
   focusTasks(second);
   QVERIFY(quickAdd(second, QStringLiteral("After handoff")));
@@ -7326,10 +7299,10 @@ void TestTodoViewWindow::foreignMemoryPublicationRetiresHistory() {
   QVERIFY(first->save());
   const auto own = m_buffers->snapshotPublication(buffer.id());
   QVERIFY(own.writerToken != 0);
-  QVERIFY(first->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(first->getSourceDocument()->isUndoAvailable());
   QVERIFY(first->save());
   QCOMPARE(buffer.getRevision(), own.coreRevision);
-  QVERIFY(first->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(first->getSourceDocument()->isUndoAvailable());
 
   QObject foreignOwner;
   const auto foreignKey = reinterpret_cast<quintptr>(&foreignOwner);
@@ -7353,11 +7326,11 @@ void TestTodoViewWindow::foreignMemoryPublicationRetiresHistory() {
   QVERIFY(m_buffers->snapshotPublication(buffer.id()).writerToken != own.writerToken);
   QString rejected;
   QVERIFY(!first->tryGetLatestContent(&rejected));
-  QTRY_VERIFY(!first->getSourceEditor()->document()->isUndoAvailable());
+  QTRY_VERIFY(!first->getSourceDocument()->isUndoAvailable());
   QCOMPARE(first->getLatestContent(), expected);
   first->undo();
   first->redo();
-  QCOMPARE(first->getSourceEditor()->toPlainText(), expected);
+  QCOMPARE(first->getSourceDocument()->toPlainText(), expected);
   QCOMPARE(store->snapshot(), expected.toUtf8());
 }
 
@@ -7404,7 +7377,7 @@ void TestTodoViewWindow::ownMemoryCompletionKeepsNewerEdits() {
   QCOMPARE(buffer.getRevision(), base);
   QCOMPARE(window->getLatestContent(), draft);
   QVERIFY(window->isModified());
-  QVERIFY(window->getSourceEditor()->document()->isUndoAvailable());
+  QVERIFY(window->getSourceDocument()->isUndoAvailable());
   window->undo();
   QCOMPARE(window->getLatestContent(), published);
   window->undo();
@@ -10251,6 +10224,100 @@ void TestTodoViewWindow::deferredAnchorRevealsAfterPublicationAndCancelsOnReplac
     QCOMPARE(second->getBuffer().nodeId().relativePath, QStringLiteral("replacement-anchor.todo"));
     QVERIFY(second->getController()->getSelectedItemKey() != QStringLiteral("id:t2"));
   }
+}
+
+void TestTodoViewWindow::
+    lazyNoteEditorDefersConstructionPreservesTabOrderAndContextOnReplacement() {
+  createArea();
+  m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(false);
+  const QByteArray firstSource = "<!-- todo: {\"version\":1} -->\n\n"
+                                 "## Work\n"
+                                 "<!-- todo-list: {\"id\":\"w1\"} -->\n\n"
+                                 "- [ ] First task\n"
+                                 "  <!-- todo-item: {\"id\":\"t1\"} -->\n"
+                                 "  > First note body\n";
+  const QByteArray secondSource = "<!-- todo: {\"version\":1} -->\n\n"
+                                  "## Work\n"
+                                  "<!-- todo-list: {\"id\":\"w2\"} -->\n\n"
+                                  "- [ ] Second task\n"
+                                  "  <!-- todo-item: {\"id\":\"t2\"} -->\n"
+                                  "  > Second [Target](target.md) note\n";
+
+  QVERIFY(!m_notebooks->createFolder(m_notebook, QString(), QStringLiteral("sub")).isEmpty());
+  QVERIFY(!m_notebooks->createFile(m_notebook, QStringLiteral("sub"), QStringLiteral("target.md"))
+               .isEmpty());
+  QVERIFY(!m_notebooks->createFile(m_notebook, QStringLiteral("sub"), QStringLiteral("second.todo"))
+               .isEmpty());
+  QVERIFY(writeBytes(absolute(QStringLiteral("sub/second.todo")), secondSource));
+
+  // 1. Opening a TODO file constructs zero SimpleMarkdownEditor widgets.
+  const auto firstBuf = openNote(QStringLiteral("first.todo"), firstSource);
+  QVERIFY(firstBuf.isValid());
+  auto *window = current();
+  QVERIFY(window);
+  QVERIFY(window->getSourceDocument());
+  QCOMPARE(window->findChild<SimpleMarkdownEditor *>(), nullptr);
+
+  // 2. Replace buffer BEFORE details are ever opened (different directory);
+  //    cached document context must bind lazily on first details open.
+  const FileOpenSettings ordinary;
+  const auto secondBuf =
+      m_buffers->openBuffer({m_notebook, QStringLiteral("sub/second.todo")}, ordinary);
+  QVERIFY(secondBuf.isValid());
+  QCOMPARE(current(), window);
+  QCOMPARE(window->findChild<SimpleMarkdownEditor *>(), nullptr);
+
+  // Pre-select t2 so openTask() hits the already-selected path.
+  window->getController()->setSelectedItemKey(QStringLiteral("id:t2"));
+  QCOMPARE(window->findChild<SimpleMarkdownEditor *>(), nullptr);
+
+  // 3. Opening task details lazily creates todoNote with content, replacement context, and tab
+  // order.
+  QVERIFY(openTask(window, QStringLiteral("id:t2")));
+  auto *note = control<SimpleMarkdownEditor>(window, "todoNote");
+  QVERIFY(note);
+  QTRY_VERIFY(note->isVisible());
+  QCOMPARE(note->toPlainText(), QStringLiteral("Second [Target](target.md) note"));
+  QVERIFY(!note->isReadOnly());
+  note->getHighlighter()->updateHighlight();
+  QTRY_COMPARE(note->getHighlighter()->getLinks().size(), 1);
+  auto cursor = note->getTextEdit()->textCursor();
+  cursor.setPosition(note->toPlainText().indexOf(QStringLiteral("Target")) + 1);
+  const QPoint targetPt = note->getTextEdit()->cursorRect(cursor).center();
+  QMenu linkMenu;
+  QVERIFY(note->prependLinkMenuAt(&linkMenu, nullptr, targetPt));
+  QAction *copyAct = nullptr;
+  for (auto *act : linkMenu.actions()) {
+    if (act->text().contains(QStringLiteral("Copy Link"))) {
+      copyAct = act;
+      break;
+    }
+  }
+  QVERIFY(copyAct);
+  copyAct->trigger();
+  QCOMPARE(QDir::cleanPath(QUrl(QApplication::clipboard()->text()).toLocalFile()),
+           QDir::cleanPath(absolute(QStringLiteral("sub/target.md"))));
+  // Verify due -> note text edit -> delete TabFocus order in both directions.
+  auto *due = control<QPushButton>(window, "todoDue");
+  auto *deleteBtn = control<QToolButton>(window, "todoDeleteTask");
+  QVERIFY(due && deleteBtn);
+  const auto nextTabTarget = [window](QWidget *p_from, bool p_forward) -> QWidget * {
+    QWidget *w = p_from;
+    for (int i = 0; i < 64; ++i) {
+      w = p_forward ? w->nextInFocusChain() : w->previousInFocusChain();
+      if (!w || w == p_from) {
+        return nullptr;
+      }
+      if ((w->focusPolicy() & Qt::TabFocus) && w->isEnabled() && w->isVisibleTo(window)) {
+        return w;
+      }
+    }
+    return nullptr;
+  };
+  QCOMPARE(nextTabTarget(due, true), note->getTextEdit());
+  QCOMPARE(nextTabTarget(note->getTextEdit(), true), deleteBtn);
+  QCOMPARE(nextTabTarget(deleteBtn, false), note->getTextEdit());
+  QCOMPARE(nextTabTarget(note->getTextEdit(), false), due);
 }
 
 } // namespace tests

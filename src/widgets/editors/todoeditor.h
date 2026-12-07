@@ -79,6 +79,8 @@ private:
 
   void createUi();
   void createDetails();
+  void ensureNoteEditor();
+  void syncNoteEditor(const TodoItem *p_item);
   void refresh();
   void applySortOrder();
   void refreshDetails();
@@ -178,6 +180,11 @@ private:
   QVBoxLayout *m_stepLayout = nullptr;
   QVector<StepRow> m_stepRows;
   QLineEdit *m_addStep = nullptr;
+  QVBoxLayout *m_detailsLayout = nullptr;
+  int m_noteLayoutIndex = -1;
+  QString m_documentNotebookId;
+  QString m_documentBaseDir;
+  QString m_documentBufferId;
   SimpleMarkdownEditor *m_note = nullptr;
   QLabel *m_createdDate = nullptr;
   QToolButton *m_deleteTask = nullptr;

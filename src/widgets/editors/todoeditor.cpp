@@ -1050,7 +1050,8 @@ void TodoEditor::createDetails() {
   m_detailsScroll->setFrameShape(QFrame::NoFrame);
   m_details = named(new QWidget(m_detailsScroll), "todoDetails", tr("Task details"));
   m_detailsScroll->setWidget(m_details);
-  auto *layout = new QVBoxLayout(m_details);
+  m_detailsLayout = new QVBoxLayout(m_details);
+  auto *layout = m_detailsLayout;
   layout->setContentsMargins(12, 12, 12, 12);
   layout->setSpacing(12);
   auto *header = new QHBoxLayout;
@@ -1117,20 +1118,7 @@ void TodoEditor::createDetails() {
       QStringLiteral("QPushButton { text-align: left; padding: 12px; min-height: 20px; "
                      "min-width: 0; }"));
   layout->addWidget(m_due);
-  perf.checkpoint("note_editor_begin");
-  m_note = named(new SimpleMarkdownEditor(m_services, m_details), "todoNote",
-                 tr("Task note in Markdown"));
-  perf.checkpoint("note_editor_done");
-  named(m_note->getTextEdit(), "todoNoteTextEdit", tr("Task note in Markdown"));
-  m_note->getTextEdit()->setPlaceholderText(tr("Add note (markdown supported)"));
-  m_note->getTextEdit()->setUndoRedoEnabled(false);
-  m_note->setMinimumHeight(144);
-  m_note->setInsertionGuardFactory([this]() -> std::function<bool()> {
-    const auto token = gesture();
-    const QPointer<TodoEditor> self(this);
-    return [self, token]() { return self && self->accepts(token); };
-  });
-  layout->addWidget(m_note, 1);
+  m_noteLayoutIndex = layout->count();
   auto *footer = new QHBoxLayout;
   footer->setContentsMargins(0, 4, 0, 0);
   footer->setSpacing(8);
@@ -1140,10 +1128,6 @@ void TodoEditor::createDetails() {
   m_createdDate->setWordWrap(true);
   m_createdDate->setMinimumWidth(0);
   m_createdDate->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  perf.checkpoint("font_polish_begin");
-  m_createdDate->ensurePolished();
-  m_note->setFontPointSize(QFontInfo(m_createdDate->font()).pointSize());
-  perf.checkpoint("font_polish_done");
   m_deleteTask = named(new QToolButton(m_details), "todoDeleteTask", tr("Delete task"));
   m_deleteTask->setAutoRaise(true);
   m_deleteTask->setIconSize(QSize(20, 20));
@@ -1233,13 +1217,6 @@ void TodoEditor::createDetails() {
     }
   });
   connect(m_due, &QPushButton::clicked, this, &TodoEditor::showDueMenu);
-  connect(m_note, &SimpleMarkdownEditor::textChanged, this, [this]() {
-    if (!m_updating) {
-      const auto text = m_note->toPlainText();
-      updateTask([&](TodoTaskFields &p_fields) { p_fields.m_note = text; }, m_note->getTextEdit());
-    }
-  });
-  connect(m_note, &SimpleMarkdownEditor::linkActivated, this, &TodoEditor::linkActivated);
   connect(m_addStep, &QLineEdit::returnPressed, this, [this]() {
     const auto *item = selectedItem();
     const auto title = m_addStep->text().trimmed();
@@ -1251,6 +1228,52 @@ void TodoEditor::createDetails() {
       m_addStep->clear();
     }
   });
+}
+
+void TodoEditor::ensureNoteEditor() {
+  if (m_note) {
+    return;
+  }
+  m_note = named(new SimpleMarkdownEditor(m_services, m_details), "todoNote",
+                 tr("Task note in Markdown"));
+  named(m_note->getTextEdit(), "todoNoteTextEdit", tr("Task note in Markdown"));
+  m_note->getTextEdit()->setPlaceholderText(tr("Add note (markdown supported)"));
+  m_note->getTextEdit()->setUndoRedoEnabled(false);
+  m_note->setMinimumHeight(144);
+  m_note->setInsertionGuardFactory([this]() -> std::function<bool()> {
+    const auto token = gesture();
+    const QPointer<TodoEditor> self(this);
+    return [self, token]() { return self && self->accepts(token); };
+  });
+  m_note->setDocumentContext(m_documentNotebookId, m_documentBaseDir, m_documentBufferId);
+  m_createdDate->ensurePolished();
+  m_note->setFontPointSize(QFontInfo(m_createdDate->font()).pointSize());
+  m_detailsLayout->insertWidget(m_noteLayoutIndex, m_note, 1);
+  QWidget::setTabOrder(m_due, m_note->getTextEdit());
+  QWidget::setTabOrder(m_note->getTextEdit(), m_deleteTask);
+  connect(m_note, &SimpleMarkdownEditor::textChanged, this, [this]() {
+    if (!m_updating) {
+      const auto text = m_note->toPlainText();
+      updateTask([&](TodoTaskFields &p_fields) { p_fields.m_note = text; }, m_note->getTextEdit());
+    }
+  });
+  connect(m_note, &SimpleMarkdownEditor::linkActivated, this, &TodoEditor::linkActivated);
+}
+
+void TodoEditor::syncNoteEditor(const TodoItem *p_item) {
+  if (m_detailsOpen && p_item) {
+    ensureNoteEditor();
+  }
+  if (!m_note) {
+    return;
+  }
+  const bool writable = canMutate() && p_item;
+  m_note->setReadOnly(!writable);
+  const QString noteText = p_item ? p_item->m_fields.m_note : QString();
+  QScopedValueRollback<bool> updating(m_updating, true);
+  if (!preservesField(m_note->getTextEdit()) && m_note->toPlainText() != noteText) {
+    m_note->setPlainText(noteText);
+  }
 }
 
 void TodoEditor::bindController(TodoViewWindowController *p_controller) {
@@ -1444,7 +1467,6 @@ void TodoEditor::refreshDetails() {
   const TodoTaskFields emptyFields;
   const auto &fields = item ? item->m_fields : emptyFields;
   m_title->setReadOnly(!writable);
-  m_note->setReadOnly(!writable);
   m_checked->setEnabled(writable);
   m_important->setEnabled(writable);
   m_myDay->setEnabled(writable);
@@ -1476,9 +1498,7 @@ void TodoEditor::refreshDetails() {
   m_due->setText(fields.m_due.isValid() ? QLocale().toString(fields.m_due, QLocale::ShortFormat)
                                         : tr("Add Due Date"));
   m_due->setAccessibleDescription(m_due->text());
-  if (!preservesField(m_note->getTextEdit()) && m_note->toPlainText() != fields.m_note) {
-    m_note->setPlainText(fields.m_note);
-  }
+  syncNoteEditor(item);
   refreshSteps(item, changed);
   updateLayout();
 }
@@ -1844,6 +1864,7 @@ void TodoEditor::openTask(const QModelIndex &p_index) {
   m_controller->setSelectedGroupKey(groupKey);
   m_controller->setSelectedItemKey(key);
   m_detailsOpen = true;
+  syncNoteEditor(selectedItem());
   updateLayout();
   if (m_narrow) {
     m_title->setFocus(Qt::OtherFocusReason);
@@ -3188,8 +3209,9 @@ void TodoEditor::showTextMenu(QWidget *p_widget, const QPoint &p_position) {
   }
   endTyping();
   const auto token = gesture();
-  const bool projected = line == m_title || line == m_listTitle ||
-                         m_steps->isAncestorOf(p_widget) || text == m_note->getTextEdit();
+  const bool isNoteEdit = m_note && text == m_note->getTextEdit();
+  const bool projected =
+      line == m_title || line == m_listTitle || m_steps->isAncestorOf(p_widget) || isNoteEdit;
   auto *menu = new QMenu(p_widget);
   menu->setAttribute(Qt::WA_DeleteOnClose);
   auto *undo = menu->addAction(tr("Undo"));
@@ -3275,7 +3297,7 @@ void TodoEditor::showTextMenu(QWidget *p_widget, const QPoint &p_position) {
       text->selectAll();
     }
   });
-  if (text == m_note->getTextEdit()) {
+  if (isNoteEdit) {
     const auto actions = menu->actions();
     QAction *firstAct = actions.isEmpty() ? nullptr : actions.first();
     const QPoint viewportPos = text->viewport()->mapFromGlobal(p_position);
@@ -3339,7 +3361,7 @@ bool TodoEditor::eventFilter(QObject *p_object, QEvent *p_event) {
   if (!widget || (widget != this && !isAncestorOf(widget)) || widget->window() != window()) {
     return QWidget::eventFilter(p_object, p_event);
   }
-  if (widget == m_createdDate &&
+  if (m_note && widget == m_createdDate &&
       (p_event->type() == QEvent::FontChange || p_event->type() == QEvent::Show)) {
     m_note->setFontPointSize(QFontInfo(m_createdDate->font()).pointSize());
   }
@@ -3637,6 +3659,9 @@ void TodoEditor::resetForBuffer() {
 
 void TodoEditor::setDocumentContext(const QString &p_notebookId, const QString &p_baseDir,
                                     const QString &p_bufferId) {
+  m_documentNotebookId = p_notebookId;
+  m_documentBaseDir = p_baseDir;
+  m_documentBufferId = p_bufferId;
   if (m_note) {
     m_note->setDocumentContext(p_notebookId, p_baseDir, p_bufferId);
   }
