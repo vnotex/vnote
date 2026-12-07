@@ -76,9 +76,10 @@ li {
 }
 
 /* Nested lists already indent through padding-left; an extra margin pushed
- * them twice as far as the first level. */
+ * them twice as far as the first level. They also drop the block margin, so
+ * the gap before a sub-list matches the gap between sibling items. */
 li ul, li ol {
-    margin-left: 0;
+    margin: 0;
 }
 
 /* Relative line height reads better for CJK text and follows zoom. */
