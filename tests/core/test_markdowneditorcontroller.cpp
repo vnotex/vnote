@@ -35,6 +35,7 @@
 #include <core/texteditorconfig.h>
 #include <gui/utils/imageutils.h>
 #include <temp_dir_fixture.h>
+#include <utils/editorthemecache.h>
 #include <vxcore/vxcore.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 
@@ -87,6 +88,8 @@ private slots:
   void testOrderedListsFollowPersistedSetting();
   void testConcealmentModesPreserveSourceWhileRendering_data();
   void testConcealmentModesPreserveSourceWhileRendering();
+  void testEditorThemeCache_reusesAndIsolatesClones();
+  void testEditorThemeCache_invalidatesOnFontDatabaseChanged();
 
   // ============ Group 4: prepareBufferState (static, requires vxcore) ============
 
@@ -1123,6 +1126,102 @@ void TestMarkdownEditorController::invalidBase64ImageLeavesDocumentUntouched() {
   QCOMPARE(document.toPlainText(), QStringLiteral("selected text"));
   QCOMPARE(cursor.selectedText(), QStringLiteral("selected text"));
   QVERIFY(!document.isUndoAvailable());
+}
+
+void TestMarkdownEditorController::testEditorThemeCache_reusesAndIsolatesClones() {
+  EditorThemeCache::clear();
+
+  const QString themeJson = QStringLiteral(R"({
+    "metadata": { "name": "CacheTestTheme", "revision": 0, "type": "vtextedit" },
+    "editor-styles": {
+      "Text": { "text-color": "#111111", "font-family": "__VNoteTestMono__" }
+    },
+    "markdown-editor-styles": {
+      "Text": { "text-color": "#222222", "font-family": "__VNoteTestProportional__" }
+    },
+    "markdown-syntax-styles": {
+      "CODE": { "text-color": "#444444" }
+    }
+  })");
+
+  auto first = EditorThemeCache::themeFromContent(themeJson);
+  auto second = EditorThemeCache::themeFromContent(themeJson);
+  QVERIFY(first);
+  QVERIFY(second);
+  QVERIFY(first.data() != second.data());
+  // Cloned Format preserves its id(), proving the second call hit the cache.
+  QCOMPARE(first->editorStyle(vte::Theme::Text).id(), second->editorStyle(vte::Theme::Text).id());
+
+  // MarkdownEditorConfig mutates m_theme->editorStyle(Text) in place; this must not leak
+  // back into the cached canonical theme used by plain text / subsequent callers.
+  auto ec = makeEditorConfig();
+  auto mdConfig = MarkdownEditorController::buildMarkdownEditorConfigFromContent(
+      ec, ec.getMarkdownEditorConfig(), themeJson, QStringLiteral("default"), 1.0, 0);
+  QVERIFY(mdConfig && mdConfig->m_textEditorConfig && mdConfig->m_textEditorConfig->m_theme);
+  QCOMPARE(mdConfig->m_textEditorConfig->m_theme->editorStyle(vte::Theme::Text).textColor(),
+           QColor("#222222"));
+  mdConfig->overrideTextFontFamily(QStringLiteral("__VNoteCustomOverride__"));
+  QCOMPARE(mdConfig->m_textEditorConfig->m_theme->editorStyle(vte::Theme::Text).m_fontFamily,
+           QStringLiteral("__VNoteCustomOverride__"));
+
+  auto afterMarkdown = EditorThemeCache::themeFromContent(themeJson);
+  QVERIFY(afterMarkdown);
+  QCOMPARE(afterMarkdown->editorStyle(vte::Theme::Text).textColor(), QColor("#111111"));
+  QCOMPARE(afterMarkdown->editorStyle(vte::Theme::Text).m_fontFamily,
+           QStringLiteral("__VNoteTestMono__"));
+  QCOMPARE(afterMarkdown->editorStyle(vte::Theme::Text).id(),
+           first->editorStyle(vte::Theme::Text).id());
+
+  // Mutating a clone's markdownSyntaxStyles vector must not affect another clone or future hits.
+  QVERIFY(first->markdownSyntaxStyles());
+  QVERIFY(second->markdownSyntaxStyles());
+  QVERIFY(first->markdownSyntaxStyles().data() != second->markdownSyntaxStyles().data());
+  (*first->markdownSyntaxStyles())[vte::Theme::CODE].m_textColor = QColor("#ff00ff").rgb();
+  QCOMPARE(second->markdownSyntaxStyles()->at(vte::Theme::CODE).textColor(), QColor("#444444"));
+  QCOMPARE(afterMarkdown->markdownSyntaxStyles()->at(vte::Theme::CODE).textColor(),
+           QColor("#444444"));
+
+  // Changed content misses the cache and produces freshly constructed formats.
+  const QString updatedJson = QStringLiteral(R"({
+    "metadata": { "name": "CacheTestTheme2", "revision": 1, "type": "vtextedit" },
+    "editor-styles": {
+      "Text": { "text-color": "#333333" }
+    }
+  })");
+  auto updated = EditorThemeCache::themeFromContent(updatedJson);
+  QVERIFY(updated);
+  QCOMPARE(updated->editorStyle(vte::Theme::Text).textColor(), QColor("#333333"));
+  QVERIFY(updated->editorStyle(vte::Theme::Text).id() != first->editorStyle(vte::Theme::Text).id());
+
+  // Empty and invalid JSON return null without breaking subsequent hits.
+  QVERIFY(!EditorThemeCache::themeFromContent(QString()));
+  QVERIFY(!EditorThemeCache::themeFromContent(QStringLiteral("{not valid json")));
+  auto stillCached = EditorThemeCache::themeFromContent(themeJson);
+  QVERIFY(stillCached);
+  QCOMPARE(stillCached->editorStyle(vte::Theme::Text).id(),
+           first->editorStyle(vte::Theme::Text).id());
+}
+
+void TestMarkdownEditorController::testEditorThemeCache_invalidatesOnFontDatabaseChanged() {
+  EditorThemeCache::clear();
+
+  const QString themeJson = QStringLiteral(R"({
+    "metadata": { "name": "FontInvalidationTheme", "revision": 0, "type": "vtextedit" },
+    "editor-styles": {
+      "Text": { "text-color": "#123456" }
+    }
+  })");
+
+  auto before = EditorThemeCache::themeFromContent(themeJson);
+  QVERIFY(before);
+  const int beforeId = before->editorStyle(vte::Theme::Text).id();
+
+  QVERIFY(qGuiApp != nullptr);
+  emit qGuiApp->fontDatabaseChanged();
+
+  auto after = EditorThemeCache::themeFromContent(themeJson);
+  QVERIFY(after);
+  QVERIFY(after->editorStyle(vte::Theme::Text).id() != beforeId);
 }
 
 } // namespace tests

@@ -31,6 +31,7 @@
 #include <core/services/bufferservice.h>
 #include <gui/services/themeservice.h>
 #include <utils/clipboardutils.h>
+#include <utils/editorthemecache.h>
 #include <utils/pathutils.h>
 #include <utils/urlutils.h>
 #include <utils/widgetutils.h>
@@ -51,7 +52,7 @@ createConfig(ServiceLocator &p_services, SimpleMarkdownEditor::SourcePolicy p_so
   auto textConfig = QSharedPointer<vte::TextEditorConfig>::create();
   const auto themeContent = themeService->fetchTextEditorStyle();
   perf.checkpoint("theme_style_fetch_done");
-  textConfig->m_theme = vte::Theme::createThemeFromContent(themeContent);
+  textConfig->m_theme = EditorThemeCache::themeFromContent(themeContent);
   perf.checkpoint("theme_parse_done");
   textConfig->m_syntaxTheme = themeService->getEditorHighlightTheme();
   perf.checkpoint("highlight_theme_done");

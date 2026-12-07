@@ -15,6 +15,7 @@
 #include <core/servicelocator.h>
 #include <gui/services/themeservice.h>
 #include <utils/contentmediautils.h>
+#include <utils/editorthemecache.h>
 
 using namespace vnotex;
 
@@ -114,7 +115,7 @@ bool TypstExporter::compile(const ExportInput &p_input, bool p_pdf, const QStrin
   config.m_mainFile = file.fileName();
   if (auto *themeService = m_services.get<ThemeService>()) {
     config.m_textEditorConfig->m_theme =
-        vte::Theme::createThemeFromContent(themeService->fetchTextEditorStyle());
+        EditorThemeCache::themeFromContent(themeService->fetchTextEditorStyle());
   }
   m_compiler = new vte::TypstCompiler(config, this);
   QEventLoop loop;

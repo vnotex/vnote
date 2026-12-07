@@ -14,6 +14,7 @@
 #include <core/services/buffer2.h>
 #include <core/sessionconfig.h>
 #include <core/texteditorconfig.h>
+#include <utils/editorthemecache.h>
 
 using namespace vnotex;
 
@@ -150,7 +151,7 @@ QSharedPointer<vte::TextEditorConfig> TextViewWindowController::buildTextEditorC
   editorConfig->m_viConfig = p_editorConfig.getViConfig();
 
   if (!p_themeContent.isEmpty()) {
-    editorConfig->m_theme = vte::Theme::createThemeFromContent(p_themeContent);
+    editorConfig->m_theme = EditorThemeCache::themeFromContent(p_themeContent);
   }
 
   editorConfig->m_syntaxTheme = p_syntaxTheme;

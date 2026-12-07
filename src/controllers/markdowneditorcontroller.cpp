@@ -27,6 +27,7 @@
 #include <core/sessionconfig.h>
 #include <core/texteditorconfig.h>
 #include <gui/utils/imageutils.h>
+#include <utils/editorthemecache.h>
 #include <utils/pathutils.h>
 #include <utils/sectionnumberutils.h>
 
@@ -292,7 +293,7 @@ MarkdownEditorController::buildMarkdownEditorConfigFromContent(
   textEditorConfig->m_viConfig = p_editorConfig.getViConfig();
 
   if (!p_themeContent.isEmpty()) {
-    textEditorConfig->m_theme = vte::Theme::createThemeFromContent(p_themeContent);
+    textEditorConfig->m_theme = EditorThemeCache::themeFromContent(p_themeContent);
   }
 
   textEditorConfig->m_syntaxTheme = p_syntaxTheme;
