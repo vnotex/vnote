@@ -472,15 +472,27 @@ QModelIndex NotebookNodeView::indexFromNodeId(const NodeIdentifier &p_nodeId) co
 }
 
 void NotebookNodeView::mousePressEvent(QMouseEvent *p_event) {
+  const bool singleClickLeft =
+      p_event->button() == Qt::LeftButton && isSingleClickActivationEnabled();
+  const QModelIndex preIdx = singleClickLeft ? indexAt(p_event->pos()) : QModelIndex();
+  const bool wasExpanded = preIdx.isValid() && isExpanded(preIdx);
+
   QTreeView::mousePressEvent(p_event);
 
   // Handle single-click activation if enabled
-  if (p_event->button() == Qt::LeftButton && isSingleClickActivationEnabled()) {
+  if (singleClickLeft) {
     QModelIndex idx = indexAt(p_event->pos());
     if (idx.isValid()) {
       NodeInfo nodeInfo = nodeInfoFromIndex(idx);
-      if (nodeInfo.isValid() && !nodeInfo.isFolder) {
-        m_controller->openNode(nodeInfo.id, p_event->modifiers().testFlag(Qt::ControlModifier));
+      if (nodeInfo.isValid()) {
+        if (nodeInfo.isFolder) {
+          if (p_event->modifiers() == Qt::NoModifier && visualRect(idx).contains(p_event->pos()) &&
+              idx == preIdx && isExpanded(idx) == wasExpanded) {
+            setExpanded(idx, !wasExpanded);
+          }
+        } else {
+          m_controller->openNode(nodeInfo.id, p_event->modifiers().testFlag(Qt::ControlModifier));
+        }
       }
     }
   }
