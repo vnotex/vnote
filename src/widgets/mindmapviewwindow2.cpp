@@ -368,6 +368,7 @@ void MindMapViewWindow2::setupToolBar() {
       insertionAction(tr("Insert Image"), QStringLiteral("type_image_editor.svg"));
   connect(m_insertLinkAction, &QAction::triggered, m_editor, &MindMapEditor::typeLink);
   connect(m_insertImageAction, &QAction::triggered, m_editor, &MindMapEditor::typeImage);
+  m_editor->setNodeUrlAction(m_insertLinkAction);
   refreshInsertionShortcuts();
   syncInsertionActions();
   addRightCommonToolBarActions(toolBar);

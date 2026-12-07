@@ -23,6 +23,7 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTemporaryDir>
+#include <QToolBar>
 #include <QToolButton>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -1130,10 +1131,12 @@ void TestMindMapViewWindowPrint::insertionActionTooltipsReflectShortcuts() {
   QVERIFY(showWindow(window));
 
   auto findToolButton = [&window](const QString &p_iconName) -> QToolButton * {
-    for (auto *button : window.findChildren<QToolButton *>()) {
-      auto *action = button->defaultAction();
-      if (action && action->property("iconName").toString() == p_iconName) {
-        return button;
+    for (auto *toolBar : window.findChildren<QToolBar *>()) {
+      for (auto *button : toolBar->findChildren<QToolButton *>()) {
+        auto *action = button->defaultAction();
+        if (action && action->property("iconName").toString() == p_iconName) {
+          return button;
+        }
       }
     }
     return nullptr;
@@ -1143,12 +1146,24 @@ void TestMindMapViewWindowPrint::insertionActionTooltipsReflectShortcuts() {
   auto *imageButton = findToolButton(QStringLiteral("type_image_editor.svg"));
   QVERIFY(linkButton);
   QVERIFY(imageButton);
+  auto *panel = window.getToolsPanel();
+  QVERIFY(panel);
+  panel->show();
+  QApplication::processEvents();
+  auto *panelLinkButton = panel->findChild<QToolButton *>(QStringLiteral("nodeUrlAction"));
+  QVERIFY(panelLinkButton);
+  QVERIFY(panelLinkButton != linkButton);
+  QVERIFY(panelLinkButton->isVisible());
+  QCOMPARE(panelLinkButton->toolButtonStyle(), Qt::ToolButtonIconOnly);
+  QCOMPARE(panelLinkButton->defaultAction(), linkButton->defaultAction());
+  QCOMPARE(panelLinkButton->isEnabled(), linkButton->isEnabled());
 
   const auto defaultLinkKey =
       QKeySequence(m_config->getEditorConfig().getShortcut(EditorConfig::Shortcut::TypeLink))
           .toString(QKeySequence::NativeText);
   QVERIFY(!defaultLinkKey.isEmpty());
   QCOMPARE(linkButton->toolTip(), QStringLiteral("Insert Link\t%1").arg(defaultLinkKey));
+  QCOMPARE(panelLinkButton->toolTip(), QStringLiteral("Insert Link\t%1").arg(defaultLinkKey));
   QCOMPARE(imageButton->toolTip(), QStringLiteral("Insert Image"));
 
   auto &editorConfig = m_config->getEditorConfig();
@@ -1165,6 +1180,7 @@ void TestMindMapViewWindowPrint::insertionActionTooltipsReflectShortcuts() {
   const auto customImageKey =
       QKeySequence(QStringLiteral("Ctrl+Shift+I")).toString(QKeySequence::NativeText);
   QCOMPARE(linkButton->toolTip(), QStringLiteral("Insert Link"));
+  QCOMPARE(panelLinkButton->toolTip(), QStringLiteral("Insert Link"));
   QCOMPARE(imageButton->toolTip(), QStringLiteral("Insert Image\t%1").arg(customImageKey));
 }
 } // namespace tests
