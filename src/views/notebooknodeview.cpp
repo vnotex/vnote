@@ -9,6 +9,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QQueue>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QUrl>
@@ -180,6 +181,77 @@ void NotebookNodeView::setupView() {
   connect(this, &QTreeView::expanded, this, &NotebookNodeView::onItemExpanded);
 }
 
+void NotebookNodeView::setModel(QAbstractItemModel *p_model) {
+  if (m_sourceModelChangedConn) {
+    disconnect(m_sourceModelChangedConn);
+    m_sourceModelChangedConn = QMetaObject::Connection();
+  }
+  QTreeView::setModel(p_model);
+  if (auto *proxy = qobject_cast<QAbstractProxyModel *>(p_model)) {
+    m_sourceModelChangedConn = connect(proxy, &QAbstractProxyModel::sourceModelChanged, this,
+                                       &NotebookNodeView::bindModelReloadSignals);
+  }
+  bindModelReloadSignals();
+}
+
+void NotebookNodeView::bindModelReloadSignals() {
+  if (m_aboutToReloadConn) {
+    disconnect(m_aboutToReloadConn);
+    m_aboutToReloadConn = QMetaObject::Connection();
+  }
+  if (m_nodeReloadedConn) {
+    disconnect(m_nodeReloadedConn);
+    m_nodeReloadedConn = QMetaObject::Connection();
+  }
+  m_reloadDepth = 0;
+  m_replayingReloadExpansion = false;
+  m_replayNeedsRestart = false;
+  m_savedExpandedForReload.clear();
+
+  auto *proxy = qobject_cast<QAbstractProxyModel *>(model());
+  auto *nodeModel = qobject_cast<NotebookNodeModel *>(proxy ? proxy->sourceModel() : model());
+  if (!nodeModel) {
+    return;
+  }
+
+  m_aboutToReloadConn = connect(nodeModel, &NotebookNodeModel::aboutToReloadNode, this,
+                                [this](const NodeIdentifier &) {
+                                  if (m_reloadDepth == 0 && !m_replayingReloadExpansion) {
+                                    m_savedExpandedForReload = captureLoadedExpandedFolders();
+                                  }
+                                  ++m_reloadDepth;
+                                });
+
+  m_nodeReloadedConn =
+      connect(nodeModel, &NotebookNodeModel::nodeReloaded, this, [this](const NodeIdentifier &) {
+        if (m_reloadDepth <= 0) {
+          return;
+        }
+        --m_reloadDepth;
+        if (m_reloadDepth > 0) {
+          return;
+        }
+        if (m_replayingReloadExpansion) {
+          m_replayNeedsRestart = true;
+          return;
+        }
+        if (m_savedExpandedForReload.isEmpty()) {
+          return;
+        }
+        m_replayingReloadExpansion = true;
+        auto replayGuard = qScopeGuard([this]() {
+          m_replayingReloadExpansion = false;
+          m_replayNeedsRestart = false;
+          m_savedExpandedForReload.clear();
+        });
+        do {
+          m_replayNeedsRestart = false;
+          const QList<NodeIdentifier> toReplay = m_savedExpandedForReload;
+          replayLoadedExpandedFolders(toReplay);
+        } while (m_replayNeedsRestart);
+      });
+}
+
 void NotebookNodeView::setController(NotebookNodeController *p_controller) {
   // T9 (notebook-explorer-drag-reorder): swap-safe connection lifecycle.
   // Disconnect any prior nodesReordered handler before re-pointing m_controller
@@ -204,9 +276,7 @@ void NotebookNodeView::setController(NotebookNodeController *p_controller) {
                   auto *nodeModel =
                       qobject_cast<NotebookNodeModel *>(proxy ? proxy->sourceModel() : model());
                   if (nodeModel && nodeModel->getNotebookId() == p_parentId.notebookId) {
-                    const auto expandedFolders = getExpandedFolders();
                     nodeModel->reloadNode(p_parentId);
-                    replayExpandedFolders(expandedFolders);
                   }
                 });
   }
@@ -401,6 +471,99 @@ void NotebookNodeView::replayExpandedFolders(const QList<NodeIdentifier> &p_fold
     // Fetch children before expanding so the tree has data to show.
     if (model()->canFetchMore(idx)) {
       model()->fetchMore(idx);
+      // Re-resolve in case fetchMore triggered a synchronous model mutation.
+      idx = indexFromNodeId(folderId);
+      if (!idx.isValid()) {
+        continue;
+      }
+    }
+
+    expand(idx);
+  }
+}
+
+QList<NodeIdentifier> NotebookNodeView::captureLoadedExpandedFolders() const {
+  QList<NodeIdentifier> result;
+  if (!model()) {
+    return result;
+  }
+
+  // BFS over all already-loaded rows (without triggering fetchMore) so
+  // expansion state beneath collapsed ancestors is preserved across reloads.
+  QQueue<QModelIndex> queue;
+  int rootRows = model()->rowCount(QModelIndex());
+  for (int i = 0; i < rootRows; ++i) {
+    queue.enqueue(model()->index(i, 0, QModelIndex()));
+  }
+
+  while (!queue.isEmpty()) {
+    QModelIndex idx = queue.dequeue();
+    if (!idx.isValid()) {
+      continue;
+    }
+
+    NodeInfo info = nodeInfoFromIndex(idx);
+    if (!info.isValid() || !info.isFolder) {
+      continue;
+    }
+
+    if (isExpanded(idx)) {
+      result.append(info.id);
+    }
+
+    int childCount = model()->rowCount(idx);
+    for (int i = 0; i < childCount; ++i) {
+      queue.enqueue(model()->index(i, 0, idx));
+    }
+  }
+
+  return result;
+}
+
+void NotebookNodeView::replayLoadedExpandedFolders(const QList<NodeIdentifier> &p_folders) {
+  if (!model() || p_folders.isEmpty()) {
+    return;
+  }
+
+  if (model()->canFetchMore(QModelIndex())) {
+    model()->fetchMore(QModelIndex());
+  }
+
+  for (const NodeIdentifier &folderId : p_folders) {
+    if (!folderId.isValid()) {
+      continue;
+    }
+
+    // Materialize collapsed ancestors without expanding them so hidden
+    // descendant expansion state can be restored intact.
+    const QStringList parts = folderId.relativePath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QString ancestorPath;
+    for (int i = 0; i + 1 < parts.size(); ++i) {
+      if (!ancestorPath.isEmpty()) {
+        ancestorPath += QLatin1Char('/');
+      }
+      ancestorPath += parts.at(i);
+      NodeIdentifier ancestorId{folderId.notebookId, ancestorPath};
+      QModelIndex ancestorIdx = indexFromNodeId(ancestorId);
+      if (!ancestorIdx.isValid()) {
+        break;
+      }
+      if (model()->canFetchMore(ancestorIdx)) {
+        model()->fetchMore(ancestorIdx);
+      }
+    }
+
+    QModelIndex idx = indexFromNodeId(folderId);
+    if (!idx.isValid()) {
+      continue;
+    }
+
+    if (model()->canFetchMore(idx)) {
+      model()->fetchMore(idx);
+      idx = indexFromNodeId(folderId);
+      if (!idx.isValid()) {
+        continue;
+      }
     }
 
     expand(idx);

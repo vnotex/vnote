@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMimeData>
+#include <QScopeGuard>
 #include <utility>
 
 #include <core/nodeinfo.h>
@@ -101,15 +102,42 @@ void NotebookNodeModel::removeNodeFromCaches(const NodeIdentifier &p_nodeId) {
     return;
   }
 
-  m_nodeCache.remove(p_nodeId);
-  m_childrenCache.remove(p_nodeId);
-  m_fetchedNodes.remove(p_nodeId);
+  QVector<NodeIdentifier> toRemove;
+  toRemove.append(p_nodeId);
+  for (int i = 0; i < toRemove.size(); ++i) {
+    const NodeIdentifier id = toRemove.at(i);
+    auto childrenIt = m_childrenCache.find(id);
+    if (childrenIt != m_childrenCache.end()) {
+      for (const NodeIdentifier &childId : childrenIt.value()) {
+        toRemove.append(childId);
+      }
+      m_childrenCache.erase(childrenIt);
+    }
 
-  auto indexIt = m_indexIdCache.find(p_nodeId);
-  if (indexIt != m_indexIdCache.end()) {
-    m_indexIdLookup.remove(indexIt.value());
-    m_indexIdCache.erase(indexIt);
+    m_nodeCache.remove(id);
+    m_fetchedNodes.remove(id);
+
+    auto indexIt = m_indexIdCache.find(id);
+    if (indexIt != m_indexIdCache.end()) {
+      m_indexIdLookup.remove(indexIt.value());
+      m_indexIdCache.erase(indexIt);
+    }
   }
+}
+
+void NotebookNodeModel::reportMissingNodes(const QList<NodeIdentifier> &p_missingIds) {
+  if (p_missingIds.isEmpty()) {
+    return;
+  }
+  if (m_deferMissingDetectionDepth > 0) {
+    for (const NodeIdentifier &id : p_missingIds) {
+      if (!m_deferredMissingNodes.contains(id)) {
+        m_deferredMissingNodes.append(id);
+      }
+    }
+    return;
+  }
+  emit missingNodesDetected(p_missingIds);
 }
 
 int NotebookNodeModel::childRow(const NodeIdentifier &p_parentId,
@@ -697,9 +725,7 @@ void NotebookNodeModel::fetchMore(const QModelIndex &p_parent) {
   // Prefetch grandchildren so child folders show correct child count
   prefetchChildrenOfChildren(p_parent);
 
-  if (!missingIds.isEmpty()) {
-    emit missingNodesDetected(missingIds);
-  }
+  reportMissingNodes(missingIds);
 }
 
 void NotebookNodeModel::prefetchChildrenOfChildren(const QModelIndex &p_parent) {
@@ -918,109 +944,126 @@ void NotebookNodeModel::reload() {
 }
 
 void NotebookNodeModel::reloadNode(const NodeIdentifier &p_nodeId) {
-  if (!p_nodeId.isValid()) {
-    reload();
-    return;
-  }
-
-  QModelIndex nodeIndex = indexFromNodeId(p_nodeId);
-
-  // Collected during the listing below; emitted once at the end (transient).
+  ++m_deferMissingDetectionDepth;
+  auto deferGuard = qScopeGuard([this]() {
+    if (m_deferMissingDetectionDepth > 0) {
+      --m_deferMissingDetectionDepth;
+    }
+    if (m_deferMissingDetectionDepth == 0) {
+      m_deferredMissingNodes.clear();
+    }
+  });
+  emit aboutToReloadNode(p_nodeId);
+  // Collected during the listing below; emitted after reload/replay completes.
   QList<NodeIdentifier> missingIds;
 
-  // Ensure the node is in cache (may be loading a folder not yet fetched)
-  auto nodeIt = m_nodeCache.find(p_nodeId);
-  if (nodeIt == m_nodeCache.end()) {
-    // Node not in cache - add it as a folder placeholder so we can load its children
-    NodeInfo info;
-    info.id = p_nodeId;
-    info.isFolder = true;
-    info.name = p_nodeId.relativePath.isEmpty()
-                    ? QStringLiteral("Root")
-                    : p_nodeId.relativePath.section(QLatin1Char('/'), -1);
-    m_nodeCache.insert(p_nodeId, info);
-    nodeIt = m_nodeCache.find(p_nodeId);
-  }
+  if (!p_nodeId.isValid()) {
+    reload();
+    emit nodeReloaded(p_nodeId);
+  } else {
+    QModelIndex nodeIndex = indexFromNodeId(p_nodeId);
 
-  if (nodeIt != m_nodeCache.end() && nodeIt.value().isFolder) {
-    // Remove existing children from model
-    const auto children = m_childrenCache.value(p_nodeId);
-    int childCount = children.size();
-
-    if (isNodeFetched(p_nodeId)) {
-      if (childCount > 0) {
-        beginRemoveRows(nodeIndex, 0, childCount - 1);
-        // Remove children from cache
-        for (const NodeIdentifier &childId : children) {
-          removeNodeFromCaches(childId);
-        }
-        endRemoveRows();
-      }
-      // Always clear children cache and fetched state when reloading
-      m_childrenCache.remove(p_nodeId);
-      m_fetchedNodes.remove(p_nodeId);
+    // Ensure the node is in cache (may be loading a folder not yet fetched)
+    auto nodeIt = m_nodeCache.find(p_nodeId);
+    if (nodeIt == m_nodeCache.end()) {
+      // Node not in cache - add it as a folder placeholder so we can load its children
+      NodeInfo info;
+      info.id = p_nodeId;
+      info.isFolder = true;
+      info.name = p_nodeId.relativePath.isEmpty()
+                      ? QStringLiteral("Root")
+                      : p_nodeId.relativePath.section(QLatin1Char('/'), -1);
+      m_nodeCache.insert(p_nodeId, info);
+      nodeIt = m_nodeCache.find(p_nodeId);
     }
 
-    if (!m_notebookId.isEmpty()) {
-      auto *notebookService = m_services.get<NotebookCoreService>();
-      if (notebookService) {
-        QVector<NodeInfo> allNodes;
+    if (nodeIt != m_nodeCache.end() && nodeIt.value().isFolder) {
+      // Remove existing children from model
+      const auto children = m_childrenCache.value(p_nodeId);
+      int childCount = children.size();
 
-        // Fetch external nodes first if visible (and parent is not external)
-        bool parentIsExternal = nodeIt.value().isExternal;
-        if (m_externalNodesVisible && !parentIsExternal) {
-          QJsonObject externalResult =
-              notebookService->listFolderExternal(p_nodeId.notebookId, p_nodeId.relativePath);
-          QVector<NodeInfo> externalNodes = parseExternalNodesFromJson(externalResult, p_nodeId);
-          allNodes.append(externalNodes);
-        }
-
-        // Fetch indexed nodes
-        VxCoreError listErr = VXCORE_OK;
-        const auto result = notebookService->listFolderChildren(p_nodeId.notebookId,
-                                                                p_nodeId.relativePath, &listErr);
-        if (listErr == VXCORE_ERR_NODE_NOT_EXISTS) {
-          // The reloaded folder's own content is gone from disk.
-          missingIds.append(p_nodeId);
-        }
-        QVector<NodeInfo> childrenInfo = parseChildren(result, p_nodeId);
-        for (const NodeInfo &child : childrenInfo) {
-          if (child.isMissing) {
-            missingIds.append(child.id);
+      if (isNodeFetched(p_nodeId)) {
+        if (childCount > 0) {
+          beginRemoveRows(nodeIndex, 0, childCount - 1);
+          // Remove children from cache
+          for (const NodeIdentifier &childId : children) {
+            removeNodeFromCaches(childId);
           }
+          endRemoveRows();
         }
-        allNodes.append(childrenInfo);
+        // Always clear children cache and fetched state when reloading
+        m_childrenCache.remove(p_nodeId);
+        m_fetchedNodes.remove(p_nodeId);
+      }
 
-        QVector<NodeIdentifier> childIds;
-        childIds.reserve(allNodes.size());
-        for (const NodeInfo &info : allNodes) {
-          m_nodeCache.insert(info.id, info);
-          childIds.append(info.id);
+      if (!m_notebookId.isEmpty()) {
+        auto *notebookService = m_services.get<NotebookCoreService>();
+        if (notebookService) {
+          QVector<NodeInfo> allNodes;
+
+          // Fetch external nodes first if visible (and parent is not external)
+          bool parentIsExternal = nodeIt.value().isExternal;
+          if (m_externalNodesVisible && !parentIsExternal) {
+            QJsonObject externalResult =
+                notebookService->listFolderExternal(p_nodeId.notebookId, p_nodeId.relativePath);
+            QVector<NodeInfo> externalNodes = parseExternalNodesFromJson(externalResult, p_nodeId);
+            allNodes.append(externalNodes);
+          }
+
+          // Fetch indexed nodes
+          VxCoreError listErr = VXCORE_OK;
+          const auto result = notebookService->listFolderChildren(p_nodeId.notebookId,
+                                                                  p_nodeId.relativePath, &listErr);
+          if (listErr == VXCORE_ERR_NODE_NOT_EXISTS) {
+            // The reloaded folder's own content is gone from disk.
+            missingIds.append(p_nodeId);
+          }
+          QVector<NodeInfo> childrenInfo = parseChildren(result, p_nodeId);
+          for (const NodeInfo &child : childrenInfo) {
+            if (child.isMissing) {
+              missingIds.append(child.id);
+            }
+          }
+          allNodes.append(childrenInfo);
+
+          QVector<NodeIdentifier> childIds;
+          childIds.reserve(allNodes.size());
+          for (const NodeInfo &info : allNodes) {
+            m_nodeCache.insert(info.id, info);
+            childIds.append(info.id);
+          }
+          m_childrenCache.insert(p_nodeId, childIds);
+          nodeIt.value().childCount = childIds.size();
         }
-        m_childrenCache.insert(p_nodeId, childIds);
-        nodeIt.value().childCount = childIds.size();
+      }
+
+      // Re-add children
+      int newChildCount = m_childrenCache.value(p_nodeId).size();
+      if (newChildCount > 0) {
+        beginInsertRows(nodeIndex, 0, newChildCount - 1);
+        markNodeFetched(p_nodeId);
+        endInsertRows();
+      } else {
+        markNodeFetched(p_nodeId);
       }
     }
 
-    // Re-add children
-    int newChildCount = m_childrenCache.value(p_nodeId).size();
-    if (newChildCount > 0) {
-      beginInsertRows(nodeIndex, 0, newChildCount - 1);
-      markNodeFetched(p_nodeId);
-      endInsertRows();
-    } else {
-      markNodeFetched(p_nodeId);
-    }
+    // Notify data change for the node itself
+    emit dataChanged(nodeIndex, nodeIndex);
+
+    // Prefetch grandchildren so child folders show correct child count
+    prefetchChildrenOfChildren(nodeIndex);
+
+    emit nodeReloaded(p_nodeId);
   }
 
-  // Notify data change for the node itself
-  emit dataChanged(nodeIndex, nodeIndex);
-
-  // Prefetch grandchildren so child folders show correct child count
-  prefetchChildrenOfChildren(nodeIndex);
-
-  if (!missingIds.isEmpty()) {
-    emit missingNodesDetected(missingIds);
+  reportMissingNodes(missingIds);
+  deferGuard.dismiss();
+  --m_deferMissingDetectionDepth;
+  if (m_deferMissingDetectionDepth == 0 && !m_deferredMissingNodes.isEmpty()) {
+    const QList<NodeIdentifier> toEmit = std::move(m_deferredMissingNodes);
+    m_deferredMissingNodes.clear();
+    emit missingNodesDetected(toEmit);
   }
 }
 

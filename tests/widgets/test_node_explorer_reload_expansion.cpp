@@ -24,6 +24,7 @@
 #include <core/services/notebookcoreservice.h>
 #include <views/combinednodeexplorer.h>
 #include <views/inodeexplorer.h>
+#include <views/notebooknodeview.h>
 #include <views/twocolumnsnodeexplorer.h>
 
 #include <vxcore/vxcore.h>
@@ -52,6 +53,13 @@ private slots:
   void testExpansionSurvivesRowSortOrderChange();            // (g)
   void testImportedCollisionCanBeSelectedAfterReload_data();
   void testImportedCollisionCanBeSelectedAfterReload();
+  void testCombinedDeleteRootNotePreservesExpansion();
+  void testCombinedDeleteExpandedThreeLevelFolderPreservesSiblingAndDoesNotExpandCollapsed();
+  void testCombinedDeleteBatchMultiParentPreservesExpansion();
+  void testTwoColumnsDeleteRootNoteAndRootFolderPreservesExpansion();
+  void testInvalidIdReloadPreservesExpansion();
+  void testMissingNodePromptDuringReloadAndReplayPreservesExpansion();
+  void testCombinedDeleteRootNotePreservesExpansionUnderCollapsedAncestor();
 
 private:
   // Build a NodeIdentifier for the current test notebook at @p_relPath.
@@ -387,6 +395,264 @@ void TestNodeExplorerReloadExpansion::testImportedCollisionCanBeSelectedAfterRel
   QFile imported(m_notebookSvc->buildAbsolutePath(m_nbId, importedPath));
   QVERIFY(imported.open(QIODevice::ReadOnly));
   QCOMPARE(imported.readAll(), content);
+}
+
+void TestNodeExplorerReloadExpansion::testCombinedDeleteRootNotePreservesExpansion() {
+  QVERIFY(!m_notebookSvc->createFolder(m_nbId, QStringLiteral("A/Achild"), QStringLiteral("Deep"))
+               .isEmpty());
+  QVERIFY(
+      !m_notebookSvc->createFile(m_nbId, QStringLiteral("A/Achild/Deep"), QStringLiteral("d.md"))
+           .isEmpty());
+  QVERIFY(!m_notebookSvc->createFile(m_nbId, QString(), QStringLiteral("root_note.md")).isEmpty());
+
+  CombinedNodeExplorer explorer(*m_services);
+  explorer.setNotebookId(m_nbId);
+
+  NodeExplorerState pre;
+  pre.expandedFolders = {idFor(QStringLiteral("A")), idFor(QStringLiteral("B")),
+                         idFor(QStringLiteral("A/Achild")), idFor(QStringLiteral("A/Achild/Deep"))};
+  explorer.applyState(pre);
+
+  const auto expected = explorer.captureState().expandedFolders;
+  QCOMPARE(expected.size(), 4);
+  QVERIFY(!expected.contains(idFor(QStringLiteral("C"))));
+
+  explorer.handleDeleteConfirmed({idFor(QStringLiteral("root_note.md"))}, false);
+
+  const auto post = explorer.captureState().expandedFolders;
+  QCOMPARE(post, expected);
+  QVERIFY(!explorer.getNodeInfo(idFor(QStringLiteral("root_note.md"))).isValid());
+}
+
+void TestNodeExplorerReloadExpansion::
+    testCombinedDeleteExpandedThreeLevelFolderPreservesSiblingAndDoesNotExpandCollapsed() {
+  QVERIFY(!m_notebookSvc->createFolder(m_nbId, QStringLiteral("A/Achild"), QStringLiteral("Deep"))
+               .isEmpty());
+  QVERIFY(
+      !m_notebookSvc->createFile(m_nbId, QStringLiteral("A/Achild/Deep"), QStringLiteral("d.md"))
+           .isEmpty());
+
+  CombinedNodeExplorer explorer(*m_services);
+  explorer.setNotebookId(m_nbId);
+
+  // Expand 3 levels under A and sibling B; leave sibling C collapsed.
+  NodeExplorerState pre;
+  pre.expandedFolders = {idFor(QStringLiteral("A")), idFor(QStringLiteral("B")),
+                         idFor(QStringLiteral("A/Achild")), idFor(QStringLiteral("A/Achild/Deep"))};
+  explorer.applyState(pre);
+
+  explorer.handleDeleteConfirmed({idFor(QStringLiteral("A"))}, false);
+
+  const auto post = explorer.captureState().expandedFolders;
+  const QList<NodeIdentifier> expected = {idFor(QStringLiteral("B"))};
+  QCOMPARE(post, expected);
+}
+
+void TestNodeExplorerReloadExpansion::testCombinedDeleteBatchMultiParentPreservesExpansion() {
+  QVERIFY(!m_notebookSvc->createFile(m_nbId, QString(), QStringLiteral("root_note.md")).isEmpty());
+
+  CombinedNodeExplorer explorer(*m_services);
+  explorer.setNotebookId(m_nbId);
+
+  NodeExplorerState pre;
+  pre.expandedFolders = {idFor(QStringLiteral("A")), idFor(QStringLiteral("B")),
+                         idFor(QStringLiteral("A/Achild"))};
+  explorer.applyState(pre);
+
+  const auto expected = explorer.captureState().expandedFolders;
+  QCOMPARE(expected.size(), 3);
+
+  explorer.handleDeleteConfirmed(
+      {idFor(QStringLiteral("root_note.md")), idFor(QStringLiteral("B/note1.md"))}, false);
+
+  QCOMPARE(explorer.captureState().expandedFolders, expected);
+  QVERIFY(!explorer.getNodeInfo(idFor(QStringLiteral("root_note.md"))).isValid());
+  QVERIFY(!explorer.getNodeInfo(idFor(QStringLiteral("B/note1.md"))).isValid());
+}
+
+void TestNodeExplorerReloadExpansion::
+    testTwoColumnsDeleteRootNoteAndRootFolderPreservesExpansion() {
+  QVERIFY(!m_notebookSvc->createFile(m_nbId, QString(), QStringLiteral("root_note.md")).isEmpty());
+
+  TwoColumnsNodeExplorer explorer(*m_services);
+  explorer.setNotebookId(m_nbId);
+
+  NodeExplorerState pre;
+  pre.expandedFolders = {idFor(QStringLiteral("A")), idFor(QStringLiteral("B")),
+                         idFor(QStringLiteral("A/Achild"))};
+  pre.displayRootId = rootId();
+  explorer.applyState(pre);
+
+  const auto beforeNoteDelete = explorer.captureState().expandedFolders;
+  QCOMPARE(beforeNoteDelete.size(), 3);
+
+  explorer.handleDeleteConfirmed({idFor(QStringLiteral("root_note.md"))}, false);
+  QCOMPARE(explorer.captureState().expandedFolders, beforeNoteDelete);
+
+  explorer.handleDeleteConfirmed({idFor(QStringLiteral("A"))}, false);
+  const QList<NodeIdentifier> expectedAfterFolderDelete = {idFor(QStringLiteral("B"))};
+  QCOMPARE(explorer.captureState().expandedFolders, expectedAfterFolderDelete);
+}
+
+void TestNodeExplorerReloadExpansion::testInvalidIdReloadPreservesExpansion() {
+  {
+    CombinedNodeExplorer explorer(*m_services);
+    explorer.setNotebookId(m_nbId);
+
+    NodeExplorerState pre;
+    pre.expandedFolders = {idFor(QStringLiteral("A")), idFor(QStringLiteral("B")),
+                           idFor(QStringLiteral("A/Achild"))};
+    explorer.applyState(pre);
+    const auto expected = explorer.captureState().expandedFolders;
+    QCOMPARE(expected.size(), 3);
+
+    explorer.reloadNode(NodeIdentifier());
+    QCOMPARE(explorer.captureState().expandedFolders, expected);
+  }
+  {
+    TwoColumnsNodeExplorer explorer(*m_services);
+    explorer.setNotebookId(m_nbId);
+
+    NodeExplorerState pre;
+    pre.expandedFolders = {idFor(QStringLiteral("A")), idFor(QStringLiteral("B")),
+                           idFor(QStringLiteral("A/Achild"))};
+    explorer.applyState(pre);
+    const auto expected = explorer.captureState().expandedFolders;
+    QCOMPARE(expected.size(), 3);
+
+    explorer.reloadNode(NodeIdentifier(), /*p_isFolder=*/true);
+    QCOMPARE(explorer.captureState().expandedFolders, expected);
+  }
+}
+
+void TestNodeExplorerReloadExpansion::
+    testMissingNodePromptDuringReloadAndReplayPreservesExpansion() {
+  QVERIFY(!m_notebookSvc->createFile(m_nbId, QString(), QStringLiteral("root_note.md")).isEmpty());
+  QVERIFY(
+      !m_notebookSvc->createFile(m_nbId, QString(), QStringLiteral("phantom_root.md")).isEmpty());
+  QVERIFY(!m_notebookSvc->createFile(m_nbId, QStringLiteral("B"), QStringLiteral("note_b2.md"))
+               .isEmpty());
+
+  CombinedNodeExplorer explorer(*m_services);
+  explorer.setNotebookId(m_nbId);
+
+  NodeExplorerState pre;
+  pre.expandedFolders = {idFor(QStringLiteral("A")), idFor(QStringLiteral("B")),
+                         idFor(QStringLiteral("A/Achild"))};
+  explorer.applyState(pre);
+
+  const auto expected = explorer.captureState().expandedFolders;
+  QCOMPARE(expected.size(), 3);
+
+  int promptCount = 0;
+  QList<NodeIdentifier> expandedWhenPrompted;
+  connect(&explorer, &INodeExplorer::missingNodeRemovalRequested, this,
+          [&](const QList<NodeIdentifier> &p_missingIds) {
+            ++promptCount;
+            expandedWhenPrompted = explorer.captureState().expandedFolders;
+            explorer.handleMissingRemovalConfirmed(p_missingIds);
+          });
+
+  // 1. Missing indexed file in root: deleting root_note.md reloads root, which
+  // restores expansion before missingNodeRemovalRequested fires, and confirming
+  // removal re-enters reloadNode(root) while keeping all surviving expansion.
+  const QString phantomRootAbs =
+      m_notebookSvc->buildAbsolutePath(m_nbId, QStringLiteral("phantom_root.md"));
+  QVERIFY(QFile::remove(phantomRootAbs));
+
+  explorer.handleDeleteConfirmed({idFor(QStringLiteral("root_note.md"))}, false);
+
+  QCOMPARE(promptCount, 1);
+  QCOMPARE(expandedWhenPrompted, expected);
+  QCOMPARE(explorer.captureState().expandedFolders, expected);
+  QVERIFY(!explorer.getNodeInfo(idFor(QStringLiteral("phantom_root.md"))).isValid());
+
+  // 2. Missing indexed file in subfolder B: deleting B/note_b2.md reloads B,
+  // prompts for B/note1.md with full expansion intact, and keeps expansion
+  // after handleMissingRemovalConfirmed reloads B.
+  const QString note1Abs = m_notebookSvc->buildAbsolutePath(m_nbId, QStringLiteral("B/note1.md"));
+  QVERIFY(QFile::remove(note1Abs));
+
+  promptCount = 0;
+  expandedWhenPrompted.clear();
+  explorer.handleDeleteConfirmed({idFor(QStringLiteral("B/note_b2.md"))}, false);
+
+  QCOMPARE(promptCount, 1);
+  QCOMPARE(expandedWhenPrompted, expected);
+  QCOMPARE(explorer.captureState().expandedFolders, expected);
+  QVERIFY(!explorer.getNodeInfo(idFor(QStringLiteral("B/note1.md"))).isValid());
+
+  // 3. Invalid-ID reload (full model reset) with missing root file:
+  // replay-time fetchMore(root) must defer missingNodesDetected until
+  // expansion is restored, and confirming removal must keep expansion intact.
+  QVERIFY(
+      !m_notebookSvc->createFile(m_nbId, QString(), QStringLiteral("phantom_root2.md")).isEmpty());
+  explorer.reloadNode(rootId());
+  const QString phantomRoot2Abs =
+      m_notebookSvc->buildAbsolutePath(m_nbId, QStringLiteral("phantom_root2.md"));
+  QVERIFY(QFile::remove(phantomRoot2Abs));
+
+  promptCount = 0;
+  expandedWhenPrompted.clear();
+  explorer.reloadNode(NodeIdentifier());
+
+  QCOMPARE(promptCount, 1);
+  QCOMPARE(expandedWhenPrompted, expected);
+  QCOMPARE(explorer.captureState().expandedFolders, expected);
+  QVERIFY(!explorer.getNodeInfo(idFor(QStringLiteral("phantom_root2.md"))).isValid());
+}
+
+void TestNodeExplorerReloadExpansion::
+    testCombinedDeleteRootNotePreservesExpansionUnderCollapsedAncestor() {
+  QVERIFY(!m_notebookSvc->createFolder(m_nbId, QStringLiteral("A/Achild"), QStringLiteral("Deep"))
+               .isEmpty());
+  QVERIFY(
+      !m_notebookSvc->createFile(m_nbId, QStringLiteral("A/Achild/Deep"), QStringLiteral("d.md"))
+           .isEmpty());
+  QVERIFY(!m_notebookSvc->createFile(m_nbId, QString(), QStringLiteral("root_note.md")).isEmpty());
+
+  CombinedNodeExplorer explorer(*m_services);
+  explorer.setNotebookId(m_nbId);
+
+  NodeExplorerState pre;
+  pre.expandedFolders = {idFor(QStringLiteral("A")), idFor(QStringLiteral("B")),
+                         idFor(QStringLiteral("A/Achild")), idFor(QStringLiteral("A/Achild/Deep"))};
+  explorer.applyState(pre);
+
+  auto *view = explorer.findChild<NotebookNodeView *>();
+  QVERIFY(view != nullptr);
+
+  // Collapse A while leaving A/Achild and A/Achild/Deep expanded underneath.
+  auto findIndexByName = [&](const QString &p_name) {
+    auto *m = view->model();
+    for (int row = 0; row < m->rowCount(); ++row) {
+      QModelIndex idx = m->index(row, 0);
+      if (idx.data(Qt::DisplayRole).toString() == p_name) {
+        return idx;
+      }
+    }
+    return QModelIndex();
+  };
+  QModelIndex idxA = findIndexByName(QStringLiteral("A"));
+  QVERIFY(idxA.isValid());
+  view->collapse(idxA);
+
+  const QList<NodeIdentifier> visibleBefore = {idFor(QStringLiteral("B"))};
+  QCOMPARE(explorer.captureState().expandedFolders, visibleBefore);
+
+  // Delete root note: A must remain collapsed, B remains expanded.
+  explorer.handleDeleteConfirmed({idFor(QStringLiteral("root_note.md"))}, false);
+  QCOMPARE(explorer.captureState().expandedFolders, visibleBefore);
+
+  // Re-expanding A must reveal A/Achild and A/Achild/Deep still expanded.
+  idxA = findIndexByName(QStringLiteral("A"));
+  QVERIFY(idxA.isValid());
+  view->expand(idxA);
+
+  const QList<NodeIdentifier> expectedAfterReopen = {
+      idFor(QStringLiteral("A")), idFor(QStringLiteral("B")), idFor(QStringLiteral("A/Achild")),
+      idFor(QStringLiteral("A/Achild/Deep"))};
+  QCOMPARE(explorer.captureState().expandedFolders, expectedAfterReopen);
 }
 
 } // namespace tests

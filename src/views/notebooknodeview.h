@@ -22,6 +22,8 @@ public:
   explicit NotebookNodeView(QWidget *p_parent = nullptr);
   ~NotebookNodeView() override;
 
+  void setModel(QAbstractItemModel *p_model) override;
+
   // Set the controller that handles user actions
   void setController(NotebookNodeController *p_controller);
   NotebookNodeController *controller() const;
@@ -86,6 +88,9 @@ private:
 
   // Setup initial configuration
   void setupView();
+  void bindModelReloadSignals();
+  QList<NodeIdentifier> captureLoadedExpandedFolders() const;
+  void replayLoadedExpandedFolders(const QList<NodeIdentifier> &p_folders);
 
   NotebookNodeController *m_controller = nullptr;
 
@@ -94,6 +99,14 @@ private:
   // when the controller is swapped/cleared. The slot reloads the affected
   // parent in the model so the new on-disk order surfaces in the view.
   QMetaObject::Connection m_reorderedConn;
+
+  QMetaObject::Connection m_sourceModelChangedConn;
+  QMetaObject::Connection m_aboutToReloadConn;
+  QMetaObject::Connection m_nodeReloadedConn;
+  int m_reloadDepth = 0;
+  bool m_replayingReloadExpansion = false;
+  bool m_replayNeedsRestart = false;
+  QList<NodeIdentifier> m_savedExpandedForReload;
 };
 
 } // namespace vnotex

@@ -92,6 +92,8 @@ public:
 signals:
   void notebookChanged();
   void errorOccurred(const QString &p_title, const QString &p_message);
+  void aboutToReloadNode(const NodeIdentifier &p_nodeId);
+  void nodeReloaded(const NodeIdentifier &p_nodeId);
 
   // Emitted when a folder listing observes indexed nodes whose content is
   // missing on disk (bundled notebooks). Carries the folder's own id when the
@@ -112,6 +114,7 @@ private:
                                   const NodeIdentifier &p_parentId) const;
   QVector<NodeInfo> parseExternalNodesFromJson(const QJsonObject &p_json,
                                                const NodeIdentifier &p_parentId) const;
+  void reportMissingNodes(const QList<NodeIdentifier> &p_missingIds);
   NodeInfo parseNodeInfo(const FolderEntry &p_entry, const NodeIdentifier &p_parentId) const;
 
   ServiceLocator &m_services;
@@ -124,6 +127,8 @@ private:
   mutable QHash<quintptr, NodeIdentifier> m_indexIdLookup;
   mutable quintptr m_nextIndexId = 1;
   bool m_externalNodesVisible = false;
+  int m_deferMissingDetectionDepth = 0;
+  QList<NodeIdentifier> m_deferredMissingNodes;
 };
 
 } // namespace vnotex
