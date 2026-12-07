@@ -32,6 +32,7 @@ public:
   TodoEditor *getTodoEditor() const { return m_todoEditor; }
 
   void setMode(ViewWindowMode p_mode) override;
+  bool aboutToClose(bool p_force) override;
   bool navigateToSourcePosition(const SourcePosition &p_position) override;
   void fetchNavigationTargets(NavigationTargetsCallback p_callback) override;
   QString getLatestContent() const override;
@@ -88,6 +89,10 @@ private:
   void confirmAndOpenExternalUrl(const QUrl &p_url);
   void setupToolBar();
   void updateToolBarState();
+  void clearPendingAnchor();
+  bool applyPendingAnchor();
+  void finalizeBufferNoteLinks();
+  bool isLastWindowForBuffer() const;
 
   BufferService *m_buffers = nullptr;
   TodoViewWindowController *m_controller = nullptr;
@@ -102,6 +107,10 @@ private:
   QTimer *m_dayTimer = nullptr;
   QString m_boundBufferId;
   quint64 m_boundGeneration = 0;
+  QString m_pendingAnchor;
+  QString m_pendingAnchorBufferId;
+  quint64 m_pendingAnchorGeneration = 0;
+  bool m_pendingAnchorApplied = false;
   QString m_originalSource;
   QString m_originalNormalizedSource;
   quint64 m_snapshotWriterToken = 0;

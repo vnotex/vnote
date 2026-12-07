@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUuid>
 
@@ -22,6 +23,7 @@
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/notelinkservice.h>
+#include <core/tododocument.h>
 #include <notelinkextractors.h>
 #include <vxcore/vxcore.h>
 
@@ -35,6 +37,7 @@ private slots:
   void cleanup();
   void mindMapAndEmindTrackNodesOrphansAndDuplicates();
   void typstTracksUnicodeEscapedEncodedAndFailsClosedOnSyntaxError();
+  void todoTracksTaskNoteLinksGraphAndFailsClosed();
 
 private:
   QTemporaryDir m_dir;
@@ -225,6 +228,146 @@ void TestNoteLinkExtractors::typstTracksUnicodeEscapedEncodedAndFailsClosedOnSyn
   const auto preserved = m_links->bindings(typBuf, &error);
   QVERIFY2(error.isEmpty(), qPrintable(error));
   QCOMPARE(preserved.size(), 2);
+}
+
+void TestNoteLinkExtractors::todoTracksTaskNoteLinksGraphAndFailsClosed() {
+  const auto specId = m_notebooks->createFile(m_notebook, QString(), QStringLiteral("spec.md"));
+  const auto todoId = m_notebooks->createFile(m_notebook, QString(), QStringLiteral("tasks.todo"));
+  QVERIFY(!specId.isEmpty());
+  QVERIFY(!todoId.isEmpty());
+
+  const QByteArray todoSource = "<!-- todo: {\"version\":1} -->\n\n"
+                                "## Work\n"
+                                "<!-- todo-list: {\"id\":\"list-work\"} -->\n\n"
+                                "> List description [IgnoredDesc](target.md)\n\n"
+                                "- [ ] Review design\n"
+                                "  <!-- todo-item: {\"id\":\"t1\"} -->\n"
+                                "  > See [Design](target.md#arch) and [Again](target.md#arch).\n"
+                                "  > Also [Spec][s], `[Code](target.md)`, and ![Img](target.md).\n"
+                                "  >\n"
+                                "  > [s]: spec.md\n\n"
+                                "- [ ] [TitleLink](target.md)\n"
+                                "  <!-- todo-item: {\"id\":\"t4\"} -->\n\n"
+                                "## Home\n"
+                                "<!-- todo-list: {\"id\":\"list-home\"} -->\n\n"
+                                "- [ ] Follow up\n"
+                                "  <!-- todo-item: {\"id\":\"t2\"} -->\n"
+                                "  > Re-read [Design2](target.md#arch).\n\n"
+                                "- [ ] Legacy task\n"
+                                "  > Old note [Legacy](target.md).\n";
+
+  auto todoBuf = m_buffers->openBuffer({m_notebook, QStringLiteral("tasks.todo")});
+  QVERIFY(m_links->supports(todoBuf));
+  QVERIFY(todoBuf.setContentRaw(todoSource));
+  QVERIFY(m_buffers->saveBuffer(todoBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(todoBuf.id()), 5000);
+  QVERIFY(m_links->syncBufferLinks(todoBuf));
+
+  QString error;
+  const auto targetRows = m_links->links(m_targetId, true, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(targetRows.size(), 3);
+
+  const auto specRows = m_links->links(specId, true, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(specRows.size(), 1);
+  QCOMPARE(specRows.first().nodeId, QStringLiteral("id:t1"));
+  QCOMPARE(specRows.first().context, QStringLiteral("Review design"));
+
+  NoteLinkRow legacyRow;
+  QStringList contexts;
+  for (const auto &row : targetRows) {
+    contexts.append(row.context);
+    if (row.context == QStringLiteral("Legacy task")) {
+      legacyRow = row;
+    }
+  }
+  QVERIFY(contexts.contains(QStringLiteral("Review design")));
+  QVERIFY(contexts.contains(QStringLiteral("Follow up")));
+  QVERIFY(contexts.contains(QStringLiteral("Legacy task")));
+  QVERIFY(legacyRow.nodeId.startsWith(QStringLiteral("source:")));
+  QVERIFY(legacyRow.nodeId.count(QLatin1Char(':')) >= 2);
+
+  // Unchanged ID-less task anchor resolves to Legacy task in TodoDocument.
+  const auto parsedDoc = TodoDocument::parse(QString::fromUtf8(todoSource));
+  QVERIFY(parsedDoc.isValid());
+  const TodoList *foundList = nullptr;
+  const TodoItem *foundItem = parsedDoc.findItemByAnchor(legacyRow.nodeId, &foundList);
+  QVERIFY(foundItem && foundList);
+  QCOMPARE(foundItem->m_fields.m_title, QStringLiteral("Legacy task"));
+
+  // GraphViewWindowController renders task titles with distinct occurrence IDs.
+  GraphViewWindowController graph(m_services, m_targetId);
+  graph.setVisible(true);
+  QTRY_VERIFY_WITH_TIMEOUT(!graph.projection().isEmpty(), 5000);
+  const auto json = QJsonDocument::fromJson(graph.projection()).object();
+  const auto crossLinks = json.value(QStringLiteral("crossLinks")).toArray();
+  QCOMPARE(crossLinks.size(), 1);
+  const auto linkId = crossLinks.first().toObject().value(QStringLiteral("id")).toString();
+  const auto occs = graph.occurrencesForLink(linkId);
+  QCOMPARE(occs.size(), 3);
+  QSet<QString> occIds(occs.begin(), occs.end());
+  QCOMPARE(occIds.size(), 3);
+  QStringList occTexts;
+  for (const auto &occId : occs) {
+    occTexts.append(graph.occurrenceText(occId));
+  }
+  QVERIFY(occTexts.contains(QStringLiteral("Review design")));
+  QVERIFY(occTexts.contains(QStringLiteral("Follow up")));
+  QVERIFY(occTexts.contains(QStringLiteral("Legacy task")));
+
+  // Replacing an ID-less task at the same offset with a different task linking to the same URL
+  // must invalidate the old occurrence anchor so activation rejects it instead of revealing the
+  // wrong task.
+  QByteArray replacedSource = todoSource;
+  replacedSource.replace("- [ ] Legacy task\n  > Old note [Legacy](target.md).\n",
+                         "- [ ] Other task!\n  > New note [Other](target.md).\n");
+  QVERIFY(replacedSource != todoSource);
+  QVERIFY(todoBuf.setContentRaw(replacedSource));
+  QVERIFY(m_buffers->saveBuffer(todoBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(todoBuf.id()), 5000);
+  QVERIFY(m_links->syncBufferLinks(todoBuf));
+
+  const auto replacedDoc = TodoDocument::parse(QString::fromUtf8(replacedSource));
+  QVERIFY(replacedDoc.isValid());
+  QCOMPARE(replacedDoc.findItemByAnchor(legacyRow.nodeId), nullptr);
+
+  NoteLinkController controller(m_services);
+  QSignalSpy statusSpy(&controller, &NoteLinkController::statusMessage);
+  controller.activate(m_targetId, legacyRow, true);
+  QCOMPARE(statusSpy.count(), 1);
+
+  // Rename target.md and reuse the old path; registered target.md#arch still resolves to
+  // m_targetId.
+  QVERIFY(
+      m_notebooks->renameFile(m_notebook, QStringLiteral("target.md"), QStringLiteral("moved.md")));
+  const auto imposterId =
+      m_notebooks->createFile(m_notebook, QString(), QStringLiteral("target.md"));
+  QVERIFY(!imposterId.isEmpty());
+  bool registered = false;
+  const auto loc = m_links->resolveLink(todoBuf, QStringLiteral("target.md#arch"), &registered);
+  QVERIFY(registered);
+  QCOMPARE(loc.status, NoteLinkStatus::Unique);
+  QCOMPARE(loc.targetId, m_targetId);
+  QCOMPARE(loc.node.relativePath, QStringLiteral("moved.md"));
+
+  // Invalid TODO syntax fails closed during sync and preserves persisted bindings.
+  QVERIFY(todoBuf.setContentRaw("Not a valid todo block\n"));
+  QVERIFY(m_buffers->saveBuffer(todoBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(todoBuf.id()), 5000);
+  QVERIFY(!m_links->syncBufferLinks(todoBuf));
+  const auto preserved = m_links->bindings(todoBuf, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(preserved.size(), 3);
+
+  // Empty TODO document is valid and clears bindings.
+  QVERIFY(todoBuf.setContentRaw(QByteArray()));
+  QVERIFY(m_buffers->saveBuffer(todoBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(todoBuf.id()), 5000);
+  QVERIFY(m_links->syncBufferLinks(todoBuf));
+  const auto cleared = m_links->bindings(todoBuf, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QVERIFY(cleared.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestNoteLinkExtractors)

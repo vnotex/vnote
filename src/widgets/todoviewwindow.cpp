@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHideEvent>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QListView>
 #include <QPointer>
@@ -27,6 +29,8 @@
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notelinkservice.h>
+#include <core/services/workspacecoreservice.h>
 #include <gui/utils/externallinkconfirmation.h>
 #include <utils/urlutils.h>
 #include <vtextedit/textutils.h>
@@ -181,6 +185,15 @@ TodoViewWindow::~TodoViewWindow() {
   }
 }
 
+bool TodoViewWindow::aboutToClose(bool p_force) {
+  clearPendingAnchor();
+  const bool accepted = ViewWindow2::aboutToClose(p_force);
+  if (accepted) {
+    finalizeBufferNoteLinks();
+  }
+  return accepted;
+}
+
 void TodoViewWindow::registerSnapshotWriter() {
   if (!m_buffers)
     return;
@@ -222,6 +235,8 @@ void TodoViewWindow::requestSourceRefresh() const {
           // own publication must not replace a newer local draft with older bytes.
           window->m_refreshPending = false;
           window->m_waitingForSource = false;
+          window->applyPendingAnchor();
+          window->m_pendingAnchorApplied = false;
         } else if (publication.busy) {
           window->m_waitingForSource = true;
           // Completion/queue-state notification wakes us; never poll raw core data.
@@ -247,6 +262,7 @@ void TodoViewWindow::syncEditorFromBuffer() {
   NoteOpenTrace perf("todo.load_source", true);
   if (!m_buffers)
     return;
+  m_pendingAnchorApplied = false;
   const auto before = m_buffers->snapshotPublication(m_boundBufferId, m_snapshotWriterToken);
   perf.checkpoint("publication_snapshot_done");
   // Focus can return after our worker publishes but before its GUI notifications.
@@ -254,6 +270,7 @@ void TodoViewWindow::syncEditorFromBuffer() {
   if (reconcileBufferRevision()) {
     m_lastKnownRevision = m_sourceBufferRevision;
     updateEditability();
+    m_pendingAnchorApplied = applyPendingAnchor();
     return;
   }
   perf.checkpoint("revision_reconciliation_done");
@@ -321,6 +338,7 @@ void TodoViewWindow::syncEditorFromBuffer() {
   updateDiagnostics();
   perf.checkpoint("diagnostics_done");
   updateEditability();
+  m_pendingAnchorApplied = applyPendingAnchor();
 }
 
 bool TodoViewWindow::reconcileBufferRevision() const {
@@ -617,6 +635,10 @@ ViewWindow2::ViewPositionState TodoViewWindow::capturePositionState() const {
 }
 
 void TodoViewWindow::restorePositionState(const ViewPositionState &p_state) {
+  if (m_pendingAnchorApplied) {
+    m_pendingAnchorApplied = false;
+    return;
+  }
   if (auto *tasks = taskView(m_todoEditor); tasks && p_state.m_scrollValue >= 0) {
     auto *bar = tasks->verticalScrollBar();
     const int value =
@@ -628,6 +650,7 @@ void TodoViewWindow::restorePositionState(const ViewPositionState &p_state) {
 }
 
 bool TodoViewWindow::navigateToSourcePosition(const SourcePosition &p_position) {
+  clearPendingAnchor();
   if (!m_sourceAvailable || !m_controller->getDocument().isValid()) {
     return false;
   }
@@ -677,6 +700,21 @@ void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
     m_bindingBuffer = false;
     setMode(p_settings.m_mode);
   }
+  clearPendingAnchor();
+  if (!p_settings.m_anchor.isEmpty()) {
+    if (m_sourceAvailable && reconcileBufferRevision()) {
+      if (m_controller->revealTask(p_settings.m_anchor)) {
+        m_todoEditor->focusTasks(true);
+      }
+    } else if (m_buffers && !m_boundBufferId.isEmpty() &&
+               m_buffers->snapshotPublication(m_boundBufferId, m_snapshotWriterToken).live) {
+      m_pendingAnchor = p_settings.m_anchor;
+      m_pendingAnchorBufferId = m_boundBufferId;
+      m_pendingAnchorGeneration = getBufferGeneration();
+      requestSourceRefresh();
+    }
+    return;
+  }
   if (p_settings.m_sourcePosition.isValid()) {
     navigateToSourcePosition(p_settings.m_sourcePosition);
     return;
@@ -702,6 +740,7 @@ void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
 }
 
 bool TodoViewWindow::navigateToSourceOffset(int p_position) {
+  clearPendingAnchor();
   if (p_position < 0) {
     return false;
   }
@@ -711,21 +750,20 @@ bool TodoViewWindow::navigateToSourceOffset(int p_position) {
       continue;
     }
     QString itemKey;
-    bool completed = false;
     for (const auto &item : list.m_items) {
       if (p_position >= item.m_range.m_start && p_position < item.m_range.m_end) {
         itemKey = item.m_key;
-        completed = item.m_fields.m_checked;
         break;
       }
+    }
+    if (!itemKey.isEmpty() && m_controller->revealTask(itemKey)) {
+      m_todoEditor->focusTasks(true);
+      return true;
     }
     m_controller->setView(TodoViewKind::List, list.m_key);
     m_controller->setSearch(QString());
     m_controller->setTagFilter(QString());
-    if (completed) {
-      m_controller->setCompletedExpanded(true);
-    }
-    m_controller->setSelectedItemKey(itemKey);
+    m_controller->setSelectedItemKey(QString());
     m_todoEditor->focusTasks(true);
     return true;
   }
@@ -753,6 +791,8 @@ void TodoViewWindow::prepareBufferReplacement() {
 }
 
 void TodoViewWindow::releaseBufferResources() {
+  clearPendingAnchor();
+  finalizeBufferNoteLinks();
   m_loading = true;
   if (m_buffers)
     m_buffers->revokeSnapshotWriter(m_snapshotWriterToken);
@@ -780,6 +820,58 @@ void TodoViewWindow::bindBufferResources() {
   registerSnapshotWriter();
   updateNoteDocumentContext();
   updateToolBarState();
+}
+
+void TodoViewWindow::clearPendingAnchor() {
+  m_pendingAnchor.clear();
+  m_pendingAnchorBufferId.clear();
+  m_pendingAnchorGeneration = 0;
+  m_pendingAnchorApplied = false;
+}
+
+bool TodoViewWindow::applyPendingAnchor() {
+  if (m_pendingAnchor.isEmpty() || !m_sourceAvailable ||
+      m_pendingAnchorBufferId != m_boundBufferId ||
+      m_pendingAnchorGeneration != getBufferGeneration()) {
+    return false;
+  }
+  const QString anchor = m_pendingAnchor;
+  clearPendingAnchor();
+  if (m_controller->revealTask(anchor)) {
+    m_todoEditor->focusTasks(true);
+    return true;
+  }
+  return false;
+}
+
+void TodoViewWindow::finalizeBufferNoteLinks() {
+  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
+    return;
+  }
+  if (auto *links = getServices().get<NoteLinkService>()) {
+    links->syncBufferLinks(getBuffer());
+  }
+}
+
+bool TodoViewWindow::isLastWindowForBuffer() const {
+  auto *wsSvc = getServices().get<WorkspaceCoreService>();
+  if (!wsSvc || !getBuffer().isValid()) {
+    return true;
+  }
+  const auto bufferId = getBuffer().id();
+  if (bufferId.isEmpty()) {
+    return true;
+  }
+  int count = 0;
+  for (const auto &workspaceValue : wsSvc->listWorkspaces()) {
+    const auto bufferIds = workspaceValue.toObject().value(QStringLiteral("bufferIds")).toArray();
+    for (const auto &bufferIdValue : bufferIds) {
+      if (bufferIdValue.toString() == bufferId && ++count > 1) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 void TodoViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {

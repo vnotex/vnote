@@ -2,6 +2,7 @@
 
 #include <QBitArray>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -1060,6 +1061,63 @@ const TodoItem *TodoDocument::findItem(const QString &p_key, const TodoList **p_
     }
   }
   return nullptr;
+}
+
+namespace {
+QByteArray normalizedAnchorPayload(QString p_text) {
+  p_text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+  p_text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+  p_text.replace(QChar::LineSeparator, QLatin1Char('\n'));
+  p_text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+  p_text.replace(QChar(0x00A0), QLatin1Char(' '));
+  return p_text.toUtf8();
+}
+} // namespace
+
+QString TodoDocument::taskLinkAnchor(const TodoDocument &p_document, const TodoItem &p_item) {
+  if (!p_item.m_id.isEmpty()) {
+    return p_item.m_key;
+  }
+  const auto hash =
+      QCryptographicHash::hash(normalizedAnchorPayload(p_document.text(p_item.m_range)),
+                               QCryptographicHash::Sha256)
+          .toHex();
+  return p_item.m_key + QLatin1Char(':') + QString::fromLatin1(hash);
+}
+
+const TodoItem *TodoDocument::findItemByAnchor(const QString &p_anchor,
+                                               const TodoList **p_list) const {
+  if (p_list) {
+    *p_list = nullptr;
+  }
+  if (p_anchor.isEmpty()) {
+    return nullptr;
+  }
+  static constexpr QLatin1StringView c_sourcePrefix{"source:"};
+  if (p_anchor.startsWith(c_sourcePrefix)) {
+    const int secondColon = int(p_anchor.indexOf(QLatin1Char(':'), c_sourcePrefix.size()));
+    if (secondColon > c_sourcePrefix.size()) {
+      const QString key = p_anchor.left(secondColon);
+      const QString expectedHash = p_anchor.mid(secondColon + 1);
+      const TodoList *list = nullptr;
+      const TodoItem *item = findItem(key, &list);
+      if (!item || !item->m_id.isEmpty()) {
+        return nullptr;
+      }
+      const auto actualHash =
+          QString::fromLatin1(QCryptographicHash::hash(normalizedAnchorPayload(text(item->m_range)),
+                                                       QCryptographicHash::Sha256)
+                                  .toHex());
+      if (actualHash != expectedHash) {
+        return nullptr;
+      }
+      if (p_list) {
+        *p_list = list;
+      }
+      return item;
+    }
+  }
+  return findItem(p_anchor, p_list);
 }
 
 QString TodoDocument::text(const TodoSourceRange &p_range) const {

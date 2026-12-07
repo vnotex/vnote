@@ -726,6 +726,28 @@ void TodoViewWindowController::setSelectedItemKey(const QString &p_key) {
   emit selectionChanged();
 }
 
+bool TodoViewWindowController::revealTask(const QString &p_anchor) {
+  if (!m_snapshot.isValid() || p_anchor.isEmpty()) {
+    return false;
+  }
+  const TodoList *list = nullptr;
+  const TodoItem *item = m_snapshot.findItemByAnchor(p_anchor, &list);
+  if (!item || !list) {
+    return false;
+  }
+  const QString listKey = list->m_key;
+  const QString itemKey = item->m_key;
+  const bool completed = item->m_fields.m_checked;
+  setView(TodoViewKind::List, listKey);
+  setSearch(QString());
+  setTagFilter(QString());
+  if (completed) {
+    setCompletedExpanded(true);
+  }
+  setSelectedItemKey(itemKey);
+  return true;
+}
+
 void TodoViewWindowController::setView(TodoViewKind p_view, const QString &p_listKey) {
   const auto *defaultList = m_snapshot.defaultTaskList();
   const auto *list = p_view == TodoViewKind::Tasks  ? defaultList

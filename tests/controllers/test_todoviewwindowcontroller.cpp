@@ -188,6 +188,7 @@ private slots:
   void coincidentEofInsertions();
   void reportViewBucketsAndExpansion();
   void exportCurrentViewMarkdownAndHtml();
+  void revealTaskByPersistedAndValidatedAnchor();
 
 private:
   bool load(const QString &p_source, bool p_readOnly = false);
@@ -3778,6 +3779,49 @@ void TestTodoViewWindowController::exportCurrentViewMarkdownAndHtml() {
   QVERIFY(undatedReportMd.contains(QStringLiteral("## Today\n")));
   QVERIFY(undatedReportMd.contains(QStringLiteral("## Yesterday\n")));
   QVERIFY(undatedReportMd.contains(QStringLiteral("## Last 7 Days\n")));
+}
+
+void TestTodoViewWindowController::revealTaskByPersistedAndValidatedAnchor() {
+  const QString source = projectionSource() + QStringLiteral("\n- [ ] Legacy idless\n");
+  QVERIFY(load(source));
+
+  // Switch away from Work, apply search + tag filter, and collapse completed tasks.
+  m_controller->setView(TodoViewKind::List, key("home"));
+  m_controller->setSearch(QStringLiteral("alpha"));
+  m_controller->setTagFilter(QStringLiteral("work"));
+  m_controller->setCompletedExpanded(false);
+
+  // Reveal completed task in Work by persisted ID.
+  QVERIFY(m_controller->revealTask(key("c")));
+  QCOMPARE(m_controller->getProjection().m_view, TodoViewKind::List);
+  QCOMPARE(m_controller->getProjection().m_listKey, key("work"));
+  QVERIFY(m_controller->getProjection().m_search.isEmpty());
+  QVERIFY(m_controller->getProjection().m_tag.isEmpty());
+  QVERIFY(m_controller->getProjection().m_completedExpanded);
+  QCOMPARE(m_controller->getSelectedItemKey(), key("c"));
+
+  // Reveal ID-less task by validated anchor.
+  const auto &doc = m_controller->getDocument();
+  const TodoItem *idless = nullptr;
+  for (const auto &l : doc.m_lists) {
+    for (const auto &it : l.m_items) {
+      if (it.m_fields.m_title == QStringLiteral("Legacy idless")) {
+        idless = &it;
+      }
+    }
+  }
+  QVERIFY(idless);
+  QVERIFY(idless->m_id.isEmpty());
+  const QString anchor = TodoDocument::taskLinkAnchor(doc, *idless);
+  QVERIFY(anchor.startsWith(QStringLiteral("source:")));
+  QVERIFY(m_controller->revealTask(anchor));
+  QCOMPARE(m_controller->getSelectedItemKey(), idless->m_key);
+
+  // Tampered hash or unknown key must be rejected without changing selection.
+  const QString tampered = idless->m_key + QStringLiteral(":0000000000000000");
+  QVERIFY(!m_controller->revealTask(tampered));
+  QVERIFY(!m_controller->revealTask(key("nonexistent")));
+  QCOMPARE(m_controller->getSelectedItemKey(), idless->m_key);
 }
 
 } // namespace tests

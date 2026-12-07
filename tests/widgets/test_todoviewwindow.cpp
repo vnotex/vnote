@@ -995,6 +995,7 @@ private slots:
   void noteLinkInsertContextAttachmentsAndGuards();
   void noteLinkActivationUsesPreviewForCtrlClickAndTabForContextMenu();
   void toolbarExposesOnlyAttachmentsAndGraph();
+  void deferredAnchorRevealsAfterPublicationAndCancelsOnReplacement();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source = c_source,
@@ -10111,6 +10112,145 @@ void TestTodoViewWindow::toolbarExposesOnlyAttachmentsAndGraph() {
   auto *memToolBar = memWindow->findChild<QToolBar *>(QStringLiteral("todoViewToolBar"));
   QVERIFY(memToolBar);
   QVERIFY(!memToolBar->isVisible());
+}
+
+void TestTodoViewWindow::deferredAnchorRevealsAfterPublicationAndCancelsOnReplacement() {
+  createArea();
+  QByteArray initial = "<!-- todo: {\"version\":1} -->\n\n"
+                       "## Work\n"
+                       "<!-- todo-list: {\"id\":\"w1\"} -->\n\n";
+  for (int i = 1; i <= 40; ++i) {
+    initial += QByteArray("- [ ] Filler task ") + QByteArray::number(i) +
+               "\n  <!-- todo-item: {\"id\":\"f" + QByteArray::number(i) + "\"} -->\n";
+  }
+  initial += "- [ ] Target task\n"
+             "  <!-- todo-item: {\"id\":\"t2\"} -->\n"
+             "  > Note\n";
+
+  const auto buffer = openNote(QStringLiteral("deferred-anchor.todo"), initial);
+  QVERIFY(buffer.isValid());
+  auto *first = current();
+  QVERIFY(first);
+  first->resize(800, 400);
+  const auto workspace = m_area->getController()->getCurrentWorkspaceId();
+  m_area->getController()->splitViewSplit(workspace, Direction::Right, true);
+  auto *second = current();
+  QVERIFY(second && second != first);
+  second->resize(800, 400);
+  const auto secondWorkspace = m_area->getController()->getCurrentWorkspaceId();
+
+  // Ensure second is already loaded and scrolled to the very top.
+  auto *secondTasks = second->getTodoEditor()->findChild<QListView *>(QStringLiteral("todoTasks"));
+  QVERIFY(secondTasks);
+  QTRY_VERIFY(secondTasks->verticalScrollBar()->maximum() > 0);
+  secondTasks->verticalScrollBar()->setValue(0);
+  QCOMPARE(secondTasks->verticalScrollBar()->value(), 0);
+
+  auto *timer = m_buffers->asQObject()->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+  QVERIFY(timer);
+  timer->setInterval(60 * 60 * 1000);
+  m_buffers->setAutoSavePolicy(AutoSavePolicy::AutoSave);
+
+  // 1. Already-loaded split window receives anchor while foreign publication is in flight:
+  //    must defer until authoritative refresh, reveal the task, and keep it visible in viewport
+  //    (not restore the old scroll=0 position over it).
+  {
+    SaveGateBarrier barrier(*m_gate, m_notebook);
+    focusTasks(first);
+    QVERIFY(quickAdd(first, QStringLiteral("Added while blocked")));
+    QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+    QVERIFY(m_buffers->isSaveQueueBusy(buffer.id()));
+
+    FileOpenSettings settings;
+    settings.m_anchor = QStringLiteral("id:t2");
+    second->applyFileOpenSettings(settings);
+    // Must not have consumed the anchor against the stale snapshot yet.
+    QVERIFY(second->getController()->getSelectedItemKey() != QStringLiteral("id:t2"));
+
+    barrier.release();
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
+    QTRY_COMPARE(second->getController()->getSelectedItemKey(), QStringLiteral("id:t2"));
+    const QModelIndex idx = secondTasks->currentIndex();
+    QVERIFY(idx.isValid());
+    const QRect itemRect = secondTasks->visualRect(idx);
+    QVERIFY(secondTasks->viewport()->rect().intersects(itemRect));
+    QVERIFY(secondTasks->verticalScrollBar()->value() > 0);
+  }
+
+  // 2. Closed-file-to-view navigation with an ID-less task containing NBSP (\u00A0) and CRLF.
+  {
+    const QByteArray nbspRaw = "<!-- todo: {\"version\":1} -->\r\n\r\n"
+                               "## Work\r\n"
+                               "<!-- todo-list: {\"id\":\"w-nbsp\"} -->\r\n\r\n"
+                               "- [ ] Legacy\xC2\xA0task\r\n"
+                               "  > Note with NBSP\xC2\xA0text\r\n";
+    QString normalized = QString::fromUtf8(nbspRaw);
+    normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    const auto rawDoc = TodoDocument::parse(normalized);
+    QVERIFY(rawDoc.isValid());
+    QCOMPARE(rawDoc.m_lists.size(), 1);
+    QCOMPARE(rawDoc.m_lists.first().m_items.size(), 1);
+    const QString nbspAnchor =
+        TodoDocument::taskLinkAnchor(rawDoc, rawDoc.m_lists.first().m_items.first());
+    QVERIFY(nbspAnchor.startsWith(QStringLiteral("source:")));
+
+    const auto nbspId = m_notebooks->createFile(m_notebook, QString(), QStringLiteral("nbsp.todo"));
+    QVERIFY(!nbspId.isEmpty());
+    writeBytes(absolute(QStringLiteral("nbsp.todo")), nbspRaw);
+
+    FileOpenSettings openNbsp;
+    openNbsp.m_alwaysNewWindow = true;
+    openNbsp.m_anchor = nbspAnchor;
+    const auto nbspBuf = m_buffers->openBuffer({m_notebook, QStringLiteral("nbsp.todo")}, openNbsp);
+    QVERIFY(nbspBuf.isValid());
+    auto *nbspWin = current();
+    QVERIFY(nbspWin && nbspWin->getBuffer().id() == nbspBuf.id());
+    QCOMPARE(nbspWin->getController()->getSelectedItemKey(),
+             rawDoc.m_lists.first().m_items.first().m_key);
+  }
+
+  // 3. Genuine same-window buffer replacement cancels a pending anchor before publication finishes.
+  {
+    m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(false);
+    const auto replId =
+        m_notebooks->createFile(m_notebook, QString(), QStringLiteral("replacement-anchor.todo"));
+    QVERIFY(!replId.isEmpty());
+    writeBytes(absolute(QStringLiteral("replacement-anchor.todo")), initial);
+
+    m_area->setCurrentBuffer(secondWorkspace, buffer.id(), true);
+    QCOMPARE(current(), second);
+    second->getController()->setSelectedItemKey(QStringLiteral("id:f1"));
+    QCOMPARE(second->getController()->getSelectedItemKey(), QStringLiteral("id:f1"));
+    const QString bufferIdBefore = second->getBuffer().id();
+
+    SaveGateBarrier barrier(*m_gate, m_notebook);
+    focusTasks(first);
+    QVERIFY(quickAdd(first, QStringLiteral("Second pending")));
+    QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+    QVERIFY(m_buffers->isSaveQueueBusy(buffer.id()));
+
+    FileOpenSettings anchorSettings;
+    anchorSettings.m_anchor = QStringLiteral("id:t2");
+    second->applyFileOpenSettings(anchorSettings);
+    QCOMPARE(second->getController()->getSelectedItemKey(), QStringLiteral("id:f1"));
+
+    // Replace second's buffer in-place with the unopened replacement-anchor.todo.
+    FileOpenSettings replaceSettings;
+    replaceSettings.m_targetWorkspaceId = secondWorkspace;
+    replaceSettings.m_alwaysNewWindow = false;
+    const auto replBuf = m_buffers->openBuffer(
+        {m_notebook, QStringLiteral("replacement-anchor.todo")}, replaceSettings);
+    QVERIFY(replBuf.isValid());
+    QCOMPARE(current(), second);
+    QCOMPARE(second->getBuffer().nodeId().relativePath, QStringLiteral("replacement-anchor.todo"));
+    QCOMPARE(second->getBuffer().id(), replBuf.id());
+    QVERIFY(second->getBuffer().id() != bufferIdBefore);
+
+    barrier.release();
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
+    QCOMPARE(second->getBuffer().nodeId().relativePath, QStringLiteral("replacement-anchor.todo"));
+    QVERIFY(second->getController()->getSelectedItemKey() != QStringLiteral("id:t2"));
+  }
 }
 
 } // namespace tests

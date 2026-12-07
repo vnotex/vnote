@@ -2070,6 +2070,7 @@ add_qt_test(test_notelinkextractors
   SOURCES
     test_notelinkextractors.cpp
     ${CMAKE_SOURCE_DIR}/src/notelinkextractors.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/tododocument.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/notelinkcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/graphviewwindowcontroller.cpp
   LINKS
@@ -2077,6 +2078,7 @@ add_qt_test(test_notelinkextractors
     vxcore
     VTextEdit
     m3::qt_editor
+    cmark
 )
 if(WIN32)
   set_property(TEST test_notelinkextractors APPEND PROPERTY ENVIRONMENT "PATH=${_markdown_job_path}")

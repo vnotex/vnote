@@ -138,6 +138,10 @@ public:
   // Default task storage is identified by metadata, never by its display title.
   const TodoList *defaultTaskList() const;
   const TodoItem *findItem(const QString &p_key, const TodoList **p_list = nullptr) const;
+  // Stable graph anchor: persisted "id:<id>", or content-validated "source:<offset>:<sha256>".
+  static QString taskLinkAnchor(const TodoDocument &p_document, const TodoItem &p_item);
+  const TodoItem *findItemByAnchor(const QString &p_anchor,
+                                   const TodoList **p_list = nullptr) const;
   QString text(const TodoSourceRange &p_range) const;
   int lineAt(int p_position) const;
   TodoSourceEdit edit(const TodoSourceRange &p_range, const QString &p_replacement) const;
