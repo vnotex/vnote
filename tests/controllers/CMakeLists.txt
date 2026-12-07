@@ -703,6 +703,7 @@ add_qt_test(test_typstviewwindowcontroller
   SOURCES
     test_typstviewwindowcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/typstviewwindowcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/notelinkcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/textviewwindowcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/utils/imageutils.cpp
   LINKS
