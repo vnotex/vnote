@@ -18,6 +18,13 @@ input.task-list-item-checkbox:not([disabled]) {
     cursor: pointer;
 }
 
+/* A soft ring on hover shows the box is clickable without enlarging it.
+ * Deriving it from currentColor keeps it visible on light and dark themes. */
+input.task-list-item-checkbox:not([disabled]):hover {
+    border-radius: 3px;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 15%, transparent);
+}
+
 /* Alert */
 .vx-alert {
     position: relative;
