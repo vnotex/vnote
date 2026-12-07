@@ -13013,7 +13013,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     <message>
         <location line="+3"/>
         <source>Duplicate</source>
-        <translation>复制</translation>
+        <translation>复制副本</translation>
     </message>
     <message>
         <location line="+34"/>
