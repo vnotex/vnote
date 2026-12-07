@@ -1,4 +1,5 @@
-# VNote
+<h1 align="center"><img src="pics/vnote-wordmark.png" alt="VNote" width="560"></h1>
+
 ![CI-Windows](https://github.com/vnotex/vnote/actions/workflows/ci-win.yml/badge.svg?branch=master) ![CI-Linux](https://github.com/vnotex/vnote/actions/workflows/ci-linux.yml/badge.svg?branch=master) ![CI-MacOS](https://github.com/vnotex/vnote/actions/workflows/ci-macos.yml/badge.svg?branch=master)
 
 [简体中文](README_zh_CN.md)
