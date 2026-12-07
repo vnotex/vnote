@@ -1,10 +1,14 @@
 #include <QtTest>
 
 #include <QAbstractTextDocumentLayout>
+#include <QClipboard>
+#include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QImage>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMimeData>
 #include <QPalette>
 #include <QPushButton>
 #include <QStyleHints>
@@ -18,6 +22,7 @@
 #include <memory>
 #include <vxcore/vxcore.h>
 
+#include <vtextedit/markdownhighlighter.h>
 #include <vtextedit/vtextedit.h>
 
 #include <core/configmgr2.h>
@@ -522,6 +527,264 @@ private slots:
     });
     runLinkDialog(QStringLiteral("https://example.com"), QStringLiteral("Blocked"));
     QCOMPARE(editor.toPlainText(), QStringLiteral("[Doc](./sub/doc.md)"));
+  }
+
+  void linkHandling_data() {
+    QTest::addColumn<bool>("readOnly");
+    QTest::newRow("editable") << false;
+    QTest::newRow("read-only") << true;
+  }
+
+  void linkHandling() {
+    QFETCH(bool, readOnly);
+    ThemeService theme(m_themeConfig);
+    ServiceLocator services;
+    services.registerService(&theme);
+    services.registerService(m_config.get());
+
+    const QString baseDir = m_directory->filePath(readOnly ? QStringLiteral("link_handling_ro")
+                                                           : QStringLiteral("link_handling_rw"));
+    const QString subDir = QDir(baseDir).filePath(QStringLiteral("sub"));
+    QVERIFY(QDir().mkpath(subDir));
+    const QString localTarget = QDir(subDir).filePath(QStringLiteral("my doc.md"));
+    QFile targetFile(localTarget);
+    QVERIFY(targetFile.open(QIODevice::WriteOnly));
+    targetFile.close();
+
+    SimpleMarkdownEditor editor(services);
+    editor.setDocumentContext(QString(), baseDir);
+    const QString missingPath = QDir(subDir).filePath(QStringLiteral("missing file.md"));
+    const QString missingFileUrl = QString::fromUtf8(QUrl::fromLocalFile(missingPath).toEncoded());
+    const QString missingFileUrlWithFrag = missingFileUrl + QStringLiteral("#sec%203");
+    const QString encodedAbsExisting =
+        QDir::cleanPath(localTarget).replace(QLatin1Char(' '), QStringLiteral("%20")) +
+        QStringLiteral("#sec%204");
+    const QString encodedAbsMissing =
+        QDir::cleanPath(missingPath).replace(QLatin1Char(' '), QStringLiteral("%20")) +
+        QStringLiteral("#sec%205");
+    const QString source =
+        QStringLiteral("See [web](https://example.com/a%20b#sec%201)\n\n"
+                       "And [local](sub/my%20doc.md#sec%202)\n\n"
+                       "And [missing](%1)\n\n"
+                       "And [missingFrag](%2)\n\n"
+                       "And [absExist](%3)\n\n"
+                       "And [absMiss](%4)\n\n"
+                       "And [anchor](#heading)\n\nplain")
+            .arg(missingFileUrl, missingFileUrlWithFrag, encodedAbsExisting, encodedAbsMissing);
+    editor.setPlainText(source);
+    editor.setReadOnly(readOnly);
+    editor.resize(720, 600);
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+
+    auto *highlighter = editor.getHighlighter();
+    QSignalSpy highlighted(highlighter, &vte::MarkdownHighlighter::highlightCompleted);
+    highlighter->updateHighlight();
+    QTRY_COMPARE(highlighter->getLinks().size(), 7);
+
+    auto *textEdit = editor.getTextEdit();
+    auto *viewport = textEdit->viewport();
+    QSignalSpy activated(&editor, &SimpleMarkdownEditor::linkActivated);
+
+    const auto pointAt = [&](int p_pos) {
+      auto cursor = textEdit->textCursor();
+      cursor.setPosition(p_pos);
+      return textEdit->cursorRect(cursor).center();
+    };
+
+    const int webPos = source.indexOf(QStringLiteral("web")) + 1;
+    const int localPos = source.indexOf(QStringLiteral("local")) + 1;
+    const int missingPos = source.indexOf(QStringLiteral("[missing]")) + 2;
+    const int missingFragPos = source.indexOf(QStringLiteral("[missingFrag]")) + 2;
+    const int absExistPos = source.indexOf(QStringLiteral("[absExist]")) + 2;
+    const int absMissPos = source.indexOf(QStringLiteral("[absMiss]")) + 2;
+    const int anchorPos = source.indexOf(QStringLiteral("anchor")) + 1;
+    const int plainPos = source.indexOf(QStringLiteral("plain")) + 1;
+
+    // Plain click without Ctrl does not activate links.
+    QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, pointAt(webPos));
+    QVERIFY(activated.isEmpty());
+
+    // Ctrl+Click on non-link text does not activate links.
+    QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier, pointAt(plainPos));
+    QVERIFY(activated.isEmpty());
+
+    // Ctrl+Click on external, relative, and anchor links emits CtrlClick with raw destinations.
+    QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier, pointAt(webPos));
+    QCOMPARE(activated.size(), 1);
+    QCOMPARE(activated.last().at(0).toString(),
+             QStringLiteral("https://example.com/a%20b#sec%201"));
+    QCOMPARE(activated.last().at(1).value<SimpleMarkdownEditor::LinkActivationType>(),
+             SimpleMarkdownEditor::LinkActivationType::CtrlClick);
+
+    QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier, pointAt(localPos));
+    QCOMPARE(activated.size(), 2);
+    QCOMPARE(activated.last().at(0).toString(), QStringLiteral("sub/my%20doc.md#sec%202"));
+    QCOMPARE(activated.last().at(1).value<SimpleMarkdownEditor::LinkActivationType>(),
+             SimpleMarkdownEditor::LinkActivationType::CtrlClick);
+
+    QTest::mouseClick(viewport, Qt::LeftButton, Qt::ControlModifier, pointAt(anchorPos));
+    QCOMPARE(activated.size(), 3);
+    QCOMPARE(activated.last().at(0).toString(), QStringLiteral("#heading"));
+    QCOMPARE(activated.last().at(1).value<SimpleMarkdownEditor::LinkActivationType>(),
+             SimpleMarkdownEditor::LinkActivationType::CtrlClick);
+
+    // Ctrl+drag across a link selects text instead of activating the link.
+    const QPoint dragStart = pointAt(webPos);
+    const QPoint dragEnd = dragStart + QPoint(QApplication::startDragDistance() + 20, 0);
+    QTest::mousePress(viewport, Qt::LeftButton, Qt::ControlModifier, dragStart);
+    QTest::mouseMove(viewport, dragEnd);
+    QTest::mouseRelease(viewport, Qt::LeftButton, Qt::ControlModifier, dragEnd);
+    QCOMPARE(activated.size(), 3);
+
+    // Clear any selection from the drag before testing context menus.
+    auto clearCursor = textEdit->textCursor();
+    clearCursor.clearSelection();
+    textEdit->setTextCursor(clearCursor);
+
+    const auto runContextMenu = [&](const QPoint &p_pos, const QString &p_actionText,
+                                    bool &p_hasOpen, bool &p_hasCopy) {
+      bool inspected = false;
+      p_hasOpen = false;
+      p_hasCopy = false;
+      QTimer driver;
+      connect(&driver, &QTimer::timeout, &editor, [&]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) {
+          return;
+        }
+        driver.stop();
+        inspected = true;
+        QAction *selected = nullptr;
+        for (auto *action : menu->actions()) {
+          p_hasOpen |= action->text() == QStringLiteral("Open Link") && action->isEnabled();
+          p_hasCopy |= action->text() == QStringLiteral("Copy Link") && action->isEnabled();
+          if (!p_actionText.isEmpty() && action->text() == p_actionText) {
+            selected = action;
+          }
+        }
+        if (selected) {
+          QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                            menu->actionGeometry(selected).center());
+        } else {
+          menu->close();
+        }
+      });
+      driver.start(10);
+      QContextMenuEvent event(QContextMenuEvent::Mouse, p_pos, viewport->mapToGlobal(p_pos));
+      QCoreApplication::sendEvent(viewport, &event);
+      QVERIFY(inspected);
+    };
+
+    // Context menu on non-link text omits link actions.
+    bool hasOpen = false;
+    bool hasCopy = false;
+    runContextMenu(pointAt(plainPos), QString(), hasOpen, hasCopy);
+    QVERIFY(!hasOpen);
+    QVERIFY(!hasCopy);
+
+    // Context menu on a link with an active selection omits link actions.
+    const QPoint webPoint = pointAt(webPos);
+    auto selCursor = textEdit->textCursor();
+    selCursor.setPosition(webPos - 1);
+    selCursor.setPosition(webPos + 2, QTextCursor::KeepAnchor);
+    textEdit->setTextCursor(selCursor);
+    runContextMenu(webPoint, QString(), hasOpen, hasCopy);
+    QVERIFY(!hasOpen);
+    QVERIFY(!hasCopy);
+    selCursor.clearSelection();
+    textEdit->setTextCursor(selCursor);
+
+    // Context menu "Open Link" emits ContextMenu activation type.
+    runContextMenu(pointAt(webPos), QStringLiteral("Open Link"), hasOpen, hasCopy);
+    QVERIFY(hasOpen);
+    QVERIFY(hasCopy);
+    QCOMPARE(activated.size(), 4);
+    QCOMPARE(activated.last().at(0).toString(),
+             QStringLiteral("https://example.com/a%20b#sec%201"));
+    QCOMPARE(activated.last().at(1).value<SimpleMarkdownEditor::LinkActivationType>(),
+             SimpleMarkdownEditor::LinkActivationType::ContextMenu);
+
+    // Context menu "Copy Link" copies external URL with fragment.
+    runContextMenu(pointAt(webPos), QStringLiteral("Copy Link"), hasOpen, hasCopy);
+    QCOMPARE(QApplication::clipboard()->text(),
+             QStringLiteral("https://example.com/a%20b#sec%201"));
+
+    // Context menu "Copy Link" copies document-relative existing local file + fragment as file:
+    // URL.
+    runContextMenu(pointAt(localPos), QStringLiteral("Copy Link"), hasOpen, hasCopy);
+    const QMimeData *mimeData = QApplication::clipboard()->mimeData();
+    QVERIFY(mimeData && mimeData->hasUrls());
+    QCOMPARE(mimeData->urls().size(), 1);
+    const QUrl copiedLocalUrl = mimeData->urls().first();
+    QVERIFY(copiedLocalUrl.isLocalFile());
+    QCOMPARE(QDir::cleanPath(copiedLocalUrl.toLocalFile()), QDir::cleanPath(localTarget));
+    QCOMPARE(copiedLocalUrl.fragment(), QStringLiteral("sec 2"));
+    QVERIFY(QApplication::clipboard()->text().startsWith(QStringLiteral("file:")));
+    QVERIFY(QApplication::clipboard()->text().endsWith(QStringLiteral("#sec%202")));
+
+    // Context menu "Copy Link" preserves file: scheme for missing local-file URLs without fragment.
+    runContextMenu(pointAt(missingPos), QStringLiteral("Copy Link"), hasOpen, hasCopy);
+    const QMimeData *missingMime = QApplication::clipboard()->mimeData();
+    QVERIFY(missingMime && missingMime->hasUrls());
+    QCOMPARE(missingMime->urls().size(), 1);
+    const QUrl copiedMissingUrl = missingMime->urls().first();
+    QCOMPARE(copiedMissingUrl.scheme(), QStringLiteral("file"));
+    QVERIFY(copiedMissingUrl.isLocalFile());
+    QCOMPARE(QDir::cleanPath(copiedMissingUrl.toLocalFile()), QDir::cleanPath(missingPath));
+    QVERIFY(copiedMissingUrl.fragment().isEmpty());
+    QVERIFY(QApplication::clipboard()->text().startsWith(QStringLiteral("file:")));
+
+    // Context menu "Copy Link" preserves file: scheme and fragment for missing local-file URLs.
+    runContextMenu(pointAt(missingFragPos), QStringLiteral("Copy Link"), hasOpen, hasCopy);
+    const QMimeData *missingFragMime = QApplication::clipboard()->mimeData();
+    QVERIFY(missingFragMime && missingFragMime->hasUrls());
+    QCOMPARE(missingFragMime->urls().size(), 1);
+    const QUrl copiedMissingFragUrl = missingFragMime->urls().first();
+    QCOMPARE(copiedMissingFragUrl.scheme(), QStringLiteral("file"));
+    QVERIFY(copiedMissingFragUrl.isLocalFile());
+    QCOMPARE(QDir::cleanPath(copiedMissingFragUrl.toLocalFile()), QDir::cleanPath(missingPath));
+    QCOMPARE(copiedMissingFragUrl.fragment(), QStringLiteral("sec 3"));
+    QVERIFY(QApplication::clipboard()->text().startsWith(QStringLiteral("file:")));
+    QVERIFY(QApplication::clipboard()->text().endsWith(QStringLiteral("#sec%203")));
+
+    // Context menu "Copy Link" decodes encoded absolute paths for existing and missing files.
+    runContextMenu(pointAt(absExistPos), QStringLiteral("Copy Link"), hasOpen, hasCopy);
+    const QMimeData *absExistMime = QApplication::clipboard()->mimeData();
+    QVERIFY(absExistMime && absExistMime->hasUrls());
+    QCOMPARE(absExistMime->urls().size(), 1);
+    const QUrl copiedAbsExistUrl = absExistMime->urls().first();
+    QCOMPARE(copiedAbsExistUrl.scheme(), QStringLiteral("file"));
+    QVERIFY(copiedAbsExistUrl.isLocalFile());
+    QCOMPARE(QDir::cleanPath(copiedAbsExistUrl.toLocalFile()), QDir::cleanPath(localTarget));
+    QCOMPARE(copiedAbsExistUrl.fragment(), QStringLiteral("sec 4"));
+    QVERIFY(QApplication::clipboard()->text().startsWith(QStringLiteral("file:")));
+    QVERIFY(QApplication::clipboard()->text().endsWith(QStringLiteral("#sec%204")));
+
+    runContextMenu(pointAt(absMissPos), QStringLiteral("Copy Link"), hasOpen, hasCopy);
+    const QMimeData *absMissMime = QApplication::clipboard()->mimeData();
+    QVERIFY(absMissMime && absMissMime->hasUrls());
+    QCOMPARE(absMissMime->urls().size(), 1);
+    const QUrl copiedAbsMissUrl = absMissMime->urls().first();
+    QCOMPARE(copiedAbsMissUrl.scheme(), QStringLiteral("file"));
+    QVERIFY(copiedAbsMissUrl.isLocalFile());
+    QCOMPARE(QDir::cleanPath(copiedAbsMissUrl.toLocalFile()), QDir::cleanPath(missingPath));
+    QCOMPARE(copiedAbsMissUrl.fragment(), QStringLiteral("sec 5"));
+    QVERIFY(QApplication::clipboard()->text().startsWith(QStringLiteral("file:")));
+    QVERIFY(QApplication::clipboard()->text().endsWith(QStringLiteral("#sec%205")));
+
+    // Context menu "Copy Link" copies self-anchor link.
+    runContextMenu(pointAt(anchorPos), QStringLiteral("Copy Link"), hasOpen, hasCopy);
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("#heading"));
+
+    // Without document base dir, copying a relative link preserves raw text (never CWD-resolved).
+    editor.setDocumentContext(QString());
+    runContextMenu(pointAt(localPos), QStringLiteral("Copy Link"), hasOpen, hasCopy);
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("sub/my%20doc.md#sec%202"));
+
+    // Source text and modified state are never altered by link interactions.
+    QCOMPARE(editor.toPlainText(), source);
+    QVERIFY(!editor.isModified());
   }
 
 private:

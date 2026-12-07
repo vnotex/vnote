@@ -3,8 +3,15 @@
 
 #include <vtextedit/vmarkdowneditor.h>
 
+#include <QPoint>
+#include <QScopedPointer>
+
 #include <functional>
 
+class QAction;
+class QContextMenuEvent;
+class QMenu;
+class QMouseEvent;
 class QShortcut;
 class QToolBar;
 
@@ -17,6 +24,8 @@ class SimpleMarkdownEditor : public vte::VMarkdownEditor {
   Q_OBJECT
 public:
   enum class SourcePolicy { Concealed, Literal };
+  enum class LinkActivationType { CtrlClick, ContextMenu };
+  Q_ENUM(LinkActivationType)
 
   explicit SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *p_parent = nullptr,
                                 SourcePolicy p_sourcePolicy = SourcePolicy::Concealed);
@@ -44,6 +53,9 @@ public slots:
 signals:
   void textChanged();
 
+  // Parser-cleaned Markdown destination, before resource/path resolution.
+  void linkActivated(const QString &p_url, LinkActivationType p_activationType);
+
 protected:
   bool eventFilter(QObject *p_object, QEvent *p_event) override;
 
@@ -52,6 +64,13 @@ private:
   void refreshToolBarIcons();
   void typeLink();
   void typeTable();
+  void handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_handled,
+                              QScopedPointer<QMenu> *p_menu);
+  void handleMouseReleased(QMouseEvent *p_event);
+  bool prependLinkMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos);
+  QString resolveLinkUrlAt(int p_cursorPos) const;
+  QString resolveLinkUrl(const QString &p_linkText) const;
+  QString resolveBaseDir() const;
 
   ServiceLocator &m_services;
   const SourcePolicy m_sourcePolicy;
@@ -62,6 +81,9 @@ private:
   QString m_documentBaseDir;
   QString m_documentBufferId;
   InsertionGuardFactory m_insertionGuardFactory;
+  QPoint m_linkPressPosition;
+  bool m_linkPressActive = false;
+  bool m_linkSelectionDrag = false;
 };
 } // namespace vnotex
 

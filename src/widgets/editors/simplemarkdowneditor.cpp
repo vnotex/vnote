@@ -1,15 +1,23 @@
 #include "simplemarkdowneditor.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QContextMenuEvent>
+#include <QDir>
 #include <QEvent>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QShortcut>
 #include <QToolBar>
 #include <QToolButton>
+#include <QUrl>
 
 #include <vtextedit/markdowneditorconfig.h>
+#include <vtextedit/markdownhighlighter.h>
+#include <vtextedit/markdownutils.h>
 #include <vtextedit/texteditutils.h>
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
@@ -22,6 +30,9 @@
 #include <core/services/buffer2.h>
 #include <core/services/bufferservice.h>
 #include <gui/services/themeservice.h>
+#include <utils/clipboardutils.h>
+#include <utils/pathutils.h>
+#include <utils/urlutils.h>
 #include <utils/widgetutils.h>
 #include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/dialogs/tableinsertdialog.h>
@@ -67,7 +78,10 @@ SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *
       m_services(p_services), m_sourcePolicy(p_sourcePolicy) {
   // The upstream editor base and configuration were constructed before this body.
   NoteOpenTrace perf("embedded_markdown.construct_body", true);
-  enableInternalContextMenu();
+  connect(m_textEdit, &vte::VTextEdit::contextMenuEventRequested, this,
+          &SimpleMarkdownEditor::handleContextMenuEvent);
+  connect(m_textEdit, &vte::VTextEdit::mouseReleased, this,
+          &SimpleMarkdownEditor::handleMouseReleased);
   setInplacePreviewEnabled(false);
   perf.checkpoint("preview_policy_done");
   setupToolBar();
@@ -228,8 +242,171 @@ bool SimpleMarkdownEditor::eventFilter(QObject *p_object, QEvent *p_event) {
     for (auto *shortcut : m_formattingShortcuts) {
       shortcut->setEnabled(!isReadOnly());
     }
+  } else if (p_object == m_textEdit->viewport()) {
+    switch (p_event->type()) {
+    case QEvent::MouseButtonPress: {
+      const auto *event = static_cast<QMouseEvent *>(p_event);
+      m_linkPressActive = event->button() == Qt::LeftButton;
+      m_linkSelectionDrag = false;
+      if (m_linkPressActive) {
+        m_linkPressPosition = event->pos();
+      }
+      break;
+    }
+    case QEvent::MouseMove:
+      if (m_linkPressActive &&
+          (static_cast<QMouseEvent *>(p_event)->pos() - m_linkPressPosition).manhattanLength() >
+              QApplication::startDragDistance()) {
+        m_linkSelectionDrag = true;
+      }
+      break;
+    case QEvent::MouseButtonDblClick:
+    case QEvent::Hide:
+      m_linkPressActive = false;
+      m_linkSelectionDrag = false;
+      break;
+    default:
+      break;
+    }
   }
   return vte::VMarkdownEditor::eventFilter(p_object, p_event);
+}
+
+void SimpleMarkdownEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_handled,
+                                                  QScopedPointer<QMenu> *p_menu) {
+  *p_handled = true;
+  p_menu->reset(m_textEdit->createStandardContextMenu(p_event->pos()));
+  auto *menu = p_menu->data();
+
+  if (!m_textEdit->hasSelection()) {
+    const auto actions = menu->actions();
+    QAction *firstAct = actions.isEmpty() ? nullptr : actions.first();
+    const auto cursor = m_textEdit->cursorForPosition(p_event->pos());
+    prependLinkMenu(menu, firstAct, cursor.position());
+  }
+
+  appendSpellCheckMenu(p_event, menu);
+}
+
+void SimpleMarkdownEditor::handleMouseReleased(QMouseEvent *p_event) {
+  // VTextEdit emits after QTextEdit handles the release, so its final selection wins.
+  const bool click =
+      m_linkPressActive && !m_linkSelectionDrag &&
+      (p_event->pos() - m_linkPressPosition).manhattanLength() <= QApplication::startDragDistance();
+  m_linkPressActive = false;
+  m_linkSelectionDrag = false;
+  if (p_event->button() != Qt::LeftButton || !p_event->modifiers().testFlag(Qt::ControlModifier) ||
+      !click || m_textEdit->textCursor().hasSelection()) {
+    return;
+  }
+
+  const auto cursor = m_textEdit->cursorForPosition(p_event->pos());
+  const QString linkUrl = resolveLinkUrlAt(cursor.position());
+  if (linkUrl.isEmpty()) {
+    return;
+  }
+
+  emit linkActivated(linkUrl, LinkActivationType::CtrlClick);
+  p_event->accept();
+}
+
+bool SimpleMarkdownEditor::prependLinkMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos) {
+  const QString linkUrl = resolveLinkUrlAt(p_cursorPos);
+  if (linkUrl.isEmpty()) {
+    return false;
+  }
+
+  auto *openAct = new QAction(tr("Open Link"), p_menu);
+  connect(openAct, &QAction::triggered, this,
+          [this, linkUrl]() { emit linkActivated(linkUrl, LinkActivationType::ContextMenu); });
+  p_menu->insertAction(p_before, openAct);
+
+  auto *copyAct = new QAction(tr("Copy Link"), p_menu);
+  connect(copyAct, &QAction::triggered, this, [this, linkUrl]() {
+    const QString resolved = resolveLinkUrl(linkUrl);
+    if (!resolved.isEmpty()) {
+      ClipboardUtils::setLinkToClipboard(resolved);
+    } else {
+      ClipboardUtils::setTextToClipboard(linkUrl);
+    }
+  });
+  p_menu->insertAction(p_before, copyAct);
+
+  if (p_before) {
+    p_menu->insertSeparator(p_before);
+  }
+
+  return true;
+}
+
+QString SimpleMarkdownEditor::resolveLinkUrlAt(int p_cursorPos) const {
+  for (const auto &link : getHighlighter()->getLinks()) {
+    if (link.m_region.contains(p_cursorPos)) {
+      return link.m_destination;
+    }
+  }
+  return QString();
+}
+
+QString SimpleMarkdownEditor::resolveBaseDir() const {
+  if (!m_documentBufferId.isEmpty()) {
+    if (auto *bufferSvc = m_services.get<BufferService>()) {
+      const Buffer2 buffer = bufferSvc->getBufferHandle(m_documentBufferId);
+      if (buffer.isValid()) {
+        return buffer.getResourceBasePath();
+      }
+    }
+  }
+  if (!m_documentBaseDir.isEmpty()) {
+    return m_documentBaseDir;
+  }
+  return getBasePath();
+}
+
+QString SimpleMarkdownEditor::resolveLinkUrl(const QString &p_linkText) const {
+  if (p_linkText.isEmpty() || p_linkText.startsWith(QLatin1Char('#'))) {
+    return p_linkText;
+  }
+  const auto fragment = vnotex::splitUrlFragment(p_linkText);
+  const auto withFragment = [&fragment](QUrl p_url) {
+    if (!fragment.fragment.isEmpty()) {
+      p_url.setFragment(fragment.fragment, QUrl::DecodedMode);
+    }
+    return QString::fromUtf8(p_url.toEncoded());
+  };
+
+  if (fragment.path.startsWith(QLatin1String(":/"))) {
+    return withFragment(PathUtils::pathToUrl(fragment.path));
+  }
+
+  const QUrl url(fragment.path);
+  if (url.isLocalFile()) {
+    return withFragment(url);
+  }
+  if (QDir::isAbsolutePath(fragment.path)) {
+    const QString rawPath = QDir::cleanPath(fragment.path);
+    if (QFileInfo::exists(rawPath)) {
+      return withFragment(QUrl::fromLocalFile(rawPath));
+    }
+    const QString decodedPath = QDir::cleanPath(QUrl::fromPercentEncoding(fragment.path.toUtf8()));
+    return withFragment(QUrl::fromLocalFile(decodedPath));
+  }
+  if (!url.isRelative()) {
+    return withFragment(url);
+  }
+
+  const QString baseDir = resolveBaseDir();
+  if (baseDir.isEmpty()) {
+    return {};
+  }
+
+  const QString path = vte::MarkdownUtils::linkUrlToPath(baseDir, fragment.path);
+  if (QDir::isAbsolutePath(path)) {
+    return withFragment(QUrl::fromLocalFile(path));
+  }
+  const QString decodedRelative = QUrl::fromPercentEncoding(fragment.path.toUtf8());
+  return withFragment(
+      QUrl::fromLocalFile(QDir::cleanPath(QDir(baseDir).filePath(decodedRelative))));
 }
 
 void SimpleMarkdownEditor::typeLink() {

@@ -295,6 +295,15 @@ Up-to-date results and non-Windows platforms do not offer the updater action.
 `test_simplemarkdowneditor` covers concealed source preservation, live theme changes with
 editing state intact, shortcut focus/read-only transitions, chords, custom bindings and opt-outs.
 
+Link handling matches `MarkdownEditor` in both editable and read-only modes: `Ctrl+Click` on a
+parsed link (excluding drags and active selections) and the context-menu `Open Link` action both
+emit `linkActivated(url, LinkActivationType)` with the raw parser-cleaned destination and
+`LinkActivationType::CtrlClick` or `LinkActivationType::ContextMenu` so wrappers own navigation
+policy. The context menu prepends `Open Link` and `Copy Link` when right-clicking a link without
+a selection while preserving spell-check actions; `Copy Link` resolves local links against the
+active document context (preserving fragments on `file:` URLs) and falls back to copying raw text
+for relative links when no base directory is set.
+
 ### MainWindow
 
 - `MainWindow2` — new main window shell with ServiceLocator DI; owns the top-level layout, toolbar, sidebar, and view area

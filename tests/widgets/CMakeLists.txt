@@ -73,6 +73,8 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/widgets/propertydefs.cpp
     ${CMAKE_SOURCE_DIR}/src/core/theme.cpp
     ${CMAKE_SOURCE_DIR}/src/core/logging.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/clipboardutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/urlutils.cpp
     ${CMAKE_SOURCE_DIR}/src/data/core/core.qrc
   LINKS
     core_configs
