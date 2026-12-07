@@ -35,6 +35,8 @@ public:
   ~TodoEditor() override;
 
   void bindController(TodoViewWindowController *p_controller);
+  void setDocumentContext(const QString &p_notebookId, const QString &p_baseDir = QString(),
+                          const QString &p_bufferId = QString());
   void setEditable(bool p_editable);
   void focusSearch();
   void focusCurrent();

@@ -3,6 +3,8 @@
 
 #include <vtextedit/vmarkdowneditor.h>
 
+#include <functional>
+
 class QShortcut;
 class QToolBar;
 
@@ -25,6 +27,17 @@ public:
   // Nonpositive values restore the active theme's size. Markdown heading size offsets are retained.
   void setFontPointSize(int p_pointSize);
 
+  // Optional document context (notebook, base directory for relative links, and buffer ID for
+  // attachment lookup/creation). Empty values disable those features.
+  void setDocumentContext(const QString &p_notebookId, const QString &p_baseDir = QString(),
+                          const QString &p_bufferId = QString());
+
+  // Optional factory invoked before opening a modal insertion dialog. The returned predicate is
+  // checked after the dialog closes; returning false aborts insertion and rolls back created
+  // resources.
+  using InsertionGuardFactory = std::function<std::function<bool()>()>;
+  void setInsertionGuardFactory(InsertionGuardFactory p_factory);
+
 public slots:
   void setPlainText(const QString &p_text);
 
@@ -45,6 +58,10 @@ private:
   int m_fontPointSize = 0;
   QToolBar *m_toolBar = nullptr;
   QList<QShortcut *> m_formattingShortcuts;
+  QString m_documentNotebookId;
+  QString m_documentBaseDir;
+  QString m_documentBufferId;
+  InsertionGuardFactory m_insertionGuardFactory;
 };
 } // namespace vnotex
 

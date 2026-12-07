@@ -14,8 +14,13 @@
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
 
+#include <core/configmgr2.h>
+#include <core/editorconfig.h>
 #include <core/logging.h>
+#include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
+#include <core/services/buffer2.h>
+#include <core/services/bufferservice.h>
 #include <gui/services/themeservice.h>
 #include <utils/widgetutils.h>
 #include <widgets/dialogs/linkinsertdialog.h>
@@ -88,6 +93,17 @@ void SimpleMarkdownEditor::setPlainText(const QString &p_text) { setText(p_text)
 void SimpleMarkdownEditor::setFontPointSize(int p_pointSize) {
   m_fontPointSize = p_pointSize > 0 ? qMax(2, p_pointSize) : 0;
   zoom(m_fontPointSize > 0 ? zoomDelta() + m_fontPointSize - editorFontPointSize() : 0);
+}
+
+void SimpleMarkdownEditor::setDocumentContext(const QString &p_notebookId, const QString &p_baseDir,
+                                              const QString &p_bufferId) {
+  m_documentNotebookId = p_notebookId;
+  m_documentBaseDir = p_baseDir;
+  m_documentBufferId = p_bufferId;
+}
+
+void SimpleMarkdownEditor::setInsertionGuardFactory(InsertionGuardFactory p_factory) {
+  m_insertionGuardFactory = std::move(p_factory);
 }
 
 void SimpleMarkdownEditor::setupToolBar() {
@@ -233,33 +249,77 @@ void SimpleMarkdownEditor::typeLink() {
   }
   // Keep modal inputs outside the host view's document-wide shortcut routing.
   ServiceLocator *services = &m_services;
+  const QString storedNotebookId = m_documentNotebookId;
+  const QString storedBaseDir = m_documentBaseDir;
+  const QString bufferId = m_documentBufferId;
+  Buffer2 bufferSnapshot;
+  if (!bufferId.isEmpty()) {
+    if (auto *bufferSvc = services->get<BufferService>()) {
+      bufferSnapshot = bufferSvc->getBufferHandle(bufferId);
+    }
+  }
+  const NodeIdentifier nodeId =
+      bufferSnapshot.isValid() ? bufferSnapshot.nodeId() : NodeIdentifier();
+  const QString notebookId =
+      bufferSnapshot.isValid() ? bufferSnapshot.nodeId().notebookId : storedNotebookId;
+  const QString baseDir =
+      bufferSnapshot.isValid() ? bufferSnapshot.getResourceBasePath() : storedBaseDir;
+  bool prependDot = false;
+  if (auto *configMgr = services->get<ConfigMgr2>()) {
+    prependDot =
+        configMgr->getEditorConfig().getMarkdownEditorConfig().getPrependDotInRelativeLink();
+  }
+  const auto insertionGuard =
+      m_insertionGuardFactory ? m_insertionGuardFactory() : std::function<bool()>();
   LinkInsertDialog dialog(QObject::tr("Link"), text, QString(), false, nullptr);
-  dialog.setLocationSearchContext(services, QString());
+  dialog.setLocationSearchContext(services, notebookId, baseDir, prependDot, bufferId);
   QVector<LocationCreatedResource> createdResources;
   dialog.setResourceCreatedCallback([&createdResources](const LocationCreatedResource &p_resource) {
     createdResources.append(p_resource);
   });
   const QPointer<SimpleMarkdownEditor> guard(this);
   connect(this, &QObject::destroyed, &dialog, &QDialog::reject);
-  if (dialog.exec() != QDialog::Accepted || !guard || !isEnabled() || isReadOnly()) {
+  bool contextChanged = false;
+  const int result = dialog.exec();
+  if (guard) {
+    contextChanged = m_documentNotebookId != storedNotebookId ||
+                     m_documentBaseDir != storedBaseDir || m_documentBufferId != bufferId;
+    if (!contextChanged && !bufferId.isEmpty() && bufferSnapshot.isValid()) {
+      auto *bufferSvc = services->get<BufferService>();
+      const Buffer2 currentBuffer = bufferSvc ? bufferSvc->getBufferHandle(bufferId) : Buffer2();
+      contextChanged = !currentBuffer.isValid() || currentBuffer.nodeId() != nodeId ||
+                       currentBuffer.getResourceBasePath() != baseDir;
+    }
+  }
+  if (result != QDialog::Accepted || !guard || !isEnabled() || isReadOnly() || contextChanged ||
+      (insertionGuard && !insertionGuard())) {
     for (const auto &resource : createdResources) {
-      LocationInputSearchController::rollbackCreatedResource(services, resource);
+      LocationInputSearchController::rollbackCreatedResource(services, resource, bufferSnapshot);
     }
     return;
   }
+  const QString beforeText = toPlainText();
   getTextEdit()->setFocus();
   handleTypeAction(vte::TypeAction::TypeLink,
                    QStringList{dialog.getLinkText(), dialog.getLinkUrl()});
+  if (!guard || toPlainText() == beforeText) {
+    for (const auto &resource : createdResources) {
+      LocationInputSearchController::rollbackCreatedResource(services, resource, bufferSnapshot);
+    }
+  }
 }
 
 void SimpleMarkdownEditor::typeTable() {
   if (!isEnabled() || isReadOnly()) {
     return;
   }
+  const auto insertionGuard =
+      m_insertionGuardFactory ? m_insertionGuardFactory() : std::function<bool()>();
   TableInsertDialog dialog(QObject::tr("Table"), nullptr);
   const QPointer<SimpleMarkdownEditor> guard(this);
   connect(this, &QObject::destroyed, &dialog, &QDialog::reject);
-  if (dialog.exec() != QDialog::Accepted || !guard || !isEnabled() || isReadOnly()) {
+  if (dialog.exec() != QDialog::Accepted || !guard || !isEnabled() || isReadOnly() ||
+      (insertionGuard && !insertionGuard())) {
     return;
   }
   getTextEdit()->setFocus();

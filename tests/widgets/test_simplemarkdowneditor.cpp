@@ -1,13 +1,18 @@
 #include <QtTest>
 
 #include <QAbstractTextDocumentLayout>
+#include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QImage>
+#include <QLineEdit>
 #include <QPalette>
+#include <QPushButton>
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextLayout>
+#include <QTimer>
+#include <QToolBar>
 #include <QVBoxLayout>
 
 #include <memory>
@@ -17,10 +22,14 @@
 
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/configcoreservice.h>
+#include <core/services/notebookcoreservice.h>
 #include <gui/services/themeservice.h>
+#include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/editors/simplemarkdowneditor.h>
+#include <widgets/locationinputwithbrowsebutton.h>
 
 using namespace vnotex;
 
@@ -421,6 +430,98 @@ private slots:
              qPrintable(QStringLiteral("placeholder bottom %1 exceeded first block bottom %2")
                             .arg(logicalBottom)
                             .arg(firstBlockRect.bottom())));
+  }
+
+  void linkInsertRespectsDocumentContextAndInsertionGuard() {
+    ThemeService theme(m_themeConfig);
+    NotebookCoreService notebooks(m_context);
+    ServiceLocator services;
+    services.registerService(&theme);
+    services.registerService(m_config.get());
+    services.registerService(&notebooks);
+    auto mdJson = m_config->getEditorConfig().getMarkdownEditorConfig().toJson();
+    mdJson[QStringLiteral("prependDotInRelativeLink")] = true;
+    m_config->getEditorConfig().getMarkdownEditorConfig().fromJson(mdJson);
+
+    const QString baseDir = m_directory->filePath(QStringLiteral("link_base"));
+    const QString nbId = notebooks.createNotebook(
+        baseDir, QStringLiteral("{\"name\":\"SimpleMD\"}"), NotebookType::Bundled);
+    QVERIFY(!nbId.isEmpty());
+    const auto closeNb = qScopeGuard([&]() { notebooks.closeNotebook(nbId); });
+    const QString subDir = QDir(baseDir).filePath(QStringLiteral("sub"));
+    QVERIFY(QDir().mkpath(subDir));
+    const QString targetPath = QDir(subDir).filePath(QStringLiteral("doc.md"));
+    QFile targetFile(targetPath);
+    QVERIFY(targetFile.open(QIODevice::WriteOnly));
+    targetFile.close();
+
+    SimpleMarkdownEditor editor(services);
+    editor.setDocumentContext(nbId, baseDir);
+    editor.resize(640, 240);
+    editor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+
+    auto *toolBar = editor.findChild<QToolBar *>(QStringLiteral("simpleMarkdownToolBar"));
+    QVERIFY(toolBar);
+    QAction *linkAction = nullptr;
+    for (auto *action : toolBar->actions()) {
+      if (action->property("iconName").toString() == QLatin1String("type_link_editor.svg")) {
+        linkAction = action;
+        break;
+      }
+    }
+    QVERIFY(linkAction);
+
+    const auto runLinkDialog = [&](const QString &p_url, const QString &p_text) {
+      bool accepted = false;
+      QTimer::singleShot(0, &editor, [&]() {
+        QPointer<LinkInsertDialog> dialog;
+        const auto ensureClosed = qScopeGuard([&]() {
+          if (!accepted && dialog) {
+            dialog->reject();
+          }
+        });
+        QVERIFY(QTest::qWaitFor([&]() {
+          for (auto *w : QApplication::topLevelWidgets()) {
+            if (auto *d = qobject_cast<LinkInsertDialog *>(w); d && d->isVisible()) {
+              dialog = d;
+              return true;
+            }
+          }
+          return false;
+        }));
+        auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+        QVERIFY(urlInput);
+        auto *urlEdit = urlInput->findChild<QLineEdit *>();
+        QVERIFY(urlEdit);
+        urlEdit->setText(p_url);
+        const auto lineEdits = dialog->findChildren<QLineEdit *>();
+        for (auto *edit : lineEdits) {
+          if (edit != urlEdit) {
+            edit->setText(p_text);
+            break;
+          }
+        }
+        auto *box = dialog->findChild<QDialogButtonBox *>();
+        QVERIFY(box);
+        auto *okBtn = box->button(QDialogButtonBox::Ok);
+        QVERIFY(okBtn && okBtn->isEnabled());
+        accepted = true;
+        okBtn->click();
+      });
+      linkAction->trigger();
+      QVERIFY(accepted);
+    };
+
+    runLinkDialog(targetPath, QStringLiteral("Doc"));
+    QCOMPARE(editor.toPlainText(), QStringLiteral("[Doc](./sub/doc.md)"));
+
+    bool allowInsert = false;
+    editor.setInsertionGuardFactory([&allowInsert]() -> std::function<bool()> {
+      return [&allowInsert]() { return allowInsert; };
+    });
+    runLinkDialog(QStringLiteral("https://example.com"), QStringLiteral("Blocked"));
+    QCOMPARE(editor.toPlainText(), QStringLiteral("[Doc](./sub/doc.md)"));
   }
 
 private:

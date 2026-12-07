@@ -59,6 +59,7 @@ protected:
   void prepareBufferReplacement() override;
   void releaseBufferResources() override;
   void bindBufferResources() override;
+  void handleNodeRetargeted(const NodeIdentifier &p_newNodeId) override;
   bool eventFilter(QObject *p_object, QEvent *p_event) override;
   void showEvent(QShowEvent *p_event) override;
   void hideEvent(QHideEvent *p_event) override;
@@ -72,6 +73,7 @@ private:
   void updateDiagnostics();
   void updateToday();
   bool canEditSource() const;
+  void updateNoteDocumentContext();
   bool admitMutation();
   bool reconcileBufferRevision() const;
   void registerSnapshotWriter();

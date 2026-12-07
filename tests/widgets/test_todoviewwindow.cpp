@@ -39,6 +39,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QListView>
+#include <QListWidget>
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
@@ -65,6 +66,7 @@
 #include <QTextCursor>
 #include <QTextLayout>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QWheelEvent>
 #include <QWindow>
@@ -89,6 +91,8 @@
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/noteoperationservice.h>
+#include <core/services/searchcoreservice.h>
+#include <core/services/searchservice.h>
 #include <core/services/snippetcoreservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <core/services/templateservice.h>
@@ -105,11 +109,13 @@
 #include <vxcore/vxcore.h>
 #include <widgets/dashboard/calendarsticker.h>
 #include <widgets/dashboard/todosticker.h>
+#include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/dialogs/newnotedialog2.h>
 #include <widgets/editors/simplemarkdowneditor.h>
 #include <widgets/editors/todoeditor.h>
 #include <widgets/editors/todotaskview.h>
 #include <widgets/inlinebanner.h>
+#include <widgets/locationinputwithbrowsebutton.h>
 #include <widgets/plaintextedit.h>
 #include <widgets/todoviewwindow.h>
 #include <widgets/viewarea2.h>
@@ -982,6 +988,7 @@ private slots:
   void pasteNewlineUndoAndSelectionBoundaries();
   void pasteNewlinesInDialogsAndSticker();
   void reportViewAndMoreMenuCopyExport();
+  void noteLinkInsertContextAttachmentsAndGuards();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source = c_source,
@@ -9383,6 +9390,378 @@ void TestTodoViewWindow::reportViewAndMoreMenuCopyExport() {
   QVERIFY(sideContent.contains(QStringLiteral("# Side List")));
   QVERIFY(sideContent.contains(QStringLiteral("Side task")));
   QCOMPARE(controller->getProjection().m_view, TodoViewKind::Report);
+}
+
+void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
+  SearchCoreService searchCore(m_context);
+  SearchService searchService(&searchCore);
+  m_services->registerService(&searchCore);
+  m_services->registerService(&searchService);
+
+  createArea();
+  QVERIFY(
+      !m_notebooks->createFile(m_notebook, QString(), QStringLiteral("alpha-target.md")).isEmpty());
+  auto bundledBuf = openNote(QStringLiteral("links.todo"));
+  QVERIFY(bundledBuf.isValid());
+  QVERIFY(bundledBuf.isAttachmentSupported());
+  auto *window = current();
+  QVERIFY(window);
+  QVERIFY(openTask(window, QStringLiteral("id:alpha")));
+  auto *note = control<SimpleMarkdownEditor>(window, "todoNote");
+  QVERIFY(note);
+  QTRY_VERIFY(note->isVisible());
+
+  const auto findLinkAction = [](SimpleMarkdownEditor *p_note) -> QAction * {
+    auto *toolBar = p_note->findChild<QToolBar *>(QStringLiteral("simpleMarkdownToolBar"));
+    if (!toolBar) {
+      return nullptr;
+    }
+    for (auto *action : toolBar->actions()) {
+      if (action->property("iconName").toString() == QLatin1String("type_link_editor.svg")) {
+        return action;
+      }
+    }
+    return nullptr;
+  };
+  auto *linkAction = findLinkAction(note);
+  QVERIFY(linkAction);
+
+  const auto findVisibleLinkDialog = []() -> LinkInsertDialog * {
+    for (auto *w : QApplication::topLevelWidgets()) {
+      if (auto *d = qobject_cast<LinkInsertDialog *>(w); d && d->isVisible()) {
+        return d;
+      }
+    }
+    return nullptr;
+  };
+
+  const auto findPopupList = [](LocationInputWithBrowseButton *p_input) -> QListWidget * {
+    for (auto *list : p_input->findChildren<QListWidget *>()) {
+      if (list->isVisible()) {
+        return list;
+      }
+    }
+    return nullptr;
+  };
+
+  const auto popupTexts = [](QListWidget *p_list) -> QStringList {
+    QStringList texts;
+    if (!p_list) {
+      return texts;
+    }
+    for (int i = 0; i < p_list->count(); ++i) {
+      texts.append(p_list->item(i)->text());
+    }
+    return texts;
+  };
+
+  // 1. Bundled notebook: real current-notebook search returns alpha-target.md (not "No current
+  //    notebook"), and creating an attachment via ! inserts a relative link and persists it.
+  {
+    QStringList searchItems;
+    bool droveDialog = false;
+    QTimer::singleShot(0, window, [&]() {
+      QPointer<LinkInsertDialog> dialog;
+      const auto ensureClosed = qScopeGuard([&]() {
+        if (!droveDialog && dialog) {
+          dialog->reject();
+        }
+      });
+      QVERIFY(QTest::qWaitFor([&]() {
+        dialog = findVisibleLinkDialog();
+        return dialog != nullptr;
+      }));
+      auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+      QVERIFY(urlInput);
+      auto *urlEdit = urlInput->findChild<QLineEdit *>();
+      QVERIFY(urlEdit);
+      urlEdit->setFocus();
+      urlEdit->setText(QStringLiteral("alpha-target"));
+      QListWidget *popup = nullptr;
+      QVERIFY(QTest::qWaitFor([&]() {
+        popup = findPopupList(urlInput);
+        if (!popup) {
+          return false;
+        }
+        searchItems = popupTexts(popup);
+        for (const auto &t : searchItems) {
+          if (t.contains(QLatin1String("alpha-target.md"))) {
+            return true;
+          }
+        }
+        return false;
+      }));
+      for (const auto &t : searchItems) {
+        QVERIFY(!t.contains(QLatin1String("No current notebook")));
+      }
+
+      // Switch to attachment creation via !attached.txt.
+      urlEdit->setText(QStringLiteral("!attached.txt"));
+      QVERIFY(QTest::qWaitFor([&]() {
+        popup = findPopupList(urlInput);
+        if (!popup) {
+          return false;
+        }
+        for (const auto &t : popupTexts(popup)) {
+          if (t.contains(QLatin1String("attached.txt"))) {
+            return true;
+          }
+        }
+        return false;
+      }));
+      QTest::keyClick(urlEdit, Qt::Key_Return);
+      auto *box = dialog->findChild<QDialogButtonBox *>();
+      QVERIFY(box);
+      auto *okBtn = box->button(QDialogButtonBox::Ok);
+      QVERIFY(okBtn && okBtn->isEnabled());
+      droveDialog = true;
+      okBtn->click();
+    });
+    linkAction->trigger();
+    QVERIFY(droveDialog);
+    const QString expectedLinkSuffix = QStringLiteral("/attached.txt)");
+    QVERIFY(note->toPlainText().contains(QLatin1String("[attached.txt](")));
+    QVERIFY(note->toPlainText().contains(expectedLinkSuffix));
+    QVERIFY(!note->toPlainText().contains(QLatin1String("file://")));
+    const auto *alphaItem =
+        window->getController()->getDocument().findItem(QStringLiteral("id:alpha"));
+    QVERIFY(alphaItem && alphaItem->m_fields.m_note.contains(QLatin1String("[attached.txt](")) &&
+            alphaItem->m_fields.m_note.contains(expectedLinkSuffix));
+    QVERIFY(bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("attached.txt"))));
+  }
+
+  // 2. Task selection change during modal LinkInsertDialog aborts insertion and rolls back the
+  //    newly created attachment.
+  {
+    const QString alphaNoteBefore = note->toPlainText();
+    int hookId = 0;
+    hookId =
+        m_hooks->addAction(HookNames::AttachmentAfterAdd, [&](HookContext &, const QVariantMap &) {
+          m_hooks->removeAction(hookId);
+          hookId = 0;
+          window->getController()->setSelectedItemKey(QStringLiteral("id:beta"));
+        });
+    QTimer::singleShot(0, window, [&]() {
+      LinkInsertDialog *dialog = nullptr;
+      QVERIFY(QTest::qWaitFor([&]() {
+        dialog = findVisibleLinkDialog();
+        return dialog != nullptr;
+      }));
+      auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+      auto *urlEdit = urlInput->findChild<QLineEdit *>();
+      urlEdit->setFocus();
+      urlEdit->setText(QStringLiteral("!wrong_task.txt"));
+      QVERIFY(QTest::qWaitFor([&]() { return findPopupList(urlInput) != nullptr; }));
+      QTest::keyClick(urlEdit, Qt::Key_Return);
+      auto *box = dialog->findChild<QDialogButtonBox *>();
+      box->button(QDialogButtonBox::Ok)->click();
+    });
+    linkAction->trigger();
+    if (hookId != 0) {
+      m_hooks->removeAction(hookId);
+    }
+    QVERIFY(!note->toPlainText().contains(QLatin1String("wrong_task.txt")));
+    QVERIFY(!bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("wrong_task.txt"))));
+    QVERIFY(openTask(window, QStringLiteral("id:alpha")));
+    QCOMPARE(note->toPlainText(), alphaNoteBefore);
+  }
+
+  // 3. Document mutation/reload during modal LinkInsertDialog aborts insertion and rolls back
+  //    the newly created attachment.
+  {
+    const QString alphaNoteBefore = note->toPlainText();
+    int hookId = 0;
+    hookId =
+        m_hooks->addAction(HookNames::AttachmentAfterAdd, [&](HookContext &, const QVariantMap &) {
+          m_hooks->removeAction(hookId);
+          hookId = 0;
+          // Mutate another task without changing the active selection (id:alpha).
+          const auto *beta =
+              window->getController()->getDocument().findItem(QStringLiteral("id:beta"));
+          if (beta) {
+            auto fields = beta->m_fields;
+            fields.m_title = QStringLiteral("Beta mutated concurrently");
+            window->getController()->updateTask(QStringLiteral("id:beta"), fields);
+          }
+        });
+    bool droveDialog = false;
+    QTimer::singleShot(0, window, [&]() {
+      QPointer<LinkInsertDialog> dialog;
+      const auto ensureClosed = qScopeGuard([&]() {
+        if (!droveDialog && dialog) {
+          dialog->reject();
+        }
+      });
+      QVERIFY(QTest::qWaitFor([&]() {
+        dialog = findVisibleLinkDialog();
+        return dialog != nullptr;
+      }));
+      auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+      auto *urlEdit = urlInput->findChild<QLineEdit *>();
+      urlEdit->setFocus();
+      urlEdit->setText(QStringLiteral("!concurrent.txt"));
+      QVERIFY(QTest::qWaitFor([&]() { return findPopupList(urlInput) != nullptr; }));
+      QTest::keyClick(urlEdit, Qt::Key_Return);
+      auto *box = dialog->findChild<QDialogButtonBox *>();
+      droveDialog = true;
+      box->button(QDialogButtonBox::Ok)->click();
+    });
+    linkAction->trigger();
+    if (hookId != 0) {
+      m_hooks->removeAction(hookId);
+    }
+    QVERIFY(droveDialog);
+    QCOMPARE(window->getController()->getSelectedItemKey(), QStringLiteral("id:alpha"));
+    QCOMPARE(note->toPlainText(), alphaNoteBefore);
+    QVERIFY(!bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("concurrent.txt"))));
+    QVERIFY(window->save());
+    QTRY_VERIFY(!window->isModified());
+  }
+  // 4. Moving the TODO note to another folder during modal LinkInsertDialog aborts insertion and
+  //    rolls back the newly created attachment.
+  {
+    QVERIFY(!m_notebooks->createFolder(m_notebook, QString(), QStringLiteral("moved")).isEmpty());
+    const QString alphaNoteBefore = note->toPlainText();
+    int hookId = 0;
+    hookId =
+        m_hooks->addAction(HookNames::AttachmentAfterAdd, [&](HookContext &, const QVariantMap &) {
+          m_hooks->removeAction(hookId);
+          hookId = 0;
+          if (m_notebooks->moveFile(m_notebook, QStringLiteral("links.todo"),
+                                    QStringLiteral("moved"))) {
+            window->onNodeRenamed(NodeIdentifier{m_notebook, QStringLiteral("moved/links.todo")});
+          }
+        });
+    QTimer::singleShot(0, window, [&]() {
+      LinkInsertDialog *dialog = nullptr;
+      QVERIFY(QTest::qWaitFor([&]() {
+        dialog = findVisibleLinkDialog();
+        return dialog != nullptr;
+      }));
+      auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+      auto *urlEdit = urlInput->findChild<QLineEdit *>();
+      urlEdit->setFocus();
+      urlEdit->setText(QStringLiteral("!moved.txt"));
+      QVERIFY(QTest::qWaitFor([&]() { return findPopupList(urlInput) != nullptr; }));
+      QTest::keyClick(urlEdit, Qt::Key_Return);
+      auto *box = dialog->findChild<QDialogButtonBox *>();
+      box->button(QDialogButtonBox::Ok)->click();
+    });
+    linkAction->trigger();
+    if (hookId != 0) {
+      m_hooks->removeAction(hookId);
+    }
+    QCOMPARE(note->toPlainText(), alphaNoteBefore);
+    QVERIFY(!bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("moved.txt"))));
+  }
+
+  // 5. Buffer replacement updates the note editor's document context to the new buffer.
+  {
+    m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(false);
+    const FileOpenSettings ordinary;
+    auto secondBuf = openNote(QStringLiteral("second.todo"), c_source, ordinary);
+    QVERIFY(secondBuf.isValid());
+    QCOMPARE(current(), window);
+    QCOMPARE(window->getBuffer().id(), secondBuf.id());
+    QVERIFY(openTask(window, QStringLiteral("id:alpha")));
+    QTimer::singleShot(0, window, [&]() {
+      LinkInsertDialog *dialog = nullptr;
+      QVERIFY(QTest::qWaitFor([&]() {
+        dialog = findVisibleLinkDialog();
+        return dialog != nullptr;
+      }));
+      auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+      auto *urlEdit = urlInput->findChild<QLineEdit *>();
+      urlEdit->setFocus();
+      urlEdit->setText(QStringLiteral("!second_att.txt"));
+      QVERIFY(QTest::qWaitFor([&]() { return findPopupList(urlInput) != nullptr; }));
+      QTest::keyClick(urlEdit, Qt::Key_Return);
+      auto *box = dialog->findChild<QDialogButtonBox *>();
+      box->button(QDialogButtonBox::Ok)->click();
+    });
+    linkAction->trigger();
+    QVERIFY(secondBuf.listAttachments().contains(QJsonValue(QStringLiteral("second_att.txt"))));
+    QVERIFY(note->toPlainText().contains(QLatin1String("second_att.txt")));
+    QVERIFY(window->save());
+    QTRY_VERIFY(!window->isModified());
+  }
+
+  // 6. Raw notebook: current-notebook search and relative links work, while ! attachments are
+  //    reported as unsupported.
+  {
+    const QString rawNb = m_notebooks->createNotebook(
+        m_directory->filePath(QStringLiteral("raw_notebook")),
+        QStringLiteral("{\"name\":\"Raw TODO tests\"}"), NotebookType::Raw);
+    QVERIFY(!rawNb.isEmpty());
+    const auto closeRaw = qScopeGuard([&]() {
+      if (m_notebooks && !rawNb.isEmpty()) {
+        m_notebooks->closeNotebook(rawNb);
+      }
+    });
+    QVERIFY(!m_notebooks->createFile(rawNb, QString(), QStringLiteral("raw-target.md")).isEmpty());
+    QVERIFY(!m_notebooks->createFile(rawNb, QString(), QStringLiteral("raw.todo")).isEmpty());
+    QFile rawFile(QDir(m_directory->filePath(QStringLiteral("raw_notebook")))
+                      .filePath(QStringLiteral("raw.todo")));
+    QVERIFY(rawFile.open(QIODevice::WriteOnly));
+    QCOMPARE(rawFile.write(c_source), c_source.size());
+    rawFile.close();
+    const FileOpenSettings ordinary;
+    auto rawBuf =
+        m_buffers->openBuffer(NodeIdentifier{rawNb, QStringLiteral("raw.todo")}, ordinary);
+    QVERIFY(rawBuf.isValid());
+    QVERIFY(!rawBuf.isAttachmentSupported());
+    QCOMPARE(current(), window);
+    QCOMPARE(window->getBuffer().id(), rawBuf.id());
+    QVERIFY(openTask(window, QStringLiteral("id:alpha")));
+
+    QStringList attMessages;
+    QTimer::singleShot(0, window, [&]() {
+      LinkInsertDialog *dialog = nullptr;
+      QVERIFY(QTest::qWaitFor([&]() {
+        dialog = findVisibleLinkDialog();
+        return dialog != nullptr;
+      }));
+      auto *urlInput = dialog->findChild<LocationInputWithBrowseButton *>();
+      auto *urlEdit = urlInput->findChild<QLineEdit *>();
+      urlEdit->setFocus();
+      urlEdit->setText(QStringLiteral("!"));
+      QVERIFY(QTest::qWaitFor([&]() {
+        auto *popup = findPopupList(urlInput);
+        if (!popup) {
+          return false;
+        }
+        attMessages = popupTexts(popup);
+        return !attMessages.isEmpty();
+      }));
+      urlEdit->setText(QStringLiteral("raw-target"));
+      QVERIFY(QTest::qWaitFor([&]() {
+        auto *popup = findPopupList(urlInput);
+        if (!popup) {
+          return false;
+        }
+        for (const auto &t : popupTexts(popup)) {
+          if (t.contains(QLatin1String("raw-target.md"))) {
+            return true;
+          }
+        }
+        return false;
+      }));
+      QTest::keyClick(urlEdit, Qt::Key_Return);
+      auto *box = dialog->findChild<QDialogButtonBox *>();
+      box->button(QDialogButtonBox::Ok)->click();
+    });
+    linkAction->trigger();
+    bool sawUnsupported = false;
+    for (const auto &msg : attMessages) {
+      if (msg.contains(QLatin1String("Attachments are not supported"))) {
+        sawUnsupported = true;
+        break;
+      }
+    }
+    QVERIFY(sawUnsupported);
+    QVERIFY(note->toPlainText().contains(QLatin1String("[raw-target.md](raw-target.md)")) ||
+            note->toPlainText().contains(QLatin1String("[raw-target.md](./raw-target.md)")));
+  }
 }
 
 } // namespace tests

@@ -81,6 +81,7 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   m_todoEditor->setObjectName(QStringLiteral("todoEditor"));
   m_todoEditor->bindController(m_controller);
   perf.checkpoint("bind_controller_done");
+  updateNoteDocumentContext();
   setCentralWidget(m_todoEditor);
   setFocusProxy(m_todoEditor);
 
@@ -731,6 +732,7 @@ void TodoViewWindow::releaseBufferResources() {
   m_controller->setEditable(false);
   m_controller->setBuffer(Buffer2());
   m_todoEditor->resetForBuffer();
+  m_todoEditor->setDocumentContext(QString());
   m_sourceAvailable = false;
   m_boundBufferId.clear();
   m_bufferEpoch = 0;
@@ -745,4 +747,23 @@ void TodoViewWindow::bindBufferResources() {
   m_boundGeneration = getBufferGeneration();
   m_controller->setBuffer(getBuffer());
   registerSnapshotWriter();
+  updateNoteDocumentContext();
+}
+
+void TodoViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
+  Q_UNUSED(p_newNodeId);
+  updateNoteDocumentContext();
+}
+
+void TodoViewWindow::updateNoteDocumentContext() {
+  if (!m_todoEditor) {
+    return;
+  }
+  const auto &buffer = getBuffer();
+  if (!buffer.isValid()) {
+    m_todoEditor->setDocumentContext(QString());
+    return;
+  }
+  m_todoEditor->setDocumentContext(buffer.nodeId().notebookId, buffer.getResourceBasePath(),
+                                   buffer.id());
 }

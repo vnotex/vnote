@@ -1125,6 +1125,11 @@ void TodoEditor::createDetails() {
   m_note->getTextEdit()->setPlaceholderText(tr("Add note (markdown supported)"));
   m_note->getTextEdit()->setUndoRedoEnabled(false);
   m_note->setMinimumHeight(144);
+  m_note->setInsertionGuardFactory([this]() -> std::function<bool()> {
+    const auto token = gesture();
+    const QPointer<TodoEditor> self(this);
+    return [self, token]() { return self && self->accepts(token); };
+  });
   layout->addWidget(m_note, 1);
   auto *footer = new QHBoxLayout;
   footer->setContentsMargins(0, 4, 0, 0);
@@ -3620,4 +3625,11 @@ void TodoEditor::resetForBuffer() {
     m_addStep->clear();
   }
   refresh();
+}
+
+void TodoEditor::setDocumentContext(const QString &p_notebookId, const QString &p_baseDir,
+                                    const QString &p_bufferId) {
+  if (m_note) {
+    m_note->setDocumentContext(p_notebookId, p_baseDir, p_bufferId);
+  }
 }
