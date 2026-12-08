@@ -511,6 +511,10 @@ QList<NodeIdentifier> NotebookNodeView::captureLoadedExpandedFolders() const {
       result.append(info.id);
     }
 
+    if (model()->canFetchMore(idx)) {
+      continue;
+    }
+
     int childCount = model()->rowCount(idx);
     for (int i = 0; i < childCount; ++i) {
       queue.enqueue(model()->index(i, 0, idx));

@@ -29,6 +29,7 @@ private slots:
   void testEmptyStateAfterSetNotebookId();
   void testRenameExpandedSubtree();
   void testFolderListingPreservesDisplayData();
+  void testPrefetchChildrenUpdatesExistingProxyMapping();
 
 private:
   VxCoreContextHandle m_context = nullptr;
@@ -286,6 +287,74 @@ void TestNotebookNodeModel::testFolderListingPreservesDisplayData() {
     QCOMPARE(info.textColor, QStringLiteral("#778899"));
   }
   QCOMPARE(model.nodeInfoFromIndex(model.index(2, 0)).tags, tags);
+}
+
+void TestNotebookNodeModel::testPrefetchChildrenUpdatesExistingProxyMapping() {
+  QTemporaryDir tmpDir;
+  QVERIFY(tmpDir.isValid());
+
+  const QString configJson = R"({"name": "PrefetchProxyTest", "version": "1"})";
+  const QString nbId =
+      m_service->createNotebook(tmpDir.filePath("nb"), configJson, NotebookType::Bundled);
+  QVERIFY(!nbId.isEmpty());
+
+  QVERIFY(!m_service->createFolder(nbId, QString(), QStringLiteral("Parent")).isEmpty());
+  QVERIFY(
+      !m_service->createFolder(nbId, QStringLiteral("Parent"), QStringLiteral("Sub1")).isEmpty());
+  QVERIFY(!m_service->createFile(nbId, QStringLiteral("Parent/Sub1"), QStringLiteral("note0.md"))
+               .isEmpty());
+  QVERIFY(
+      !m_service->createFolder(nbId, QStringLiteral("Parent"), QStringLiteral("Sub2")).isEmpty());
+  QVERIFY(!m_service->createFile(nbId, QStringLiteral("Parent/Sub2"), QStringLiteral("note1.md"))
+               .isEmpty());
+  QVERIFY(!m_service->createFile(nbId, QStringLiteral("Parent/Sub2"), QStringLiteral("note2.md"))
+               .isEmpty());
+
+  NotebookNodeModel model(m_services);
+  NotebookNodeProxyModel proxy;
+  proxy.setSourceModel(&model);
+  model.setNotebookId(nbId);
+
+  // Fetch root; this also prefetches Parent so Sub1 and Sub2 are in cache but unfetched.
+  model.fetchMore(QModelIndex());
+
+  const QModelIndex sourceParent =
+      model.indexFromNodeId(NodeIdentifier{nbId, QStringLiteral("Parent")});
+  const QModelIndex sourceSub1 =
+      model.indexFromNodeId(NodeIdentifier{nbId, QStringLiteral("Parent/Sub1")});
+  const QModelIndex sourceSub2 =
+      model.indexFromNodeId(NodeIdentifier{nbId, QStringLiteral("Parent/Sub2")});
+  QVERIFY(sourceParent.isValid());
+  QVERIFY(sourceSub1.isValid());
+  QVERIFY(sourceSub2.isValid());
+
+  const QModelIndex proxySub1 = proxy.mapFromSource(sourceSub1);
+  const QModelIndex proxySub2 = proxy.mapFromSource(sourceSub2);
+  QVERIFY(proxySub1.isValid());
+  QVERIFY(proxySub2.isValid());
+
+  // Precondition: Sub1 and Sub2 are not yet fetched.
+  QVERIFY(proxy.canFetchMore(proxySub1));
+  QVERIFY(proxy.canFetchMore(proxySub2));
+
+  // Force QSortFilterProxyModel to materialize empty mappings for Sub1 and Sub2
+  // before prefetchChildrenOfChildren populates them.
+  QCOMPARE(proxy.rowCount(proxySub1), 0);
+  QCOMPARE(proxy.rowCount(proxySub2), 0);
+
+  model.prefetchChildrenOfChildren(sourceParent);
+
+  // After prefetch, proxy must expose all children instead of retaining stale 0-row mappings.
+  QVERIFY(!proxy.canFetchMore(proxySub1));
+  QVERIFY(!proxy.canFetchMore(proxySub2));
+  QCOMPARE(proxySub1.data(INodeListModel::ChildCountRole).toInt(), 1);
+  QCOMPARE(proxySub2.data(INodeListModel::ChildCountRole).toInt(), 2);
+  QVERIFY(proxy.hasChildren(proxySub1));
+  QVERIFY(proxy.hasChildren(proxySub2));
+  QCOMPARE(proxy.rowCount(proxySub1), 1);
+  QCOMPARE(proxy.rowCount(proxySub2), 2);
+  QCOMPARE(proxy.index(0, 0, proxySub1).data(Qt::DisplayRole).toString(),
+           QStringLiteral("note0.md"));
 }
 
 } // namespace tests

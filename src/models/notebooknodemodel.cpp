@@ -774,6 +774,12 @@ void NotebookNodeModel::prefetchChildrenOfChildren(const QModelIndex &p_parent) 
     QVector<NodeInfo> indexedChildren = parseChildren(result, childId);
     allGrandchildren.append(indexedChildren);
 
+    QModelIndex childIndex = indexFromNodeId(childId);
+    const bool notifyInsert = !allGrandchildren.isEmpty() && childIndex.isValid();
+    if (notifyInsert) {
+      beginInsertRows(childIndex, 0, allGrandchildren.size() - 1);
+    }
+
     QVector<NodeIdentifier> grandchildIds;
     grandchildIds.reserve(allGrandchildren.size());
     for (const NodeInfo &info : allGrandchildren) {
@@ -782,10 +788,17 @@ void NotebookNodeModel::prefetchChildrenOfChildren(const QModelIndex &p_parent) 
     }
 
     m_childrenCache.insert(childId, grandchildIds);
-    childIt.value().childCount = grandchildIds.size();
+    auto updatedChildIt = m_nodeCache.find(childId);
+    if (updatedChildIt != m_nodeCache.end()) {
+      updatedChildIt.value().childCount = grandchildIds.size();
+    }
     markNodeFetched(childId);
 
-    QModelIndex childIndex = indexFromNodeId(childId);
+    if (notifyInsert) {
+      endInsertRows();
+    }
+
+    childIndex = indexFromNodeId(childId);
     if (childIndex.isValid()) {
       emit dataChanged(childIndex, childIndex);
     }

@@ -22,6 +22,7 @@
 #include <core/servicelocator.h>
 #include <core/services/configcoreservice.h>
 #include <core/services/notebookcoreservice.h>
+#include <models/inodelistmodel.h>
 #include <views/combinednodeexplorer.h>
 #include <views/inodeexplorer.h>
 #include <views/notebooknodeview.h>
@@ -60,6 +61,7 @@ private slots:
   void testInvalidIdReloadPreservesExpansion();
   void testMissingNodePromptDuringReloadAndReplayPreservesExpansion();
   void testCombinedDeleteRootNotePreservesExpansionUnderCollapsedAncestor();
+  void testReloadPreservesChildrenOfPrefetchedSubfolders();
 
 private:
   // Build a NodeIdentifier for the current test notebook at @p_relPath.
@@ -653,6 +655,92 @@ void TestNodeExplorerReloadExpansion::
       idFor(QStringLiteral("A")), idFor(QStringLiteral("B")), idFor(QStringLiteral("A/Achild")),
       idFor(QStringLiteral("A/Achild/Deep"))};
   QCOMPARE(explorer.captureState().expandedFolders, expectedAfterReopen);
+}
+
+void TestNodeExplorerReloadExpansion::testReloadPreservesChildrenOfPrefetchedSubfolders() {
+  // Reproduce: Project -> vnote -> {wiki (1), releases (2)}, sibling Daily -> todo.md.
+  QVERIFY(!m_notebookSvc->createFolder(m_nbId, QString(), QStringLiteral("Project")).isEmpty());
+  QVERIFY(!m_notebookSvc->createFolder(m_nbId, QStringLiteral("Project"), QStringLiteral("vnote"))
+               .isEmpty());
+  QVERIFY(
+      !m_notebookSvc->createFolder(m_nbId, QStringLiteral("Project/vnote"), QStringLiteral("wiki"))
+           .isEmpty());
+  QVERIFY(!m_notebookSvc
+               ->createFile(m_nbId, QStringLiteral("Project/vnote/wiki"), QStringLiteral("doc.md"))
+               .isEmpty());
+  QVERIFY(!m_notebookSvc
+               ->createFolder(m_nbId, QStringLiteral("Project/vnote"), QStringLiteral("releases"))
+               .isEmpty());
+  QVERIFY(
+      !m_notebookSvc
+           ->createFile(m_nbId, QStringLiteral("Project/vnote/releases"), QStringLiteral("r1.md"))
+           .isEmpty());
+  QVERIFY(
+      !m_notebookSvc
+           ->createFile(m_nbId, QStringLiteral("Project/vnote/releases"), QStringLiteral("r2.md"))
+           .isEmpty());
+
+  CombinedNodeExplorer explorer(*m_services);
+  explorer.setNotebookId(m_nbId);
+
+  auto *view = explorer.findChild<NotebookNodeView *>();
+  QVERIFY(view != nullptr);
+  auto *model = view->model();
+  QVERIFY(model != nullptr);
+  if (model->canFetchMore(QModelIndex())) {
+    model->fetchMore(QModelIndex());
+  }
+
+  auto findChildByName = [model](const QModelIndex &p_parent, const QString &p_name) {
+    for (int row = 0; row < model->rowCount(p_parent); ++row) {
+      const QModelIndex idx = model->index(row, 0, p_parent);
+      if (idx.data(Qt::DisplayRole).toString() == p_name) {
+        return idx;
+      }
+    }
+    return QModelIndex();
+  };
+
+  // Expand Project so onItemExpanded prefetches vnote's children (wiki, releases),
+  // leaving wiki and releases themselves unfetched.
+  const QModelIndex idxProject = findChildByName(QModelIndex(), QStringLiteral("Project"));
+  QVERIFY(idxProject.isValid());
+  view->expand(idxProject);
+
+  const QModelIndex idxVnote = findChildByName(idxProject, QStringLiteral("vnote"));
+  QVERIFY(idxVnote.isValid());
+  const QModelIndex idxWikiBefore = findChildByName(idxVnote, QStringLiteral("wiki"));
+  const QModelIndex idxReleasesBefore = findChildByName(idxVnote, QStringLiteral("releases"));
+  QVERIFY(idxWikiBefore.isValid());
+  QVERIFY(idxReleasesBefore.isValid());
+  QVERIFY(model->canFetchMore(idxWikiBefore));
+  QVERIFY(model->canFetchMore(idxReleasesBefore));
+
+  // Reload an unrelated sibling folder (triggers captureLoadedExpandedFolders).
+  explorer.reloadNode(idFor(QStringLiteral("B")));
+
+  // Expand vnote (triggers onItemExpanded -> prefetchChildrenOfChildren(vnote)).
+  const QModelIndex idxProjectAfter = findChildByName(QModelIndex(), QStringLiteral("Project"));
+  const QModelIndex idxVnoteAfter = findChildByName(idxProjectAfter, QStringLiteral("vnote"));
+  QVERIFY(idxVnoteAfter.isValid());
+  view->expand(idxVnoteAfter);
+
+  const QModelIndex idxWiki = findChildByName(idxVnoteAfter, QStringLiteral("wiki"));
+  const QModelIndex idxReleases = findChildByName(idxVnoteAfter, QStringLiteral("releases"));
+  QVERIFY(idxWiki.isValid());
+  QVERIFY(idxReleases.isValid());
+
+  QCOMPARE(idxWiki.data(INodeListModel::ChildCountRole).toInt(), 1);
+  QCOMPARE(idxReleases.data(INodeListModel::ChildCountRole).toInt(), 2);
+  QVERIFY(model->hasChildren(idxWiki));
+  QVERIFY(model->hasChildren(idxReleases));
+  QCOMPARE(model->rowCount(idxWiki), 1);
+  QCOMPARE(model->rowCount(idxReleases), 2);
+
+  view->expand(idxWiki);
+  view->expand(idxReleases);
+  QVERIFY(view->isExpanded(idxWiki));
+  QVERIFY(view->isExpanded(idxReleases));
 }
 
 } // namespace tests
