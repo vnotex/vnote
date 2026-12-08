@@ -443,6 +443,7 @@ private slots:
   void testCodeHighlight_zeroAndDisabled();
   void testCodeHighlight_terminalRecovery_data();
   void testCodeHighlight_terminalRecovery();
+  void testCodeHighlight_codeBlockBackgroundOverrideAndFallback();
   void testCodeActions_layoutCopyAndOffline();
   void testHeadingFolding_enabledAndDisabledDecoration();
   void testHeadingFolding_hierarchyBoundaries();
@@ -3534,7 +3535,7 @@ vxcore.on('codeHighlightTerminated', (generation, status) => __codeEvents.push([
       QStringLiteral(R"JS(
 const assets = %1;
 const style = document.createElement('style');
-style.textContent = assets.css + '\npre code {font-family:monospace;font-size:16px}';
+style.textContent = assets.css + '\nbody { --vx-code-block-bg: initial; }\npre code {font-family:monospace;font-size:16px}';
 document.head.appendChild(style);
 const script = document.createElement('script');
 script.textContent = assets.source;
@@ -4009,6 +4010,109 @@ return {finished: __completedGenerations, failed: __failedGenerations,
   QCOMPARE(result.value(QStringLiteral("debt")).toInt(), 0);
   QVERIFY(!result.value(QStringLiteral("finishing")).toBool());
   QCOMPARE(result.value(QStringLiteral("toolbars")).toInt(), 1);
+}
+
+void TestMarkdownViewerJs::testCodeHighlight_codeBlockBackgroundOverrideAndFallback() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupCodePage(page, true, false);
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+window.vxOptions.codeBlockLineNumberEnabled = false;
+const codeText = 'const x = 1;\nconst y = 2;\nconst z = 3;\nconst w = 4;\n';
+vxcore.setRenderedHtml('<pre><code class="language-js">' + codeText + '</code></pre>', 'bg-test');
+return {submitted: true};
+)JS"),
+                     result);
+  QJsonObject request;
+  takeCodeRequest(page, request);
+  const auto reply = highlightCodeRequest(request);
+  deliverCodeResult(page, request, reply);
+  waitForDocument(page, QStringLiteral("bg-test"));
+  // Extract the fallback hex color emitted in var(--vx-code-block-bg,#rrggbbaa).
+  const QString css = reply.value(QStringLiteral("css")).toString();
+  const QRegularExpression bgRe(QStringLiteral(
+      "background-color:var\\(--vx-code-block-bg,(#[0-9a-fA-F]{6})[0-9a-fA-F]{2}\\)"));
+  const auto match = bgRe.match(css);
+  QVERIFY2(match.hasMatch(), qPrintable(css));
+  const QColor fallbackColor(match.captured(1));
+  QVERIFY(fallbackColor.isValid());
+  const QString expectedFallback = QStringLiteral("rgb(%1, %2, %3)")
+                                       .arg(fallbackColor.red())
+                                       .arg(fallbackColor.green())
+                                       .arg(fallbackColor.blue());
+
+  // 1. Fallback case: --vx-code-block-bg is initial, line numbers disabled.
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const pre = vxcore.contentContainer.querySelector('pre.vx-codeblock');
+const code = pre.querySelector('code');
+const wrapper = pre.closest('.code-toolbar');
+return {
+  gutter: pre.querySelector('.vx-code-gutter') !== null,
+  numbered: pre.classList.contains('vx-code-numbered'),
+  preBg: getComputedStyle(pre).backgroundColor,
+  codeBg: getComputedStyle(code).backgroundColor,
+  fadeBg: wrapper.style.getPropertyValue('--vx-code-bg').trim()
+};
+)JS"),
+                     result);
+  QVERIFY(!result.value(QStringLiteral("gutter")).toBool());
+  QVERIFY(!result.value(QStringLiteral("numbered")).toBool());
+  QCOMPARE(result.value(QStringLiteral("preBg")).toString(), expectedFallback);
+  QCOMPARE(result.value(QStringLiteral("codeBg")).toString(), expectedFallback);
+  QCOMPARE(result.value(QStringLiteral("fadeBg")).toString(), expectedFallback);
+
+  // 2. Override case: theme sets --vx-code-block-bg on body.
+  const QString overrideBg = QStringLiteral("rgb(45, 50, 59)");
+  evaluateNavigation(page, QStringLiteral(R"JS(
+document.body.style.setProperty('--vx-code-block-bg', 'rgb(45, 50, 59)');
+return {updated: true};
+)JS"),
+                     result);
+  QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+                             evaluateNavigation(page, QStringLiteral(R"JS(
+const pre = vxcore.contentContainer.querySelector('pre.vx-codeblock');
+const code = pre.querySelector('code');
+const wrapper = pre.closest('.code-toolbar');
+return {
+  preBg: getComputedStyle(pre).backgroundColor,
+  codeBg: getComputedStyle(code).backgroundColor,
+  fadeBg: wrapper.style.getPropertyValue('--vx-code-bg').trim()
+};
+)JS"),
+                                                result);
+                             return result.value(QStringLiteral("fadeBg")).toString() == overrideBg;
+                           })(),
+                           5000);
+  QCOMPARE(result.value(QStringLiteral("preBg")).toString(), overrideBg);
+  QCOMPARE(result.value(QStringLiteral("codeBg")).toString(), overrideBg);
+  QCOMPARE(result.value(QStringLiteral("fadeBg")).toString(), overrideBg);
+
+  // 3. Reset back to initial: returns to KSyntax fallback color.
+  evaluateNavigation(page, QStringLiteral(R"JS(
+document.body.style.setProperty('--vx-code-block-bg', 'initial');
+return {reset: true};
+)JS"),
+                     result);
+  QTRY_VERIFY_WITH_TIMEOUT(([&]() {
+                             evaluateNavigation(page, QStringLiteral(R"JS(
+const pre = vxcore.contentContainer.querySelector('pre.vx-codeblock');
+const code = pre.querySelector('code');
+const wrapper = pre.closest('.code-toolbar');
+return {
+  preBg: getComputedStyle(pre).backgroundColor,
+  codeBg: getComputedStyle(code).backgroundColor,
+  fadeBg: wrapper.style.getPropertyValue('--vx-code-bg').trim()
+};
+)JS"),
+                                                result);
+                             return result.value(QStringLiteral("fadeBg")).toString() ==
+                                    expectedFallback;
+                           })(),
+                           5000);
+  QCOMPARE(result.value(QStringLiteral("preBg")).toString(), expectedFallback);
+  QCOMPARE(result.value(QStringLiteral("codeBg")).toString(), expectedFallback);
+  QCOMPARE(result.value(QStringLiteral("fadeBg")).toString(), expectedFallback);
 }
 
 void TestMarkdownViewerJs::testHeadingFolding_enabledAndDisabledDecoration() {

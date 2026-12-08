@@ -362,6 +362,8 @@ private slots:
   void nativeHtmlExportIncludesEnhancements();
   void nativeSyntaxHtmlExport_data();
   void nativeSyntaxHtmlExport();
+  void nativeSyntaxHtmlExport_independentSyntaxBackground_data();
+  void nativeSyntaxHtmlExport_independentSyntaxBackground();
   void nativeSyntaxHtmlExportFailure();
   void legacyResourcesKeepCustomization();
   void syntaxResourceAvailability_data();
@@ -2685,6 +2687,127 @@ void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport() {
     QVERIFY(raster.save(capture.filePath(QStringLiteral("standalone.png"))));
     qInfo() << "Native syntax artifacts:" << capture.path();
   }
+}
+
+void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport_independentSyntaxBackground_data() {
+  QTest::addColumn<QString>("activeTheme");
+  QTest::addColumn<QString>("switchAfterCapture");
+  QTest::addColumn<QString>("renderingTheme");
+  QTest::addColumn<bool>("looseCss");
+  QTest::addColumn<bool>("preCaptureSnapshot");
+  QTest::addColumn<QString>("syntaxTheme");
+  QTest::addColumn<QString>("expectedBg");
+  QTest::newRow("light-rendering-dark-syntax")
+      << QStringLiteral("pure") << QString() << QStringLiteral("pure") << false << true
+      << QStringLiteral("Breeze Dark") << QStringLiteral("rgb(35, 38, 41)");
+  QTest::newRow("dark-rendering-light-syntax")
+      << QStringLiteral("moonlight") << QString() << QStringLiteral("moonlight") << false << true
+      << QStringLiteral("Catppuccin Latte") << QStringLiteral("rgb(239, 241, 245)");
+  QTest::newRow("different-rendering-follow-current")
+      << QStringLiteral("pure") << QString() << QStringLiteral("moonlight") << false << true
+      << QString() << QStringLiteral("rgb(239, 241, 245)");
+  QTest::newRow("direct-render-different-rendering-no-snapshot")
+      << QStringLiteral("pure") << QString() << QStringLiteral("moonlight") << false << false
+      << QString() << QStringLiteral("rgb(239, 241, 245)");
+  QTest::newRow("loose-css-dark-syntax")
+      << QStringLiteral("pure") << QString() << QString() << true << true
+      << QStringLiteral("Breeze Dark") << QStringLiteral("rgb(35, 38, 41)");
+  QTest::newRow("mid-batch-theme-switch")
+      << QStringLiteral("pure") << QStringLiteral("moonlight") << QStringLiteral("moonlight")
+      << false << true << QString() << QStringLiteral("rgb(239, 241, 245)");
+  QTest::newRow("matched-current-theme")
+      << QStringLiteral("moonlight") << QString() << QString() << false << true << QString()
+      << QStringLiteral("rgb(45, 50, 59)");
+}
+
+void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport_independentSyntaxBackground() {
+  QFETCH(QString, activeTheme);
+  QFETCH(QString, switchAfterCapture);
+  QFETCH(QString, renderingTheme);
+  QFETCH(bool, looseCss);
+  QFETCH(bool, preCaptureSnapshot);
+  QFETCH(QString, syntaxTheme);
+  QFETCH(QString, expectedBg);
+
+  m_theme->switchTheme(activeTheme);
+  markdownConfig().setCodeBlockLineNumberEnabled(false);
+  const auto source = QStringLiteral("# Export bg\n\n```javascript\nconst a = 1;\n```\n");
+  const auto buffer = openNote(QStringLiteral("export-bg.md"), source.toUtf8());
+  QVERIFY(buffer.isValid());
+  ExportInput input;
+  input.file.filePath = buffer.resolvedPath();
+  input.file.fileName = QStringLiteral("export-bg.md");
+  input.file.fileTypeName = QStringLiteral("Markdown");
+  input.content = source;
+
+  QTemporaryDir output(m_directory.filePath(QStringLiteral("syntax-bg-XXXXXX")));
+  QVERIFY(output.isValid());
+
+  ExportHtmlRequest request;
+  request.purpose = ExportHtmlPurpose::Standalone;
+  request.options.m_htmlOption.m_completePage = true;
+  request.options.m_htmlOption.m_embedStyles = true;
+  request.options.m_htmlOption.m_embedImages = false;
+  request.options.m_htmlOption.m_addOutlinePanel = false;
+  if (looseCss) {
+    const QString cssPath = output.filePath(QStringLiteral("loose.css"));
+    QFile cssFile(cssPath);
+    QVERIFY(cssFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    cssFile.write("body { --vx-code-block-bg: #ffffff; background-color: #ffffff; color: rgb(12, "
+                  "34, 56); }\n");
+    cssFile.close();
+    request.options.m_renderingStyleFile = cssPath;
+  } else if (!renderingTheme.isEmpty()) {
+    request.options.m_renderingStyleFile =
+        QDir(QStringLiteral(VNOTE_SRC_DIR))
+            .filePath(QStringLiteral("data/extra/themes/%1/web.css").arg(renderingTheme));
+  }
+  request.options.m_syntaxHighlightTheme = syntaxTheme;
+  if (preCaptureSnapshot) {
+    QString diagnostic;
+    request.options.m_syntaxHighlighting = ExportSyntaxHighlighting::capture(
+        m_services, request.options.m_syntaxHighlightTheme, diagnostic);
+    QVERIFY2(request.options.m_syntaxHighlighting, qPrintable(diagnostic));
+    QVERIFY2(diagnostic.isEmpty(), qPrintable(diagnostic));
+  }
+  if (!switchAfterCapture.isEmpty()) {
+    m_theme->switchTheme(switchAfterCapture);
+  }
+
+  const auto outputFile = output.filePath(QStringLiteral("standalone.html"));
+  WebViewExporter exporter(m_services, nullptr, nullptr);
+  QStringList errors;
+  connect(&exporter, &ExportRenderer::logRequested, this,
+          [&](const QString &p_message) { errors.append(p_message); });
+  QVERIFY2(exporter.renderHtml(input, request, outputFile),
+           qPrintable(errors.join(QLatin1Char('\n'))));
+
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  QSignalSpy loaded(&page, &QWebEnginePage::loadFinished);
+  page.load(QUrl::fromLocalFile(outputFile));
+  QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 10000);
+  QVERIFY(loaded.first().first().toBool());
+  const auto dom =
+      QJsonDocument::fromJson(evaluate(&page, QStringLiteral(R"JS(JSON.stringify((() => {
+    const pre = document.querySelector('pre.vx-codeblock');
+    const code = pre ? pre.querySelector('code') : null;
+    return {
+      found: !!(pre && code),
+      bodyColor: getComputedStyle(document.body).color,
+      preBg: pre ? getComputedStyle(pre).backgroundColor : '',
+      codeBg: code ? getComputedStyle(code).backgroundColor : ''
+    };
+  })()))JS"))
+                                  .toString()
+                                  .toUtf8())
+          .object();
+  QVERIFY(dom.value(QStringLiteral("found")).toBool());
+  if (looseCss) {
+    QCOMPARE(dom.value(QStringLiteral("bodyColor")).toString(), QStringLiteral("rgb(12, 34, 56)"));
+  }
+  QCOMPARE(dom.value(QStringLiteral("preBg")).toString(), expectedBg);
+  QCOMPARE(dom.value(QStringLiteral("codeBg")).toString(), expectedBg);
 }
 
 void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExportFailure() {

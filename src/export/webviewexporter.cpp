@@ -659,11 +659,12 @@ bool WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
   qDebug() << "export page body size" << pageBodySize;
 
   HtmlTemplateUtils::MarkdownParas paras;
+  const auto currentWebStyle = themeService->getFile(Theme::File::WebStyleSheet);
   auto webStyleFile = p_option.m_renderingStyleFile;
   if (webStyleFile.isEmpty()) {
     // Render with the CURRENT theme's web.css (matches the dialog default) rather than an
     // arbitrary first theme, so an empty ExportOption produces a consistent result.
-    webStyleFile = themeService->getFile(Theme::File::WebStyleSheet);
+    webStyleFile = currentWebStyle;
   }
 
   QString webStyleContent;
@@ -683,6 +684,16 @@ bool WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
   if (webStyleContent.isEmpty()) {
     // Keep the selected stylesheet when resolution is unavailable, as for standalone CSS.
     paras.m_webStyleSheetFile = webStyleFile;
+  }
+  const bool matchedSyntaxTheme =
+      m_syntaxHighlighting && !m_syntaxHighlighting->matchedWebStyleFile.isEmpty() &&
+      QFileInfo(webStyleFile) == QFileInfo(m_syntaxHighlighting->matchedWebStyleFile);
+  const bool independentSyntaxTheme =
+      !p_option.m_syntaxHighlightTheme.isEmpty() || (m_syntaxHighlighting && !matchedSyntaxTheme);
+  if (independentSyntaxTheme) {
+    // Preserve the independently chosen syntax theme's own code-block background
+    // so light/dark mismatches with the rendering theme or loose CSS cannot break contrast.
+    webStyleContent += QStringLiteral("\npre.vx-codeblock { --vx-code-block-bg: initial; }\n");
   }
   paras.m_transparentBackgroundEnabled = p_option.m_useTransparentBg;
   paras.m_scrollable = scrollable;

@@ -22,8 +22,8 @@
 using namespace vnotex;
 
 ExportSyntaxHighlighting::ExportSyntaxHighlighting(
-    const vte::SyntaxHighlighting::ThemeSnapshot &p_theme)
-    : theme(p_theme) {
+    const vte::SyntaxHighlighting::ThemeSnapshot &p_theme, const QString &p_matchedWebStyleFile)
+    : theme(p_theme), matchedWebStyleFile(p_matchedWebStyleFile) {
   addStyleSheet(theme.css);
 }
 
@@ -34,9 +34,11 @@ ExportSyntaxHighlighting::capture(ServiceLocator &p_services, const QString &p_s
   const auto *current = p_services.get<ThemeService>();
   const bool dark = current && current->getBaseBackground().lightness() < 128;
   QString selector = p_selector;
+  QString matchedWebStyleFile;
   if (selector.isEmpty()) {
     if (current) {
       selector = current->getMarkdownEditorHighlightTheme();
+      matchedWebStyleFile = current->getFile(Theme::File::WebStyleSheet);
     }
   } else {
     const auto themes = vte::SyntaxHighlighting::themes();
@@ -54,7 +56,7 @@ ExportSyntaxHighlighting::capture(ServiceLocator &p_services, const QString &p_s
     p_diagnostic = Exporter::tr("Failed to resolve the native syntax theme.");
     return {};
   }
-  return QSharedPointer<ExportSyntaxHighlighting>::create(snapshot);
+  return QSharedPointer<ExportSyntaxHighlighting>::create(snapshot, matchedWebStyleFile);
 }
 
 void ExportSyntaxHighlighting::addStyleSheet(const QString &p_css) {

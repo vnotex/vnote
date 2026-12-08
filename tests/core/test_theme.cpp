@@ -62,6 +62,8 @@ private slots:
   void testCppPaletteTokensDefined_data();
   void testCppPaletteTokensDefined();
   void testMarkdownSyntaxThemeFallback();
+  void testBundledCodeBlockBackground_data();
+  void testBundledCodeBlockBackground();
 };
 
 void TestTheme::initTestCase() {}
@@ -191,7 +193,7 @@ QString extractCssColor(const QString &p_css, const QString &p_selector,
                         const QString &p_property) {
   // Match the selector text exactly, anchored either at start-of-content or after `}`.
   // Capture the block body up to the next `}`.
-  QRegularExpression re(QStringLiteral("(?:^|\\})\\s*%1\\s*\\{([^}]*)\\}")
+  QRegularExpression re(QStringLiteral("(?:^|\\}|\\*/)\\s*%1\\s*\\{([^}]*)\\}")
                             .arg(QRegularExpression::escape(p_selector)));
   auto match = re.match(p_css);
   if (!match.hasMatch()) {
@@ -1198,6 +1200,67 @@ void TestTheme::testCppPaletteTokensDefined() {
                           .arg(themeName)
                           .arg(failures.size())
                           .arg(failures.join(QStringLiteral("\n  ")))));
+}
+
+void TestTheme::testBundledCodeBlockBackground_data() { addBundledThemeRows(); }
+
+void TestTheme::testBundledCodeBlockBackground() {
+  QFETCH(QString, themeName);
+  const QString path = findThemePath(themeName);
+  QVERIFY2(!path.isEmpty(), qPrintable(themeName));
+  const auto stubBackfill = [](QJsonObject p_palette) -> QJsonObject {
+    static const QStringList kGroups = {QStringLiteral("active"), QStringLiteral("disabled"),
+                                        QStringLiteral("inactive")};
+    static const QStringList kRoles = {QStringLiteral("window"),
+                                       QStringLiteral("window_text"),
+                                       QStringLiteral("base"),
+                                       QStringLiteral("alternate_base"),
+                                       QStringLiteral("tooltip_base"),
+                                       QStringLiteral("tooltip_text"),
+                                       QStringLiteral("placeholder_text"),
+                                       QStringLiteral("text"),
+                                       QStringLiteral("button"),
+                                       QStringLiteral("button_text"),
+                                       QStringLiteral("bright_text"),
+                                       QStringLiteral("light"),
+                                       QStringLiteral("midlight"),
+                                       QStringLiteral("dark"),
+                                       QStringLiteral("mid"),
+                                       QStringLiteral("shadow"),
+                                       QStringLiteral("highlight"),
+                                       QStringLiteral("highlighted_text"),
+                                       QStringLiteral("link"),
+                                       QStringLiteral("link_visited")};
+    for (const auto &group : kGroups) {
+      QJsonObject groupObj = p_palette.value(group).toObject();
+      for (const auto &role : kRoles) {
+        if (!groupObj.contains(role)) {
+          groupObj.insert(role, QStringLiteral("#ffffff"));
+        }
+      }
+      p_palette.insert(group, groupObj);
+    }
+    return p_palette;
+  };
+  QScopedPointer<vnotex::Theme> theme(vnotex::Theme::fromFolder(path, stubBackfill));
+  QVERIFY(theme);
+  const QString webCss = theme->fetchWebStyleSheet();
+  const QString codeBgRaw = extractCssColor(webCss, "body", "--vx-code-block-bg");
+  const QString bodyBgRaw = extractCssColor(webCss, "body", "background-color");
+  QVERIFY2(!codeBgRaw.isEmpty() && !codeBgRaw.contains(QLatin1Char('@')),
+           qPrintable(
+               QStringLiteral("%1: unresolved --vx-code-block-bg: %2").arg(themeName, codeBgRaw)));
+  const QColor codeBg(codeBgRaw);
+  const QColor bodyBg(bodyBgRaw);
+  QVERIFY2(
+      codeBg.isValid(),
+      qPrintable(QStringLiteral("%1: invalid --vx-code-block-bg: %2").arg(themeName, codeBgRaw)));
+  QVERIFY2(bodyBg.isValid(),
+           qPrintable(
+               QStringLiteral("%1: invalid body background-color: %2").arg(themeName, bodyBgRaw)));
+  QVERIFY2(codeBg != bodyBg,
+           qPrintable(QStringLiteral("%1: --vx-code-block-bg (%2) matches body background (%3)")
+                          .arg(themeName, codeBg.name(), bodyBg.name())));
 }
 
 } // namespace tests

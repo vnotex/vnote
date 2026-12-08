@@ -21,13 +21,15 @@ class HtmlPdfExporter;
 // One operation owns its immutable theme and a union of generated native CSS rules.
 // Kept out of exportdata.h so configuration and HTML templates remain engine-free.
 struct ExportSyntaxHighlighting {
-  explicit ExportSyntaxHighlighting(const vte::SyntaxHighlighting::ThemeSnapshot &p_theme);
+  explicit ExportSyntaxHighlighting(const vte::SyntaxHighlighting::ThemeSnapshot &p_theme,
+                                    const QString &p_matchedWebStyleFile = QString());
   static QSharedPointer<ExportSyntaxHighlighting>
   capture(ServiceLocator &p_services, const QString &p_selector, QString &p_diagnostic);
   void addStyleSheet(const QString &p_css);
   QString styleSheet() const;
 
   const vte::SyntaxHighlighting::ThemeSnapshot theme;
+  const QString matchedWebStyleFile;
 
 private:
   QStringList m_rules;
