@@ -699,6 +699,15 @@ int main(int argc, char *argv[]) {
     const auto pendingShowConnection =
         QObject::connect(&guard, &SingleInstanceGuard::showRequested, &app,
                          [&pendingShow]() { pendingShow = true; });
+    // macOS delivers Finder double-clicks, "open -a VNote <file>" and drops on
+    // the Dock icon as QFileOpenEvent, not as command-line arguments.
+    const auto pendingFileOpenConnection = QObject::connect(
+        &app, &Application::openFileRequested, &app,
+        [&pendingOpenRequests, &pendingShow](const QString &p_file) {
+          qInfo() << "Queued startup file open request:" << p_file;
+          pendingOpenRequests.append(PendingOpenRequest{QStringList{p_file}});
+          pendingShow = true;
+        });
 
     // Use embedded artwork: bundled data and the theme are not ready yet.
     const auto today = QDate::currentDate();
@@ -885,8 +894,16 @@ int main(int argc, char *argv[]) {
     QObject::connect(&guard, &SingleInstanceGuard::showRequested, &mainWindow,
                      &MainWindow2::showMainWindow);
 
+    QObject::connect(&app, &Application::openFileRequested, &mainWindow,
+                     [&mainWindow](const QString &p_file) {
+                       qInfo() << "Received file open request:" << p_file;
+                       mainWindow.openFiles(QStringList{p_file});
+                       mainWindow.showMainWindow();
+                     });
+
     QObject::disconnect(pendingOpenConnection);
     QObject::disconnect(pendingShowConnection);
+    QObject::disconnect(pendingFileOpenConnection);
 
     // macOS "Create Note in VNote" system Service. The receiver must be
     // connected BEFORE the native provider is registered, because Apple may
