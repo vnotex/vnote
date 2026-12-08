@@ -1,4 +1,10 @@
-# VNote
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="pics/vnote-wordmark-dark.png">
+    <img src="pics/vnote-wordmark.png" alt="VNote" width="560">
+  </picture>
+</h1>
+
 ![CI-Windows](https://github.com/vnotex/vnote/actions/workflows/ci-win.yml/badge.svg?branch=master) ![CI-Linux](https://github.com/vnotex/vnote/actions/workflows/ci-linux.yml/badge.svg?branch=master) ![CI-MacOS](https://github.com/vnotex/vnote/actions/workflows/ci-macos.yml/badge.svg?branch=master)
 
 [English](README.md)
