@@ -424,13 +424,16 @@ application under `Unspecified/`; pruning resolves that component root before
 checking for `vnote.exe`. ZIP staging remains flat.
 
 Deploy both VNote and VTextEdit without `--no-pdf`: Typst requires `Qt6Pdf.dll`.
-Prune only the unused `imageformats/qpdf.dll` plugin and NMEA position plugin after
-deployment (including their debug variants); NMEA needs SerialPort, and Qt 6.10.3
-still deploys it with `--exclude-plugins`. Keep `Qt6Positioning.dll`, the other
+Prune only the unused `imageformats/qpdf.dll` plugin, the NMEA position plugin
+(including their debug variants), and Windows inbox ICU DLLs (`icuuc.dll`,
+`icuin.dll`, `icu.dll`) after deployment; NMEA needs SerialPort (and Qt 6.10.3
+still deploys it with `--exclude-plugins`), and `windeployqt` copies the host's
+`System32\icuuc.dll` forwarder stub to `icu.dll`, which breaks Windows 10 < 1903.
+Keep `resources/icudtl.dat` (QtWebEngine), `Qt6Positioning.dll`, the other
 positioning plugins, and WebEngine's QML/Quick/OpenGL dependencies.
 Do not prune the dynamically loaded D3D/DXC compilers or the MSVC runtime set.
 The extracted-ZIP composition gate rejects PDF image plugins, NMEA, and application-local
-UCRT/API-set DLLs recursively; the Typst gate requires a nonempty `Qt6Pdf.dll`.
+UCRT/API-set/Windows inbox ICU DLLs recursively; the Typst gate requires a nonempty `Qt6Pdf.dll`.
 Keep `qtpdf` in the CI SDK for the required runtime and its attribution.
 ---
 

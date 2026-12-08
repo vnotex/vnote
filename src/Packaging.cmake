@@ -73,11 +73,18 @@ function(windeployqt target)
         COMMAND "${CMAKE_COMMAND}" -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/winqt/qmltooling/"
         # Typst needs Qt6Pdf, but not the PDF image-format plugin.
         # Unused NMEA backend needs SerialPort; Qt 6.10.3 ignores --exclude-plugins here.
+        # Qt 6 links Windows' inbox icuuc.dll. On Windows 10 1903+/11/Server 2022,
+        # System32\icuuc.dll is a 36 KB export-forwarder stub targeting icu.dll;
+        # bundling it shadows System32\icuuc.dll on Windows 10 < 1903 (e.g. LTSC 2019),
+        # where icu.dll does not exist. Keep resources/icudtl.dat (QtWebEngine).
         COMMAND "${CMAKE_COMMAND}" -E rm -f
             "${CMAKE_CURRENT_BINARY_DIR}/winqt/imageformats/qpdf.dll"
             "${CMAKE_CURRENT_BINARY_DIR}/winqt/imageformats/qpdfd.dll"
             "${CMAKE_CURRENT_BINARY_DIR}/winqt/position/qtposition_nmea.dll"
             "${CMAKE_CURRENT_BINARY_DIR}/winqt/position/qtposition_nmead.dll"
+            "${CMAKE_CURRENT_BINARY_DIR}/winqt/icuuc.dll"
+            "${CMAKE_CURRENT_BINARY_DIR}/winqt/icuin.dll"
+            "${CMAKE_CURRENT_BINARY_DIR}/winqt/icu.dll"
         COMMENT "Deploying Qt..."
         DEPENDS vnote lrelease
     )
