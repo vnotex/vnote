@@ -262,6 +262,15 @@ Trust is remembered until you close this notebook.</source>
     </message>
 </context>
 <context>
+    <name>QLineEdit</name>
+    <message>
+        <location filename="../../../widgets/dashboard/todosticker.cpp" line="+155"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+711"/>
+        <source>&amp;Paste</source>
+        <translation>粘贴(&amp;P)</translation>
+    </message>
+</context>
+<context>
     <name>QMessageBox</name>
     <message>
         <location filename="../../../widgets/messageboxhelper.cpp" line="-65"/>
@@ -293,7 +302,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+6"/>
-        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="+301"/>
+        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="+307"/>
         <source>E&amp;xport</source>
         <translation>导出(&amp;X)</translation>
     </message>
@@ -323,7 +332,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>正在连接远端并同步...（同步一旦开始无法取消。）</translation>
     </message>
     <message>
-        <location filename="../../../widgets/toolbarhelper2.cpp" line="+63"/>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="+64"/>
         <source> (Read)</source>
         <translation> （阅读）</translation>
     </message>
@@ -448,7 +457,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>引用块</translation>
     </message>
     <message>
-        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="+235"/>
+        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="+480"/>
         <location filename="../../../widgets/viewwindowtoolbarhelper2actions.cpp" line="+7"/>
         <source>Link</source>
         <translation>链接</translation>
@@ -459,7 +468,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>图片</translation>
     </message>
     <message>
-        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="+15"/>
+        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="+44"/>
         <location filename="../../../widgets/viewwindowtoolbarhelper2actions.cpp" line="+7"/>
         <source>Table</source>
         <translation>表格</translation>
@@ -986,7 +995,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>菜单</translation>
     </message>
     <message>
-        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="-109"/>
+        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="-352"/>
         <location filename="../../../widgets/textviewwindowhelper.h" line="+51"/>
         <source>Undo</source>
         <translation>撤销</translation>
@@ -1105,7 +1114,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>TodoDocument</name>
     <message>
-        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="+833"/>
+        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="+1207"/>
         <location line="+222"/>
         <source>Default</source>
         <translation>默认</translation>
@@ -1177,7 +1186,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>m3::qt::MindMapEditor</name>
     <message>
-        <location filename="../../../controllers/mindmapviewwindowcontroller.cpp" line="+410"/>
+        <location filename="../../../controllers/mindmapviewwindowcontroller.cpp" line="+414"/>
         <source>Edit Note</source>
         <translation>编辑备注</translation>
     </message>
@@ -1185,7 +1194,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>m3::qt::NodePropertiesPanel</name>
     <message>
-        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="-233"/>
+        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="-237"/>
         <source>Node Properties</source>
         <translation>节点属性</translation>
     </message>
@@ -1801,7 +1810,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::CalendarSticker</name>
     <message>
-        <location filename="../../../widgets/dashboard/calendarsticker.cpp" line="+34"/>
+        <location filename="../../../widgets/dashboard/calendarsticker.cpp" line="+33"/>
+        <location line="+1"/>
+        <location line="+106"/>
+        <source>Today</source>
+        <translation>今天</translation>
+    </message>
+    <message>
+        <location line="-69"/>
         <source>Calendar</source>
         <translation>日历</translation>
     </message>
@@ -2907,7 +2923,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::Exporter</name>
     <message>
-        <location filename="../../../export/exporter.cpp" line="+48"/>
+        <location filename="../../../export/exporter.cpp" line="+50"/>
         <source>Syntax theme (%1) is unavailable; using the native default.</source>
         <translation>语法主题（%1）不可用；使用原生默认主题。</translation>
     </message>
@@ -3769,7 +3785,17 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::GraphViewWindow</name>
     <message>
-        <location filename="../../../widgets/graphviewwindow.cpp" line="+92"/>
+        <location filename="../../../widgets/graphviewwindow.cpp" line="+63"/>
+        <source>Details</source>
+        <translation>详情</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Refresh Link Metadata</source>
         <translation>刷新链接元数据</translation>
     </message>
@@ -3788,8 +3814,40 @@ Trust is remembered until you close this notebook.</source>
         <source>Graph</source>
         <translation>关系图</translation>
     </message>
+    <message numerus="yes">
+        <location line="+69"/>
+        <source>%n link target(s) unavailable (missing or closed notebook)</source>
+        <translation>
+            <numerusform>%n 个链接目标不可用（缺失或所在笔记本已关闭）</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+113"/>
+        <location line="+24"/>
+        <source>Unavailable Link Targets</source>
+        <translation>不可用的链接目标</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The following link targets are unavailable (deleted or in a closed notebook):</source>
+        <translation>以下链接目标不可用（已删除或位于已关闭的笔记本中）：</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Link</source>
+        <translation>链接</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Source Note</source>
+        <translation>源笔记</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Target ID</source>
+        <translation>目标 ID</translation>
+    </message>
+    <message>
+        <location line="+93"/>
         <source>Scan ordinary Markdown notes in the selected notebook “%1” and update their link metadata? Note bodies will not be changed. Protected notes and notes with unsaved edits or active saves are skipped. Targets must already exist in open notebooks.</source>
         <translation>是否扫描所选笔记本“%1”中的普通 Markdown 笔记并更新其链接元数据？笔记正文不会被修改。受保护的笔记以及存在未保存更改或正在保存的笔记将被跳过。链接目标必须已存在于已打开的笔记本中。</translation>
     </message>
@@ -3797,7 +3855,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::GraphViewWindowController</name>
     <message>
-        <location filename="../../../controllers/graphviewwindowcontroller.cpp" line="+219"/>
+        <location filename="../../../controllers/graphviewwindowcontroller.cpp" line="+231"/>
         <source>The graph note identity or note link service is unavailable.</source>
         <translation>关系图笔记标识或笔记链接服务不可用。</translation>
     </message>
@@ -3812,17 +3870,22 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法显示 %1 的链接：%2</translation>
     </message>
     <message>
-        <location line="+287"/>
+        <location line="+318"/>
+        <source>Node %1</source>
+        <translation>节点 %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Line %1: %2</source>
         <translation>第 %1 行：%2</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Source passage unavailable — metadata refresh needed</source>
         <translation>源段落不可用 — 需要刷新元数据</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+30"/>
         <source>The selected relationship no longer belongs to this graph.</source>
         <translation>所选关系不再属于此关系图。</translation>
     </message>
@@ -4941,12 +5004,33 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::LinkInsertDialog</name>
     <message>
-        <location filename="../../../widgets/dialogs/linkinsertdialog.cpp" line="+30"/>
+        <location filename="../../../widgets/dialogs/linkinsertdialog.cpp" line="+40"/>
+        <location line="+50"/>
+        <source>Select File or Folder</source>
+        <translation>选择文件或文件夹</translation>
+    </message>
+    <message>
+        <location line="-43"/>
         <source>&amp;Text</source>
         <translation>文本(&amp;T)</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+45"/>
+        <source>Select File</source>
+        <translation>选择文件</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Select Folder</source>
+        <translation>选择文件夹</translation>
+    </message>
+    <message>
+        <location line="+97"/>
+        <source>Failed to create target file.</source>
+        <translation>创建目标文件失败。</translation>
+    </message>
+    <message>
+        <location line="-150"/>
         <source>&amp;Url</source>
         <translation>网址(&amp;U)</translation>
     </message>
@@ -4971,17 +5055,235 @@ Trust is remembered until you close this notebook.</source>
     </message>
 </context>
 <context>
+    <name>vnotex::LocationInputSearchController</name>
+    <message>
+        <location filename="../../../controllers/locationinputsearchcontroller.cpp" line="+361"/>
+        <source>No current notebook. Type @ to select a notebook</source>
+        <translation>当前没有笔记本。输入 @ 选择一个笔记本</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+222"/>
+        <location line="+12"/>
+        <location line="+39"/>
+        <location line="+10"/>
+        <location line="+6"/>
+        <location line="+7"/>
+        <source>No matching items found</source>
+        <translation>未找到匹配项</translation>
+    </message>
+    <message>
+        <location line="-261"/>
+        <source>Search service is unavailable</source>
+        <translation>搜索服务不可用</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>@: Select a notebook</source>
+        <translation>@：选择笔记本</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>!: Search or create an attachment for current note</source>
+        <translation>!：搜索或为当前笔记创建附件</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>!: Search attachments in current note</source>
+        <translation>!：搜索当前笔记中的附件</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>&lt;keyword&gt;: Search or create a note in current notebook</source>
+        <translation>&lt;关键词&gt;：在当前笔记本中搜索或创建笔记</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>&lt;keyword&gt;: Search files and folders in current notebook</source>
+        <translation>&lt;关键词&gt;：在当前笔记本中搜索文件和文件夹</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Or enter a URL / path directly</source>
+        <translation>或直接输入 URL / 路径</translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <source>No matching notebooks found</source>
+        <translation>未找到匹配的笔记本</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <location line="+5"/>
+        <location line="+5"/>
+        <source>Attachments are not available for the current note</source>
+        <translation>当前笔记无法使用附件</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Attachments are not supported for the current note</source>
+        <translation>当前笔记不支持附件</translation>
+    </message>
+    <message>
+        <location line="+33"/>
+        <source>No attachments found</source>
+        <translation>未找到附件</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No attachments found. Type a filename to create one</source>
+        <translation>未找到附件。输入文件名以创建一个</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>No matching attachments found</source>
+        <translation>未找到匹配的附件</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Invalid attachment filename</source>
+        <translation>无效的附件文件名</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Create attachment: %1</source>
+        <translation>创建附件：%1</translation>
+    </message>
+    <message>
+        <location line="+72"/>
+        <location line="+59"/>
+        <source>Failed to list folder contents</source>
+        <translation>列出文件夹内容失败</translation>
+    </message>
+    <message>
+        <location line="-43"/>
+        <source>Create note: %1</source>
+        <translation>创建笔记：%1</translation>
+    </message>
+    <message>
+        <location line="+94"/>
+        <source>Folder is empty. Type a filename to create a note</source>
+        <translation>文件夹为空。输入文件名以创建笔记</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Folder is empty</source>
+        <translation>文件夹为空</translation>
+    </message>
+    <message>
+        <location line="+77"/>
+        <source>Unable to resolve selected item path</source>
+        <translation>无法解析所选项路径</translation>
+    </message>
+    <message>
+        <location line="+43"/>
+        <source>Unable to resolve attachment path</source>
+        <translation>无法解析附件路径</translation>
+    </message>
+    <message>
+        <location line="+120"/>
+        <source>Invalid attachment filename.</source>
+        <translation>无效的附件文件名。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Attachments are not available for the current note.</source>
+        <translation>当前笔记无法使用附件。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Attachments cannot be created for the current note.</source>
+        <translation>无法为当前笔记创建附件。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+11"/>
+        <source>Failed to prepare temporary file for attachment &quot;%1&quot;.</source>
+        <translation>无法为附件“%1”准备临时文件。</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Failed to create attachment &quot;%1&quot;.</source>
+        <translation>创建附件“%1”失败。</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Unable to resolve created attachment path.</source>
+        <translation>无法解析已创建的附件路径。</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Invalid note path.</source>
+        <translation>无效的笔记路径。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Notebook service is unavailable.</source>
+        <translation>笔记本服务不可用。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>The notebook is read-only.</source>
+        <translation>笔记本为只读。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Notebook root folder is unavailable.</source>
+        <translation>笔记本根目录不可用。</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>The notebook is busy. Retry after the current operation finishes.</source>
+        <translation>笔记本正忙。请等待当前操作完成后重试。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Note path &quot;%1&quot; already exists or is not valid.</source>
+        <translation>笔记路径“%1”已存在或无效。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Failed to create folder &quot;%1&quot;.</source>
+        <translation>创建文件夹“%1”失败。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Failed to create note &quot;%1&quot;.</source>
+        <translation>创建笔记“%1”失败。</translation>
+    </message>
+    <message>
+        <location line="+62"/>
+        <source>Unable to resolve created note path.</source>
+        <translation>无法解析已创建的笔记路径。</translation>
+    </message>
+    <message>
+        <location line="+74"/>
+        <source>Search failed</source>
+        <translation>搜索失败</translation>
+    </message>
+</context>
+<context>
     <name>vnotex::LocationInputWithBrowseButton</name>
     <message>
-        <location filename="../../../widgets/locationinputwithbrowsebutton.cpp" line="+26"/>
+        <location filename="../../../widgets/locationinputwithbrowsebutton.cpp" line="+70"/>
         <source>Browse</source>
         <translation>浏览</translation>
+    </message>
+    <message>
+        <location line="+230"/>
+        <source>File</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Folder</source>
+        <translation>文件夹</translation>
     </message>
 </context>
 <context>
     <name>vnotex::LocationList2</name>
     <message>
-        <location filename="../../../widgets/locationlist2.cpp" line="+37"/>
+        <location filename="../../../widgets/locationlist2.cpp" line="+38"/>
         <source>Results truncated</source>
         <translation>结果已截断</translation>
     </message>
@@ -4991,6 +5293,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>无搜索结果</translation>
     </message>
     <message>
+        <location line="+10"/>
         <source>Search results</source>
         <translation>搜索结果</translation>
     </message>
@@ -4998,7 +5301,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MainWindow2</name>
     <message>
-        <location filename="../../../widgets/mainwindow2.cpp" line="+150"/>
+        <location filename="../../../widgets/mainwindow2.cpp" line="+151"/>
         <location line="+25"/>
         <source>Unlock Protected Notes</source>
         <translation>解锁受保护笔记</translation>
@@ -5020,13 +5323,13 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+15"/>
-        <location line="+669"/>
-        <location filename="../../../widgets/toolbarhelper2.cpp" line="+479"/>
+        <location line="+678"/>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="+491"/>
         <source>Lock All</source>
         <translation>全部锁定</translation>
     </message>
     <message>
-        <location line="-564"/>
+        <location line="-573"/>
         <source>Loading theme...</source>
         <translation>正在加载主题...</translation>
     </message>
@@ -5041,7 +5344,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>经 3 次尝试后仍无法解决同步冲突。请手动解决或联系支持。</translation>
     </message>
     <message>
-        <location line="+323"/>
+        <location line="+332"/>
         <source>Do you want to minimize %1 to system tray instead of quitting when closed?</source>
         <translation>关闭时，是否将%1最小化到系统托盘而非退出？</translation>
     </message>
@@ -5067,7 +5370,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>工具</translation>
     </message>
     <message>
-        <location line="+311"/>
+        <location line="+305"/>
         <location line="+49"/>
         <source>Global</source>
         <translation>全局</translation>
@@ -5094,7 +5397,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>退出</translation>
     </message>
     <message>
-        <location filename="../../../widgets/toolbarhelper2.cpp" line="-531"/>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="-535"/>
         <source>File</source>
         <translation>文件</translation>
     </message>
@@ -5125,9 +5428,9 @@ Trust is remembered until you close this notebook.</source>
         <translation>导入文件夹</translation>
     </message>
     <message>
-        <location filename="../../../widgets/mainwindow2.cpp" line="-994"/>
+        <location filename="../../../widgets/mainwindow2.cpp" line="-988"/>
         <location line="+22"/>
-        <location line="+336"/>
+        <location line="+334"/>
         <location filename="../../../widgets/toolbarhelper2.cpp" line="+90"/>
         <source>Export</source>
         <translation>导出</translation>
@@ -5150,13 +5453,13 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+255"/>
+        <location line="+259"/>
         <location line="+9"/>
         <source>Settings</source>
         <translation>设置</translation>
     </message>
     <message>
-        <location line="-206"/>
+        <location line="-210"/>
         <source>United Entry</source>
         <translation>统一入口</translation>
     </message>
@@ -5166,7 +5469,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>快速访问未设置</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+20"/>
         <source>New Quick Access</source>
         <translation>新建快速访问</translation>
     </message>
@@ -5327,13 +5630,13 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownEditor</name>
     <message>
-        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+255"/>
-        <location line="+976"/>
+        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+260"/>
+        <location line="+1012"/>
         <source>Insert Link</source>
         <translation>插入链接</translation>
     </message>
     <message>
-        <location line="-942"/>
+        <location line="-959"/>
         <source>Insert Image</source>
         <translation>插入图片</translation>
     </message>
@@ -5392,24 +5695,24 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+32"/>
         <location line="+47"/>
-        <location line="+84"/>
+        <location line="+88"/>
         <source>Insert From Clipboard</source>
         <translation>从剪贴板插入</translation>
     </message>
     <message>
-        <location line="-129"/>
+        <location line="-133"/>
         <location line="+8"/>
         <location line="+39"/>
         <location line="+8"/>
-        <location line="+81"/>
+        <location line="+86"/>
         <location line="+8"/>
-        <location line="+163"/>
+        <location line="+195"/>
         <location line="+4"/>
         <source>Insert as Base64</source>
         <translation>以 Base64 插入</translation>
     </message>
     <message>
-        <location line="-307"/>
+        <location line="-344"/>
         <source>Insert From URL</source>
         <translation>从 URL 插入</translation>
     </message>
@@ -5421,20 +5724,20 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+1"/>
         <location line="+47"/>
-        <location line="+86"/>
+        <location line="+91"/>
         <source>Insert As Image Link</source>
         <translation>插入为图片链接</translation>
     </message>
     <message>
-        <location line="-88"/>
-        <location line="+87"/>
-        <location line="+171"/>
+        <location line="-93"/>
+        <location line="+92"/>
+        <location line="+203"/>
         <source>Insert As Image</source>
         <translation>插入为图片</translation>
     </message>
     <message>
-        <location line="-257"/>
-        <location line="+107"/>
+        <location line="-294"/>
+        <location line="+112"/>
         <source>Insert As Text</source>
         <translation>插入为文本</translation>
     </message>
@@ -5455,17 +5758,17 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+161"/>
+        <location line="+193"/>
         <source>Attach And Insert Link</source>
         <translation>添加为附件并插入链接</translation>
     </message>
     <message>
-        <location line="-155"/>
+        <location line="-187"/>
         <source>Insert File Content</source>
         <translation>插入文件内容</translation>
     </message>
     <message numerus="yes">
-        <location line="+138"/>
+        <location line="+170"/>
         <source>Insert From Clipboard (%n items)</source>
         <translation>
             <numerusform>从剪贴板插入（%n 项）</numerusform>
@@ -5530,8 +5833,8 @@ Trust is remembered until you close this notebook.</source>
         <translation>请使用图片菜单复制嵌入的图片</translation>
     </message>
     <message>
-        <location line="-1811"/>
-        <location line="+752"/>
+        <location line="-1848"/>
+        <location line="+789"/>
         <source>Paste as Plain Text</source>
         <translation>粘贴为纯文本</translation>
     </message>
@@ -5555,7 +5858,7 @@ Trust is remembered until you close this notebook.</source>
         <location line="-15"/>
         <location line="+65"/>
         <location line="+87"/>
-        <location filename="../../../widgets/editors/mindmapeditor.cpp" line="+389"/>
+        <location filename="../../../widgets/editors/mindmapeditor.cpp" line="+547"/>
         <source>Resize Image</source>
         <translation>调整图片大小</translation>
     </message>
@@ -5581,7 +5884,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>正在获取图片到本地...</translation>
     </message>
     <message>
-        <location line="-1217"/>
+        <location line="-1254"/>
         <source>Image insertion from local file is not supported without a buffer.</source>
         <translation>无缓冲区时不支持从本地文件插入图片。</translation>
     </message>
@@ -5601,7 +5904,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法从数据插入图片。</translation>
     </message>
     <message>
-        <location line="+1153"/>
+        <location line="+1190"/>
         <source>Abort</source>
         <translation>终止</translation>
     </message>
@@ -6509,7 +6812,7 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location filename="../../../widgets/editors/mindmapeditor.cpp" line="-130"/>
         <location line="+6"/>
-        <location line="+331"/>
+        <location line="+334"/>
         <source>The mind map buffer is unavailable.</source>
         <translation>思维导图缓冲区不可用。</translation>
     </message>
@@ -6519,7 +6822,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>思维导图尚未加载。</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+54"/>
         <source>The mind map buffer is unavailable or changed while loading.</source>
         <translation>思维导图缓冲区不可用或在加载过程中发生了更改。</translation>
     </message>
@@ -6534,7 +6837,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法加载思维导图。</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+24"/>
         <source>The mind map has no valid content to save.</source>
         <translation>思维导图没有可保存的有效内容。</translation>
     </message>
@@ -6549,12 +6852,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法序列化思维导图。</translation>
     </message>
     <message>
-        <location line="+310"/>
+        <location line="+327"/>
         <source>Insert Link</source>
         <translation>插入链接</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+146"/>
         <source>Insert From Drop</source>
         <translation>从拖放内容插入</translation>
     </message>
@@ -6634,12 +6937,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法解析链接</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+34"/>
         <source>Unable to read the selected file</source>
         <translation>无法读取所选文件</translation>
     </message>
     <message>
-        <location line="-380"/>
+        <location line="-399"/>
         <source>Insert Image</source>
         <translation>插入图片</translation>
     </message>
@@ -6876,7 +7179,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MindMapViewWindow2</name>
     <message>
-        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="+63"/>
+        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="+67"/>
         <source>Close mind map (%1) with an unapplied topic edit?</source>
         <translation>思维导图（%1）中有尚未应用的主题编辑，仍要关闭吗？</translation>
     </message>
@@ -6886,14 +7189,14 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法将主题编辑应用到源文档。是否仅丢弃此草稿？已应用到源文档的更改将被保留。</translation>
     </message>
     <message>
-        <location line="+229"/>
-        <location line="+32"/>
+        <location line="+228"/>
+        <location line="+33"/>
         <source>Insert Link</source>
         <translation>插入链接</translation>
     </message>
     <message>
-        <location line="-30"/>
-        <location line="+31"/>
+        <location line="-31"/>
+        <location line="+32"/>
         <source>Insert Image</source>
         <translation>插入图片</translation>
     </message>
@@ -6928,7 +7231,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>演示模式</translation>
     </message>
     <message>
-        <location line="+156"/>
+        <location line="+187"/>
         <source>Unable to read the mind map: %1</source>
         <translation>无法读取思维导图：%1</translation>
     </message>
@@ -7040,7 +7343,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+70"/>
+        <location line="+74"/>
         <source>This link is not allowed for this note</source>
         <translation>此笔记不允许打开此链接</translation>
     </message>
@@ -7513,9 +7816,9 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::NewQuickAccessItemDialog</name>
     <message>
-        <location filename="../../../widgets/dialogs/settings/newquickaccessitemdialog.cpp" line="+28"/>
-        <source>File path</source>
-        <translation>文件路径</translation>
+        <location filename="../../../widgets/dialogs/settings/newquickaccessitemdialog.cpp" line="+29"/>
+        <source>File path (snippets supported, e.g. /path/to/%yyyy%/%MM%/%da%.md)</source>
+        <translation>文件路径（支持代码片段，例如 /path/to/%yyyy%/%MM%/%da%.md）</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -7837,7 +8140,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>所选关系不再属于此关系图。</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+46"/>
+        <source>The source node changed; refresh link metadata to reconcile it</source>
+        <translation>源节点已变更；请刷新链接元数据以重新核对</translation>
+    </message>
+    <message>
+        <location line="+18"/>
         <source>The source passage changed; refresh link metadata to reconcile it</source>
         <translation>源段落已变化；请刷新链接元数据以同步</translation>
     </message>
@@ -7845,17 +8153,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::NoteLinkService</name>
     <message>
-        <location filename="../../../core/services/notelinkservice.cpp" line="+231"/>
-        <source>The Markdown link positions do not match the displayed text.</source>
-        <translation>Markdown 链接位置与显示的文本不匹配。</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Link tracking requires an ordinary Markdown note in a bundled notebook.</source>
-        <translation>链接跟踪要求笔记为打包笔记本中的普通 Markdown 笔记。</translation>
-    </message>
-    <message>
-        <location line="+58"/>
+        <location filename="../../../core/services/notelinkservice.cpp" line="+323"/>
         <source>The source note&apos;s registered link identities changed. Reload before following them.</source>
         <translation>源笔记的已登记链接标识已变化。请重新加载后再跳转。</translation>
     </message>
@@ -7870,7 +8168,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>此笔记的已登记链接已在编辑器外部更改。请重新加载后再保存。</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+50"/>
         <source>The note&apos;s link identities changed outside this editor. Reload before saving.</source>
         <translation>此笔记的链接标识已在编辑器外部更改。请重新加载后再保存。</translation>
     </message>
@@ -7880,17 +8178,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>已登记的链接已在编辑器外部更改。请重新加载后再保存。</translation>
     </message>
     <message>
-        <location line="+164"/>
+        <location line="+167"/>
         <source>A repaired URL would conflict with another registered note identity.</source>
         <translation>修复后的 URL 将与另一个已登记的笔记标识冲突。</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>A registered link has no safely editable Markdown destination.</source>
-        <translation>存在已登记的链接没有可安全编辑的 Markdown 目标。</translation>
-    </message>
-    <message>
-        <location line="+56"/>
+        <location line="+66"/>
         <source>The note changed while its links were being reviewed. Review it again.</source>
         <translation>检查链接期间笔记已更改。请重新检查。</translation>
     </message>
@@ -7900,9 +8193,24 @@ Trust is remembered until you close this notebook.</source>
         <translation>打开检查窗口期间已登记的链接已更改。</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>The reviewed Markdown destination no longer matches the source.</source>
-        <translation>检查的 Markdown 目标不再与源内容匹配。</translation>
+        <location line="-557"/>
+        <source>The note link positions do not match the displayed text.</source>
+        <translation>笔记链接位置与显示文本不匹配。</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Link tracking requires an ordinary supported note in a bundled notebook.</source>
+        <translation>链接跟踪需要绑定笔记本中受支持的普通笔记。</translation>
+    </message>
+    <message>
+        <location line="+483"/>
+        <source>A registered link has no safely editable destination.</source>
+        <translation>已登记的链接没有可安全编辑的目标。</translation>
+    </message>
+    <message>
+        <location line="+71"/>
+        <source>The reviewed link destination no longer matches the source.</source>
+        <translation>审核过的链接目标不再与源内容匹配。</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -7920,7 +8228,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>关系图笔记标识不可用或存在歧义。</translation>
     </message>
     <message>
-        <location line="+95"/>
+        <location line="+109"/>
         <source>A link metadata refresh is already running.</source>
         <translation>链接元数据刷新已在运行。</translation>
     </message>
@@ -8083,7 +8391,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::NotebookCoreService</name>
     <message>
-        <location filename="../../../core/services/notebookcoreservice.cpp" line="+765"/>
+        <location filename="../../../core/services/notebookcoreservice.cpp" line="+775"/>
         <source>Unable to unlock: incorrect password or damaged key data</source>
         <translation>无法解锁：密码错误或密钥数据损坏</translation>
     </message>
@@ -8194,7 +8502,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>文件已写入，但创建后钩子失败。</translation>
     </message>
     <message>
-        <location line="+696"/>
+        <location line="+715"/>
         <source>Failed to query the links database. Please rebuild the notebook database from JSON metadata.</source>
         <translation>查询链接数据库失败。请从 JSON 元数据重建笔记本数据库。</translation>
     </message>
@@ -9295,18 +9603,18 @@ The folder&apos;s contents will be indexed as notebook nodes</source>
     </message>
     <message>
         <location line="+115"/>
-        <location line="+1183"/>
+        <location line="+1208"/>
         <source>Protected Note</source>
         <translation>受保护笔记</translation>
     </message>
     <message>
-        <location line="-1182"/>
-        <location line="+1183"/>
+        <location line="-1207"/>
+        <location line="+1208"/>
         <source>Encrypted notes cannot be opened in external applications. Open the note in VNote.</source>
         <translation>加密笔记无法在外部应用程序中打开。请在 VNote 中打开笔记。</translation>
     </message>
     <message>
-        <location line="-1168"/>
+        <location line="-1193"/>
         <source>Open With</source>
         <translation>打开方式</translation>
     </message>
@@ -9326,13 +9634,13 @@ The folder&apos;s contents will be indexed as notebook nodes</source>
         <location line="+156"/>
         <location line="+44"/>
         <location line="+89"/>
-        <location line="+29"/>
-        <location line="+95"/>
+        <location line="+32"/>
+        <location line="+103"/>
         <source>Error</source>
         <translation>错误</translation>
     </message>
     <message>
-        <location line="-771"/>
+        <location line="-782"/>
         <source>Node not found: %1</source>
         <translation>未找到节点：%1</translation>
     </message>
@@ -9378,12 +9686,12 @@ The folder&apos;s contents will be indexed as notebook nodes</source>
     </message>
     <message>
         <location line="+168"/>
-        <location line="+442"/>
+        <location line="+453"/>
         <source>NotebookService not available.</source>
         <translation>NotebookService 不可用。</translation>
     </message>
     <message>
-        <location line="-436"/>
+        <location line="-447"/>
         <source>Failed to import external node to index.</source>
         <translation>无法将外部节点导入到索引。</translation>
     </message>
@@ -9403,8 +9711,8 @@ The folder&apos;s contents will be indexed as notebook nodes</source>
         <translation>无法删除 %1。</translation>
     </message>
     <message>
-        <location line="+29"/>
-        <location line="+95"/>
+        <location line="+32"/>
+        <location line="+103"/>
         <source>Failed to remove from notebook.</source>
         <translation>无法从笔记本中移除。</translation>
     </message>
@@ -9432,7 +9740,7 @@ The folder&apos;s contents will be indexed as notebook nodes</source>
         <translation>新架构尚未实现文件夹导入。</translation>
     </message>
     <message>
-        <location line="+244"/>
+        <location line="+273"/>
         <location line="+2"/>
         <location line="+2"/>
         <source>Quick Access</source>
@@ -9480,7 +9788,7 @@ The folder&apos;s contents will be indexed as notebook nodes</source>
 <context>
     <name>vnotex::NotebookNodeModel</name>
     <message>
-        <location filename="../../../models/notebooknodemodel.cpp" line="+525"/>
+        <location filename="../../../models/notebooknodemodel.cpp" line="+553"/>
         <source>Error</source>
         <translation>错误</translation>
     </message>
@@ -10873,7 +11181,7 @@ The legacy notebook would be kept for data backup.</source>
     <name>vnotex::QuickAccessPage</name>
     <message>
         <location filename="../../../widgets/dialogs/settings/quickaccesspage.cpp" line="+43"/>
-        <location line="+23"/>
+        <location line="+25"/>
         <location line="+205"/>
         <source>Quick Access</source>
         <translation>快速访问</translation>
@@ -10889,18 +11197,13 @@ The legacy notebook would be kept for data backup.</source>
         <translation>没有可以展示的方案</translation>
     </message>
     <message>
-        <location line="-40"/>
-        <location line="+45"/>
+        <location line="-42"/>
+        <location line="+47"/>
         <source>New</source>
         <translation>新建</translation>
     </message>
     <message>
-        <location line="-34"/>
-        <source>One file per line: file_path, open_mode</source>
-        <translation>每行一个：文件路径, 打开方式</translation>
-    </message>
-    <message>
-        <location line="+38"/>
+        <location line="+4"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
@@ -10925,7 +11228,12 @@ The legacy notebook would be kept for data backup.</source>
         <translation>选择快速笔记文件夹</translation>
     </message>
     <message>
-        <location line="-65"/>
+        <location line="-73"/>
+        <source>One file per line: file_path, open_mode (snippets supported in file_path, e.g. /path/to/%yyyy%/%MM%/%da%.md)</source>
+        <translation>每行一个文件：file_path, open_mode（file_path 支持代码片段，例如 /path/to/%yyyy%/%MM%/%da%.md）</translation>
+    </message>
+    <message>
+        <location line="+8"/>
         <source>Quick access:</source>
         <translation>快速访问：</translation>
     </message>
@@ -11080,12 +11388,12 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::SearchPanel2</name>
     <message>
-        <location filename="../../../widgets/searchpanel2.cpp" line="+90"/>
+        <location filename="../../../widgets/searchpanel2.cpp" line="+115"/>
         <source>Search...</source>
         <translation>搜索...</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+30"/>
         <source>File Name</source>
         <translation>文件名</translation>
     </message>
@@ -11100,7 +11408,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>标签</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="-13"/>
         <source>Buffers</source>
         <translation>缓冲区</translation>
     </message>
@@ -11120,7 +11428,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>全部笔记本</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+46"/>
         <source>Case Sensitive</source>
         <translation>区分大小写</translation>
     </message>
@@ -11130,12 +11438,12 @@ The legacy notebook would be kept for data backup.</source>
         <translation>正则表达式</translation>
     </message>
     <message>
-        <location line="-57"/>
+        <location line="-74"/>
         <source>Keyword</source>
         <translation>关键字</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+99"/>
         <location line="+5"/>
         <source>Replace with</source>
         <translation>替换为</translation>
@@ -11146,22 +11454,17 @@ The legacy notebook would be kept for data backup.</source>
         <translation>替换文本按字面内容处理，正则表达式模式下也不例外</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-77"/>
         <source>Mode</source>
         <translation>模式</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="-12"/>
         <source>Scope</source>
         <translation>范围</translation>
     </message>
     <message>
-        <location line="+11"/>
-        <source>Options</source>
-        <translation>选项</translation>
-    </message>
-    <message>
-        <location line="+18"/>
+        <location line="+64"/>
         <source>File pattern</source>
         <translation>文件名模式</translation>
     </message>
@@ -11171,15 +11474,15 @@ The legacy notebook would be kept for data backup.</source>
         <translation>文件名模式（例如 *.md）</translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+270"/>
+        <location line="-77"/>
+        <location line="+387"/>
         <location line="+19"/>
         <location line="+10"/>
         <source>Search</source>
         <translation>搜索</translation>
     </message>
     <message>
-        <location line="-294"/>
+        <location line="-315"/>
         <source>Replace Selected</source>
         <translation>替换所选</translation>
     </message>
@@ -11189,7 +11492,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>替换全部</translation>
     </message>
     <message>
-        <location line="+244"/>
+        <location line="+265"/>
         <location line="+87"/>
         <source>Cancel</source>
         <translation>取消</translation>
@@ -11250,7 +11553,8 @@ The legacy notebook would be kept for data backup.</source>
         <translation>受影响的笔记将被保存，包括已有的未保存修改。此操作无法跨文件撤销。</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="-396"/>
+        <location line="+398"/>
         <source>Replace</source>
         <translation>替换</translation>
     </message>
@@ -11302,14 +11606,18 @@ The legacy notebook would be kept for data backup.</source>
         <translation>为恢复而打开的笔记中，替换所做的修改仍未保存。请查看详细信息并手动保存这些笔记。</translation>
     </message>
     <message>
+        <location line="-478"/>
+        <location line="+258"/>
         <source>Filters</source>
         <translation>筛选</translation>
     </message>
     <message>
+        <location line="+0"/>
         <source>Filters (active)</source>
         <translation>筛选（已启用）</translation>
     </message>
     <message>
+        <location line="-254"/>
         <source>Location List</source>
         <translation>位置列表</translation>
     </message>
@@ -11394,6 +11702,19 @@ The legacy notebook would be kept for data backup.</source>
         <location line="+265"/>
         <source>A restart of VNote may be needed to make changes take effect. Restart VNote now?</source>
         <translation>可能需要重启 VNote 才能使更改生效。立即重启 VNote？</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::SimpleMarkdownEditor</name>
+    <message>
+        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="+168"/>
+        <source>Open Link</source>
+        <translation>打开链接</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Copy Link</source>
+        <translation>复制链接</translation>
     </message>
 </context>
 <context>
@@ -12370,7 +12691,7 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::ThemeService</name>
     <message>
-        <location filename="../../../gui/services/themeservice.cpp" line="+317"/>
+        <location filename="../../../gui/services/themeservice.cpp" line="+323"/>
         <source>[Theme] %1 %2</source>
         <translation>[主题]%1 %2</translation>
     </message>
@@ -12421,18 +12742,18 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::TodoEditor</name>
     <message>
-        <location filename="../../../widgets/editors/todoeditor.cpp" line="+84"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-623"/>
         <source>Untitled group</source>
         <translation>未命名分组</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+615"/>
+        <location line="+780"/>
         <source>Untitled list</source>
         <translation>未命名列表</translation>
     </message>
     <message>
-        <location line="-609"/>
+        <location line="-774"/>
         <source>%1 / %2</source>
         <translation>%1 / %2</translation>
     </message>
@@ -12443,12 +12764,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+800"/>
+        <location line="+959"/>
         <source>Untitled task</source>
         <translation>未命名任务</translation>
     </message>
     <message>
-        <location line="-339"/>
+        <location line="-333"/>
         <source>TODO planner</source>
         <translation>TODO 规划器</translation>
     </message>
@@ -12496,52 +12817,52 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+1451"/>
-        <location line="+193"/>
+        <location line="+1495"/>
+        <location line="+196"/>
         <source>New List</source>
         <translation>新建列表</translation>
     </message>
     <message>
-        <location line="-1644"/>
-        <location line="+1450"/>
+        <location line="-1691"/>
+        <location line="+1494"/>
         <source>New list</source>
         <translation>新建列表</translation>
     </message>
     <message>
-        <location line="-1449"/>
+        <location line="-1493"/>
         <location line="+1"/>
-        <location line="+1509"/>
+        <location line="+1554"/>
         <source>New group</source>
         <translation>新建分组</translation>
     </message>
     <message>
-        <location line="-1506"/>
-        <location line="+529"/>
-        <location line="+1010"/>
+        <location line="-1551"/>
+        <location line="+552"/>
+        <location line="+1033"/>
         <source>Archive Completed Tasks</source>
         <translation>归档已完成的任务</translation>
     </message>
     <message>
-        <location line="-1503"/>
+        <location line="-1549"/>
         <source>Tasks or details</source>
         <translation>任务或详情</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+503"/>
-        <location line="+225"/>
+        <location line="+526"/>
+        <location line="+234"/>
         <location line="+51"/>
         <source>Tasks</source>
         <translation>任务</translation>
     </message>
     <message>
-        <location line="-771"/>
-        <location line="+1664"/>
+        <location line="-803"/>
+        <location line="+1711"/>
         <source>Add list icon</source>
         <translation>添加列表图标</translation>
     </message>
     <message>
-        <location line="-1656"/>
+        <location line="-1703"/>
         <source>List title</source>
         <translation>列表标题</translation>
     </message>
@@ -12551,52 +12872,35 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>当前视图</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <location line="+1"/>
-        <location line="+1873"/>
-        <source>List Options</source>
-        <translation>列表选项</translation>
-    </message>
-    <message>
-        <location line="-1867"/>
-        <location line="+1617"/>
+        <location line="+10"/>
+        <location line="+1664"/>
         <source>List description</source>
         <translation>列表描述</translation>
     </message>
     <message>
-        <location line="-1607"/>
+        <location line="-1654"/>
         <source>Tasks; Enter opens details, Space completes</source>
         <translation>任务；按 Enter 打开详情，按空格键完成任务</translation>
     </message>
     <message>
-        <location line="+797"/>
+        <location line="+829"/>
         <source>New task due date</source>
         <translation>新任务的截止日期</translation>
     </message>
     <message>
-        <location line="-787"/>
+        <location line="-819"/>
         <location line="+1"/>
         <source>Add a task</source>
         <translation>添加任务</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Add</source>
-        <translation>添加</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Add task</source>
-        <translation>添加任务</translation>
-    </message>
-    <message>
-        <location line="+140"/>
+        <location line="+143"/>
         <location line="+3"/>
         <source>Task details</source>
         <translation>任务详情</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>Close details and return to tasks</source>
         <translation>关闭详情并返回任务</translation>
     </message>
@@ -12638,21 +12942,21 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="-37"/>
-        <location line="+389"/>
-        <location line="+1423"/>
+        <location line="+417"/>
+        <location line="+1610"/>
         <source>Add to My Day</source>
         <translation>添加到我的一天</translation>
     </message>
     <message>
-        <location line="-1772"/>
-        <location line="+1062"/>
+        <location line="-1987"/>
+        <location line="+1112"/>
         <location line="+38"/>
         <source>Task due date</source>
         <translation>任务截止日期</translation>
     </message>
     <message>
-        <location line="-1090"/>
-        <location line="+2"/>
+        <location line="-1025"/>
+        <location line="+1"/>
         <source>Task note in Markdown</source>
         <translation>Markdown 格式的任务备注</translation>
     </message>
@@ -12662,19 +12966,19 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>添加备注（支持 Markdown）</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="-115"/>
         <source>Task creation date</source>
         <translation>任务创建日期</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+6"/>
         <location line="+4"/>
-        <location line="+1468"/>
+        <location line="+1533"/>
         <source>Delete task</source>
         <translation>删除任务</translation>
     </message>
     <message>
-        <location line="-1273"/>
+        <location line="-1297"/>
         <source>Archive Completed Tasks (requires completed tasks in an editable file)</source>
         <translation>归档已完成的任务（需要可编辑文件中有已完成的任务）</translation>
     </message>
@@ -12684,7 +12988,7 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>搜索结果</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+38"/>
         <source>Created on %1</source>
         <translation>创建于 %1</translation>
     </message>
@@ -12704,12 +13008,12 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>标记为重要</translation>
     </message>
     <message>
-        <location line="+1348"/>
+        <location line="+1379"/>
         <source>Added to My Day</source>
         <translation>已添加到我的一天</translation>
     </message>
     <message>
-        <location line="-1341"/>
+        <location line="-1372"/>
         <source>My Day: %1</source>
         <translation>我的一天：%1</translation>
     </message>
@@ -12719,15 +13023,15 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>将任务加入我的一天</translation>
     </message>
     <message>
-        <location line="-565"/>
-        <location line="+569"/>
-        <location line="+112"/>
+        <location line="-587"/>
+        <location line="+591"/>
+        <location line="+122"/>
         <location line="+63"/>
         <source>Add Due Date</source>
         <translation>添加截止日期</translation>
     </message>
     <message>
-        <location line="-135"/>
+        <location line="-147"/>
         <source>Step title</source>
         <translation>步骤标题</translation>
     </message>
@@ -12739,12 +13043,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="-17"/>
-        <location line="+622"/>
+        <location line="+646"/>
         <source>Step options</source>
         <translation>步骤选项</translation>
     </message>
     <message>
-        <location line="-604"/>
+        <location line="-628"/>
         <source>Complete step: %1</source>
         <translation>完成步骤：%1</translation>
     </message>
@@ -12754,42 +13058,49 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>步骤选项：%1</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+47"/>
         <source>Choose a due date before adding to Planned</source>
         <translation>添加到“计划”前请选择截止日期</translation>
     </message>
     <message>
-        <location line="+568"/>
-        <location line="+745"/>
+        <location line="+580"/>
+        <location line="+910"/>
         <source>Mark as Not Completed</source>
         <translation>标记为未完成</translation>
     </message>
     <message>
-        <location line="-745"/>
-        <location line="+745"/>
+        <location line="-910"/>
+        <location line="+910"/>
         <source>Mark as Completed</source>
         <translation>标记为已完成</translation>
     </message>
     <message>
-        <location line="-740"/>
+        <location line="-905"/>
         <source>Promote to Task</source>
         <translation>提升为任务</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+668"/>
+        <location line="+715"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location line="-1172"/>
-        <location line="+528"/>
+        <location line="-1231"/>
+        <location line="+540"/>
         <source>Today</source>
         <translation>今天</translation>
     </message>
     <message>
-        <location line="-1285"/>
-        <location line="+711"/>
+        <location line="-1359"/>
+        <location line="+1"/>
+        <location line="+1925"/>
+        <source>More</source>
+        <translation>更多</translation>
+    </message>
+    <message>
+        <location line="-1896"/>
+        <location line="+743"/>
         <source>Select List</source>
         <translation>选择列表</translation>
     </message>
@@ -12814,41 +13125,41 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+76"/>
-        <location line="+528"/>
+        <location line="+540"/>
         <source>Tomorrow</source>
         <translation>明天</translation>
     </message>
     <message>
-        <location line="-527"/>
-        <location line="+528"/>
+        <location line="-539"/>
+        <location line="+540"/>
         <source>Next Week</source>
         <translation>下周</translation>
     </message>
     <message>
-        <location line="-527"/>
+        <location line="-539"/>
         <location line="+19"/>
         <location line="+2"/>
-        <location line="+507"/>
+        <location line="+519"/>
         <location line="+20"/>
         <location line="+2"/>
         <source>Pick A Date</source>
         <translation>选择日期</translation>
     </message>
     <message>
-        <location line="-541"/>
-        <location line="+528"/>
+        <location line="-553"/>
+        <location line="+540"/>
         <source>Remove Due Date</source>
         <translation>移除截止日期</translation>
     </message>
     <message>
-        <location line="-508"/>
-        <location line="+528"/>
+        <location line="-520"/>
+        <location line="+540"/>
         <source>Set due date</source>
         <translation>设置截止日期</translation>
     </message>
     <message>
-        <location line="-527"/>
-        <location line="+528"/>
+        <location line="-539"/>
+        <location line="+540"/>
         <source>Cancel due date</source>
         <translation>取消设置截止日期</translation>
     </message>
@@ -12859,7 +13170,7 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>列表名称</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+3"/>
         <source>Group for the new list</source>
         <translation>新列表所属分组</translation>
     </message>
@@ -12881,7 +13192,7 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="+1"/>
         <location line="+2"/>
-        <location line="+55"/>
+        <location line="+56"/>
         <location line="+3"/>
         <source>Group name</source>
         <translation>分组名称</translation>
@@ -12902,30 +13213,30 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>重命名分组</translation>
     </message>
     <message>
-        <location line="+60"/>
+        <location line="+61"/>
         <source>Group actions</source>
         <translation>分组操作</translation>
     </message>
     <message>
         <location line="+13"/>
-        <location line="+310"/>
+        <location line="+315"/>
         <source>Rename</source>
         <translation>重命名</translation>
     </message>
     <message>
-        <location line="-308"/>
+        <location line="-313"/>
         <source>Ungroup Lists</source>
         <translation>取消列表分组</translation>
     </message>
     <message>
         <location line="+38"/>
         <location line="+1"/>
-        <location line="+270"/>
+        <location line="+275"/>
         <source>Edit Description</source>
         <translation>编辑描述</translation>
     </message>
     <message>
-        <location line="-240"/>
+        <location line="-245"/>
         <source>Change list icon</source>
         <translation>更改列表图标</translation>
     </message>
@@ -12971,7 +13282,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>删除任务“%1”？</translation>
     </message>
     <message>
-        <location line="+149"/>
+        <location line="+155"/>
         <source>Sort by</source>
         <translation>排序依据</translation>
     </message>
@@ -13001,7 +13312,12 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>创建日期</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+2"/>
+        <source>Sort by Completion Date</source>
+        <translation>按完成日期排序</translation>
+    </message>
+    <message>
+        <location line="+39"/>
         <source>Move List To Group</source>
         <translation>将列表移至分组</translation>
     </message>
@@ -13016,13 +13332,67 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>复制副本</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+18"/>
+        <source>Copy as Markdown</source>
+        <translation>复制为 Markdown</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Copy as HTML</source>
+        <translation>复制为 HTML</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+54"/>
+        <source>Export to Markdown</source>
+        <translation>导出为 Markdown</translation>
+    </message>
+    <message>
+        <location line="-52"/>
+        <location line="+84"/>
+        <source>Export to HTML</source>
+        <translation>导出为 HTML</translation>
+    </message>
+    <message>
+        <location line="-65"/>
+        <source>Copied as Markdown</source>
+        <translation>已复制为 Markdown</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Copied as HTML</source>
+        <translation>已复制为 HTML</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Markdown Files (*.md);;All Files (*)</source>
+        <translation>Markdown 文件 (*.md);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <location line="+32"/>
+        <source>Failed to export to %1</source>
+        <translation>导出到 %1 失败</translation>
+    </message>
+    <message>
+        <location line="-29"/>
+        <location line="+32"/>
+        <source>Exported to %1</source>
+        <translation>已导出到 %1</translation>
+    </message>
+    <message>
+        <location line="-14"/>
+        <source>HTML Files (*.html *.htm);;All Files (*)</source>
+        <translation>HTML 文件 (*.html *.htm);;所有文件 (*)</translation>
+    </message>
+    <message>
+        <location line="+44"/>
         <source>Task actions</source>
         <translation>任务操作</translation>
     </message>
     <message>
-        <location line="-1400"/>
-        <location line="+1423"/>
+        <location line="-1587"/>
+        <location line="+1610"/>
         <source>Remove from My Day</source>
         <translation>从我的一天中移除</translation>
     </message>
@@ -13038,6 +13408,11 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="+4"/>
+        <source>Due Next Week</source>
+        <translation>下周截止</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Pick a Date</source>
         <translation>选择日期</translation>
     </message>
@@ -13047,7 +13422,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>将任务移至…</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+42"/>
         <source>Undo</source>
         <translation>撤销</translation>
     </message>
@@ -13077,7 +13452,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>选择全部</translation>
     </message>
     <message>
-        <location line="-179"/>
+        <location line="-184"/>
         <source>Remove Importance</source>
         <translation>取消重要标记</translation>
     </message>
@@ -13087,7 +13462,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>标记为重要</translation>
     </message>
     <message>
-        <location line="+87"/>
+        <location line="+91"/>
         <source>Delete Task</source>
         <translation>删除任务</translation>
     </message>
@@ -13100,7 +13475,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TodoListModel</name>
     <message>
-        <location filename="../../../models/todomodels.cpp" line="+78"/>
+        <location filename="../../../models/todomodels.cpp" line="+80"/>
         <source>Untitled group</source>
         <translation>未命名分组</translation>
     </message>
@@ -13136,8 +13511,8 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="+3"/>
-        <source>All</source>
-        <translation>全部</translation>
+        <source>All Tasks</source>
+        <translation>所有任务</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -13145,7 +13520,12 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>任务</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
+        <source>Report</source>
+        <translation>报告</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>%1, %2 incomplete tasks</source>
         <translation>%1，%2 个未完成任务</translation>
     </message>
@@ -13153,7 +13533,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TodoSticker</name>
     <message>
-        <location filename="../../../widgets/dashboard/todosticker.cpp" line="+52"/>
+        <location filename="../../../widgets/dashboard/todosticker.cpp" line="+40"/>
         <location line="+1"/>
         <location line="+217"/>
         <location line="+1"/>
@@ -13253,19 +13633,19 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>计划</translation>
     </message>
     <message>
-        <location line="-160"/>
+        <location line="-161"/>
         <location line="+1"/>
-        <location line="+276"/>
+        <location line="+277"/>
         <source>Add Task</source>
         <translation>添加任务</translation>
     </message>
     <message>
-        <location line="-275"/>
+        <location line="-276"/>
         <source>Press Enter to add a task</source>
         <translation>按 Enter 添加任务</translation>
     </message>
     <message>
-        <location line="+162"/>
+        <location line="+163"/>
         <source>Due Date on %1</source>
         <translation>截止日期为 %1</translation>
     </message>
@@ -13536,18 +13916,43 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TodoTaskModel</name>
     <message>
-        <location filename="../../../models/todomodels.cpp" line="-109"/>
+        <location filename="../../../models/todomodels.cpp" line="-115"/>
         <source>Untitled task</source>
         <translation>未命名任务</translation>
     </message>
     <message>
-        <location line="+474"/>
-        <location line="+54"/>
+        <location line="+490"/>
+        <source>Today</source>
+        <translation>今天</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Yesterday</source>
+        <translation>昨天</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Last 7 Days</source>
+        <translation>最近 7 天</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>%1, %2 tasks, expanded</source>
+        <translation>%1，%2 个任务，已展开</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1, %2 tasks, collapsed</source>
+        <translation>%1，%2 个任务，已折叠</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <location line="+56"/>
         <source>Completed</source>
         <translation>已完成</translation>
     </message>
     <message>
-        <location line="-50"/>
+        <location line="-52"/>
         <source>Completed, %1 tasks, expanded</source>
         <translation>已完成，%1 个任务，已展开</translation>
     </message>
@@ -13557,7 +13962,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>已完成，%1 个任务，已折叠</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+51"/>
         <source>Not completed</source>
         <translation>未完成</translation>
     </message>
@@ -13628,7 +14033,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TodoViewWindow</name>
     <message>
-        <location filename="../../../widgets/todoviewwindow.cpp" line="+89"/>
+        <location filename="../../../widgets/todoviewwindow.cpp" line="+102"/>
         <source>TODO source diagnostic</source>
         <translation>TODO 源文档诊断</translation>
     </message>
@@ -13638,7 +14043,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>已完成的任务已归档至 %1</translation>
     </message>
     <message>
-        <location line="+289"/>
+        <location line="+308"/>
         <source>The document changed in another view. Please try again.</source>
         <translation>文档已在其他视图中更改。请重试。</translation>
     </message>
@@ -13663,30 +14068,45 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>请在源文档中修正任务数据，然后重新加载此文档。</translation>
     </message>
     <message>
-        <location line="+92"/>
+        <location line="+101"/>
         <location line="+19"/>
         <source>Edit task fields to change this document.</source>
         <translation>编辑任务字段以更改此文档。</translation>
+    </message>
+    <message>
+        <location line="+382"/>
+        <source>The linked file does not exist</source>
+        <translation>链接指向的文件不存在</translation>
     </message>
 </context>
 <context>
     <name>vnotex::TodoViewWindowController</name>
     <message>
-        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="-974"/>
+        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="-1346"/>
         <source>Line %1: %2</source>
         <translation>第 %1 行：%2</translation>
     </message>
     <message>
-        <location line="+166"/>
+        <location line="+114"/>
+        <source>Untitled task</source>
+        <translation>未命名任务</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>Untitled step</source>
+        <translation>未命名步骤</translation>
+    </message>
+    <message>
+        <location line="+117"/>
         <location line="+12"/>
         <location line="+15"/>
-        <location line="+1123"/>
-        <location line="+102"/>
+        <location line="+1398"/>
+        <location line="+106"/>
         <source>The task no longer exists.</source>
         <translation>任务已不存在。</translation>
     </message>
     <message>
-        <location line="-1149"/>
+        <location line="-1426"/>
         <source>There are no completed tasks to archive.</source>
         <translation>没有可归档的已完成任务。</translation>
     </message>
@@ -13748,7 +14168,62 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>此行已过期。请重试。</translation>
     </message>
     <message>
-        <location line="+402"/>
+        <location line="+328"/>
+        <source>Search results</source>
+        <translation>搜索结果</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>My Day</source>
+        <translation>我的一天</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Important</source>
+        <translation>重要</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Planned</source>
+        <translation>计划</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>All Tasks</source>
+        <translation>所有任务</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Report</source>
+        <translation>报告</translation>
+    </message>
+    <message>
+        <location line="+49"/>
+        <source>Today</source>
+        <translation>今天</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Yesterday</source>
+        <translation>昨天</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Last 7 Days</source>
+        <translation>最近 7 天</translation>
+    </message>
+    <message>
+        <location line="+38"/>
+        <source>Untitled group</source>
+        <translation>未命名分组</translation>
+    </message>
+    <message>
+        <location line="+73"/>
+        <source>Completed</source>
+        <translation>已完成</translation>
+    </message>
+    <message>
+        <location line="+166"/>
         <location line="+414"/>
         <source>Conflicting source edits were rejected.</source>
         <translation>对源文档的编辑存在冲突，已被拒绝。</translation>
@@ -13806,7 +14281,10 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>列表不存在，或其图标包含换行符。</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="-1408"/>
+        <location line="+713"/>
+        <location line="+12"/>
+        <location line="+733"/>
         <source>Untitled list</source>
         <translation>未命名列表</translation>
     </message>
@@ -13822,17 +14300,19 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="+44"/>
-        <location line="+262"/>
+        <location line="+266"/>
         <source>A new task needs a nonempty, single-line title.</source>
         <translation>新任务需要非空的单行标题。</translation>
     </message>
     <message>
-        <location line="-257"/>
+        <location line="-261"/>
         <source>Choose an existing destination list.</source>
         <translation>请选择已有的目标列表。</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="-821"/>
+        <location line="+4"/>
+        <location line="+829"/>
         <source>Tasks</source>
         <translation>任务</translation>
     </message>
@@ -13842,7 +14322,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>任务不存在，或其标题包含换行符。</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+102"/>
         <source>The task or its move destination no longer exists.</source>
         <translation>任务或其移动目标已不存在。</translation>
     </message>
@@ -13893,7 +14373,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TypstExporter</name>
     <message>
-        <location filename="../../../export/typstexporter.cpp" line="+33"/>
+        <location filename="../../../export/typstexporter.cpp" line="+34"/>
         <source>Failed to write file (%1): %2</source>
         <translation>无法写入文件（%1）：%2</translation>
     </message>
@@ -13941,7 +14421,8 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TypstViewWindow</name>
     <message>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="+303"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="+308"/>
+        <location line="+12"/>
         <source>Unable to clean up an uncommitted Typst resource</source>
         <translation>无法清理尚未完成插入的 Typst 资源</translation>
     </message>
@@ -13962,7 +14443,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>插入链接</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+39"/>
         <source>Unable to read the clipboard image</source>
         <translation>无法读取剪贴板中的图片</translation>
     </message>
@@ -14101,12 +14582,12 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>在 Typst 预览中使用主题颜色作为默认页面背景和文本颜色；文档显式指定的样式优先，导出不受影响</translation>
     </message>
     <message>
-        <location line="+329"/>
+        <location line="+331"/>
         <source>Unable to read the Typst source: %1</source>
         <translation>无法读取 Typst 源文件：%1</translation>
     </message>
     <message>
-        <location line="+747"/>
+        <location line="+778"/>
         <location line="+7"/>
         <source>Unable to open the Typst source location</source>
         <translation>无法打开 Typst 源文件位置</translation>
@@ -14125,7 +14606,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TypstViewWindowController</name>
     <message>
-        <location filename="../../../controllers/typstviewwindowcontroller.cpp" line="+349"/>
+        <location filename="../../../controllers/typstviewwindowcontroller.cpp" line="+354"/>
         <source>Unable to resolve the Typst source file</source>
         <translation>无法解析 Typst 源文件</translation>
     </message>
@@ -14149,13 +14630,13 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>无法打开 Typst 源文件位置</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Unable to open an invalid link</source>
         <translation>无法打开无效链接</translation>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+6"/>
+        <location line="+12"/>
         <location line="+11"/>
         <location line="+44"/>
         <source>This link is not allowed for this note</source>
@@ -15522,7 +16003,7 @@ Continue?</source>
         <translation>无法写入导出的 HTML 文件 (%1)：%2</translation>
     </message>
     <message>
-        <location line="+263"/>
+        <location line="+274"/>
         <source>Timed out while rasterizing the diagrams of this note.</source>
         <translation>光栅化此笔记中的图表时超时。</translation>
     </message>
