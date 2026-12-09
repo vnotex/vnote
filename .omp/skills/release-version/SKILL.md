@@ -296,33 +296,6 @@ do you publish it:
 gh release edit vX.Y.Z --draft=false
 ```
 
-Publishing fires the `Gitee Mirror` workflow (`.github/workflows/gitee-mirror.yml`),
-which creates the matching release on `gitee.com/vnotex/vnote` and prunes all but
-the two most recent ones. Confirm it started and check its result:
-
-```pwsh
-gh run list --workflow "Gitee Mirror" --limit 3
-curl.exe -s "https://gitee.com/api/v5/repos/vnotex/vnote/releases" |
-  ConvertFrom-Json | Select-Object tag_name, name
-```
-
-Expect at most two Gitee releases, the newest with `tag_name = vX.Y.Z`. If no run
-appeared, re-drive it manually with `gh workflow run "Gitee Mirror" -f tag=vX.Y.Z`.
-
-The workflow does **not** upload binaries — Gitee's attachment endpoint runs at
-well under 50 KB/s from a GitHub-hosted runner. Download the 4 platform packages
-from the GitHub release and attach them to the Gitee release by hand:
-
-```pwsh
-gh release download vX.Y.Z -D gitee-assets
-```
-
-Then upload them at `https://gitee.com/vnotex/vnote/releases` → edit the release.
-Ordering does not matter: the workflow calls no attachment endpoint, and the
-release it just mirrored is always one of the two it keeps, so re-running it can
-never strip the files you uploaded. (Pruning does delete older releases along
-with whatever was attached to them.)
-
 ## Quick reference
 
 | Step | Command / File |
