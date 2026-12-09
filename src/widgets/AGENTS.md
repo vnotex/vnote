@@ -251,10 +251,13 @@ theme, updating on theme switch/refresh without reloading source or discarding u
 nonpositive values restore the active theme's size. The override survives theme changes and
 keeps Markdown heading size offsets, font families, colors, source, cursor and undo history.
 Other instances retain their theme defaults; the override is transient, not a saved preference.
-The per-instance `SourcePolicy` defaults to `Concealed` (the upstream Aggressive preset),
-independently of document-editor preferences. `Literal` keeps source markers unconcealed;
-choose it at construction, not through an immediate second `setConfig()`. The policy survives
-theme switch/refresh without changing source or undo history. Normal input, no line
+The per-instance `SourcePolicy` defaults to `Concealed`, which follows
+`MarkdownEditorConfig::getConcealmentMode()` (matching the main Markdown editor's `None`,
+`Passive`, `Moderate` and `Aggressive` presets) and updates live on
+`HookNames::ConfigEditorChanged` when `HookManager` is registered. `Literal` keeps source markers
+unconcealed regardless of configuration; choose it at construction, not through an immediate second
+`setConfig()`. Both policies survive theme and config refreshes without changing source, cursor,
+undo history or `setFontPointSize()` overrides. Normal input, no line
 numbers/folding, and disabled in-place previews keep embedding independent of resource paths,
 WebEngine and preview helpers. This is a source editor, not the HTML reading view.
 

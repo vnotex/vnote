@@ -24,11 +24,13 @@
 
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/hooknames.h>
 #include <core/logging.h>
 #include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
 #include <core/services/bufferservice.h>
+#include <core/services/hookmanager.h>
 #include <gui/services/themeservice.h>
 #include <utils/clipboardutils.h>
 #include <utils/editorthemecache.h>
@@ -44,8 +46,37 @@
 using namespace vnotex;
 
 namespace {
+MarkdownEditorConfig::ConcealmentMode
+resolveConcealmentMode(ServiceLocator &p_services,
+                       SimpleMarkdownEditor::SourcePolicy p_sourcePolicy) {
+  if (p_sourcePolicy == SimpleMarkdownEditor::SourcePolicy::Literal) {
+    return MarkdownEditorConfig::ConcealmentMode::None;
+  }
+  auto *configMgr = p_services.get<ConfigMgr2>();
+  Q_ASSERT(configMgr);
+  return configMgr->getEditorConfig().getMarkdownEditorConfig().getConcealmentMode();
+}
+
+void applyConcealmentMode(vte::MarkdownEditorConfig &p_editorConfig,
+                          MarkdownEditorConfig::ConcealmentMode p_mode) {
+  switch (p_mode) {
+  case MarkdownEditorConfig::ConcealmentMode::None:
+    p_editorConfig.m_concealRules.clear();
+    break;
+  case MarkdownEditorConfig::ConcealmentMode::Passive:
+    p_editorConfig.m_concealRules.setPreset(vte::MarkdownConcealPreset::Passive);
+    break;
+  case MarkdownEditorConfig::ConcealmentMode::Moderate:
+    p_editorConfig.m_concealRules.setPreset(vte::MarkdownConcealPreset::Moderate);
+    break;
+  case MarkdownEditorConfig::ConcealmentMode::Aggressive:
+    p_editorConfig.m_concealRules.setPreset(vte::MarkdownConcealPreset::Aggressive);
+    break;
+  }
+}
+
 QSharedPointer<vte::MarkdownEditorConfig>
-createConfig(ServiceLocator &p_services, SimpleMarkdownEditor::SourcePolicy p_sourcePolicy) {
+createConfig(ServiceLocator &p_services, MarkdownEditorConfig::ConcealmentMode p_concealmentMode) {
   NoteOpenTrace perf("embedded_markdown.config", true);
   auto *themeService = p_services.get<ThemeService>();
   Q_ASSERT(themeService);
@@ -63,20 +94,18 @@ createConfig(ServiceLocator &p_services, SimpleMarkdownEditor::SourcePolicy p_so
 
   auto config = QSharedPointer<vte::MarkdownEditorConfig>::create(textConfig);
   config->m_inplacePreviewSources = vte::MarkdownEditorConfig::NoInplacePreview;
-  if (p_sourcePolicy == SimpleMarkdownEditor::SourcePolicy::Literal) {
-    config->m_concealRules.clear();
-  } else {
-    config->m_concealRules.setPreset(vte::MarkdownConcealPreset::Aggressive);
-  }
+  applyConcealmentMode(*config, p_concealmentMode);
   return config;
 }
 } // namespace
 
 SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *p_parent,
                                            SourcePolicy p_sourcePolicy)
-    : vte::VMarkdownEditor(createConfig(p_services, p_sourcePolicy),
-                           QSharedPointer<vte::TextEditorParameters>::create(), p_parent),
-      m_services(p_services), m_sourcePolicy(p_sourcePolicy) {
+    : vte::VMarkdownEditor(
+          createConfig(p_services, resolveConcealmentMode(p_services, p_sourcePolicy)),
+          QSharedPointer<vte::TextEditorParameters>::create(), p_parent),
+      m_services(p_services), m_sourcePolicy(p_sourcePolicy),
+      m_concealmentMode(resolveConcealmentMode(p_services, p_sourcePolicy)) {
   // The upstream editor base and configuration were constructed before this body.
   NoteOpenTrace perf("embedded_markdown.construct_body", true);
   connect(m_textEdit, &vte::VTextEdit::contextMenuEventRequested, this,
@@ -88,17 +117,49 @@ SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *
   setupToolBar();
   perf.checkpoint("toolbar_done");
   connect(getTextEdit(), &QTextEdit::textChanged, this, &SimpleMarkdownEditor::textChanged);
-  connect(m_services.get<ThemeService>(), &ThemeService::themeChanged, this, [this]() {
-    if (m_fontPointSize > 0) {
-      // setConfig() reloads theme sizes but does not reset the upstream zoom delta.
-      zoom(0);
+  connect(m_services.get<ThemeService>(), &ThemeService::themeChanged, this,
+          [this]() { refreshConfig(true); });
+  if (m_sourcePolicy == SourcePolicy::Concealed) {
+    m_hookManager = m_services.get<HookManager>();
+    if (m_hookManager) {
+      const QPointer<SimpleMarkdownEditor> self(this);
+      m_editorConfigHookId = m_hookManager->addAction(HookNames::ConfigEditorChanged,
+                                                      [self](HookContext &, const QVariantMap &) {
+                                                        if (self) {
+                                                          self->handleEditorConfigChanged();
+                                                        }
+                                                      });
     }
-    setConfig(createConfig(m_services, m_sourcePolicy));
-    if (m_fontPointSize > 0) {
-      setFontPointSize(m_fontPointSize);
-    }
+  }
+}
+
+SimpleMarkdownEditor::~SimpleMarkdownEditor() {
+  if (m_hookManager && m_editorConfigHookId >= 0) {
+    m_hookManager->removeAction(m_editorConfigHookId);
+  }
+}
+
+void SimpleMarkdownEditor::refreshConfig(bool p_refreshToolBarIcons) {
+  m_concealmentMode = resolveConcealmentMode(m_services, m_sourcePolicy);
+  if (m_fontPointSize > 0) {
+    // setConfig() reloads theme sizes but does not reset the upstream zoom delta.
+    zoom(0);
+  }
+  setConfig(createConfig(m_services, m_concealmentMode));
+  if (m_fontPointSize > 0) {
+    setFontPointSize(m_fontPointSize);
+  }
+  if (p_refreshToolBarIcons) {
     refreshToolBarIcons();
-  });
+  }
+}
+
+void SimpleMarkdownEditor::handleEditorConfigChanged() {
+  const auto mode = resolveConcealmentMode(m_services, m_sourcePolicy);
+  if (mode == m_concealmentMode) {
+    return;
+  }
+  refreshConfig(false);
 }
 
 QString SimpleMarkdownEditor::toPlainText() const { return getTextEdit()->toPlainText(); }

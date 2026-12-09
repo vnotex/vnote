@@ -27,9 +27,11 @@
 
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/hooknames.h>
 #include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/configcoreservice.h>
+#include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
 #include <gui/services/themeservice.h>
 #include <widgets/dialogs/linkinsertdialog.h>
@@ -142,6 +144,145 @@ private slots:
     QCOMPARE(editor.toPlainText(), source);
     QVERIFY(!editor.isModified());
     QVERIFY(!editor.document()->isUndoAvailable());
+  }
+
+  void concealmentRespectsConfigPresetsAndLiveUpdates() {
+    using Mode = MarkdownEditorConfig::ConcealmentMode;
+    ThemeService theme(m_themeConfig);
+    HookManager hooks;
+    ServiceLocator services;
+    services.registerService(&theme);
+    services.registerService(m_config.get());
+    services.registerService(&hooks);
+
+    auto &mdConfig = m_config->getEditorConfig().getMarkdownEditorConfig();
+    const auto destination = QStringLiteral("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz");
+    const auto source = QStringLiteral("# Heading\n\n**bold** and `code`\n\n[label](%1)\n\n"
+                                       "![image](%1)\n\n[ref]: %1\n\n%1\n\noutside")
+                            .arg(destination);
+    const int bold = source.indexOf(QStringLiteral("**bold**"));
+    const int code = source.indexOf(QStringLiteral("`code`"));
+    const int link = source.indexOf(destination);
+    const int image = source.indexOf(destination, link + destination.size());
+    const int reference = source.indexOf(destination, image + destination.size());
+    const int raw = source.lastIndexOf(destination);
+
+    const auto matchesMode = [&](SimpleMarkdownEditor &p_editor, Mode p_mode) {
+      const bool hidesMarkers = p_mode == Mode::Moderate || p_mode == Mode::Aggressive;
+      const qreal headingWidth = rangeWidth(p_editor, 0, 2);
+      const qreal boldOpenWidth = rangeWidth(p_editor, bold, bold + 2);
+      const qreal boldCloseWidth = rangeWidth(p_editor, bold + 6, bold + 8);
+      const qreal codeOpenWidth = rangeWidth(p_editor, code, code + 1);
+      const qreal linkWidth = rangeWidth(p_editor, link, link + destination.size());
+      const qreal imageWidth = rangeWidth(p_editor, image, image + destination.size());
+      const qreal refWidth = rangeWidth(p_editor, reference, reference + destination.size());
+      const qreal rawWidth = rangeWidth(p_editor, raw, raw + destination.size());
+      if (rawWidth <= 1.0) {
+        return false;
+      }
+      const auto markerOk = [&](qreal p_w) {
+        return p_w >= 0.0 && (hidesMarkers ? qAbs(p_w) < 0.1 : p_w > 1.0);
+      };
+      if (!markerOk(headingWidth) || !markerOk(boldOpenWidth) || !markerOk(boldCloseWidth) ||
+          !markerOk(codeOpenWidth)) {
+        return false;
+      }
+      if (p_mode == Mode::None) {
+        return qAbs(linkWidth - rawWidth) < 1.0 && qAbs(imageWidth - rawWidth) < 1.0 &&
+               qAbs(refWidth - rawWidth) < 1.0;
+      }
+      if (p_mode == Mode::Passive) {
+        return linkWidth > 1.0 && linkWidth + 1.0 < rawWidth && imageWidth > 1.0 &&
+               imageWidth + 1.0 < rawWidth && refWidth > 1.0 && refWidth + 1.0 < rawWidth;
+      }
+      // Moderate and Aggressive hide inline link destinations and shorten image/reference URLs.
+      return qAbs(linkWidth) < 0.1 && imageWidth > 1.0 && imageWidth + 1.0 < rawWidth &&
+             refWidth > 1.0 && refWidth + 1.0 < rawWidth;
+    };
+
+    // Construction respects every configured preset; Literal always stays unconcealed.
+    for (const auto mode : {Mode::None, Mode::Passive, Mode::Moderate, Mode::Aggressive}) {
+      mdConfig.setConcealmentMode(mode);
+      const int baselineHooks = hooks.actionCount(HookNames::ConfigEditorChanged);
+      {
+        SimpleMarkdownEditor concealed(services);
+        SimpleMarkdownEditor literal(services, nullptr,
+                                     SimpleMarkdownEditor::SourcePolicy::Literal);
+        QCOMPARE(hooks.actionCount(HookNames::ConfigEditorChanged), baselineHooks + 1);
+        for (auto *ed : {&concealed, &literal}) {
+          ed->setPlainText(source);
+          auto cursor = ed->getTextEdit()->textCursor();
+          cursor.movePosition(QTextCursor::End);
+          ed->getTextEdit()->setTextCursor(cursor);
+          ed->resize(640, 360);
+          ed->show();
+          QVERIFY(QTest::qWaitForWindowExposed(ed));
+        }
+        QTRY_VERIFY(matchesMode(concealed, mode));
+        QTRY_VERIFY(matchesMode(literal, Mode::None));
+
+        // Distinguish Moderate (reveals bold markers on cursor entry) vs Aggressive (keeps hidden).
+        if (mode == Mode::Moderate || mode == Mode::Aggressive) {
+          auto cursor = concealed.getTextEdit()->textCursor();
+          cursor.setPosition(bold + 3);
+          concealed.getTextEdit()->setTextCursor(cursor);
+          if (mode == Mode::Moderate) {
+            QTRY_VERIFY(rangeWidth(concealed, bold, bold + 2) > 1.0);
+          } else {
+            QTRY_VERIFY(qAbs(rangeWidth(concealed, bold, bold + 2)) < 0.1);
+          }
+        }
+      }
+      // Destruction unregisters the hook cleanly.
+      QCOMPARE(hooks.actionCount(HookNames::ConfigEditorChanged), baselineHooks);
+      hooks.doAction(HookNames::ConfigEditorChanged);
+    }
+
+    // Live ConfigEditorChanged transitions update concealment while preserving editing state and
+    // font size override; Literal remains unconcealed.
+    mdConfig.setConcealmentMode(Mode::None);
+    SimpleMarkdownEditor editor(services);
+    SimpleMarkdownEditor literal(services, nullptr, SimpleMarkdownEditor::SourcePolicy::Literal);
+    for (auto *ed : {&editor, &literal}) {
+      ed->setPlainText(source);
+      ed->resize(640, 360);
+      ed->show();
+      QVERIFY(QTest::qWaitForWindowExposed(ed));
+    }
+    auto *edit = editor.getTextEdit();
+    auto cursor = edit->textCursor();
+    cursor.movePosition(QTextCursor::End);
+    cursor.beginEditBlock();
+    cursor.insertText(QStringLiteral(" retained"));
+    cursor.endEditBlock();
+    cursor.beginEditBlock();
+    cursor.insertText(QStringLiteral(" undone"));
+    cursor.endEditBlock();
+    edit->undo();
+    cursor = edit->textCursor();
+    cursor.setPosition(source.size());
+    cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+    edit->setTextCursor(cursor);
+    const int pinnedSize = editor.editorFontPointSize() + 2;
+    editor.setFontPointSize(pinnedSize);
+    const QString expectedText = editor.toPlainText();
+    const int undoSteps = editor.document()->availableUndoSteps();
+    const int redoSteps = editor.document()->availableRedoSteps();
+
+    QTRY_VERIFY(matchesMode(editor, Mode::None));
+    for (const auto mode : {Mode::Passive, Mode::Moderate, Mode::Aggressive, Mode::None}) {
+      mdConfig.setConcealmentMode(mode);
+      hooks.doAction(HookNames::ConfigEditorChanged);
+      QTRY_VERIFY(matchesMode(editor, mode));
+      QTRY_VERIFY(matchesMode(literal, Mode::None));
+      QCOMPARE(editor.toPlainText(), expectedText);
+      QVERIFY(editor.isModified());
+      QCOMPARE(editor.document()->availableUndoSteps(), undoSteps);
+      QCOMPARE(editor.document()->availableRedoSteps(), redoSteps);
+      QCOMPARE(edit->textCursor().position(), cursor.position());
+      QCOMPARE(edit->textCursor().anchor(), cursor.anchor());
+      QCOMPARE(editor.editorFontPointSize(), pinnedSize);
+    }
   }
 
   void themeChangesPreserveEditingState_data() {

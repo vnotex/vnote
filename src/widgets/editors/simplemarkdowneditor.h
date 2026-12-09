@@ -1,11 +1,12 @@
 #ifndef SIMPLEMARKDOWNEDITOR_H
 #define SIMPLEMARKDOWNEDITOR_H
 
+#include <core/markdowneditorconfig.h>
 #include <vtextedit/vmarkdowneditor.h>
 
 #include <QPoint>
+#include <QPointer>
 #include <QScopedPointer>
-
 #include <functional>
 
 class QAction;
@@ -16,8 +17,8 @@ class QShortcut;
 class QToolBar;
 
 namespace vnotex {
+class HookManager;
 class ServiceLocator;
-
 // In-memory Markdown source editor. Requires ThemeService and ConfigMgr2, but no buffer or view
 // window. Like setPlainText(), inherited setText() loads literal source, never auto-detected HTML.
 class SimpleMarkdownEditor : public vte::VMarkdownEditor {
@@ -29,6 +30,7 @@ public:
 
   explicit SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *p_parent = nullptr,
                                 SourcePolicy p_sourcePolicy = SourcePolicy::Concealed);
+  ~SimpleMarkdownEditor() override;
 
   QString toPlainText() const;
 
@@ -67,6 +69,8 @@ protected:
 
 private:
   void setupToolBar();
+  void refreshConfig(bool p_refreshToolBarIcons);
+  void handleEditorConfigChanged();
   void refreshToolBarIcons();
   void typeLink();
   void typeTable();
@@ -81,6 +85,10 @@ private:
 
   ServiceLocator &m_services;
   const SourcePolicy m_sourcePolicy;
+  MarkdownEditorConfig::ConcealmentMode m_concealmentMode =
+      MarkdownEditorConfig::ConcealmentMode::None;
+  QPointer<HookManager> m_hookManager;
+  int m_editorConfigHookId = -1;
   int m_fontPointSize = 0;
   QToolBar *m_toolBar = nullptr;
   QList<QShortcut *> m_formattingShortcuts;
