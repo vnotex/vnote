@@ -64,6 +64,7 @@
    </screenshots>
    <content_rating type="oars-1.1" />
    <releases>
+      <release version="4.17.1" date="2026-12-10" />
       <release version="4.17.0" date="2026-12-09" />
       <release version="4.16.1" date="2026-12-04" />
       <release version="4.16.0" date="2026-12-03" />
