@@ -181,7 +181,7 @@ TodoSticker::TodoSticker(ServiceLocator &p_services, QWidget *p_parent)
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   auto *toolbar = new QHBoxLayout();
-  toolbar->setContentsMargins(4, 2, 4, 2);
+  toolbar->setContentsMargins(0, 2, 0, 2);
   m_addTask = new QLineEdit(this);
   m_addTask->setObjectName(QStringLiteral("todoStickerAddTask"));
   m_addTask->setPlaceholderText(tr("Add Task"));
