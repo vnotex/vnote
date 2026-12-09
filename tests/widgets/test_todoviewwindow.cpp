@@ -9750,8 +9750,14 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
     QVERIFY(openTask(window, QStringLiteral("id:alpha")));
 
     QStringList attMessages;
+    bool droveDialog = false;
     QTimer::singleShot(0, window, [&]() {
-      LinkInsertDialog *dialog = nullptr;
+      QPointer<LinkInsertDialog> dialog;
+      const auto ensureClosed = qScopeGuard([&]() {
+        if (!droveDialog && dialog) {
+          dialog->reject();
+        }
+      });
       QVERIFY(QTest::qWaitFor([&]() {
         dialog = findVisibleLinkDialog();
         return dialog != nullptr;
@@ -9768,6 +9774,27 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
         attMessages = popupTexts(popup);
         return !attMessages.isEmpty();
       }));
+      // Explicit @ raw-notebook selection also populates file candidates.
+      urlEdit->setText(QStringLiteral("@Raw TODO tests"));
+      QVERIFY(QTest::qWaitFor([&]() {
+        auto *popup = findPopupList(urlInput);
+        return popup && popup->count() >= 1 &&
+               popupTexts(popup).contains(QStringLiteral("Raw TODO tests"));
+      }));
+      QTest::keyClick(urlEdit, Qt::Key_Return);
+      QVERIFY(QTest::qWaitFor([&]() {
+        auto *popup = findPopupList(urlInput);
+        if (!popup) {
+          return false;
+        }
+        for (const auto &t : popupTexts(popup)) {
+          if (t.contains(QLatin1String("raw-target.md"))) {
+            return true;
+          }
+        }
+        return false;
+      }));
+      // Direct filename typing without @ searches the current raw notebook.
       urlEdit->setText(QStringLiteral("raw-target"));
       QVERIFY(QTest::qWaitFor([&]() {
         auto *popup = findPopupList(urlInput);
@@ -9783,9 +9810,11 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
       }));
       QTest::keyClick(urlEdit, Qt::Key_Return);
       auto *box = dialog->findChild<QDialogButtonBox *>();
+      droveDialog = true;
       box->button(QDialogButtonBox::Ok)->click();
     });
     linkAction->trigger();
+    QVERIFY(droveDialog);
     bool sawUnsupported = false;
     for (const auto &msg : attMessages) {
       if (msg.contains(QLatin1String("Attachments are not supported"))) {

@@ -68,6 +68,7 @@ private slots:
 
   // Test searchFiles with files
   void testSearchFilesWithFiles();
+  void testSearchFilesCancellableAndRawReplacement();
 
   void testSimpleSearchUnicodeReplacement();
   void testReplacementPreservesSourceSlices();
@@ -1177,6 +1178,83 @@ void TestSearchService::testStreamingPreviewRespectsMaxResultsCap() {
     finalOccurrences += file.m_matchCount;
   }
   QCOMPARE(finalOccurrences, cap);
+}
+
+void TestSearchService::testSearchFilesCancellableAndRawReplacement() {
+  TempDirFixture rawDir;
+  QVERIFY(rawDir.isValid());
+  const QString rawRoot = rawDir.filePath(QStringLiteral("raw_nb"));
+  QVERIFY(QDir().mkpath(rawRoot + QStringLiteral("/sub")));
+  for (int i = 0; i < 80; ++i) {
+    QFile f(rawRoot + QStringLiteral("/sub/item_%1.md").arg(i));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("# item\n");
+  }
+
+  char *rawNbIdC = nullptr;
+  VxCoreError err =
+      vxcore_notebook_create(m_context, rawRoot.toUtf8().constData(),
+                             "{\"name\":\"Raw Search Service\"}", VXCORE_NOTEBOOK_RAW, &rawNbIdC);
+  QCOMPARE(err, VXCORE_OK);
+  const QString rawNbId = QString::fromUtf8(rawNbIdC);
+  vxcore_string_free(rawNbIdC);
+
+  SearchCoreService coreService(m_context);
+  const QString queryJson =
+      QStringLiteral("{\"pattern\":\"item\",\"includeFiles\":true,\"includeFolders\":true,"
+                     "\"matchTarget\":\"name\",\"maxResults\":20}");
+
+  // 1. Pre-cancelled flag returns ErrorCode::Cancelled without crashing or failing.
+  std::atomic<int> preCancelled{1};
+  SearchResult cancelledResult;
+  const Error cancelErr = coreService.searchFilesCancellable(rawNbId, queryJson, QString(),
+                                                             &preCancelled, &cancelledResult);
+  QCOMPARE(cancelErr.code(), ErrorCode::Cancelled);
+  QVERIFY(cancelledResult.m_fileResults.isEmpty());
+
+  // 2. Async SearchService: cancel first raw-notebook file search and queue a replacement search.
+  SearchService service(&coreService);
+  QSignalSpy finishedSpy(&service, &SearchService::searchFinished);
+  QSignalSpy failedSpy(&service, &SearchService::searchFailed);
+  QSignalSpy cancelledSpy(&service, &SearchService::searchCancelled);
+
+  const int firstToken = service.searchFiles(rawNbId, queryJson, QString());
+  QVERIFY(firstToken > 0);
+  service.cancel(firstToken);
+
+  const QString secondQuery =
+      QStringLiteral("{\"pattern\":\"item_7\",\"includeFiles\":true,\"includeFolders\":false,"
+                     "\"matchTarget\":\"name\",\"maxResults\":20}");
+  const int secondToken = service.searchFiles(rawNbId, secondQuery, QString());
+  QVERIFY(secondToken > 0);
+
+  QTRY_VERIFY_WITH_TIMEOUT(
+      [&]() {
+        for (int i = 0; i < finishedSpy.count(); ++i) {
+          if (finishedSpy.at(i).at(0).toInt() == secondToken) {
+            return true;
+          }
+        }
+        return false;
+      }(),
+      10000);
+  QVERIFY(failedSpy.isEmpty());
+
+  bool sawSecond = false;
+  for (int i = 0; i < finishedSpy.count(); ++i) {
+    if (finishedSpy.at(i).at(0).toInt() == secondToken) {
+      sawSecond = true;
+      const SearchResult res = finishedSpy.at(i).at(1).value<SearchResult>();
+      QVERIFY(!res.m_fileResults.isEmpty());
+      for (const auto &entry : res.m_fileResults) {
+        QVERIFY(entry.m_path.contains(QLatin1String("item_7")));
+      }
+    }
+  }
+  QVERIFY(sawSecond);
+  Q_UNUSED(cancelledSpy);
+
+  vxcore_notebook_close(m_context, rawNbId.toUtf8().constData());
 }
 
 } // namespace tests

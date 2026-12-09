@@ -44,15 +44,20 @@ public slots:
     Error error;
     {
       QMutexLocker locker(m_mutex);
-      error = m_coreService->searchFiles(p_notebookId, p_queryJson, p_inputFilesJson, &result);
+      error = m_coreService->searchFilesCancellable(p_notebookId, p_queryJson, p_inputFilesJson,
+                                                    p_cancelFlag, &result);
     }
 
     if (error) {
-      emit failed(p_token, error);
+      if (error.code() == ErrorCode::Cancelled) {
+        emit cancelled(p_token);
+      } else {
+        emit failed(p_token, error);
+      }
       return;
     }
 
-    if (p_cancelFlag->load(std::memory_order_relaxed) != 0) {
+    if (p_cancelFlag->load(std::memory_order_acquire) != 0) {
       emit cancelled(p_token);
       return;
     }
@@ -443,14 +448,14 @@ int SearchService::searchByTags(const QString &p_notebookId, const QString &p_qu
 void SearchService::cancel(int p_token) {
   auto it = m_cancelFlags.constFind(p_token);
   if (it != m_cancelFlags.constEnd()) {
-    (*it)->store(1, std::memory_order_relaxed);
+    (*it)->store(1, std::memory_order_release);
   }
 }
 
 void SearchService::cancel() {
   qDebug() << "SearchService::cancel: cancelling active searches";
   for (auto it = m_cancelFlags.cbegin(); it != m_cancelFlags.cend(); ++it) {
-    it.value()->store(1, std::memory_order_relaxed);
+    it.value()->store(1, std::memory_order_release);
   }
 }
 

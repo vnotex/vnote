@@ -34,6 +34,10 @@ void streamingBatchTrampoline(int p_batchIndex, int p_totalBatches,
   }
 }
 
+int cancelFlagTrampoline(void *p_userdata) noexcept {
+  const auto *flag = static_cast<const std::atomic<int> *>(p_userdata);
+  return flag && flag->load(std::memory_order_acquire) != 0 ? 1 : 0;
+}
 } // namespace
 
 SearchCoreService::SearchCoreService(VxCoreContextHandle p_context, QObject *p_parent)
@@ -59,6 +63,34 @@ Error SearchCoreService::searchFiles(const QString &p_notebookId, const QString 
       raw, vxcore_file_search_result_free);
   if (err != VXCORE_OK) {
     return vxcoreErrorToError(err, QStringLiteral("searchFiles"));
+  }
+  *p_results = SearchResult::fromFileSearchView(*vxcore_file_search_result_view(raw), p_notebookId);
+  return Error::ok();
+}
+
+Error SearchCoreService::searchFilesCancellable(const QString &p_notebookId,
+                                                const QString &p_queryJson,
+                                                const QString &p_inputFilesJson,
+                                                std::atomic<int> *p_cancelFlag,
+                                                SearchResult *p_results) const {
+  if (p_results) {
+    *p_results = {};
+  }
+  if (!m_context || !p_results) {
+    return Error::error(ErrorCode::InvalidArgument, "Context or results output parameter is null");
+  }
+  const auto notebook = p_notebookId.toUtf8();
+  const auto query = p_queryJson.toUtf8();
+  const auto input = p_inputFilesJson.toUtf8();
+  VxCoreFileSearchResult *raw = nullptr;
+  const auto err = vxcore_search_files_ex_typed(
+      m_context, notebook.constData(), query.constData(),
+      p_inputFilesJson.isEmpty() ? nullptr : input.constData(),
+      p_cancelFlag ? cancelFlagTrampoline : nullptr, p_cancelFlag, &raw);
+  const std::unique_ptr<VxCoreFileSearchResult, decltype(&vxcore_file_search_result_free)> owner(
+      raw, vxcore_file_search_result_free);
+  if (err != VXCORE_OK) {
+    return vxcoreErrorToError(err, QStringLiteral("searchFilesCancellable"));
   }
   *p_results = SearchResult::fromFileSearchView(*vxcore_file_search_result_view(raw), p_notebookId);
   return Error::ok();

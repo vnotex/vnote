@@ -36,6 +36,14 @@ public:
   Error searchFiles(const QString &p_notebookId, const QString &p_queryJson,
                     const QString &p_inputFilesJson, SearchResult *p_results) const;
 
+  // Search files by name pattern with cooperative cancellation support.
+  // @p_cancelFlag: Atomic flag that can be set non-zero from another thread to cancel.
+  //   If nullptr, behaves like searchFiles().
+  // @return: Error code (Ok on success, Cancelled if cancelled).
+  Error searchFilesCancellable(const QString &p_notebookId, const QString &p_queryJson,
+                               const QString &p_inputFilesJson, std::atomic<int> *p_cancelFlag,
+                               SearchResult *p_results) const;
+
   // Search file content.
   // @p_notebookId: Target notebook ID.
   // @p_queryJson: JSON search query (pattern, options, etc.).
