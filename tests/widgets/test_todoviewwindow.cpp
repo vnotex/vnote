@@ -1000,6 +1000,7 @@ private slots:
   void toolbarExposesOnlyAttachmentsAndGraph();
   void deferredAnchorRevealsAfterPublicationAndCancelsOnReplacement();
   void lazyNoteEditorDefersConstructionPreservesTabOrderAndContextOnReplacement();
+  void taskTitleWordWrapsAndRelayoutsOnResize();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source = c_source,
@@ -10508,6 +10509,140 @@ void TestTodoViewWindow::
   QCOMPARE(nextTabTarget(note->getTextEdit(), true), deleteBtn);
   QCOMPARE(nextTabTarget(deleteBtn, false), note->getTextEdit());
   QCOMPARE(nextTabTarget(note->getTextEdit(), false), due);
+}
+
+void TestTodoViewWindow::taskTitleWordWrapsAndRelayoutsOnResize() {
+  const QByteArray source =
+      "<!-- todo: {\"version\":1} -->\n\n"
+      "# Default\n<!-- todo-group: {\"id\":\"default\",\"default\":true} -->\n\n"
+      "## Work\n<!-- todo-list: {\"id\":\"work\"} -->\n\n"
+      "- [ ] Short\n  <!-- todo-item: {\"id\":\"short\"} -->\n\n"
+      "- [ ] A very long task title with multiple words that should wrap onto multiple lines "
+      "instead of being elided in the task list\n"
+      "  <!-- todo-item: {\"id\":\"wrapped\"} -->\n\n"
+      "- [ ] SupercalifragilisticexpialidociousUnbrokenTokenWithoutAnySpacesAtAllForWrapping\n"
+      "  <!-- todo-item: {\"id\":\"unbroken\"} -->\n";
+
+  TodoTaskModel model(*m_services);
+  TodoProjection projection;
+  projection.m_view = TodoViewKind::All;
+  projection.m_today = QDate::currentDate();
+  model.setSnapshot(TodoDocument::parse(QString::fromUtf8(source)), projection, true, 1);
+
+  QWidget host;
+  host.resize(960, 460);
+  TodoTaskView tasks(*m_services, &host);
+  tasks.setModel(&model);
+  tasks.setShowLocation(false);
+  auto font = tasks.font();
+  font.setPixelSize(16);
+  tasks.setFont(font);
+  tasks.setGeometry(0, 0, 320, 420);
+  host.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&host));
+
+  const auto shortIdx = model.index(model.rowForKey(QStringLiteral("id:short")));
+  const auto wrappedIdx = model.index(model.rowForKey(QStringLiteral("id:wrapped")));
+  const auto unbrokenIdx = model.index(model.rowForKey(QStringLiteral("id:unbroken")));
+  QVERIFY(shortIdx.isValid() && wrappedIdx.isValid() && unbrokenIdx.isValid());
+
+  // 1. Short title keeps baseline single-line height; long multi-word and unbroken titles wrap.
+  QTRY_VERIFY(tasks.visualRect(wrappedIdx).height() > tasks.visualRect(shortIdx).height());
+  QTRY_VERIFY(tasks.visualRect(unbrokenIdx).height() > tasks.visualRect(shortIdx).height());
+  const int narrowWrappedHeight = tasks.visualRect(wrappedIdx).height();
+  const int shortHeight = tasks.visualRect(shortIdx).height();
+  const int expectedBaseline = qMax(56, tasks.fontMetrics().height() * 2 + 24);
+  QCOMPARE(shortHeight, expectedBaseline);
+
+  // 2. Verify wrapped title actually renders ink in the lower half of the text region (summary-free
+  // task with location hidden, so lower text ink can only come from wrapped title lines).
+  const auto hasLowerLineInk = [&]() {
+    const auto image = tasks.viewport()->grab().toImage();
+    const auto row = tasks.visualRect(wrappedIdx);
+    if (image.isNull() || !row.isValid()) {
+      return false;
+    }
+    const qreal scale = image.devicePixelRatio();
+    const int side = qMax(20, tasks.fontMetrics().height());
+    const int left = row.left() + 16 + side + 14;
+    const int right = row.right() - 16 - side * 2 - 12 - 14;
+    const int top = row.top() + row.height() / 2;
+    const int bottom = row.bottom() - 8;
+    if (right <= left || bottom <= top) {
+      return false;
+    }
+    const auto bg =
+        image.pixelColor(qRound((row.right() - 2) * scale), qRound((row.top() + 4) * scale));
+    const QRect lower(qRound(left * scale), qRound(top * scale), qRound((right - left) * scale),
+                      qRound((bottom - top) * scale));
+    const auto pixels = lower.intersected(image.rect());
+    for (int y = pixels.top(); y <= pixels.bottom(); ++y) {
+      for (int x = pixels.left(); x <= pixels.right(); ++x) {
+        if (image.pixelColor(x, y) != bg) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  QTRY_VERIFY(hasLowerLineInk());
+
+  // 3. Toggling location summary adds height to the wrapped summary-free task.
+  tasks.setShowLocation(true);
+  QTRY_VERIFY(tasks.visualRect(wrappedIdx).height() > narrowWrappedHeight);
+  tasks.setShowLocation(false);
+  QTRY_COMPARE(tasks.visualRect(wrappedIdx).height(), narrowWrappedHeight);
+
+  // 4. Widening the view reduces wrapped height; narrowing grows it back.
+  tasks.setGeometry(0, 0, 900, 420);
+  QTRY_VERIFY(tasks.visualRect(wrappedIdx).height() < narrowWrappedHeight);
+  tasks.setGeometry(0, 0, 320, 420);
+  QTRY_COMPARE(tasks.visualRect(wrappedIdx).height(), narrowWrappedHeight);
+
+  // 5. Boundary width just above zero text width (where wrapping triggers the vertical scrollbar
+  // and reduces textWidth to 0) stays monotonic and settles without scrollbar oscillation.
+  const int side = qMax(20, tasks.fontMetrics().height());
+  const int boundaryWidth = 72 + 3 * side + 6;
+  tasks.setGeometry(0, 0, boundaryWidth, 200);
+  QTRY_VERIFY(tasks.verticalScrollBar()->isVisible());
+  QTRY_VERIFY(tasks.visualRect(wrappedIdx).height() >= narrowWrappedHeight);
+  const int settledBoundaryHeight = tasks.visualRect(wrappedIdx).height();
+  QTest::qWait(50);
+  QVERIFY(tasks.verticalScrollBar()->isVisible());
+  QCOMPARE(tasks.visualRect(wrappedIdx).height(), settledBoundaryHeight);
+  // 6. Control hit-testing remains aligned on a tall wrapped row.
+  tasks.setGeometry(0, 0, 320, 420);
+  QTRY_COMPARE(tasks.visualRect(wrappedIdx).height(), narrowWrappedHeight);
+  bool checkToggled = false;
+  bool myDayToggled = false;
+  bool starToggled = false;
+  QObject::connect(&model, &TodoTaskModel::checkedChangeRequested, &tasks,
+                   [&](const QString &p_key, bool, int) {
+                     if (p_key == QStringLiteral("id:wrapped")) {
+                       checkToggled = true;
+                     }
+                   });
+  QObject::connect(&model, &TodoTaskModel::myDayChangeRequested, &tasks,
+                   [&](const QString &p_key, bool, int) {
+                     if (p_key == QStringLiteral("id:wrapped")) {
+                       myDayToggled = true;
+                     }
+                   });
+  QObject::connect(&model, &TodoTaskModel::importanceChangeRequested, &tasks,
+                   [&](const QString &p_key, bool, int) {
+                     if (p_key == QStringLiteral("id:wrapped")) {
+                       starToggled = true;
+                     }
+                   });
+  QTest::mouseClick(tasks.viewport(), Qt::LeftButton, Qt::NoModifier,
+                    taskControlPoint(&tasks, wrappedIdx, TaskControl::Check));
+  QTest::mouseClick(tasks.viewport(), Qt::LeftButton, Qt::NoModifier,
+                    taskControlPoint(&tasks, wrappedIdx, TaskControl::MyDay));
+  QTest::mouseClick(tasks.viewport(), Qt::LeftButton, Qt::NoModifier,
+                    taskControlPoint(&tasks, wrappedIdx, TaskControl::Star));
+  QVERIFY(checkToggled);
+  QVERIFY(myDayToggled);
+  QVERIFY(starToggled);
 }
 
 } // namespace tests

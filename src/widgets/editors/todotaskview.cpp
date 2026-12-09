@@ -9,8 +9,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QStyleOptionViewItem>
+#include <QTextLayout>
+#include <QTextOption>
 
 #include <cmath>
 
@@ -31,14 +34,12 @@ public:
     connect(m_theme, &ThemeService::themeChanged, this, [this]() { refreshSelectedColors(); });
   }
 
-  void setShowLocation(bool p_show) {
+  bool setShowLocation(bool p_show) {
     if (m_showLocation == p_show) {
-      return;
+      return false;
     }
     m_showLocation = p_show;
-    if (auto *view = qobject_cast<QListView *>(parent())) {
-      view->viewport()->update();
-    }
+    return true;
   }
 
   static QRect rowRect(const QStyleOptionViewItem &p_option) {
@@ -59,6 +60,47 @@ public:
   static QRect myDayRect(const QStyleOptionViewItem &p_option) {
     const auto star = starRect(p_option);
     return star.translated(-star.width() - 12, 0);
+  }
+
+  static QFont secondaryFont(const QFont &p_baseFont) {
+    auto font = p_baseFont;
+    if (font.pointSizeF() > 2) {
+      font.setPointSizeF(font.pointSizeF() - 1);
+    }
+    return font;
+  }
+
+  static int textWidthForRowWidth(const QStyleOptionViewItem &p_option, int p_rowWidth) {
+    if (p_rowWidth <= 0) {
+      return 0;
+    }
+    QStyleOptionViewItem probe(p_option);
+    probe.rect = QRect(0, 0, p_rowWidth, 0);
+    return qMax(0, myDayRect(probe).left() - checkRect(probe).right() - 28);
+  }
+
+  static int layoutTitle(QTextLayout &p_layout, int p_width, Qt::LayoutDirection p_direction) {
+    const int singleLine = QFontMetrics(p_layout.font()).height();
+    if (p_layout.text().isEmpty() || p_width <= 0) {
+      return singleLine;
+    }
+    QTextOption textOption(Qt::AlignLeft | Qt::AlignTop);
+    textOption.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    textOption.setTextDirection(p_direction);
+    p_layout.setTextOption(textOption);
+    p_layout.beginLayout();
+    qreal height = 0;
+    while (true) {
+      QTextLine line = p_layout.createLine();
+      if (!line.isValid()) {
+        break;
+      }
+      line.setLineWidth(p_width);
+      line.setPosition(QPointF(0, height));
+      height += line.height();
+    }
+    p_layout.endLayout();
+    return qMax(singleLine, static_cast<int>(std::ceil(height)));
   }
 
   void paint(QPainter *p_painter, const QStyleOptionViewItem &p_option,
@@ -200,35 +242,55 @@ public:
     if (!p_index.data(TodoTaskModel::NoteRole).toString().isEmpty()) {
       summaries.append(TodoTaskView::tr("Note"));
     }
-    auto secondaryFont = option.font;
-    if (secondaryFont.pointSizeF() > 2) {
-      secondaryFont.setPointSizeF(secondaryFont.pointSizeF() - 1);
-    }
-    const QFontMetrics secondaryMetrics(secondaryFont);
-    const int titleHeight = option.fontMetrics.height();
+    const auto summaryFont = secondaryFont(option.font);
+    const QFontMetrics secondaryMetrics(summaryFont);
+    const int textWidth = qMax(0, sun.left() - circle.right() - 28);
+    QTextLayout titleLayout(p_index.data().toString(), titleFont);
+    const int titleHeight = layoutTitle(titleLayout, textWidth, option.direction);
     const int textHeight = titleHeight + (summaries.isEmpty() ? 0 : secondaryMetrics.height() + 4);
-    const QRect textRect(circle.right() + 14, row.center().y() - textHeight / 2,
-                         qMax(0, sun.left() - circle.right() - 28), textHeight);
-    p_painter->setFont(titleFont);
-    p_painter->setPen(textColor);
-    p_painter->drawText(textRect, Qt::AlignLeft | Qt::AlignTop,
-                        QFontMetrics(titleFont).elidedText(p_index.data().toString(),
-                                                           Qt::ElideRight, textRect.width()));
-    if (!summaries.isEmpty()) {
-      p_painter->setFont(secondaryFont);
-      p_painter->setPen(selected ? textColor
-                                 : QColor(m_theme->paletteColor(QStringLiteral("base#muted#fg"))));
-      p_painter->drawText(textRect, Qt::AlignLeft | Qt::AlignBottom,
-                          secondaryMetrics.elidedText(summaries.join(QStringLiteral(" / ")),
-                                                      Qt::ElideRight, textRect.width()));
+    const QRect textRect(circle.right() + 14, row.center().y() - textHeight / 2, textWidth,
+                         textHeight);
+    if (textWidth > 0) {
+      p_painter->setFont(titleFont);
+      p_painter->setPen(textColor);
+      titleLayout.draw(p_painter, textRect.topLeft());
+      if (!summaries.isEmpty()) {
+        p_painter->setFont(summaryFont);
+        p_painter->setPen(
+            selected ? textColor : QColor(m_theme->paletteColor(QStringLiteral("base#muted#fg"))));
+        p_painter->drawText(textRect, Qt::AlignLeft | Qt::AlignBottom,
+                            secondaryMetrics.elidedText(summaries.join(QStringLiteral(" / ")),
+                                                        Qt::ElideRight, textRect.width()));
+      }
     }
     p_painter->restore();
   }
 
   QSize sizeHint(const QStyleOptionViewItem &p_option, const QModelIndex &p_index) const override {
-    const int height = p_option.fontMetrics.height();
-    return QSize(0, p_index.data(TodoTaskModel::SectionRole).toBool() ? qMax(44, height + 24)
-                                                                      : qMax(56, height * 2 + 24));
+    QStyleOptionViewItem option(p_option);
+    initStyleOption(&option, p_index);
+    const int lineHeight = option.fontMetrics.height();
+    if (p_index.data(TodoTaskModel::SectionRole).toBool()) {
+      return QSize(0, qMax(44, lineHeight + 24));
+    }
+    int rowWidth = option.rect.width();
+    if (rowWidth <= 0) {
+      if (const auto *view = qobject_cast<const QAbstractItemView *>(option.widget)) {
+        rowWidth = view->viewport() ? view->viewport()->width() : view->contentsRect().width();
+      }
+    }
+    const int titleHeight = [&]() {
+      if (rowWidth <= 0) {
+        return lineHeight;
+      }
+      const int textWidth = qMax(1, textWidthForRowWidth(option, rowWidth));
+      QTextLayout titleLayout(p_index.data().toString(), option.font);
+      return layoutTitle(titleLayout, textWidth, option.direction);
+    }();
+    const int summaryHeight =
+        hasSummary(p_index) ? QFontMetrics(secondaryFont(option.font)).height() + 4 : 0;
+    const int minHeight = qMax(56, lineHeight * 2 + 24);
+    return QSize(0, qMax(minHeight, titleHeight + summaryHeight + 20));
   }
 
   bool editorEvent(QEvent *, QAbstractItemModel *, const QStyleOptionViewItem &,
@@ -238,6 +300,13 @@ public:
   }
 
 private:
+  bool hasSummary(const QModelIndex &p_index) const {
+    return m_showLocation || p_index.data(TodoTaskModel::DueRole).toDate().isValid() ||
+           p_index.data(TodoTaskModel::InMyDayRole).toBool() ||
+           p_index.data(TodoTaskModel::StepsTotalRole).toInt() != 0 ||
+           !p_index.data(TodoTaskModel::NoteRole).toString().isEmpty();
+  }
+
   void refreshSelectedColors() {
     m_selectedForeground =
         QColor(m_theme->paletteColor(QStringLiteral("widgets#qlistview#item#selected#active#fg")));
@@ -314,6 +383,8 @@ TodoTaskView::TodoTaskView(ServiceLocator &p_services, QWidget *p_parent) : QLis
   setMouseTracking(true);
   setFrameShape(QFrame::NoFrame);
   setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  setWordWrap(true);
+  setResizeMode(QListView::Adjust);
   setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
   connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &TodoTaskView::updateTaskCursor);
   connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, &TodoTaskView::updateTaskCursor);
@@ -340,7 +411,10 @@ TodoTaskView::TodoTaskView(ServiceLocator &p_services, QWidget *p_parent) : QLis
 }
 
 void TodoTaskView::setShowLocation(bool p_show) {
-  static_cast<TaskDelegate *>(itemDelegate())->setShowLocation(p_show);
+  if (static_cast<TaskDelegate *>(itemDelegate())->setShowLocation(p_show)) {
+    scheduleDelayedItemsLayout();
+    viewport()->update();
+  }
 }
 
 void TodoTaskView::setModel(QAbstractItemModel *p_model) {
@@ -550,6 +624,10 @@ bool TodoTaskView::viewportEvent(QEvent *p_event) {
     if (p_event->type() == QEvent::Enter) {
       setTaskCursor(indexAt(static_cast<QEnterEvent *>(p_event)->position().toPoint()));
     } else if (p_event->type() == QEvent::Resize) {
+      const auto *resize = static_cast<QResizeEvent *>(p_event);
+      if (resize->size().width() != resize->oldSize().width()) {
+        scheduleDelayedItemsLayout();
+      }
       updateTaskCursor();
     } else if (p_event->type() == QEvent::Leave) {
       setTaskCursor({});
@@ -571,6 +649,9 @@ void TodoTaskView::changeEvent(QEvent *p_event) {
     updateTaskCursor();
   } else if (p_event->type() == QEvent::FontChange || p_event->type() == QEvent::StyleChange ||
              p_event->type() == QEvent::PaletteChange) {
+    if (p_event->type() != QEvent::PaletteChange) {
+      scheduleDelayedItemsLayout();
+    }
     updateTaskCursor();
     viewport()->update();
   }
