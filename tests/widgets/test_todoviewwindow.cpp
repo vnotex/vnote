@@ -927,6 +927,7 @@ private slots:
   void foreignReloadAndSameTypeReplacement();
   void noteFontTracksDetailsLabel();
   void nativeLayoutsKeyboardAndTheme();
+  void bottomControlBarsStayAligned();
   void zoomGesturesAreIgnored();
   void paneWidthsSurviveLayoutChanges();
   void taskClickTogglesDetails_data();
@@ -6608,6 +6609,111 @@ void TestTodoViewWindow::nativeLayoutsKeyboardAndTheme() {
     QVERIFY(widget);
     QVERIFY2(!widget->accessibleName().isEmpty(), name);
   }
+}
+
+void TestTodoViewWindow::bottomControlBarsStayAligned() {
+  qApp->setStyleSheet(m_theme->fetchQtStyleSheet());
+  connect(m_theme.get(), &ThemeService::themeChanged, this,
+          [this]() { qApp->setStyleSheet(m_theme->fetchQtStyleSheet()); });
+  createArea();
+  m_area->resize(1280, 800);
+  QVERIFY(openNote(QStringLiteral("bottom-bars.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window);
+  auto *editor = window->getTodoEditor();
+  QVERIFY(editor);
+  QVERIFY(quickAdd(window, QStringLiteral("Dated alignment task")));
+  const auto key = window->getController()->getSelectedItemKey();
+  QVERIFY(openTask(window, key));
+
+  auto *splitter = control<QSplitter>(window, "todoSplitter");
+  auto *lists = control<QListView>(window, "todoLists");
+  auto *tasks = control<QListView>(window, "todoTasks");
+  auto *note = control<QWidget>(window, "todoNote");
+  auto *creationArea = control<QWidget>(window, "todoCreationArea");
+  auto *quickAddArea = control<QWidget>(window, "todoQuickAddArea");
+  auto *detailsFooter = control<QWidget>(window, "todoDetailsFooter");
+  auto *createdDate = control<QLabel>(window, "todoCreatedDate");
+  QVERIFY(splitter && lists && tasks && note && creationArea && quickAddArea && detailsFooter &&
+          createdDate);
+  QTRY_VERIFY(detailsFooter->isVisible() && note->isVisible());
+
+  const auto bottomY = [editor](const QWidget *p_widget) {
+    return p_widget->mapTo(editor, QPoint(0, p_widget->height() - 1)).y();
+  };
+  const auto aligned = [&]() {
+    const int h = creationArea->height();
+    const int y = bottomY(lists);
+    return h > 0 && quickAddArea->height() == h && detailsFooter->height() == h &&
+           bottomY(tasks) == y && bottomY(note) == y;
+  };
+
+  QTRY_VERIFY2(aligned(), qPrintable(QStringLiteral("heights=%1,%2,%3 bottoms=%4,%5,%6")
+                                         .arg(creationArea->height())
+                                         .arg(quickAddArea->height())
+                                         .arg(detailsFooter->height())
+                                         .arg(bottomY(lists))
+                                         .arg(bottomY(tasks))
+                                         .arg(bottomY(note))));
+  const int baseHeight = creationArea->height();
+
+  // Theme switch must keep bottom bars equal and content bottoms aligned.
+  m_theme->switchTheme(QStringLiteral("vscode-dark"));
+  QApplication::processEvents();
+  QTRY_VERIFY(aligned());
+  m_theme->switchTheme(QStringLiteral("pure"));
+  QApplication::processEvents();
+  QTRY_VERIFY(aligned());
+
+  // Direct font changes on the creation date label must grow and shrink all 3 bars together,
+  // and narrowing/widening the details pane must grow/shrink wrapped footer height in sync.
+  const QFont originalFont = createdDate->font();
+  QFont largeFont = originalFont;
+  largeFont.setPointSize(qMax(15, QFontInfo(originalFont).pointSize() + 6));
+  createdDate->setFont(largeFont);
+  QTRY_VERIFY(creationArea->height() > baseHeight);
+  QTRY_VERIFY(aligned());
+
+  const auto initialSizes = splitter->sizes();
+  QCOMPARE(initialSizes.size(), 3);
+  const int totalWidth = initialSizes[0] + initialSizes[1] + initialSizes[2];
+  const int wideDetails = 480;
+  splitter->setSizes({initialSizes[0], totalWidth - initialSizes[0] - wideDetails, wideDetails});
+  QTRY_VERIFY(aligned());
+  const int wideLargeHeight = creationArea->height();
+
+  const int narrowDetails = 220;
+  splitter->setSizes(
+      {initialSizes[0], totalWidth - initialSizes[0] - narrowDetails, narrowDetails});
+  QTRY_VERIFY2(detailsFooter->height() > wideLargeHeight,
+               qPrintable(QStringLiteral("footerWidth=%1 footerHeight=%2 wideLargeHeight=%3")
+                              .arg(detailsFooter->width())
+                              .arg(detailsFooter->height())
+                              .arg(wideLargeHeight)));
+  QTRY_VERIFY2(aligned(),
+               qPrintable(QStringLiteral("heights=%1,%2,%3 bottoms=%4,%5,%6 labelW=%7 footerW=%8 "
+                                         "vscroll=%9")
+                              .arg(creationArea->height())
+                              .arg(quickAddArea->height())
+                              .arg(detailsFooter->height())
+                              .arg(bottomY(lists))
+                              .arg(bottomY(tasks))
+                              .arg(bottomY(note))
+                              .arg(createdDate->width())
+                              .arg(detailsFooter->width())
+                              .arg(control<QScrollArea>(window, "todoDetailsScroll")
+                                       ->verticalScrollBar()
+                                       ->maximum())));
+  const int wrappedHeight = creationArea->height();
+  QVERIFY(wrappedHeight > wideLargeHeight);
+
+  splitter->setSizes({initialSizes[0], totalWidth - initialSizes[0] - wideDetails, wideDetails});
+  QTRY_VERIFY(creationArea->height() < wrappedHeight);
+  QTRY_VERIFY(aligned());
+
+  createdDate->setFont(originalFont);
+  QTRY_COMPARE(creationArea->height(), baseHeight);
+  QTRY_VERIFY(aligned());
 }
 
 void TestTodoViewWindow::zoomGesturesAreIgnored() {

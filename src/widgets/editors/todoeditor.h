@@ -67,6 +67,7 @@ signals:
 protected:
   bool eventFilter(QObject *p_object, QEvent *p_event) override;
   void resizeEvent(QResizeEvent *p_event) override;
+  void changeEvent(QEvent *p_event) override;
 
 private:
   struct Gesture {
@@ -95,6 +96,7 @@ private:
   void showQuickAddDueMenu();
   void pickQuickAddDueDate();
   void updateLayout(bool p_resized = false);
+  void syncBottomBarHeights();
   void updateSidebarGeometry();
   void setSidebarOpen(bool p_open);
   void selectView(int p_row);
@@ -147,6 +149,9 @@ private:
   QWidget *m_navigation = nullptr;
   QWidget *m_taskPane = nullptr;
   QWidget *m_details = nullptr;
+  QWidget *m_creationArea = nullptr;
+  QWidget *m_quickAddArea = nullptr;
+  QWidget *m_detailsFooter = nullptr;
   QStackedWidget *m_pages = nullptr;
   QScrollArea *m_detailsScroll = nullptr;
   QLineEdit *m_search = nullptr;

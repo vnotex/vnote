@@ -775,6 +775,7 @@ void TodoEditor::createUi() {
   m_sidebar->setAutoFillBackground(true);
   auto *sidebar = new QVBoxLayout(m_sidebar);
   spacing(sidebar);
+  sidebar->setContentsMargins(8, 8, 8, 12);
   auto *searchWidget = new QWidget(m_sidebar);
   auto *searchArea = new QVBoxLayout(searchWidget);
   searchArea->setContentsMargins(8, 4, 8, 4);
@@ -806,16 +807,17 @@ void TodoEditor::createUi() {
   m_lists->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   m_lists->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
   sidebar->addWidget(m_lists, 1);
-  auto *creationWidget = named(new QWidget(m_sidebar), "todoCreationArea", tr("Lists actions"));
-  auto *creation = new QHBoxLayout(creationWidget);
-  creation->setContentsMargins(8, 4, 8, 4);
+  sidebar->addSpacing(8);
+  m_creationArea = named(new QWidget(m_sidebar), "todoCreationArea", tr("Lists actions"));
+  auto *creation = new QHBoxLayout(m_creationArea);
+  creation->setContentsMargins(8, 0, 8, 0);
   creation->setSpacing(4);
-  m_newList = named(new QPushButton(tr("New List"), creationWidget), "todoNewList", tr("New list"));
-  m_newGroup = named(new QPushButton(creationWidget), "todoNewGroup", tr("New group"));
+  m_newList = named(new QPushButton(tr("New List"), m_creationArea), "todoNewList", tr("New list"));
+  m_newGroup = named(new QPushButton(m_creationArea), "todoNewGroup", tr("New group"));
   m_newGroup->setToolTip(tr("New group"));
   m_newGroup->setFixedWidth(40);
   m_archiveCompleted =
-      named(new QPushButton(creationWidget), "todoArchiveCompleted", tr("Archive Completed Tasks"));
+      named(new QPushButton(m_creationArea), "todoArchiveCompleted", tr("Archive Completed Tasks"));
   m_archiveCompleted->setFixedWidth(40);
   for (auto *button : {m_newList, m_newGroup, m_archiveCompleted}) {
     button->setFlat(true);
@@ -826,10 +828,10 @@ void TodoEditor::createUi() {
                        "QPushButton:hover { background: palette(midlight); }"
                        "QPushButton:focus { border-color: palette(mid); }"));
   }
-  creation->addWidget(m_newList, 1);
-  creation->addWidget(m_newGroup);
-  creation->addWidget(m_archiveCompleted);
-  sidebar->addWidget(creationWidget);
+  creation->addWidget(m_newList, 1, Qt::AlignVCenter);
+  creation->addWidget(m_newGroup, 0, Qt::AlignVCenter);
+  creation->addWidget(m_archiveCompleted, 0, Qt::AlignVCenter);
+  sidebar->addWidget(m_creationArea);
   perf.checkpoint("sidebar_done");
   const auto refreshIcons = [this, theme, searchAction]() {
     searchAction->setIcon(IconUtils::fetchIcon(theme->getIconFile(QStringLiteral("search.svg"))));
@@ -849,6 +851,7 @@ void TodoEditor::createUi() {
         IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("calendar.svg"))));
     refreshListIcon();
     refreshHeadingFont();
+    syncBottomBarHeights();
   };
 
   m_pages = named(new QStackedWidget(m_splitter), "todoNativePages", tr("Tasks or details"));
@@ -899,13 +902,15 @@ void TodoEditor::createUi() {
   m_tasks->setDropIndicatorShown(true);
   m_tasks->setContextMenuPolicy(Qt::CustomContextMenu);
   tasksLayout->addWidget(m_tasks, 1);
-  auto *add = new QHBoxLayout;
+  m_quickAddArea = named(new QWidget(m_taskPane), "todoQuickAddArea", tr("Add a task"));
+  auto *add = new QHBoxLayout(m_quickAddArea);
+  add->setContentsMargins(0, 0, 0, 0);
   add->setSpacing(8);
-  m_addTask = named(new QLineEdit(m_taskPane), "todoAddTask", tr("Add a task"));
+  m_addTask = named(new QLineEdit(m_quickAddArea), "todoAddTask", tr("Add a task"));
   m_addTask->setPlaceholderText(tr("Add a task"));
   m_addTask->setStyleSheet(QStringLiteral("QLineEdit { padding: 10px 12px; min-height: 20px; }"));
-  m_selectList = named(new QToolButton(m_taskPane), "todoSelectList", tr("Select List"));
-  m_addDue = named(new QToolButton(m_taskPane), "todoAddDueDate", tr("Add Due Date"));
+  m_selectList = named(new QToolButton(m_quickAddArea), "todoSelectList", tr("Select List"));
+  m_addDue = named(new QToolButton(m_quickAddArea), "todoAddDueDate", tr("Add Due Date"));
   for (auto *button : {m_selectList, m_addDue}) {
     button->setAutoRaise(true);
     button->setIconSize(QSize(20, 20));
@@ -913,15 +918,16 @@ void TodoEditor::createUi() {
     button->setStyleSheet(QStringLiteral("QToolButton { padding: 8px; }"));
   }
   add->addWidget(m_addTask, 1);
-  add->addWidget(m_selectList);
-  add->addWidget(m_addDue);
-  tasksLayout->addLayout(add);
+  add->addWidget(m_selectList, 0, Qt::AlignVCenter);
+  add->addWidget(m_addDue, 0, Qt::AlignVCenter);
+  tasksLayout->addWidget(m_quickAddArea);
   perf.checkpoint("task_controls_done");
   refreshIcons();
   perf.checkpoint("icons_done");
   connect(theme, &ThemeService::themeChanged, this, refreshIcons);
 
   createDetails();
+  syncBottomBarHeights();
   perf.checkpoint("details_done");
   m_splitter->setStretchFactor(0, 0);
   m_splitter->setStretchFactor(1, 1);
@@ -1048,6 +1054,7 @@ void TodoEditor::createDetails() {
   m_detailsScroll = named(new QScrollArea(m_splitter), "todoDetailsScroll", tr("Task details"));
   m_detailsScroll->setWidgetResizable(true);
   m_detailsScroll->setFrameShape(QFrame::NoFrame);
+  m_detailsScroll->setStyleSheet(QStringLiteral("QScrollArea { border: none; }"));
   m_details = named(new QWidget(m_detailsScroll), "todoDetails", tr("Task details"));
   m_detailsScroll->setWidget(m_details);
   m_detailsLayout = new QVBoxLayout(m_details);
@@ -1119,23 +1126,24 @@ void TodoEditor::createDetails() {
                      "min-width: 0; }"));
   layout->addWidget(m_due);
   m_noteLayoutIndex = layout->count();
-  auto *footer = new QHBoxLayout;
-  footer->setContentsMargins(0, 4, 0, 0);
+  m_detailsFooter = named(new QWidget(m_details), "todoDetailsFooter", tr("Task actions"));
+  auto *footer = new QHBoxLayout(m_detailsFooter);
+  footer->setContentsMargins(0, 0, 0, 0);
   footer->setSpacing(8);
-  m_createdDate = named(new QLabel(m_details), "todoCreatedDate", tr("Task creation date"));
+  m_createdDate = named(new QLabel(m_detailsFooter), "todoCreatedDate", tr("Task creation date"));
   m_createdDate->setTextFormat(Qt::PlainText);
   m_createdDate->setAlignment(Qt::AlignCenter);
   m_createdDate->setWordWrap(true);
   m_createdDate->setMinimumWidth(0);
   m_createdDate->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  m_deleteTask = named(new QToolButton(m_details), "todoDeleteTask", tr("Delete task"));
+  m_deleteTask = named(new QToolButton(m_detailsFooter), "todoDeleteTask", tr("Delete task"));
   m_deleteTask->setAutoRaise(true);
   m_deleteTask->setIconSize(QSize(20, 20));
   m_deleteTask->setStyleSheet(QStringLiteral("QToolButton { padding: 8px; }"));
   m_deleteTask->setToolTip(tr("Delete task"));
   footer->addWidget(m_createdDate, 1);
   footer->addWidget(m_deleteTask, 0, Qt::AlignVCenter);
-  layout->addLayout(footer);
+  layout->addWidget(m_detailsFooter);
 
   auto *theme = m_services.get<ThemeService>();
   const auto refreshIcons = [this, theme]() {
@@ -1600,6 +1608,7 @@ void TodoEditor::refreshQuickAdd() {
   const bool report = projection && !filtered && projection->m_view == TodoViewKind::Report;
   const bool hideQuickAdd = filtered || report;
   const bool planned = projection && !filtered && projection->m_view == TodoViewKind::Planned;
+  m_quickAddArea->setVisible(!hideQuickAdd);
   m_addTask->setVisible(!hideQuickAdd);
   m_selectList->setVisible(!hideQuickAdd);
   m_addDue->setVisible(!hideQuickAdd);
@@ -1786,6 +1795,7 @@ void TodoEditor::updateLayout(bool p_resized) {
       m_splitter->setSizes({m_paneLayout.m_listsWidth, tasksWidth, m_paneLayout.m_detailsWidth});
     }
   }
+  syncBottomBarHeights();
 }
 
 void TodoEditor::updateSidebarGeometry() {
@@ -1824,6 +1834,59 @@ void TodoEditor::setSidebarOpen(bool p_open) {
 void TodoEditor::resizeEvent(QResizeEvent *p_event) {
   QWidget::resizeEvent(p_event);
   updateLayout(true);
+}
+
+void TodoEditor::changeEvent(QEvent *p_event) {
+  QWidget::changeEvent(p_event);
+  switch (p_event->type()) {
+  case QEvent::StyleChange:
+  case QEvent::FontChange:
+  case QEvent::ApplicationFontChange:
+  case QEvent::PaletteChange:
+    syncBottomBarHeights();
+    break;
+  default:
+    break;
+  }
+}
+
+void TodoEditor::syncBottomBarHeights() {
+  if (!m_creationArea || !m_quickAddArea || !m_detailsFooter || !m_addTask) {
+    return;
+  }
+  const auto bars = {m_creationArea, m_quickAddArea, m_detailsFooter};
+  for (auto *bar : bars) {
+    bar->ensurePolished();
+    if (auto *barLayout = bar->layout()) {
+      barLayout->invalidate();
+    }
+  }
+  m_addTask->ensurePolished();
+  int targetHeight = m_addTask->sizeHint().height();
+  for (auto *bar : bars) {
+    if (auto *barLayout = bar->layout()) {
+      targetHeight = qMax(targetHeight, barLayout->sizeHint().height());
+    } else {
+      targetHeight = qMax(targetHeight, bar->sizeHint().height());
+    }
+  }
+  if (m_detailsFooter->isVisible() && m_detailsFooter->width() > 0 && m_createdDate &&
+      m_deleteTask && m_createdDate->hasHeightForWidth()) {
+    const auto *footerLayout = m_detailsFooter->layout();
+    const auto margins = footerLayout ? footerLayout->contentsMargins() : QMargins();
+    const int footerSpacing = footerLayout ? footerLayout->spacing() : 0;
+    const int labelWidth = m_detailsFooter->width() - margins.left() - margins.right() -
+                           m_deleteTask->sizeHint().width() - footerSpacing;
+    if (labelWidth > 0) {
+      targetHeight = qMax(targetHeight, m_createdDate->heightForWidth(labelWidth) + margins.top() +
+                                            margins.bottom());
+    }
+  }
+  for (auto *bar : bars) {
+    if (bar->minimumHeight() != targetHeight) {
+      bar->setMinimumHeight(targetHeight);
+    }
+  }
 }
 
 void TodoEditor::selectView(int p_row) {
@@ -3361,9 +3424,18 @@ bool TodoEditor::eventFilter(QObject *p_object, QEvent *p_event) {
   if (!widget || (widget != this && !isAncestorOf(widget)) || widget->window() != window()) {
     return QWidget::eventFilter(p_object, p_event);
   }
-  if (m_note && widget == m_createdDate &&
+  if (widget == m_createdDate &&
       (p_event->type() == QEvent::FontChange || p_event->type() == QEvent::Show)) {
-    m_note->setFontPointSize(QFontInfo(m_createdDate->font()).pointSize());
+    if (m_note) {
+      m_note->setFontPointSize(QFontInfo(m_createdDate->font()).pointSize());
+    }
+    QMetaObject::invokeMethod(this, &TodoEditor::syncBottomBarHeights, Qt::QueuedConnection);
+  }
+  if (widget == m_detailsFooter && p_event->type() == QEvent::Resize) {
+    const auto *resizeEvent = static_cast<QResizeEvent *>(p_event);
+    if (resizeEvent->size().width() != resizeEvent->oldSize().width()) {
+      syncBottomBarHeights();
+    }
   }
   if (p_object == m_tasks->viewport() && (p_event->type() == QEvent::MouseButtonPress ||
                                           p_event->type() == QEvent::MouseButtonDblClick)) {
