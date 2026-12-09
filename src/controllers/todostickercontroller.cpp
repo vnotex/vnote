@@ -20,6 +20,7 @@
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/noteoperationservice.h>
+#include <core/services/notificationservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <core/sessionconfig.h>
 #include <models/todomodels.h>
@@ -725,16 +726,31 @@ void TodoStickerController::refresh() {
   }
   // Persist default selection only after a real, authoritative read succeeds.
   // Malformed/blank existing documents are still legitimate chosen files.
+  bool locatedDefaultFile = false;
   if (config->getSessionConfig().getTodoStickerFilePath().isEmpty()) {
     m_filePath = canonical;
     config->getSessionConfig().setTodoStickerFilePath(canonical);
     if (!self || generation != m_generation) {
       return;
     }
+    locatedDefaultFile = true;
   }
   m_refreshing = false;
   publishModel();
   emit stateChanged();
+  if (locatedDefaultFile && self && generation == m_generation) {
+    if (auto *notifications = m_services.get<NotificationService>()) {
+      NotificationMessage message;
+      message.m_title = tr("TODOs");
+      message.m_text = tr("TODOs sticker is using %1").arg(QDir::toNativeSeparators(canonical));
+      message.m_severity = NotificationMessage::Severity::Info;
+      message.m_duration = NotificationMessage::Duration::Medium;
+      message.m_attention = NotificationMessage::Attention::Interrupt;
+      message.m_category = QStringLiteral("todo");
+      message.m_dedupKey = QStringLiteral("todo.sticker.defaultFile");
+      notifications->notify(std::move(message));
+    }
+  }
 }
 
 void TodoStickerController::setView(TodoViewKind p_view, const QString &p_listKey) {

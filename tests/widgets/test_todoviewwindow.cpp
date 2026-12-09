@@ -91,6 +91,7 @@
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/noteoperationservice.h>
+#include <core/services/notificationservice.h>
 #include <core/services/searchcoreservice.h>
 #include <core/services/searchservice.h>
 #include <core/services/snippetcoreservice.h>
@@ -962,6 +963,7 @@ private slots:
   void stickerNotebookResolution_data();
   void stickerNotebookResolution();
   void stickerBackingFilePersistsAndShares();
+  void stickerDefaultLocationNotification();
   void stickerInteractionAndSharedDraft();
   void stickerExistingFilesRemainUntouched_data();
   void stickerExistingFilesRemainUntouched();
@@ -7814,6 +7816,59 @@ void TestTodoViewWindow::stickerBackingFilePersistsAndShares() {
   QVERIFY(QFileInfo::exists(absolute(name)));
   QCOMPARE(first.getDocument().m_lists.size(), 1);
   QCOMPARE(first.getDocument().m_lists.first().m_title, QStringLiteral("Tasks"));
+}
+
+void TestTodoViewWindow::stickerDefaultLocationNotification() {
+  NotificationService notifications;
+  m_services->registerService(&notifications);
+
+  // Failed default resolution when no notebook is open must not notify.
+  m_config->getSessionConfig().setTodoStickerFilePath({});
+  QVERIFY(m_notebooks->closeNotebook(m_notebook));
+  m_notebook.clear();
+  const QString missingDefault = m_directory->filePath(QStringLiteral("missing-default"));
+  {
+    TodoStickerController failed(*m_services);
+    failed.setDefaultNotebookPathForTest(missingDefault);
+    failed.initialize();
+    QVERIFY(!failed.isReady());
+    QCOMPARE(notifications.messages().size(), 0);
+  }
+
+  // First-time default resolution notifies once with the resolved path.
+  m_notebook =
+      m_notebooks->createNotebook(m_directory->filePath(QStringLiteral("reopened")),
+                                  QStringLiteral("{\"name\":\"Reopened\"}"), NotebookType::Bundled);
+  QVERIFY(!m_notebook.isEmpty());
+  m_config->getSessionConfig().setCurrentNotebook(m_notebook);
+
+  TodoStickerController first(*m_services);
+  first.setDefaultNotebookPathForTest(missingDefault);
+  first.initialize();
+  QTRY_VERIFY2(first.isReady(), qPrintable(first.getError()));
+  QCOMPARE(notifications.messages().size(), 1);
+  const auto msg = notifications.messages().first();
+  QCOMPARE(msg.m_severity, NotificationMessage::Severity::Info);
+  QCOMPARE(msg.m_attention, NotificationMessage::Attention::Interrupt);
+  QCOMPARE(msg.m_category, QStringLiteral("todo"));
+  QCOMPARE(msg.m_dedupKey, QStringLiteral("todo.sticker.defaultFile"));
+  QVERIFY2(msg.m_text.contains(QDir::toNativeSeparators(first.getFilePath())),
+           qPrintable(msg.m_text));
+
+  // Refresh, a second controller, and explicit setFilePath must not re-notify.
+  first.refresh();
+  QCOMPARE(notifications.messages().size(), 1);
+
+  TodoStickerController second(*m_services);
+  second.initialize();
+  QTRY_VERIFY2(second.isReady(), qPrintable(second.getError()));
+  QCOMPARE(notifications.messages().size(), 1);
+
+  const auto chosen = QStringLiteral("chosen.todo");
+  QVERIFY(!m_notebooks->createFile(m_notebook, {}, chosen).isEmpty());
+  QVERIFY(writeBytes(absolute(chosen), c_source));
+  QVERIFY(first.setFilePath(absolute(chosen)));
+  QCOMPARE(notifications.messages().size(), 1);
 }
 
 void TestTodoViewWindow::stickerInteractionAndSharedDraft() {
