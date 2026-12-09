@@ -18,9 +18,11 @@ div.code-toolbar:focus-within > .toolbar {
   opacity: 1;
 }
 
-/* Theme web.css remains the sole owner of ordinary code padding and fonts. */
+/* Match legacy Prism code-block spacing across built-in and custom themes. */
 pre.vx-codeblock {
   position: relative;
+  padding: 1em;
+  margin: .5em 0;
 }
 
 pre.vx-codeblock > code {

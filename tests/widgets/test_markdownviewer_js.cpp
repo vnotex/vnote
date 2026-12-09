@@ -3683,16 +3683,25 @@ return {exact: __copies.length === 2 && __copies.every(text => text === __source
   noGutterText: pre.textContent === __source,
   inaccessible: pre.querySelector('.vx-code-gutter').getAttribute('aria-hidden') === 'true',
   collapsed, once, expanded: !wrapper.classList.contains('vx-collapsed'),
-  taggedPadding: getComputedStyle(vxcore.contentContainer.querySelectorAll('code')[1]).paddingTop,
-  untaggedPadding: getComputedStyle(pre.querySelector('code')).paddingTop};
+  taggedPrePadding: getComputedStyle(vxcore.contentContainer.querySelectorAll('pre')[1]).paddingTop,
+  untaggedPrePadding: getComputedStyle(pre).paddingTop,
+  preMargin: getComputedStyle(pre).marginTop,
+  taggedCodePadding: getComputedStyle(vxcore.contentContainer.querySelectorAll('code')[1]).paddingTop,
+  untaggedCodePadding: getComputedStyle(pre.querySelector('code')).paddingTop,
+  numberedCodePaddingLeft: getComputedStyle(pre.querySelector('code')).paddingLeft};
 )JS"),
                      result);
   for (const auto *key :
        {"exact", "noGutterText", "inaccessible", "collapsed", "once", "expanded"}) {
     QVERIFY2(result.value(QLatin1String(key)).toBool(), key);
   }
-  QCOMPARE(result.value(QStringLiteral("taggedPadding")).toString(), QStringLiteral("12px"));
-  QCOMPARE(result.value(QStringLiteral("untaggedPadding")).toString(), QStringLiteral("12px"));
+  QCOMPARE(result.value(QStringLiteral("taggedPrePadding")).toString(), QStringLiteral("16px"));
+  QCOMPARE(result.value(QStringLiteral("untaggedPrePadding")).toString(), QStringLiteral("16px"));
+  QCOMPARE(result.value(QStringLiteral("preMargin")).toString(), QStringLiteral("8px"));
+  QCOMPARE(result.value(QStringLiteral("taggedCodePadding")).toString(), QStringLiteral("0px"));
+  QCOMPARE(result.value(QStringLiteral("untaggedCodePadding")).toString(), QStringLiteral("0px"));
+  QCOMPARE(result.value(QStringLiteral("numberedCodePaddingLeft")).toString(),
+           QStringLiteral("8px"));
 
   evaluateNavigation(page, QStringLiteral(R"JS(
 vxcore.contentContainer.style.width = '520px';
@@ -3856,6 +3865,7 @@ return {exact: __sources.every((source, index) => codes[index].textContent === s
   baseColor: getComputedStyle(pre).color === getComputedStyle(code).color,
   baseBackground: getComputedStyle(pre).backgroundColor === getComputedStyle(code).backgroundColor,
   padding: getComputedStyle(code).paddingTop, prePadding: getComputedStyle(pre).paddingTop,
+  preMargin: getComputedStyle(pre).marginTop,
   diagrams: codes[70].textContent === 'graph TD; A-->B' &&
     !codes[70].parentElement.classList.contains('vx-codeblock'),
   toolbars: vxcore.contentContainer.querySelectorAll('.toolbar').length,
@@ -3867,8 +3877,9 @@ return {exact: __sources.every((source, index) => codes[index].textContent === s
     QVERIFY2(result.value(QLatin1String(key)).toBool(), key);
   }
   QVERIFY(result.value(QStringLiteral("tokens")).toInt() > 0);
-  QCOMPARE(result.value(QStringLiteral("padding")).toString(), QStringLiteral("12px"));
-  QCOMPARE(result.value(QStringLiteral("prePadding")).toString(), QStringLiteral("0px"));
+  QCOMPARE(result.value(QStringLiteral("padding")).toString(), QStringLiteral("0px"));
+  QCOMPARE(result.value(QStringLiteral("prePadding")).toString(), QStringLiteral("16px"));
+  QCOMPARE(result.value(QStringLiteral("preMargin")).toString(), QStringLiteral("8px"));
   QCOMPARE(result.value(QStringLiteral("toolbars")).toInt(), 70);
   QCOMPARE(result.value(QStringLiteral("failed")).toArray(), QJsonArray());
   QCOMPARE(

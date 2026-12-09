@@ -181,6 +181,14 @@ pre code {
     tab-size: 4;
 }
 
+pre.vx-codeblock > code {
+    padding: 0;
+}
+
+pre.vx-codeblock.vx-code-numbered > code {
+    padding-inline-start: 0.5em;
+}
+
 aside {
     display: block;
     float: right;
