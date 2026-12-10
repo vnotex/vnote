@@ -218,6 +218,7 @@ private slots:
   void nestedSameUrlAfterRetargetCannotReuseConsent();
   void destructionDuringConfirmation();
   void destructionDuringSourceOpen();
+  void bareFragmentAnchorAndComposeHeadingLink();
 
   // Images group starts at imageStorage(); keep image-specific cases together.
   void imageStorage_data();
@@ -1085,6 +1086,55 @@ void TestTypstViewWindowController::destructionDuringConfirmation() {
   m_controller->requestOpenLink(QUrl(QStringLiteral("https://example.invalid/destroyed")));
   QVERIFY(guard.isNull());
   QVERIFY(m_urlSink.opened.isEmpty());
+}
+
+void TestTypstViewWindowController::bareFragmentAnchorAndComposeHeadingLink() {
+  QSignalSpy anchors(m_controller.get(), &TypstViewWindowController::anchorNavigationRequested);
+  QSignalSpy errors(m_controller.get(), &TypstViewWindowController::errorOccurred);
+  QSignalSpy confirmations(m_controller.get(),
+                           &TypstViewWindowController::externalLinkConfirmationRequested);
+
+  // Decoded bare fragment emits anchorNavigationRequested without opening another buffer.
+  m_controller->requestOpenLink(QUrl(QStringLiteral("#section-1")));
+  QCOMPARE(anchors.size(), 1);
+  QCOMPARE(anchors.last().constFirst().toString(), QStringLiteral("section-1"));
+  QVERIFY(m_beforeOpen.isEmpty());
+  QVERIFY(m_afterOpen.isEmpty());
+  QVERIFY(errors.isEmpty());
+  QVERIFY(confirmations.isEmpty());
+
+  // Percent-encoded Unicode/special fragment decodes cleanly.
+  QUrl encoded;
+  encoded.setFragment(QStringLiteral("\u7ae0\u8282 100%"), QUrl::DecodedMode);
+  m_controller->requestOpenLink(encoded);
+  QCOMPARE(anchors.size(), 2);
+  QCOMPARE(anchors.last().constFirst().toString(), QStringLiteral("\u7ae0\u8282 100%"));
+
+  // Bare '#' is a safe no-op (no error, no navigation).
+  m_controller->requestOpenLink(QUrl(QStringLiteral("#")));
+  QCOMPARE(anchors.size(), 2);
+  QVERIFY(errors.isEmpty());
+
+  // Read-only buffer still allows bare fragment navigation.
+  FileOpenSettings roSettings;
+  roSettings.m_readOnly = true;
+  const auto roBuffer = m_buffers->openBuffer({m_notebookId, importedPath()}, roSettings);
+  QVERIFY(roBuffer.isValid());
+  QVERIFY(m_controller->setBuffer(roBuffer));
+  m_controller->requestOpenLink(QUrl(QStringLiteral("#intro")));
+  QCOMPARE(anchors.size(), 3);
+  QCOMPARE(anchors.last().constFirst().toString(), QStringLiteral("intro"));
+
+  // composeHeadingLink edge cases and round-trip.
+  QVERIFY(TypstViewWindowController::composeHeadingLink(QString(), QStringLiteral("a")).isEmpty());
+  QVERIFY(
+      TypstViewWindowController::composeHeadingLink(roBuffer.resolvedPath(), QString()).isEmpty());
+  const QString composed = TypstViewWindowController::composeHeadingLink(
+      roBuffer.resolvedPath(), QStringLiteral("\u7ae0\u8282%20#1"));
+  const QUrl parsed(composed);
+  QVERIFY(parsed.isValid());
+  QVERIFY(parsed.isLocalFile());
+  QCOMPARE(parsed.fragment(QUrl::FullyDecoded), QStringLiteral("\u7ae0\u8282%20#1"));
 }
 
 void TestTypstViewWindowController::destructionDuringSourceOpen() {

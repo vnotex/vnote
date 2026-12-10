@@ -1182,6 +1182,7 @@ private slots:
   void outlineMindMapCursorFocus();
   void outlineMindMapFocusRetirement_data();
   void mindMapAnchorPendingAndCopyLinkRoundTrip();
+  void typstHeadingAnchorNavigationAndCopyLink();
   void outlineMindMapFocusRetirement();
   void outlineMindMapTitle_data();
   void outlineMindMapTitle();
@@ -12615,6 +12616,155 @@ void TestViewAreaTabReuse::mindMapAnchorPendingAndCopyLinkRoundTrip() {
   auto *openedMap = f->current()->findChild<MindMapEditor *>();
   QVERIFY(openedMap);
   QTRY_COMPARE(openedMap->selectedNodeId(), QStringLiteral("b"));
+}
+
+void TestViewAreaTabReuse::typstHeadingAnchorNavigationAndCopyLink() {
+  const QByteArray typstSource("= Alpha\nFirst page.\n#pagebreak()\n= Beta\nSecond "
+                               "page.\n#pagebreak()\n= Beta\nThird page.\n");
+  QVERIFY(f->create(QStringLiteral("anchors.typst"), typstSource));
+  QVERIFY(f->create(QStringLiteral("empty.typst"), QByteArrayLiteral("No headings here.\n")));
+  QVERIFY(f->create(QStringLiteral("front.md"), QByteArrayLiteral("# Front\n")));
+
+  // 1. Open .typst with m_anchor = "beta-1" (duplicate heading slug) in Read mode:
+  //    defers until compilation publishes headings, jumps to page 2, and stays in Read mode.
+  FileOpenSettings readSettings;
+  readSettings.m_alwaysNewWindow = true;
+  readSettings.m_mode = ViewWindowMode::Read;
+  readSettings.m_forceMode = true;
+  readSettings.m_anchor = QStringLiteral("beta-1");
+  const auto typstBuf =
+      f->buffers->openBuffer(f->node(QStringLiteral("anchors.typst")), readSettings);
+  QVERIFY(typstBuf.isValid());
+  auto *typstWin = f->current();
+  QVERIFY(typstWin);
+  auto *typst = typstWin->findChild<vte::VTypstEditor *>();
+  QVERIFY(typst);
+  QCOMPARE(typstWin->getMode(), ViewWindowMode::Read);
+  QTRY_COMPARE_WITH_TIMEOUT(typst->compileStatus(), vte::VTypstEditor::CompileStatus::Ready, 60000);
+  QTRY_COMPARE_WITH_TIMEOUT(typst->pdfPageCount(), 3, 60000);
+  QTRY_COMPARE(typst->currentPdfPage(), 2);
+  QCOMPARE(typstWin->getMode(), ViewWindowMode::Read);
+
+  // 2. Bare #slug link inside the Typst note jumps in-place in Read mode.
+  emit typst->linkNavigationRequested(QUrl(QStringLiteral("#beta")), QStringLiteral("#beta"),
+                                      false);
+  QTRY_COMPARE(typst->currentPdfPage(), 1);
+  QCOMPARE(typstWin->getMode(), ViewWindowMode::Read);
+
+  // 3. Missing anchor in an already-Ready populated outline is a safe no-op.
+  FileOpenSettings missingSettings;
+  missingSettings.m_anchor = QStringLiteral("does-not-exist");
+  typstWin->applyFileOpenSettings(missingSettings);
+  QCoreApplication::processEvents();
+  QCOMPARE(typst->currentPdfPage(), 1);
+
+  // 4. Switch to Edit mode: m_anchor navigates source cursor to the heading's endPos,
+  //    and right-click Copy Link on that heading copies <fileUrl>#<slug>.
+  typstWin->setMode(ViewWindowMode::Edit);
+  int beta1EndPos = -1;
+  int beta1StartPos = -1;
+  for (const auto &h : typst->getHeadings()) {
+    if (h.m_title == QLatin1String("Beta")) {
+      beta1StartPos = h.m_startPos;
+      beta1EndPos = h.m_endPos;
+    }
+  }
+  QVERIFY(beta1StartPos >= 0 && beta1EndPos > beta1StartPos);
+  auto *textEdit = typst->getTextEditor()->getTextEdit();
+  textEdit->moveCursor(QTextCursor::Start);
+  FileOpenSettings editAnchor;
+  editAnchor.m_anchor = QStringLiteral("beta-1");
+  typstWin->applyFileOpenSettings(editAnchor);
+  QTRY_COMPARE(textEdit->textCursor().position(), beta1EndPos);
+
+  QTextCursor headingCursor(textEdit->document());
+  headingCursor.setPosition(beta1StartPos + 2);
+  textEdit->setTextCursor(headingCursor);
+  textEdit->ensureCursorVisible();
+  const QPoint menuPos = textEdit->cursorRect(headingCursor).center();
+  QApplication::clipboard()->clear();
+  QScopedPointer<QMenu> menu(textEdit->createStandardContextMenu());
+  QContextMenuEvent contextEvent(QContextMenuEvent::Mouse, menuPos,
+                                 textEdit->viewport()->mapToGlobal(menuPos));
+  bool handled = false;
+  emit textEdit->contextMenuEventRequested(&contextEvent, &handled, &menu);
+  auto *copyAct = menu->findChild<QAction *>(QStringLiteral("typstCopyHeadingLink"));
+  QVERIFY(copyAct);
+  copyAct->trigger();
+  const QString copiedLink = QApplication::clipboard()->text();
+  QVERIFY(!copiedLink.isEmpty());
+  const QUrl parsedCopied(copiedLink);
+  QVERIFY(parsedCopied.isValid() && parsedCopied.isLocalFile());
+  QCOMPARE(parsedCopied.fragment(QUrl::FullyDecoded), QStringLiteral("beta-1"));
+
+  // Keyboard context-menu event must use caret position, not mouse/event coordinates.
+  {
+    QTextCursor alphaCursor(textEdit->document());
+    alphaCursor.setPosition(2);
+    textEdit->setTextCursor(alphaCursor);
+    QApplication::clipboard()->clear();
+    QScopedPointer<QMenu> kbMenu(textEdit->createStandardContextMenu());
+    // Event coordinates still point at beta-1, while caret is on Alpha.
+    QContextMenuEvent kbEvent(QContextMenuEvent::Keyboard, menuPos,
+                              textEdit->viewport()->mapToGlobal(menuPos));
+    bool kbHandled = false;
+    emit textEdit->contextMenuEventRequested(&kbEvent, &kbHandled, &kbMenu);
+    auto *kbCopy = kbMenu->findChild<QAction *>(QStringLiteral("typstCopyHeadingLink"));
+    QVERIFY(kbCopy);
+    kbCopy->trigger();
+    QCOMPARE(QUrl(QApplication::clipboard()->text()).fragment(QUrl::FullyDecoded),
+             QStringLiteral("alpha"));
+  }
+
+  // Bare #slug click while recompilation is in flight defers and navigates after publication.
+  {
+    typstWin->setMode(ViewWindowMode::Read);
+    QTRY_COMPARE_WITH_TIMEOUT(typst->pdfPageCount(), 3, 60000);
+    typst->goToPdfPage(0);
+    QTRY_COMPARE(typst->currentPdfPage(), 0);
+    typst->retryCompilation();
+    emit typst->linkNavigationRequested(QUrl(QStringLiteral("#beta-1")), QStringLiteral("#beta-1"),
+                                        false);
+    QTRY_COMPARE_WITH_TIMEOUT(typst->compileStatus(), vte::VTypstEditor::CompileStatus::Ready,
+                              60000);
+    QTRY_COMPARE(typst->currentPdfPage(), 2);
+    QCOMPARE(typstWin->getMode(), ViewWindowMode::Read);
+    typstWin->setMode(ViewWindowMode::Edit);
+  }
+
+  // 5. Copied link round-trips from Markdown back to the Typst heading.
+  const auto frontBuf = f->open(QStringLiteral("front.md"), true);
+  QVERIFY(frontBuf.isValid());
+  auto *mdEditor = f->current()->findChild<MarkdownEditor *>();
+  QVERIFY(mdEditor);
+  textEdit->moveCursor(QTextCursor::Start);
+  QCOMPARE(textEdit->textCursor().position(), 0);
+  emit mdEditor->openFileRequested(copiedLink, false);
+  QTRY_COMPARE(f->current()->getBuffer().id(), typstBuf.id());
+  auto *reopenedTypst = f->current()->findChild<vte::VTypstEditor *>();
+  QVERIFY(reopenedTypst);
+  QTRY_COMPARE(reopenedTypst->getTextEditor()->getTextEdit()->textCursor().position(), beta1EndPos);
+
+  // 6. Already-Ready headingless document does not strand a pending anchor.
+  FileOpenSettings emptyOpen;
+  emptyOpen.m_alwaysNewWindow = true;
+  const auto emptyBuf = f->buffers->openBuffer(f->node(QStringLiteral("empty.typst")), emptyOpen);
+  QVERIFY(emptyBuf.isValid());
+  auto *emptyWin = f->current();
+  auto *emptyTypst = emptyWin->findChild<vte::VTypstEditor *>();
+  QVERIFY(emptyTypst);
+  QTRY_COMPARE_WITH_TIMEOUT(emptyTypst->compileStatus(), vte::VTypstEditor::CompileStatus::Ready,
+                            60000);
+  FileOpenSettings emptyAnchor;
+  emptyAnchor.m_anchor = QStringLiteral("late-heading");
+  emptyWin->applyFileOpenSettings(emptyAnchor);
+  auto *emptyEdit = emptyTypst->getTextEditor()->getTextEdit();
+  emptyEdit->moveCursor(QTextCursor::Start);
+  QCOMPARE(emptyEdit->textCursor().position(), 0);
+  // Adding a matching heading later must NOT trigger the stale anchor from before.
+  emptyEdit->setPlainText(QStringLiteral("No headings here.\n= Late Heading\n"));
+  QTRY_VERIFY_WITH_TIMEOUT(!emptyTypst->getHeadings().isEmpty(), 60000);
+  QCOMPARE(emptyEdit->textCursor().position(), 0);
 }
 } // namespace tests
 

@@ -57,6 +57,7 @@
 #include <gui/utils/imageutils.h>
 #include <gui/utils/widgetutils.h>
 #include <utils/clipboardutils.h>
+#include <utils/headingslugger.h>
 #include <utils/htmlutils.h>
 
 #include "buttonpopup.h"
@@ -1250,6 +1251,8 @@ TypstViewWindow::TypstViewWindow(ServiceLocator &p_services, const Buffer2 &p_bu
             }
             controller->openConfirmedExternalLink(confirmation.accept() ? url : QUrl());
           });
+  connect(m_controller, &TypstViewWindowController::anchorNavigationRequested, this,
+          [this](const QString &p_anchor) { requestAnchorNavigation(p_anchor, true); });
 
   setupOutlineProvider();
   setupUI();
@@ -1576,6 +1579,7 @@ void TypstViewWindow::connectEditorSignals() {
     const QPointer<TypstViewWindow> guard(this);
     ++m_outlineContentGeneration;
     m_pendingSourcePosition = {};
+    clearPendingAnchor();
     if (!m_applyingOutlineSourceEdit)
       invalidateOutlineSourceEdits();
     else
@@ -1585,16 +1589,56 @@ void TypstViewWindow::connectEditorSignals() {
   });
   // The native editor's earlier slot has already built its standard/spellcheck menu.
   connect(source, &vte::VTextEdit::contextMenuEventRequested, this,
-          [this](QContextMenuEvent *, bool *, QScopedPointer<QMenu> *p_menu) {
+          [this, source](QContextMenuEvent *p_event, bool *, QScopedPointer<QMenu> *p_menu) {
             if (!p_menu || p_menu->isNull()) {
               return;
             }
-            trackContextMenu(p_menu->data());
+            auto *menu = p_menu->data();
+            trackContextMenu(menu);
+            if (m_sourceAvailable && isEnabled() && !getBuffer().nodeId().isVirtual() &&
+                !getBuffer().resolvedPath().isEmpty() &&
+                !menu->findChild<QAction *>(QStringLiteral("typstCopyLink"))) {
+              const int pos = p_event && p_event->reason() != QContextMenuEvent::Keyboard
+                                  ? source->cursorForPosition(p_event->pos()).position()
+                                  : source->textCursor().position();
+              QString headingAnchor;
+              for (int i = 0; i < m_outlineHeadings.size() && i < m_outlineAnchors.size(); ++i) {
+                const auto &heading = m_outlineHeadings.at(i);
+                if (isActiveFileHeading(heading) && heading.m_startPos <= pos &&
+                    pos <= heading.m_endPos) {
+                  headingAnchor = m_outlineAnchors.at(i);
+                  break;
+                }
+              }
+              if (!headingAnchor.isEmpty()) {
+                const QPointer<TypstViewWindow> owner(this);
+                const auto generation = getBufferGeneration();
+                const auto first = menu->actions().value(0);
+                auto *copyHeadingLink = new QAction(tr("Copy Link"), menu);
+                copyHeadingLink->setObjectName(QStringLiteral("typstCopyHeadingLink"));
+                connect(copyHeadingLink, &QAction::triggered, this,
+                        [owner, generation, headingAnchor] {
+                          if (!owner || owner->getBufferGeneration() != generation ||
+                              !owner->m_sourceAvailable || !owner->isEnabled() ||
+                              owner->getBuffer().nodeId().isVirtual()) {
+                            return;
+                          }
+                          const QString link = TypstViewWindowController::composeHeadingLink(
+                              owner->getBuffer().resolvedPath(), headingAnchor);
+                          if (!link.isEmpty()) {
+                            // Helper may pump events; keep link local and call it last.
+                            ClipboardUtils::setLinkToClipboard(link);
+                          }
+                        });
+                menu->insertAction(first, copyHeadingLink);
+                menu->insertSeparator(first);
+              }
+            }
             syncInsertionActions();
-            (*p_menu)->addSeparator();
-            (*p_menu)->addAction(m_insertImageAction);
-            (*p_menu)->addAction(m_insertLinkAction);
-            (*p_menu)->addAction(m_plainPasteAction);
+            menu->addSeparator();
+            menu->addAction(m_insertImageAction);
+            menu->addAction(m_insertLinkAction);
+            menu->addAction(m_plainPasteAction);
           });
   connect(source, &vte::VTextEdit::canInsertFromMimeDataRequested, this,
           [this](const QMimeData *p_source, bool *p_handled, bool *p_allowed) {
@@ -1647,17 +1691,34 @@ void TypstViewWindow::connectEditorSignals() {
   connect(m_typstEditor, &vte::VTypstEditor::headingsUpdated, this,
           [this](const QVector<vte::TypstHeadingInfo> &p_headings) {
             const QPointer<TypstViewWindow> guard(this);
+            const bool ready = m_typstEditor && m_typstEditor->compileStatus() ==
+                                                    vte::VTypstEditor::CompileStatus::Ready;
             refreshOutline(p_headings);
-            if (guard)
-              reconcileOutlineSourceEdit(true);
+            if (!guard) {
+              return;
+            }
+            if (ready && m_sourceAvailable) {
+              m_outlinePublished = true;
+              m_outlinePublishedEpoch = m_typstEditor->compilationEpoch();
+              m_outlinePublishedGeneration = m_typstEditor->compilationGeneration();
+            }
+            reconcileOutlineSourceEdit(true);
             if (guard)
               applyPendingSourcePosition();
+            if (guard)
+              applyPendingAnchor();
           });
   connect(m_typstEditor, &vte::VTypstEditor::compileStatusChanged, this,
           [this](vte::VTypstEditor::CompileStatus p_status, const QString &) {
+            if (p_status != vte::VTypstEditor::CompileStatus::Ready) {
+              m_outlinePublished = false;
+              m_outlinePublishedEpoch = 0;
+              m_outlinePublishedGeneration = 0;
+            }
             if (p_status == vte::VTypstEditor::CompileStatus::Error ||
                 p_status == vte::VTypstEditor::CompileStatus::Unavailable) {
               m_pendingSourcePosition = {};
+              clearPendingAnchor();
             }
             reconcileOutlineSourceEdit(false);
           });
@@ -1710,6 +1771,7 @@ void TypstViewWindow::prepareBufferReplacement() {
 
 void TypstViewWindow::releaseBufferResources() {
   m_pendingSourcePosition = {};
+  clearPendingAnchor();
   const QPointer<TypstViewWindow> alive(this);
   prepareBufferReplacement();
   if (!alive) {
@@ -1740,6 +1802,7 @@ void TypstViewWindow::bindBufferResources() {
 
 void TypstViewWindow::syncEditorFromBuffer() {
   m_pendingSourcePosition = {};
+  clearPendingAnchor();
   const QPointer<TypstViewWindow> insertionGuard(this);
   invalidateOutlineSourceEdits();
   if (!insertionGuard)
@@ -1801,6 +1864,7 @@ void TypstViewWindow::showSourceError(const QString &p_error) {
   // Keep any previous draft and its history, but never expose it as a valid save snapshot.
   m_sourceAvailable = false;
   m_pendingSourcePosition = {};
+  clearPendingAnchor();
   if (m_typstEditor) {
     m_typstEditor->setReadOnly(true);
   }
@@ -2025,7 +2089,11 @@ void TypstViewWindow::setupOutlineProvider() {
 
 void TypstViewWindow::clearOutline() {
   m_outlineHeadings.clear();
+  m_outlineAnchors.clear();
   m_outlineSourceHeadings.clear();
+  m_outlinePublished = false;
+  m_outlinePublishedEpoch = 0;
+  m_outlinePublishedGeneration = 0;
   // setOutline also resets the current index before notifying either outline consumer.
   const auto provider = m_outlineProvider;
   const QPointer<TypstViewWindow> guard(this);
@@ -2040,12 +2108,16 @@ void TypstViewWindow::refreshOutline(const QVector<vte::TypstHeadingInfo> &p_hea
     return;
   }
   m_outlineHeadings = p_headings;
+  m_outlineAnchors.clear();
+  m_outlineAnchors.reserve(p_headings.size());
+  HeadingSlugger slugger;
   m_outlineSourceHeadings = m_typstEditor->getSourceHeadings();
   auto outline = QSharedPointer<Outline>::create();
   outline->m_maxLevel = INT_MAX;
   outline->m_reorderSupported = canReorderOutline();
   outline->m_headings.reserve(p_headings.size());
   for (const auto &heading : p_headings) {
+    m_outlineAnchors.append(slugger.slug(heading.m_title));
     outline->m_headings.append(Outline::Heading(heading.m_title, heading.m_level));
     outline->m_headings.last().m_reorderable = outline->m_reorderSupported;
     outline->m_headings.last().m_acceptsChildren = outline->m_reorderSupported;
@@ -2926,6 +2998,70 @@ void TypstViewWindow::applyPendingSourcePosition() {
   }
 }
 
+void TypstViewWindow::clearPendingAnchor() {
+  m_pendingAnchor.clear();
+  m_pendingAnchorBufferGeneration = 0;
+  m_pendingAnchorBufferRevision = -1;
+  m_pendingAnchorCompilationEpoch = 0;
+  m_pendingAnchorCompilationGeneration = 0;
+}
+
+bool TypstViewWindow::isOutlinePublishedForCurrentCompile() const {
+  return m_outlinePublished && m_typstEditor &&
+         m_typstEditor->compileStatus() == vte::VTypstEditor::CompileStatus::Ready &&
+         m_outlinePublishedEpoch == m_typstEditor->compilationEpoch() &&
+         m_outlinePublishedGeneration == m_typstEditor->compilationGeneration();
+}
+
+bool TypstViewWindow::navigateToAnchor(const QString &p_anchor, bool p_focus) {
+  if (!m_sourceAvailable || !isEnabled() || p_anchor.isEmpty() || !m_typstEditor) {
+    return false;
+  }
+  for (int i = 0; i < m_outlineAnchors.size() && i < m_outlineHeadings.size(); ++i) {
+    if (!m_outlineAnchors.at(i).isEmpty() && m_outlineAnchors.at(i) == p_anchor) {
+      return navigateToHeading(i, p_focus);
+    }
+  }
+  qWarning() << "Typst anchor not found:" << p_anchor;
+  return false;
+}
+
+void TypstViewWindow::requestAnchorNavigation(const QString &p_anchor, bool p_focus) {
+  if (!m_sourceAvailable || !isEnabled() || p_anchor.isEmpty() || !m_typstEditor) {
+    return;
+  }
+  clearPendingAnchor();
+  if (isOutlinePublishedForCurrentCompile()) {
+    navigateToAnchor(p_anchor, p_focus);
+    return;
+  }
+  const auto status = m_typstEditor->compileStatus();
+  if (status != vte::VTypstEditor::CompileStatus::Error &&
+      status != vte::VTypstEditor::CompileStatus::Unavailable) {
+    m_pendingAnchor = p_anchor;
+    m_pendingAnchorBufferGeneration = getBufferGeneration();
+    m_pendingAnchorBufferRevision = getBuffer().getRevision();
+    m_pendingAnchorCompilationEpoch = m_typstEditor->compilationEpoch();
+    m_pendingAnchorCompilationGeneration = m_typstEditor->compilationGeneration();
+  }
+}
+
+void TypstViewWindow::applyPendingAnchor() {
+  if (m_pendingAnchor.isEmpty() || !isOutlinePublishedForCurrentCompile()) {
+    return;
+  }
+  const QString anchor = m_pendingAnchor;
+  const bool matches =
+      m_pendingAnchorBufferGeneration == getBufferGeneration() &&
+      m_pendingAnchorBufferRevision == getBuffer().getRevision() &&
+      m_pendingAnchorCompilationEpoch == m_typstEditor->compilationEpoch() &&
+      m_pendingAnchorCompilationGeneration == m_typstEditor->compilationGeneration();
+  clearPendingAnchor();
+  if (matches) {
+    navigateToAnchor(anchor, true);
+  }
+}
+
 void TypstViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
   const QPointer<TypstViewWindow> guard(this);
   const auto generation = getBufferGeneration();
@@ -2939,17 +3075,24 @@ void TypstViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) 
     return;
   }
   if (p_settings.m_sourcePosition.isValid()) {
+    clearPendingAnchor();
     navigateToSourcePosition(p_settings.m_sourcePosition);
     return;
   }
   m_pendingSourcePosition = {};
+  if (!p_settings.m_anchor.isEmpty() || p_settings.m_lineNumber >= 0 ||
+      p_settings.m_cursorOffset >= 0 || p_settings.m_searchHighlight.m_isValid) {
+    clearPendingAnchor();
+  }
   if (p_settings.m_cursorOffset >= 0 || p_settings.m_searchHighlight.m_isValid) {
     revealSource();
   }
   if (!isCurrent()) {
     return;
   }
-  if (p_settings.m_lineNumber >= 0) {
+  if (!p_settings.m_anchor.isEmpty()) {
+    requestAnchorNavigation(p_settings.m_anchor, true);
+  } else if (p_settings.m_lineNumber >= 0) {
     m_editor->scrollToLine(p_settings.m_lineNumber, true);
   }
   if (!isCurrent()) {

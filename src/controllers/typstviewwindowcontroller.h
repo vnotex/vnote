@@ -73,10 +73,12 @@ public:
   static QString imageMarkup(const QString &p_path, const QString &p_alt, int p_width,
                              int p_height);
   static QString linkMarkup(const QString &p_destination, const QString &p_text);
+  static QString composeHeadingLink(const QString &p_resolvedNotePath, const QString &p_anchor);
 
 signals:
   void errorOccurred(const QString &p_message);
   void externalLinkConfirmationRequested(const QUrl &p_url);
+  void anchorNavigationRequested(const QString &p_anchor);
 
 private:
   bool bufferAvailable() const;

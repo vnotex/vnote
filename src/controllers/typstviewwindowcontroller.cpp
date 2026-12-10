@@ -22,6 +22,7 @@
 #include <net/networkutils.h>
 #include <utility>
 #include <utils/fileutils2.h>
+#include <utils/pathutils.h>
 #include <vtextedit/typstcompiler.h>
 #include <vtextedit/typstruntime.h>
 #include <vxcore/notebook_json_keys.h>
@@ -640,6 +641,14 @@ void TypstViewWindowController::requestOpenLink(const QUrl &p_url,
     emit errorOccurred(tr("Unable to open an invalid link"));
     return;
   }
+  if (p_url.scheme().isEmpty() && p_url.authority().isEmpty() && p_url.path().isEmpty() &&
+      p_url.query().isEmpty() && p_url.hasFragment()) {
+    const QString anchor = p_url.fragment(QUrl::FullyDecoded);
+    if (!anchor.isEmpty()) {
+      emit anchorNavigationRequested(anchor);
+    }
+    return;
+  }
   if (externalSchemeAllowed(p_url)) {
     confirmExternalLink(p_url);
     return;
@@ -1171,4 +1180,14 @@ QString TypstViewWindowController::linkMarkup(const QString &p_destination, cons
   }
   markup += QLatin1Char(')');
   return markup;
+}
+
+QString TypstViewWindowController::composeHeadingLink(const QString &p_resolvedNotePath,
+                                                      const QString &p_anchor) {
+  if (p_resolvedNotePath.isEmpty() || p_anchor.isEmpty()) {
+    return QString();
+  }
+  QUrl url = PathUtils::pathToUrl(p_resolvedNotePath);
+  url.setFragment(p_anchor, QUrl::DecodedMode);
+  return url.toString();
 }

@@ -152,6 +152,11 @@ private:
                                bool p_undo, quint64 p_authorization, quint64 p_generation,
                                const QString &p_bufferId, const QString &p_activeFile);
   bool navigateToHeading(int p_index, bool p_focus);
+  bool navigateToAnchor(const QString &p_anchor, bool p_focus);
+  void requestAnchorNavigation(const QString &p_anchor, bool p_focus);
+  void clearPendingAnchor();
+  void applyPendingAnchor();
+  bool isOutlinePublishedForCurrentCompile() const;
   bool isActiveFileHeading(const vte::TypstHeadingInfo &p_heading) const;
   void updateCurrentHeading();
   void setupPdfToolBar(QToolBar *p_toolBar);
@@ -182,6 +187,10 @@ private:
   QSharedPointer<OutlineProvider> m_outlineProvider;
   // Index-aligned with the published outline, including repeated and imported headings.
   QVector<vte::TypstHeadingInfo> m_outlineHeadings;
+  QStringList m_outlineAnchors;
+  quint64 m_outlinePublishedEpoch = 0;
+  quint64 m_outlinePublishedGeneration = 0;
+  bool m_outlinePublished = false;
   QVector<vte::TypstSourceHeadingInfo> m_outlineSourceHeadings;
   QSharedPointer<OutlineSourceEditReceipt> m_pendingOutlineSourceEdit;
   quint64 m_outlineContentGeneration = 0;
@@ -235,6 +244,11 @@ private:
   int m_sourcePositionBufferRevision = -1;
   quint64 m_sourcePositionCompilationEpoch = 0;
   quint64 m_sourcePositionCompilationGeneration = 0;
+  QString m_pendingAnchor;
+  quint64 m_pendingAnchorBufferGeneration = 0;
+  int m_pendingAnchorBufferRevision = -1;
+  quint64 m_pendingAnchorCompilationEpoch = 0;
+  quint64 m_pendingAnchorCompilationGeneration = 0;
 };
 } // namespace vnotex
 
