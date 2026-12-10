@@ -279,6 +279,35 @@ bool withImageMenu(QGraphicsView *p_view, const QPoint &p_point,
   return found;
 }
 
+bool withContextMenu(QGraphicsView *p_view, const QPoint &p_point,
+                     const std::function<void(QMenu *)> &p_action) {
+  if (!p_view->viewport()->rect().contains(p_point)) {
+    return false;
+  }
+  bool found = false;
+  QTimer timer;
+  QElapsedTimer elapsed;
+  elapsed.start();
+  QObject::connect(&timer, &QTimer::timeout, &timer, [&] {
+    QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (menu) {
+      timer.stop();
+      found = true;
+      p_action(menu);
+      if (menu) {
+        menu->close();
+      }
+    } else if (elapsed.elapsed() > 10000) {
+      timer.stop();
+    }
+  });
+  timer.start(0);
+  QContextMenuEvent event(QContextMenuEvent::Mouse, p_point,
+                          p_view->viewport()->mapToGlobal(p_point));
+  QCoreApplication::sendEvent(p_view->viewport(), &event);
+  return found;
+}
+
 // An actual loopback HTTP peer with explicit response barriers. No real network,
 // production network mocks, timing sleeps, or QNetworkReply implementation doubles.
 class ImageServer : public QObject {
@@ -591,6 +620,8 @@ private slots:
   void contextInsertionUsesSharedDialogs();
   void nodeNoteWidgetDisplaysAndUpdates();
   void nodeNoteWidgetLifecycleAndProtection();
+  void bareFragmentLinkNavigatesInSameMap();
+  void nodeContextMenuCopyLink();
 
 private:
   Buffer2 openNote(const QString &p_relativePath, const QByteArray &p_content,
@@ -3535,6 +3566,114 @@ void TestMindMapEditor::nodeNoteWidgetLifecycleAndProtection() {
   QTRY_VERIFY(protectedEditor.nodeWidget());
   QCOMPARE(qobject_cast<QTextEdit *>(protectedEditor.nodeWidget())->toPlainText(),
            QStringLiteral("Secret note"));
+}
+
+void TestMindMapEditor::bareFragmentLinkNavigatesInSameMap() {
+  const QByteArray content(R"({
+    "schemaVersion": 1,
+    "rootId": "root",
+    "nodes": [
+      {"id": "root", "topic": "Root", "children": ["branch", "other"]},
+      {"id": "branch", "topic": "Branch", "expanded": false, "children": ["deep%20node"]},
+      {"id": "deep%20node", "topic": "Deep Target"},
+      {"id": "other", "topic": "Other", "hyperLink": "#deep%2520node"}
+    ],
+    "crossLinks": []
+  })");
+
+  const auto exercise = [&](const Buffer2 &p_buffer) {
+    QVERIFY(p_buffer.isValid());
+    MindMapEditor editor(*m_services, p_buffer);
+    QVERIFY(editor.loadContent(p_buffer.getContentRaw()));
+    QVERIFY(showEditor(editor));
+    QVERIFY(editor.selectNode(QStringLiteral("root")));
+
+    // Bare #nodeid reveals collapsed ancestor and focuses target node.
+    emit editor.nodeLinkActivated(QStringLiteral("other"), QStringLiteral("#deep%2520node"), false);
+    QCOMPARE(editor.selectedNodeId(), QStringLiteral("deep%20node"));
+
+    // Context-menu Open Link on a bare fragment also jumps in-place.
+    QVERIFY(editor.selectNode(QStringLiteral("root")));
+    emit editor.nodeLinkActivated(QStringLiteral("other"), QStringLiteral("#branch"), true);
+    QCOMPARE(editor.selectedNodeId(), QStringLiteral("branch"));
+
+    // Bare '#' and missing node ID are safe no-ops.
+    emit editor.nodeLinkActivated(QStringLiteral("other"), QStringLiteral("#"), false);
+    QCOMPARE(editor.selectedNodeId(), QStringLiteral("branch"));
+    emit editor.nodeLinkActivated(QStringLiteral("other"), QStringLiteral("#nonexistent"), false);
+    QCOMPARE(editor.selectedNodeId(), QStringLiteral("branch"));
+  };
+
+  exercise(openNote(QStringLiteral("same-file-anchor.mmm"), content));
+  exercise(openProtectedNote(content));
+}
+
+void TestMindMapEditor::nodeContextMenuCopyLink() {
+  const QByteArray content(R"({
+    "schemaVersion": 1,
+    "rootId": "root",
+    "nodes": [
+      {"id": "root", "topic": "Root Topic", "children": ["n-target"]},
+      {"id": "n-target", "topic": "Target Node"}
+    ],
+    "crossLinks": []
+  })");
+
+  const auto nodeLabelPoint = [](QGraphicsView *p_view, const QString &p_text) -> QPoint {
+    for (auto *item : p_view->scene()->items()) {
+      auto *label = dynamic_cast<QGraphicsTextItem *>(item);
+      if (label && label->isVisible() && label->toPlainText().endsWith(p_text)) {
+        return p_view->mapFromScene(label->sceneBoundingRect().center());
+      }
+    }
+    return QPoint(-100, -100);
+  };
+
+  for (bool readOnly : {false, true}) {
+    const auto name =
+        readOnly ? QStringLiteral("copy-link-ro.mmm") : QStringLiteral("copy-link.mmm");
+    const auto buffer = openNote(name, content, readOnly);
+    QVERIFY(buffer.isValid());
+    MindMapEditor editor(*m_services, buffer);
+    QVERIFY(editor.loadContent(content));
+    auto *view = showEditor(editor);
+    QVERIFY(view);
+    QVERIFY(editor.focusNode(QStringLiteral("n-target")));
+    QCoreApplication::processEvents();
+
+    const QPoint pt = nodeLabelPoint(view, QStringLiteral("Target Node"));
+    QVERIFY(view->viewport()->rect().contains(pt));
+    QApplication::clipboard()->clear();
+    bool foundAction = false;
+    QVERIFY(withContextMenu(view, pt, [&](QMenu *p_menu) {
+      for (auto *action : p_menu->actions()) {
+        if (action->objectName() == QStringLiteral("copyNodeLink")) {
+          foundAction = true;
+          action->trigger();
+          return;
+        }
+      }
+      p_menu->close();
+    }));
+    QVERIFY(foundAction);
+
+    const QString copied = QApplication::clipboard()->text();
+    QVERIFY(!copied.isEmpty());
+    const QUrl parsed(copied);
+    QVERIFY(parsed.isValid());
+    QVERIFY(parsed.isLocalFile());
+    QCOMPARE(QFileInfo(parsed.toLocalFile()).canonicalFilePath(),
+             QFileInfo(buffer.resolvedPath()).canonicalFilePath());
+    QCOMPARE(parsed.fragment(QUrl::FullyDecoded), QStringLiteral("n-target"));
+  }
+
+  // Pure static helper edge cases.
+  QVERIFY(MindMapViewWindowController::composeNodeLink(QString(), QStringLiteral("n1")).isEmpty());
+  QVERIFY(
+      MindMapViewWindowController::composeNodeLink(QStringLiteral("a.mmm"), QString()).isEmpty());
+  const auto composed = MindMapViewWindowController::composeNodeLink(
+      openNote(QStringLiteral("percent.mmm"), content).resolvedPath(), QStringLiteral("id%20#1"));
+  QCOMPARE(QUrl(composed).fragment(QUrl::FullyDecoded), QStringLiteral("id%20#1"));
 }
 
 } // namespace tests

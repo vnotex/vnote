@@ -395,6 +395,16 @@ QString MindMapViewWindowController::relativeLink(const QUrl &p_url) const {
                                                p_url.fragment(QUrl::FullyEncoded));
 }
 
+QString MindMapViewWindowController::composeNodeLink(const QString &p_resolvedNotePath,
+                                                     const QString &p_nodeId) {
+  if (p_resolvedNotePath.isEmpty() || p_nodeId.isEmpty()) {
+    return QString();
+  }
+  QUrl url = PathUtils::pathToUrl(p_resolvedNotePath);
+  url.setFragment(p_nodeId, QUrl::DecodedMode);
+  return url.toString();
+}
+
 void MindMapViewWindowController::requestEditNote(
     const QString &p_nodeId, const QString &p_note, const FileOpenSettings &p_settings,
     std::function<VxCoreError(const QString &)> p_apply) {
@@ -473,6 +483,14 @@ void MindMapViewWindowController::requestOpenLink(const QString &p_url,
   }
   if (!url.isValid()) {
     emit errorOccurred(tr("Unable to open an invalid link"));
+    return;
+  }
+  if (url.scheme().isEmpty() && url.authority().isEmpty() && url.path().isEmpty() &&
+      url.query().isEmpty() && url.hasFragment()) {
+    const QString nodeId = url.fragment(QUrl::FullyDecoded);
+    if (!nodeId.isEmpty()) {
+      emit anchorNavigationRequested(nodeId);
+    }
     return;
   }
   if (externalSchemeAllowed(url, protectedBuffer)) {

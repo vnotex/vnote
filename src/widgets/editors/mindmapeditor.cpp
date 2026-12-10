@@ -268,6 +268,8 @@ MindMapEditor::MindMapEditor(ServiceLocator &p_services, const Buffer2 &p_buffer
           [this](const QString &, const QImage &p_image) { showImage(p_image); });
   connect(this, &m3::qt::MindMapEditor::nodeImageContextMenuRequested, this,
           &MindMapEditor::populateImageContextMenu);
+  connect(this, &m3::qt::MindMapEditor::nodeContextMenuRequested, this,
+          &MindMapEditor::populateNodeContextMenu);
   connect(this, &m3::qt::MindMapEditor::nodeLinkActivated, this,
           [this](const QString &, const QString &p_url, bool p_fromContextMenu) {
             if (m_contentLoaded && canUseBuffer()) {
@@ -278,6 +280,13 @@ MindMapEditor::MindMapEditor(ServiceLocator &p_services, const Buffer2 &p_buffer
                 settings.m_alwaysNewWindow = p_fromContextMenu;
               }
               m_controller->requestOpenLink(p_url, settings);
+            }
+          });
+  connect(m_controller, &MindMapViewWindowController::anchorNavigationRequested, this,
+          [this](const QString &p_nodeId) {
+            if (m_contentLoaded && !m_loading && canUseBuffer() && isVisible() && isEnabled() &&
+                !p_nodeId.isEmpty()) {
+              focusNode(p_nodeId);
             }
           });
   connect(m_controller, &MindMapViewWindowController::externalLinkConfirmationRequested, this,
@@ -472,6 +481,39 @@ void MindMapEditor::onEditNote(const QString &p_nodeId) {
         *expectedNote = p_text;
         return VXCORE_OK;
       });
+}
+
+void MindMapEditor::populateNodeContextMenu(const QString &p_nodeId, QMenu *p_menu) {
+  const QPointer<MindMapEditor> guard(this);
+  const QPointer<QMenu> menu(p_menu);
+  const auto generation = m_generation;
+  const QString nodeId(p_nodeId);
+  if (!guard || !menu || nodeId.isEmpty() || !m_contentLoaded || m_loading || !isVisible() ||
+      !isEnabled() || !canUseBuffer() || m_buffer.nodeId().isVirtual() ||
+      m_buffer.resolvedPath().isEmpty() || nodeJson(nodeId).isEmpty()) {
+    return;
+  }
+  auto *copyLink = new QAction(tr("Copy Link"), menu.data());
+  copyLink->setObjectName(QStringLiteral("copyNodeLink"));
+  connect(copyLink, &QAction::triggered, this, [guard, generation, nodeId] {
+    if (!guard || generation != guard->m_generation || !guard->m_contentLoaded ||
+        guard->m_loading || !guard->isVisible() || !guard->isEnabled() || !guard->canUseBuffer() ||
+        guard->m_buffer.nodeId().isVirtual() || guard->nodeJson(nodeId).isEmpty()) {
+      return;
+    }
+    const QString link =
+        MindMapViewWindowController::composeNodeLink(guard->m_buffer.resolvedPath(), nodeId);
+    if (!link.isEmpty()) {
+      // The helper can pump events and delete the host. Keep link local and call it last.
+      ClipboardUtils::setLinkToClipboard(link);
+    }
+  });
+  if (auto *paste = commandAction(QStringLiteral("paste"));
+      paste && menu->actions().contains(paste)) {
+    menu->insertAction(paste, copyLink);
+  } else {
+    menu->addAction(copyLink);
+  }
 }
 
 void MindMapEditor::populateImageContextMenu(const QString &p_nodeId, QMenu *p_menu) {

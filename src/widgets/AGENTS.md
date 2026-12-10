@@ -541,13 +541,14 @@ Opening captures the clicked provider's current heading index with the outline, 
 hooks can change selection. A valid real index selects its `h<original-index>` node, or `root`
 for the promoted title; missing/out-of-range/placeholder selections retain the central node.
 Providers that report no current item (currently PDF) use that fallback rather than inferring
-one from page position. `FileOpenSettings::m_anchor` carries the initial node ID only for this
-generated-preview path; ordinary mind-map file anchors remain unchanged.
+one from page position. `FileOpenSettings::m_anchor` carries the target node ID for both
+generated outline previews and ordinary mind-map opens/links.
 
-`MindMapViewWindow2::applyFileOpenSettings()` applies this one-shot focus after show/layout,
-using the current zoom/fit policy and native `focusNode()`. It reveals collapsed ancestors,
+`MindMapViewWindow2::applyFileOpenSettings()` retains `m_pendingAnchor` until the window,
+editor and `QGraphicsView` viewport are visible, enabled and laid out (>4px), then applies
+the current zoom/fit policy and native `focusNode()`. It reveals collapsed ancestors,
 centers the node and focuses the canvas; centering survives subsequent host/Tools-dock resizing.
-Generation, visibility, enabled/content and protected-locking guards cancel stale queued work.
+Generation, reload/rebind/retarget and protected-locking guards cancel stale pending work.
 Initial focus does not emit `nodeClicked`, close the preview, change source position or mutate
 snapshot JSON. Later source selection changes do not retarget the open snapshot.
 

@@ -96,6 +96,7 @@ private:
   void applyInsertion(Insertion &p_insertion, const QJsonArray &p_records);
   bool canUseBuffer() const;
   bool canEdit() const;
+  void populateNodeContextMenu(const QString &p_nodeId, QMenu *p_menu);
   void populateImageContextMenu(const QString &p_nodeId, QMenu *p_menu);
   void invalidateImageContext();
   void showImage(const QImage &p_image);

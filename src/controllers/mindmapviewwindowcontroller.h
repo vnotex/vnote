@@ -34,6 +34,7 @@ public:
   QString insertAttachment(const QString &p_filePath, QString *p_createdAttachment,
                            QString *p_error);
   QString relativeLink(const QUrl &p_url) const;
+  static QString composeNodeLink(const QString &p_resolvedNotePath, const QString &p_nodeId);
   void requestOpenLink(const QString &p_url,
                        const FileOpenSettings &p_settings = FileOpenSettings());
   // Opens a .txt plain-text buffer confined to this source's preview, following
@@ -52,6 +53,7 @@ signals:
   void imageReady(const QString &p_url, quint64 p_requestId, const QImage &p_image);
   void errorOccurred(const QString &p_message);
   void externalLinkConfirmationRequested(const QUrl &p_url);
+  void anchorNavigationRequested(const QString &p_nodeId);
 
 private slots:
   void onProtectedLockingChanged(bool p_locking);

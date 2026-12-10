@@ -187,39 +187,84 @@ void MindMapViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_setting
   if (p_settings.m_anchor.isEmpty()) {
     return;
   }
+  m_pendingAnchor = p_settings.m_anchor;
+  m_pendingAnchorGeneration = m_generation;
+  schedulePendingAnchor();
+}
+
+void MindMapViewWindow2::clearPendingAnchor() {
+  m_pendingAnchor.clear();
+  m_pendingAnchorGeneration = 0;
+}
+
+void MindMapViewWindow2::schedulePendingAnchor() {
+  if (m_pendingAnchor.isEmpty() || m_pendingAnchorScheduled) {
+    return;
+  }
+  m_pendingAnchorScheduled = true;
   const QPointer<MindMapViewWindow2> guard(this);
-  const auto generation = m_generation;
-  QTimer::singleShot(0, this, [guard, generation, nodeId = p_settings.m_anchor] {
-    const auto current = [&] {
-      if (!guard || generation != guard->m_generation || !guard->m_contentLoaded ||
-          !guard->getBuffer().isValid() || !guard->isVisible() || !guard->isEnabled() ||
-          !guard->m_editor->isVisible() || !guard->m_editor->isEnabled()) {
-        return false;
-      }
-      const auto *buffers = guard->getServices().get<BufferService>();
-      return buffers && !buffers->isProtectedLocking();
-    };
-    if (!current()) {
+  QTimer::singleShot(0, this, [guard] {
+    if (!guard) {
       return;
     }
-    auto *view = guard->m_editor->findChild<QGraphicsView *>();
-    if (!view || view->viewport()->width() <= 4 || view->viewport()->height() <= 4) {
-      return;
-    }
-    // Finish the current camera policy on the laid-out viewport. This consumes
-    // pending initial fit/centering, so a late native callback cannot undo reveal.
-    guard->applyZoom(guard->zoomChoice());
-    if (current()) {
-      // Programmatic selection never emits nodeClicked or navigates the source.
-      guard->m_editor->focusNode(nodeId);
-    }
+    guard->m_pendingAnchorScheduled = false;
+    guard->applyPendingAnchor();
   });
+}
+
+void MindMapViewWindow2::applyPendingAnchor() {
+  if (m_pendingAnchor.isEmpty()) {
+    return;
+  }
+  const auto generation = m_pendingAnchorGeneration;
+  const auto *buffers = getServices().get<BufferService>();
+  if (generation != m_generation || !m_contentLoaded || !getBuffer().isValid() || !buffers ||
+      buffers->isProtectedLocking()) {
+    clearPendingAnchor();
+    return;
+  }
+  const auto canvasReady = [](const MindMapViewWindow2 *p_win) {
+    if (!p_win || !p_win->isVisible() || !p_win->isEnabled() || !p_win->m_editor ||
+        !p_win->m_editor->isVisible() || !p_win->m_editor->isEnabled()) {
+      return false;
+    }
+    auto *view = p_win->m_editor->findChild<QGraphicsView *>();
+    if (!view || !view->isVisible() || !view->isEnabled()) {
+      return false;
+    }
+    auto *viewport = view->viewport();
+    return viewport && viewport->isVisible() && viewport->isEnabled() && viewport->width() > 4 &&
+           viewport->height() > 4;
+  };
+  if (!canvasReady(this)) {
+    return;
+  }
+  const QPointer<MindMapViewWindow2> guard(this);
+  const QString nodeId = m_pendingAnchor;
+  clearPendingAnchor();
+  // Finish the current camera policy on the laid-out viewport. This consumes
+  // pending initial fit/centering, so a late native callback cannot undo reveal.
+  applyZoom(zoomChoice());
+  const auto *currentBuffers = guard ? guard->getServices().get<BufferService>() : nullptr;
+  if (guard && generation == guard->m_generation && guard->m_contentLoaded &&
+      guard->getBuffer().isValid() && canvasReady(guard.data()) && currentBuffers &&
+      !currentBuffers->isProtectedLocking()) {
+    // Programmatic selection never emits nodeClicked or navigates the source.
+    guard->m_editor->focusNode(nodeId);
+  }
 }
 
 void MindMapViewWindow2::setupUI() {
   m_editor = new MindMapEditor(getServices(), getBuffer(), this);
   m_editor->setViewWindow(this);
   setCentralWidget(m_editor);
+  m_editor->installEventFilter(this);
+  if (auto *view = m_editor->findChild<QGraphicsView *>()) {
+    view->installEventFilter(this);
+    if (auto *viewport = view->viewport()) {
+      viewport->installEventFilter(this);
+    }
+  }
   connectEditorSignals();
   setupToolBar();
   // Find results and native diagnostics use the existing ViewWindow2 message surface.
@@ -599,6 +644,7 @@ void MindMapViewWindow2::syncZoomControls() {
 void MindMapViewWindow2::releaseBufferResources() {
   finalizeBufferNoteLinks();
   ++m_generation;
+  clearPendingAnchor();
   m_propagateEditorToBuffer = false;
   m_contentLoaded = false;
   const QPointer<MindMapViewWindow2> guard(this);
@@ -671,6 +717,7 @@ void MindMapViewWindow2::syncEditorFromBuffer() {
   }
   const QPointer<MindMapViewWindow2> guard(this);
   const auto generation = ++m_generation;
+  clearPendingAnchor();
   const bool propagate = m_propagateEditorToBuffer;
   m_propagateEditorToBuffer = false;
   const auto restorePropagation = qScopeGuard([guard, propagate]() {
@@ -829,6 +876,7 @@ void MindMapViewWindow2::setMode(ViewWindowMode p_mode) {
 void MindMapViewWindow2::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
   ViewWindow2::handleNodeRetargeted(p_newNodeId);
   ++m_generation;
+  clearPendingAnchor();
   // Rename/move updates resource policy only; drafts, history and camera stay native-owned.
   const QPointer<MindMapViewWindow2> guard(this);
   m_editor->setBuffer(getBuffer());
@@ -867,6 +915,43 @@ void MindMapViewWindow2::handleThemeChanged() {
   ViewWindow2::handleThemeChanged();
   if (guard) {
     applyEditorPalette();
+  }
+}
+
+bool MindMapViewWindow2::eventFilter(QObject *p_obj, QEvent *p_event) {
+  const bool handled = ViewWindow2::eventFilter(p_obj, p_event);
+  if (!m_pendingAnchor.isEmpty() && p_event) {
+    switch (p_event->type()) {
+    case QEvent::Show:
+    case QEvent::Resize:
+    case QEvent::EnabledChange:
+      schedulePendingAnchor();
+      break;
+    default:
+      break;
+    }
+  }
+  return handled;
+}
+
+void MindMapViewWindow2::showEvent(QShowEvent *p_event) {
+  ViewWindow2::showEvent(p_event);
+  if (!m_pendingAnchor.isEmpty()) {
+    schedulePendingAnchor();
+  }
+}
+
+void MindMapViewWindow2::resizeEvent(QResizeEvent *p_event) {
+  ViewWindow2::resizeEvent(p_event);
+  if (!m_pendingAnchor.isEmpty()) {
+    schedulePendingAnchor();
+  }
+}
+
+void MindMapViewWindow2::changeEvent(QEvent *p_event) {
+  ViewWindow2::changeEvent(p_event);
+  if (!m_pendingAnchor.isEmpty() && p_event && p_event->type() == QEvent::EnabledChange) {
+    schedulePendingAnchor();
   }
 }
 

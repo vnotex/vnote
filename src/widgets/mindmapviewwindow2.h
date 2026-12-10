@@ -66,6 +66,10 @@ protected slots:
   void handleFindAndReplaceWidgetOpened() override;
 
 protected:
+  bool eventFilter(QObject *p_obj, QEvent *p_event) override;
+  void showEvent(QShowEvent *p_event) override;
+  void resizeEvent(QResizeEvent *p_event) override;
+  void changeEvent(QEvent *p_event) override;
   void paintEvent(QPaintEvent *p_event) override;
   void releaseBufferResources() override;
   void bindBufferResources() override;
@@ -103,6 +107,9 @@ private:
   void findText(const QString &p_text, FindOptions p_options, bool p_incremental);
   void finalizeBufferNoteLinks();
   bool isLastWindowForBuffer() const;
+  void clearPendingAnchor();
+  void schedulePendingAnchor();
+  void applyPendingAnchor();
 
   // Owned by QObject.
   MindMapEditor *m_editor = nullptr;
@@ -123,6 +130,9 @@ private:
   QString m_lastEditorError;
   quint64 m_generation = 0;
   quint64 m_outlineGeneration = 0;
+  QString m_pendingAnchor;
+  quint64 m_pendingAnchorGeneration = 0;
+  bool m_pendingAnchorScheduled = false;
   bool m_propagateEditorToBuffer = true;
   bool m_contentLoaded = false;
   bool m_outlineSourceEditRetired = false;

@@ -1181,6 +1181,7 @@ private slots:
   void outlineMindMapInitialFocus();
   void outlineMindMapCursorFocus();
   void outlineMindMapFocusRetirement_data();
+  void mindMapAnchorPendingAndCopyLinkRoundTrip();
   void outlineMindMapFocusRetirement();
   void outlineMindMapTitle_data();
   void outlineMindMapTitle();
@@ -4985,7 +4986,7 @@ void TestViewAreaTabReuse::outlineMindMapFocusRetirement() {
     QVERIFY(source);
     QCOMPARE(source->getLatestContent(), QString::fromUtf8(content));
     const QByteArray ordinary(
-        R"({"schemaVersion":1,"rootId":"r","nodes":[{"id":"r","topic":"Ordinary","children":["h3"]},{"id":"h3","topic":"Not an initial destination"}]})");
+        R"({"schemaVersion":1,"rootId":"r","nodes":[{"id":"r","topic":"Ordinary","children":["h3"]},{"id":"h3","topic":"Initial destination"}]})");
     QVERIFY(f->create(QStringLiteral("ordinary-focus.mmm"), ordinary));
     FileOpenSettings settings;
     settings.m_alwaysNewWindow = true;
@@ -4994,10 +4995,7 @@ void TestViewAreaTabReuse::outlineMindMapFocusRetirement() {
         f->buffers->openBuffer(f->node(QStringLiteral("ordinary-focus.mmm")), settings).isValid());
     auto *ordinaryMap = f->current()->findChild<MindMapEditor *>();
     QVERIFY(ordinaryMap);
-    bool queuedTurn = false;
-    QTimer::singleShot(0, f->area.get(), [&] { queuedTurn = true; });
-    QTRY_VERIFY(queuedTurn);
-    QCOMPARE(ordinaryMap->selectedNodeId(), QStringLiteral("r"));
+    QTRY_COMPARE(ordinaryMap->selectedNodeId(), QStringLiteral("h3"));
     QVERIFY(!f->current()->isOutlineMindMapPreview());
   }
 }
@@ -12453,6 +12451,149 @@ void TestViewAreaTabReuse::pdfCommentDurability() {
   QCOMPARE(saved.m_comments.m_comments.size(), 1);
   QCOMPARE(saved.m_comments.m_comments.first().m_text,
            QStringLiteral("Immediate outgoing comment"));
+}
+
+void TestViewAreaTabReuse::mindMapAnchorPendingAndCopyLinkRoundTrip() {
+  const QByteArray content(R"({
+    "schemaVersion": 1,
+    "rootId": "r",
+    "nodes": [
+      {"id": "r", "topic": "Root", "children": ["a", "b"]},
+      {"id": "a", "topic": "Branch A", "expanded": false, "children": ["deep"]},
+      {"id": "deep", "topic": "Deep Node"},
+      {"id": "b", "topic": "Branch B"}
+    ],
+    "crossLinks": []
+  })");
+  QVERIFY(f->create(QStringLiteral("anchor-bg.mmm"), content));
+  QVERIFY(f->create(QStringLiteral("front.md"), QByteArrayLiteral("# Front\n")));
+  const auto frontBuf = f->open(QStringLiteral("front.md"));
+  QVERIFY(frontBuf.isValid());
+
+  // 1. Background tab open (m_focus = false) retains m_anchor until the tab is shown.
+  FileOpenSettings bgSettings;
+  bgSettings.m_alwaysNewWindow = true;
+  bgSettings.m_focus = false;
+  bgSettings.m_anchor = QStringLiteral("deep");
+  const auto bgBuf = f->buffers->openBuffer(f->node(QStringLiteral("anchor-bg.mmm")), bgSettings);
+  QVERIFY(bgBuf.isValid());
+  QCOMPARE(f->current()->getBuffer().id(), frontBuf.id());
+  ViewWindow2 *bgWin = nullptr;
+  for (auto *win : f->area->findChildren<ViewWindow2 *>()) {
+    if (win->getBuffer().id() == bgBuf.id()) {
+      bgWin = win;
+      break;
+    }
+  }
+  QVERIFY(bgWin);
+  auto *bgMap = bgWin->findChild<MindMapEditor *>();
+  QVERIFY(bgMap);
+  QCoreApplication::processEvents();
+  QCoreApplication::processEvents();
+  // Still hidden: selection stays on root.
+  QVERIFY(!bgWin->isVisible());
+  QCOMPARE(bgMap->selectedNodeId(), QStringLiteral("r"));
+
+  // Switch to the background tab: pending anchor applies and reveals/selects "deep".
+  f->area->setCurrentBuffer(f->workspace(), bgBuf.id(), true);
+  QTRY_VERIFY(bgWin->isVisible());
+  QTRY_COMPARE(bgMap->selectedNodeId(), QStringLiteral("deep"));
+  auto *view = bgMap->findChild<QGraphicsView *>();
+  QVERIFY(view);
+  QGraphicsTextItem *deepLabel = nullptr;
+  for (auto *item : view->scene()->items()) {
+    auto *label = dynamic_cast<QGraphicsTextItem *>(item);
+    if (label && label->toPlainText().endsWith(QStringLiteral("Deep Node"))) {
+      deepLabel = label;
+      break;
+    }
+  }
+  QVERIFY(deepLabel && deepLabel->isVisible());
+  QVERIFY(view->viewport()->rect().contains(
+      view->mapFromScene(deepLabel->sceneBoundingRect().center())));
+
+  // 2. Editor enablement and viewport-only resize (outer window unchanged) wake pending anchor.
+  QVERIFY(bgMap->selectNode(QStringLiteral("r")));
+  bgMap->setEnabled(false);
+  FileOpenSettings disabledNav;
+  disabledNav.m_anchor = QStringLiteral("b");
+  bgWin->applyFileOpenSettings(disabledNav);
+  QCoreApplication::processEvents();
+  QCOMPARE(bgMap->selectedNodeId(), QStringLiteral("r"));
+  bgMap->setEnabled(true);
+  QTRY_COMPARE(bgMap->selectedNodeId(), QStringLiteral("b"));
+
+  QVERIFY(bgMap->selectNode(QStringLiteral("r")));
+  const QSize originalWinSize = bgWin->size();
+  const QSize originalViewSize = view->size();
+  view->resize(4, 4);
+  QCoreApplication::processEvents();
+  QVERIFY(view->viewport()->width() <= 4 || view->viewport()->height() <= 4);
+  FileOpenSettings viewportNav;
+  viewportNav.m_anchor = QStringLiteral("deep");
+  bgWin->applyFileOpenSettings(viewportNav);
+  QCoreApplication::processEvents();
+  QCOMPARE(bgMap->selectedNodeId(), QStringLiteral("r"));
+  view->resize(originalViewSize);
+  QCOMPARE(bgWin->size(), originalWinSize);
+  QTRY_COMPARE(bgMap->selectedNodeId(), QStringLiteral("deep"));
+  QVERIFY(view->viewport()->rect().contains(
+      view->mapFromScene(deepLabel->sceneBoundingRect().center())));
+
+  // Independent canvas (QGraphicsView / viewport) hide & disable keep anchor pending until
+  // restored.
+  for (QWidget *layer : {static_cast<QWidget *>(view), view->viewport()}) {
+    QVERIFY(bgMap->selectNode(QStringLiteral("r")));
+    layer->hide();
+    FileOpenSettings hiddenCanvasNav;
+    hiddenCanvasNav.m_anchor = QStringLiteral("deep");
+    bgWin->applyFileOpenSettings(hiddenCanvasNav);
+    QCoreApplication::processEvents();
+    QCOMPARE(bgMap->selectedNodeId(), QStringLiteral("r"));
+    layer->show();
+    QTRY_COMPARE(bgMap->selectedNodeId(), QStringLiteral("deep"));
+    QVERIFY(view->viewport()->rect().contains(
+        view->mapFromScene(deepLabel->sceneBoundingRect().center())));
+    QTRY_VERIFY(view->hasFocus());
+
+    QVERIFY(bgMap->selectNode(QStringLiteral("r")));
+    layer->setEnabled(false);
+    FileOpenSettings disabledCanvasNav;
+    disabledCanvasNav.m_anchor = QStringLiteral("deep");
+    bgWin->applyFileOpenSettings(disabledCanvasNav);
+    QCoreApplication::processEvents();
+    QCOMPARE(bgMap->selectedNodeId(), QStringLiteral("r"));
+    layer->setEnabled(true);
+    QTRY_COMPARE(bgMap->selectedNodeId(), QStringLiteral("deep"));
+    QVERIFY(view->viewport()->rect().contains(
+        view->mapFromScene(deepLabel->sceneBoundingRect().center())));
+    QTRY_VERIFY(view->hasFocus());
+  }
+  // 3. Retarget + immediate new anchor must not strand the newer anchor.
+  QVERIFY(bgMap->selectNode(QStringLiteral("r")));
+  FileOpenSettings firstAnchor;
+  firstAnchor.m_anchor = QStringLiteral("b");
+  bgWin->applyFileOpenSettings(firstAnchor);
+  bgWin->handleNodeRetargeted(bgBuf.nodeId());
+  FileOpenSettings secondAnchor;
+  secondAnchor.m_anchor = QStringLiteral("deep");
+  bgWin->applyFileOpenSettings(secondAnchor);
+  QTRY_COMPARE(bgMap->selectedNodeId(), QStringLiteral("deep"));
+
+  // 4. Composed node link round-trips through Markdown link open to jump to target node.
+  const QString nodeLink =
+      MindMapViewWindowController::composeNodeLink(bgBuf.resolvedPath(), QStringLiteral("b"));
+  QVERIFY(!nodeLink.isEmpty());
+  QVERIFY(bgMap->selectNode(QStringLiteral("r")));
+  f->area->setCurrentBuffer(f->workspace(), frontBuf.id(), true);
+  QTRY_COMPARE(f->current()->getBuffer().id(), frontBuf.id());
+  auto *mdEditor = f->current()->findChild<MarkdownEditor *>();
+  QVERIFY(mdEditor);
+  emit mdEditor->openFileRequested(nodeLink, false);
+  QTRY_COMPARE(f->current()->getBuffer().id(), bgBuf.id());
+  auto *openedMap = f->current()->findChild<MindMapEditor *>();
+  QVERIFY(openedMap);
+  QTRY_COMPARE(openedMap->selectedNodeId(), QStringLiteral("b"));
 }
 } // namespace tests
 
