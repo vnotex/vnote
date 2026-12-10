@@ -116,9 +116,30 @@ target_include_directories(vnote PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-find_program(GOLD_LINKER "ld.gold")
-if (NOT ${GOLD_LINKER} STREQUAL GOLD_LINKER-NOTFOUND)
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fuse-ld=gold")
+option(VNOTE_USE_FAST_LINKER "Auto-detect mold or lld linker on Linux when no linker is explicitly set" ON)
+if(VNOTE_USE_FAST_LINKER
+   AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+   AND NOT CMAKE_LINKER_TYPE)
+    set(_vnote_linker_flags "${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_CXX_FLAGS}")
+    if(CMAKE_BUILD_TYPE)
+        string(TOUPPER "${CMAKE_BUILD_TYPE}" _vnote_build_type_upper)
+        string(APPEND _vnote_linker_flags " ${CMAKE_EXE_LINKER_FLAGS_${_vnote_build_type_upper}}")
+    endif()
+    if(NOT _vnote_linker_flags MATCHES "(^|[ \t])(-fuse-ld=|--ld-path=)")
+        include(CheckLinkerFlag)
+        check_linker_flag(CXX "-fuse-ld=mold" VNOTE_HAVE_LINKER_MOLD)
+        if(VNOTE_HAVE_LINKER_MOLD)
+            target_link_options(vnote PRIVATE "-fuse-ld=mold")
+            message(STATUS "VNote: using mold linker")
+        else()
+            check_linker_flag(CXX "-fuse-ld=lld" VNOTE_HAVE_LINKER_LLD)
+            if(VNOTE_HAVE_LINKER_LLD)
+                target_link_options(vnote PRIVATE "-fuse-ld=lld")
+                message(STATUS "VNote: using lld linker")
+            endif()
+        endif()
+    endif()
 endif()
 
 target_compile_definitions(vnote PRIVATE
