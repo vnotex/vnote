@@ -2538,6 +2538,26 @@ bool TypstViewWindow::navigateToHeading(int p_index, bool p_focus) {
   }
   // Both mode changes and opening another buffer can synchronously invalidate the outline.
   const auto target = m_outlineHeadings.at(p_index);
+  if (m_typstEditor && m_typstEditor->mode() == vte::VTypstEditor::Mode::Read) {
+    if (target.m_targetPage < 0) {
+      showMessage(tr("Unable to locate the Typst heading in preview"));
+      return false;
+    }
+    const QPointer<TypstViewWindow> guard(this);
+    const auto headings = m_outlineHeadings;
+    const auto generation = getBufferGeneration();
+    if (!m_typstEditor->goToPdfPosition(target.m_targetPage, target.m_targetPoint, p_focus)) {
+      if (guard && guard->getBufferGeneration() == generation) {
+        showMessage(tr("Unable to locate the Typst heading in preview"));
+      }
+      return false;
+    }
+    if (guard && guard->getBufferGeneration() == generation && guard->m_sourceAvailable &&
+        guard->isEnabled() && guard->m_outlineHeadings.constData() == headings.constData()) {
+      m_outlineProvider->setCurrentHeadingIndex(p_index);
+    }
+    return true;
+  }
   if (target.m_file != m_typstEditor->activeFile()) {
     if (target.m_startPos < 0 || target.m_endPos < target.m_startPos) {
       showMessage(tr("Unable to open the Typst source location"));
@@ -2552,18 +2572,12 @@ bool TypstViewWindow::navigateToHeading(int p_index, bool p_focus) {
   }
 
   const QPointer<TypstViewWindow> guard(this);
-  // Revealing Edit mode republishes permission metadata, but does not replace
-  // the compiler's heading snapshot. Guard that source identity, not the wrapper.
   const auto headings = m_outlineHeadings;
   const auto generation = getBufferGeneration();
   const auto isCurrent = [&guard, &headings, generation]() {
     return guard && guard->getBufferGeneration() == generation && guard->m_sourceAvailable &&
            guard->isEnabled() && guard->m_outlineHeadings.constData() == headings.constData();
   };
-  revealSource();
-  if (!isCurrent() || !isActiveFileHeading(target)) {
-    return false;
-  }
   auto *textEdit = m_editor->getTextEdit();
   QTextCursor cursor(textEdit->document());
   cursor.setPosition(target.m_endPos);

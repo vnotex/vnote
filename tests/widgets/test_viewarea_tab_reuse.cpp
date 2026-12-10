@@ -3251,11 +3251,15 @@ void TestViewAreaTabReuse::outlineMindMapNavigation() {
                               60000);
     QTRY_COMPARE_WITH_TIMEOUT(typst->pdfPageCount(), 3, 60000);
     auto *edit = typst->getTextEditor()->getTextEdit();
+    int targetPage = -1;
     for (const auto &heading : typst->getHeadings()) {
-      if (heading.m_title == QLatin1String("Beta"))
+      if (heading.m_title == QLatin1String("Beta")) {
         targetPosition = heading.m_endPos;
+        targetPage = heading.m_targetPage;
+      }
     }
     QVERIFY(targetPosition > 0);
+    QVERIFY(targetPage > 0);
     targetBlock = edit->document()->find(QStringLiteral("= Beta")).blockNumber();
     edit->moveCursor(QTextCursor::Start);
     typst->goToPdfPage(0);
@@ -3300,7 +3304,7 @@ void TestViewAreaTabReuse::outlineMindMapNavigation() {
   QCOMPARE(source->getViewWindowId(), sourceId);
   QCOMPARE(source->getBuffer().id(), buffer.id());
   QCOMPARE(source->getLinkOpenSettings().m_previewSourceGeneration, generation);
-  QCOMPARE(source->getMode(), typst ? ViewWindowMode::Edit : mode);
+  QCOMPARE(source->getMode(), mode);
   QCOMPARE(f->order(sourceWorkspace), sourceOrder);
   QCOMPARE(f->area->previewWorkspaceForWindow(sourceId), preview);
   if (type == QLatin1String("Markdown") && reading) {
@@ -3328,8 +3332,11 @@ void TestViewAreaTabReuse::outlineMindMapNavigation() {
                                                   "textLayer?.div?.childElementCount > 0"))
           .toBool();
     }));
+  } else if (reading) {
+    // In Read mode, Typst outline navigation scrolls the compiled PDF without forcing Edit mode.
+    QTRY_COMPARE(typst->currentPdfPage(), 2);
+    QCOMPARE(source->getMode(), ViewWindowMode::Read);
   } else {
-    // Typst's outline command reveals editable source, including from Read mode.
     QTRY_COMPARE(typst->getTextEditor()->getTextEdit()->textCursor().position(), targetPosition);
     QCOMPARE(typst->getTextEditor()->getTextEdit()->textCursor().blockNumber(), targetBlock);
   }
@@ -3821,7 +3828,8 @@ void TestViewAreaTabReuse::outlineMindMapNavigationImportedTypst() {
   QVERIFY(buffer.isValid());
   QPointer<ViewWindow2> source(f->current());
   const auto main = f->workspace();
-  source->setMode(ViewWindowMode::Read);
+  // Imported source navigation applies in Edit mode; Read mode navigates the compiled PDF instead.
+  source->setMode(ViewWindowMode::Edit);
   QTRY_VERIFY_WITH_TIMEOUT(hasOutlineTopic(source, QStringLiteral("Beta")), 60000);
   auto *typst = source->findChild<vte::VTypstEditor *>();
   QVERIFY(typst);
@@ -3877,6 +3885,19 @@ void TestViewAreaTabReuse::outlineMindMapNavigationImportedTypst() {
     QVERIFY(!focusLeftPreview);
     chapter->getTextEditor()->getTextEdit()->moveCursor(QTextCursor::Start);
   }
+  // In Read mode, clicking the imported heading navigates the main PDF preview without switching
+  // modes or opening another tab.
+  source->setMode(ViewWindowMode::Read);
+  QTRY_COMPARE_WITH_TIMEOUT(typst->pdfPageCount(), 3, 60000);
+  typst->goToPdfPage(0);
+  QTRY_COMPARE(typst->currentPdfPage(), 0);
+  QVERIFY(clickOutlineMapNode(map, QStringLiteral("h%1").arg(index)));
+  QCOMPARE(source->getMode(), ViewWindowMode::Read);
+  QTRY_COMPARE(typst->currentPdfPage(), 2);
+  QVERIFY(canvas->hasFocus());
+  QVERIFY(!focusLeftPreview);
+  // Restore Edit mode for the ordinary Outline activation check below.
+  source->setMode(ViewWindowMode::Edit);
   // Ordinary Outline activation keeps its existing focus-taking behavior.
   disconnect(focusConnection);
   emit source->getOutlineProvider()->headingClicked(index);
