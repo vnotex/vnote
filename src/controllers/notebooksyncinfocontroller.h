@@ -25,6 +25,7 @@ public:
   QString remoteUrl() const;
   QString backend() const;
   bool syncEnabled() const;
+  bool ignoreTlsErrors() const;
   bool isRawNotebook() const;
   QString lastSyncTime() const;
   void loadInitialData();

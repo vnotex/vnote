@@ -16,6 +16,11 @@ struct SyncSettings {
   QString m_backend = QStringLiteral("git");
   QString m_remoteUrl;
   SyncCredential m_credentials;
+  // One-time opt-in: import a non-empty remote WebDAV collection that has no
+  // VNote metadata. Never persisted; sent only with the enable operation.
+  bool m_takeoverRemoteContent = false;
+  // WebDAV only: skip TLS peer/hostname and revocation verification. Insecure.
+  bool m_ignoreTlsErrors = false;
 };
 
 bool isSupportedSyncBackend(const QString &p_backend);

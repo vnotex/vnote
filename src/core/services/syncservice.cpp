@@ -295,6 +295,12 @@ QString SyncService::buildConfigJson(const QString &p_notebookId,
   const auto cfg = m_notebookCoreService->getNotebookConfig(p_notebookId);
   obj[QLatin1String(vxcore::kJsonKeyAutoSyncEnabled)] =
       cfg.value(QLatin1String(vxcore::kJsonKeyAutoSyncEnabled)).toBool(true);
+  if (p_settings.m_takeoverRemoteContent) {
+    obj[QLatin1String(vxcore::kJsonKeyTakeoverRemoteContent)] = true;
+  }
+  if (p_settings.m_ignoreTlsErrors) {
+    obj[QLatin1String(vxcore::kJsonKeyIgnoreTlsErrors)] = true;
+  }
   return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
 
@@ -1003,13 +1009,14 @@ void SyncService::bootstrapAndPersist(const QString &p_notebookId, const SyncSet
   const QString notebookId = p_notebookId;
   const QString remoteUrl = canonicalSyncRemoteUrl(p_settings);
   const QString backend = p_settings.m_backend;
+  const bool ignoreTlsErrors = p_settings.m_ignoreTlsErrors;
 
   // One-shot bridge on enableFinished. Filters by notebookId, self-disconnects,
   // then enqueues the persist work (or short-circuits on enable failure).
   auto conn = std::make_shared<QMetaObject::Connection>();
   *conn = connect(
       this, &SyncService::enableFinished, this,
-      [this, conn, notebookId, remoteUrl, backend](const QString &p_finishedId,
+      [this, conn, notebookId, remoteUrl, backend, ignoreTlsErrors](const QString &p_finishedId,
                                                    VxCoreError p_enResult, const QString &p_enMsg) {
         if (p_finishedId != notebookId) {
           return;
@@ -1040,10 +1047,10 @@ void SyncService::bootstrapAndPersist(const QString &p_notebookId, const SyncSet
         // shared state that the rest of SyncService also touches on the GUI
         // thread. FIFO ordering with the prior enable item is guaranteed by
         // enqueue-ing on the same notebookId.
-        workQueue->enqueue(notebookId, [this, notebookId, remoteUrl, backend]() {
+        workQueue->enqueue(notebookId, [this, notebookId, remoteUrl, backend, ignoreTlsErrors]() {
           QMetaObject::invokeMethod(
               this,
-              [this, notebookId, remoteUrl, backend]() {
+              [this, notebookId, remoteUrl, backend, ignoreTlsErrors]() {
                 bool persistOk = false;
                 QString persistErr;
                 if (m_testForceNextPersistFailure) {
@@ -1056,6 +1063,11 @@ void SyncService::bootstrapAndPersist(const QString &p_notebookId, const SyncSet
                   cfg[QLatin1String(vxcore::kJsonKeySyncEnabled)] = true;
                   cfg[QLatin1String(vxcore::kJsonKeySyncBackend)] = backend;
                   cfg[QLatin1String(vxcore::kJsonKeySyncRemoteUrl)] = remoteUrl;
+                  if (ignoreTlsErrors) {
+                    cfg[QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors)] = true;
+                  } else {
+                    cfg.remove(QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors));
+                  }
                   const QString cfgJson =
                       QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact));
                   persistOk = m_notebookCoreService->updateNotebookConfig(notebookId, cfgJson);
@@ -1139,6 +1151,8 @@ void SyncService::updateCredentials(const QString &p_notebookId,
   SyncSettings settings;
   settings.m_backend = cfg.value(QLatin1String(vxcore::kJsonKeySyncBackend)).toString();
   settings.m_remoteUrl = cfg.value(QLatin1String(vxcore::kJsonKeySyncRemoteUrl)).toString();
+  settings.m_ignoreTlsErrors =
+      cfg.value(QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors)).toBool();
   settings.m_credentials = p_credentials;
   if (!isSyncEnabled(p_notebookId) || !validateSyncSettings(settings, true).isEmpty()) {
     emit credentialsSetFinished(p_notebookId, isSupportedSyncBackend(settings.m_backend)
@@ -1245,6 +1259,8 @@ bool SyncService::isSyncReady(const QString &p_notebookId) const {
   SyncSettings settings;
   settings.m_backend = cfg.value(QLatin1String(vxcore::kJsonKeySyncBackend)).toString();
   settings.m_remoteUrl = cfg.value(QLatin1String(vxcore::kJsonKeySyncRemoteUrl)).toString();
+  settings.m_ignoreTlsErrors =
+      cfg.value(QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors)).toBool();
   const bool ready = cfg.value(QLatin1String(vxcore::kJsonKeySyncEnabled)).toBool() &&
                      validateSyncSettings(settings, false).isEmpty();
   qCDebug(syncCategory) << "SyncService::isSyncReady: query notebookId:" << p_notebookId
@@ -1405,6 +1421,7 @@ void SyncService::onWorkerDisableFinished(const QString &p_notebookId, VxCoreErr
   cfg.remove(QLatin1String(vxcore::kJsonKeySyncEnabled));
   cfg.remove(QLatin1String(vxcore::kJsonKeySyncBackend));
   cfg.remove(QLatin1String(vxcore::kJsonKeySyncRemoteUrl));
+  cfg.remove(QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors));
   if (!m_notebookCoreService->updateNotebookConfig(
           p_notebookId, QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)))) {
     qCWarning(syncCategory) << "Could not clear disabled sync routing for" << p_notebookId;
@@ -1726,6 +1743,8 @@ void SyncService::reconcileSyncForNotebook(const QString &p_notebookId) {
   SyncSettings settings;
   settings.m_backend = cfg.value(QLatin1String(vxcore::kJsonKeySyncBackend)).toString();
   settings.m_remoteUrl = cfg.value(QLatin1String(vxcore::kJsonKeySyncRemoteUrl)).toString();
+  settings.m_ignoreTlsErrors =
+      cfg.value(QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors)).toBool();
   const auto validationError = validateSyncSettings(settings, false);
   if (!validationError.isEmpty()) {
     const auto code = settings.m_backend.isEmpty() || isSupportedSyncBackend(settings.m_backend)

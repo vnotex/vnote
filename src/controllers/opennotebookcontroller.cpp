@@ -472,6 +472,9 @@ void OpenNotebookController::cloneAndOpen(const CloneAndOpenInput &p_input) {
     cfg[QLatin1String(vxcore::kJsonKeySyncEnabled)] = true;
     cfg[QLatin1String(vxcore::kJsonKeySyncBackend)] = settings.m_backend;
     cfg[QLatin1String(vxcore::kJsonKeySyncRemoteUrl)] = settings.m_remoteUrl;
+    if (settings.m_ignoreTlsErrors) {
+      cfg[QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors)] = true;
+    }
     cfg[QLatin1String(vxcore::kJsonKeyAutoSyncEnabled)] = autoSyncEnabled;
     if (!notebookService->updateNotebookConfig(
             finalNotebookId,
