@@ -42,6 +42,7 @@ The projected Image row participates normally; saved suffix choices remain autho
 | Markdown | `file_markdown.svg` |
 | Text (including source code) | `file_text.svg` |
 | TODO | `file_todo.svg` |
+| RichText | `file_text.svg` |
 | Typst | `file_typst.svg` |
 | Image | `file_image.svg` |
 | PDF | `file_pdf.svg` |

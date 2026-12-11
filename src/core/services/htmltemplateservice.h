@@ -68,6 +68,14 @@ public:
   // Get the cached Markdown viewer template HTML.
   const QString &getMarkdownViewerTemplate() const;
 
+  // ============ Rich Text Editor Template ============
+
+  // Update rich text editor template from resolved theme web CSS content.
+  void updateRichTextEditorTemplate(const QString &p_webStyleContent, bool p_force = false);
+
+  // Get the cached rich text editor template HTML.
+  const QString &getRichTextEditorTemplate() const;
+
   // Per-view, bundled-only template and exact URL-to-byte execution allowlist.
   // Empty on missing/invalid bundled resources; never falls back to config files.
   // Custom themes use a bundled dark/light fallback; Native dark uses the dark fallback.
@@ -146,6 +154,9 @@ private:
 
   Template m_markdownViewerTemplate;
   QString m_markdownViewerWebStyleContent;
+
+  Template m_richTextEditorTemplate;
+  QString m_richTextEditorWebStyleContent;
 };
 
 } // namespace vnotex

@@ -19,6 +19,7 @@ QString fileTypeIcon(const QString &p_typeName) {
       {QStringLiteral("Markdown"), QStringLiteral("file_markdown.svg")},
       {QStringLiteral("Text"), QStringLiteral("file_text.svg")},
       {QStringLiteral("TODO"), QStringLiteral("file_todo.svg")},
+      {QStringLiteral("RichText"), QStringLiteral("file_text.svg")},
       {QStringLiteral("Typst"), QStringLiteral("file_typst.svg")},
       {QStringLiteral("Image"), QStringLiteral("file_image.svg")},
       {QStringLiteral("PDF"), QStringLiteral("file_pdf.svg")},

@@ -9,6 +9,7 @@
         <file>docs/zh_CN/shortcuts.md</file>
         <file>web/markdown-viewer-template.html</file>
         <file>web/markdown-export-template.html</file>
+        <file>web/richtext-editor-template.html</file>
         <file>web/css/user.css</file>
         <file>web/css/globalstyles.css</file>
         <file>web/css/markdowndocument.css</file>
@@ -17,6 +18,7 @@
         <file>web/css/exportglobalstyles.css</file>
         <file>web/css/export.css</file>
         <file>web/css/codeblockactions.css</file>
+        <file>web/css/richtexteditor.css</file>
         <file>web/js/qwebchannel.js</file>
         <file>web/js/webviewjobs.js</file>
         <file>web/js/markdownwebjobs.js</file>
@@ -138,6 +140,9 @@
         <file>web/js/turndown.js</file>
         <file>web/js/mark.js/mark.min.js</file>
         <file>web/js/markjs.js</file>
+        <file>web/js/richtexteditor.js</file>
+        <file>web/tiptap/tiptap.bundle.js</file>
+        <file>web/tiptap/LICENSE</file>
 
         <file>web/pdf.js/build/pdf.mjs</file>
         <file>web/pdf.js/build/pdf.sandbox.mjs</file>

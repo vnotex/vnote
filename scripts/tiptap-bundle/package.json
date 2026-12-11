@@ -1,0 +1,26 @@
+{
+  "name": "vnote-tiptap-bundle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reproducible browser IIFE bundle of Tiptap extensions for VNote RichTextViewWindow",
+  "scripts": {
+    "build": "esbuild entry.js --bundle --format=iife --global-name=VNoteTiptap --platform=browser --target=chrome125 --minify --outfile=../../src/data/extra/web/tiptap/tiptap.bundle.js"
+  },
+  "dependencies": {
+    "@tiptap/core": "2.27.2",
+    "@tiptap/pm": "2.27.2",
+    "@tiptap/starter-kit": "2.27.2",
+    "@tiptap/extension-highlight": "2.27.2",
+    "@tiptap/extension-link": "2.27.2",
+    "@tiptap/extension-table": "2.27.2",
+    "@tiptap/extension-table-cell": "2.27.2",
+    "@tiptap/extension-table-header": "2.27.2",
+    "@tiptap/extension-table-row": "2.27.2",
+    "@tiptap/extension-task-item": "2.27.2",
+    "@tiptap/extension-task-list": "2.27.2",
+    "@tiptap/extension-underline": "2.27.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}

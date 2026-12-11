@@ -1,0 +1,115 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  box-sizing: border-box;
+}
+
+#vx-richtext-container {
+  max-width: 100%;
+  min-height: 100vh;
+  padding: 20px 28px 64px 28px;
+  box-sizing: border-box;
+}
+
+#vx-richtext-editor .ProseMirror {
+  min-height: calc(100vh - 84px);
+  outline: none;
+  line-height: 1.65;
+  word-wrap: break-word;
+}
+
+#vx-richtext-editor .ProseMirror > *:first-child {
+  margin-top: 0;
+}
+
+#vx-richtext-editor .ProseMirror p {
+  margin: 0.6em 0;
+}
+
+#vx-richtext-editor .ProseMirror h1,
+#vx-richtext-editor .ProseMirror h2,
+#vx-richtext-editor .ProseMirror h3,
+#vx-richtext-editor .ProseMirror h4,
+#vx-richtext-editor .ProseMirror h5,
+#vx-richtext-editor .ProseMirror h6 {
+  margin: 1.1em 0 0.45em 0;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+#vx-richtext-editor .ProseMirror blockquote {
+  margin: 0.8em 0;
+  padding: 0.2em 0 0.2em 1em;
+  border-left: 3px solid currentColor;
+  opacity: 0.85;
+}
+
+#vx-richtext-editor .ProseMirror pre {
+  padding: 0.85em 1em;
+  border-radius: 4px;
+  overflow-x: auto;
+  font-family: monospace;
+}
+
+#vx-richtext-editor .ProseMirror code {
+  font-family: monospace;
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+}
+
+#vx-richtext-editor .ProseMirror pre code {
+  padding: 0;
+  background: transparent;
+}
+
+#vx-richtext-editor .ProseMirror ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+}
+
+#vx-richtext-editor .ProseMirror ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+
+#vx-richtext-editor .ProseMirror ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  margin-top: 0.2em;
+  user-select: none;
+}
+
+#vx-richtext-editor .ProseMirror ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+}
+
+#vx-richtext-editor .ProseMirror table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  margin: 1em 0;
+  overflow: hidden;
+}
+
+#vx-richtext-editor .ProseMirror td,
+#vx-richtext-editor .ProseMirror th {
+  min-width: 1em;
+  border: 1px solid currentColor;
+  padding: 6px 10px;
+  vertical-align: top;
+  box-sizing: border-box;
+  position: relative;
+}
+
+#vx-richtext-editor .ProseMirror th {
+  font-weight: 600;
+  text-align: left;
+}
+
+#vx-richtext-editor .ProseMirror hr {
+  border: none;
+  border-top: 1px solid currentColor;
+  opacity: 0.35;
+  margin: 1.2em 0;
+}

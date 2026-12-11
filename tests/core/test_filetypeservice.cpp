@@ -47,6 +47,8 @@ private slots:
   void testTodoRegistryMigrations_data();
   void testTodoRegistryMigrations();
   void testDeletedTodoAssociation();
+  void testRichTextRouting();
+  void testDeletedRichTextAssociation();
   void testImageFallbackPrecedence();
   void testImageRegistryProjection();
   void testSavedImageAssociations_data();
@@ -454,11 +456,17 @@ void TestFileTypeService::testTodoRegistryMigrations_data() {
                          {"displayName", "TODO"},
                          {"isNewable", true},
                          {"isSearchable", true}};
+  const QJsonObject richText{{"name", "RichText"},
+                             {"suffixes", QJsonArray{"vhtml"}},
+                             {"displayName", "Rich Text"},
+                             {"isNewable", true},
+                             {"isSearchable", true}};
   auto legacyExpected = rows;
   legacyExpected.append(typst);
   legacyExpected.append(todo);
-  QTest::newRow("missing-version") << QJsonObject{{"fileTypes", rows}} << legacyExpected << 2;
-  for (const auto &version : QJsonArray{QJsonValue::Null, false, "invalid", -1, 0, 1, 2, 17}) {
+  legacyExpected.append(richText);
+  QTest::newRow("missing-version") << QJsonObject{{"fileTypes", rows}} << legacyExpected << 3;
+  for (const auto &version : QJsonArray{QJsonValue::Null, false, "invalid", -1, 0, 1, 2, 3, 17}) {
     auto expected = rows;
     if (version.toInt() == 0 || version.toInt() < 0) {
       expected.append(typst);
@@ -466,19 +474,22 @@ void TestFileTypeService::testTodoRegistryMigrations_data() {
     if (version.toInt() < 2) {
       expected.append(todo);
     }
+    if (version.toInt() < 3) {
+      expected.append(richText);
+    }
     const auto label = QJsonDocument(QJsonArray{version}).toJson(QJsonDocument::Compact);
     QTest::newRow(label.constData()) << QJsonObject{{"fileTypes", rows}, {"schemaVersion", version}}
-                                     << expected << qMax(version.toInt(), 2);
+                                     << expected << qMax(version.toInt(), 3);
   }
-  for (const auto version : {0, 1, 2, 17}) {
+  for (const auto version : {0, 1, 2, 3, 17}) {
     const auto label = QByteArray("empty-") + QByteArray::number(version);
     QTest::newRow(label.constData())
         << QJsonObject{{"fileTypes", QJsonArray()}, {"schemaVersion", version}} << QJsonArray()
-        << qMax(version, 2);
+        << qMax(version, 3);
   }
   const auto defaults = QJsonDocument::fromJson(rawFileTypes(m_context)).array();
-  QTest::newRow("missing-array") << QJsonObject() << defaults << 2;
-  QTest::newRow("non-array") << QJsonObject{{"fileTypes", false}} << defaults << 2;
+  QTest::newRow("missing-array") << QJsonObject() << defaults << 3;
+  QTest::newRow("non-array") << QJsonObject{{"fileTypes", false}} << defaults << 3;
   for (const auto version : {0, 1}) {
     for (int owner = 0; owner < rows.size(); ++owner) {
       auto claimed = rows;
@@ -494,10 +505,11 @@ void TestFileTypeService::testTodoRegistryMigrations_data() {
       auto unassociated = todo;
       unassociated["suffixes"] = QJsonArray();
       expected.append(unassociated);
+      expected.append(richText);
       const auto label =
           QByteArray("claimed-") + QByteArray::number(version) + "-" + QByteArray::number(owner);
       QTest::newRow(label.constData())
-          << QJsonObject{{"fileTypes", claimed}, {"schemaVersion", version}} << expected << 2;
+          << QJsonObject{{"fileTypes", claimed}, {"schemaVersion", version}} << expected << 3;
     }
     for (const auto &suffixes : {QJsonArray(), QJsonArray{"customTodo", "draft"}}) {
       for (const bool missingSearchable : {false, true}) {
@@ -523,11 +535,12 @@ void TestFileTypeService::testTodoRegistryMigrations_data() {
         if (version == 0) {
           expected.append(typst);
         }
+        expected.append(richText);
         const auto label = QByteArray("custom-") + QByteArray::number(version) + "-" +
                            QByteArray::number(suffixes.size()) + "-" +
                            QByteArray::number(missingSearchable);
         QTest::newRow(label.constData())
-            << QJsonObject{{"fileTypes", source}, {"schemaVersion", version}} << expected << 2;
+            << QJsonObject{{"fileTypes", source}, {"schemaVersion", version}} << expected << 3;
       }
     }
   }
@@ -670,6 +683,74 @@ void TestFileTypeService::testDeletedTodoAssociation() {
     QVERIFY(reloaded.setAllFileTypes(reloaded.getAllFileTypes()));
     QCOMPARE(rawFileTypes(context), saved);
   }
+}
+
+void TestFileTypeService::testRichTextRouting() {
+  const auto beforeReads = rawFileTypes(m_context);
+  QVERIFY(!beforeReads.isEmpty());
+  const auto richText = m_service->getFileTypeByName(QStringLiteral("rIcHtExT"));
+  QCOMPARE(richText.m_typeName, QStringLiteral("RichText"));
+  QCOMPARE(richText.m_displayName, QStringLiteral("Rich Text"));
+  QCOMPARE(richText.m_defaultDisplayName, QStringLiteral("Rich Text"));
+  QCOMPARE(richText.m_suffixes, QStringList{QStringLiteral("vhtml")});
+  QCOMPARE(richText.preferredSuffix(), QStringLiteral("vhtml"));
+  QVERIFY(richText.m_isNewable);
+  QVERIFY(richText.m_isSearchable);
+
+  for (const auto &suffix : {QStringLiteral("vhtml"), QStringLiteral("VHTML")}) {
+    const auto bySuffix = m_service->getFileTypeBySuffix(suffix);
+    QCOMPARE(bySuffix.m_typeName, richText.m_typeName);
+    QVERIFY(bySuffix.m_isNewable);
+    QVERIFY(bySuffix.m_isSearchable);
+    QCOMPARE(m_service->getFileType(QStringLiteral("notes/文档 draft.") + suffix).m_typeName,
+             richText.m_typeName);
+  }
+  for (const auto &name :
+       {QStringLiteral("RichText"), QStringLiteral("richtext"), QStringLiteral("RICHTEXT")}) {
+    QCOMPARE(m_service->getFileTypeByName(name).m_typeName, richText.m_typeName);
+  }
+  QCOMPARE(m_service->getFileTypeBySuffix(QStringLiteral("html")).m_typeName,
+           QStringLiteral("Text"));
+  QCOMPARE(m_service->getFileTypeBySuffix(QStringLiteral("vhtm")).m_typeName,
+           QStringLiteral("Others"));
+  bool foundRichText = false;
+  for (const auto &type : m_service->getAllFileTypes()) {
+    if (type.m_typeName == richText.m_typeName) {
+      QVERIFY(!foundRichText);
+      foundRichText = true;
+      QCOMPARE(type.preferredSuffix(), QStringLiteral("vhtml"));
+      QVERIFY(type.m_isNewable);
+      QVERIFY(type.m_isSearchable);
+    }
+  }
+  QVERIFY(foundRichText);
+  QCOMPARE(rawFileTypes(m_context), beforeReads);
+}
+
+void TestFileTypeService::testDeletedRichTextAssociation() {
+  const auto original = rawFileTypes(m_context);
+  QVERIFY(!original.isEmpty());
+  const auto restore = qScopeGuard(
+      [&]() { QCOMPARE(vxcore_filetype_set(m_context, original.constData()), VXCORE_OK); });
+  auto rows = m_service->getAllFileTypes();
+  bool removed = false;
+  for (int i = rows.size() - 1; i >= 0; --i) {
+    if (rows[i].m_typeName.compare(QLatin1String("RichText"), Qt::CaseInsensitive) == 0) {
+      rows.removeAt(i);
+      removed = true;
+    }
+  }
+  QVERIFY(removed);
+  QVERIFY(m_service->setAllFileTypes(rows));
+
+  VxCoreContextHandle reloaded = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &reloaded), VXCORE_OK);
+  QVERIFY(reloaded != nullptr);
+  const auto destroy = qScopeGuard([&]() { vxcore_context_destroy(reloaded); });
+  FileTypeCoreService service(reloaded, QStringLiteral("en_US"));
+  QVERIFY(service.getFileTypeByName(QStringLiteral("RichText")).m_typeName.isEmpty());
+  QCOMPARE(service.getFileTypeBySuffix(QStringLiteral("vhtml")).m_typeName,
+           QStringLiteral("Others"));
 }
 
 void TestFileTypeService::testImageFallbackPrecedence() {

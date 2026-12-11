@@ -88,6 +88,8 @@ target_sources(vnote PRIVATE
     editors/previewdispatchplanner.cpp editors/previewdispatchplanner.h
     editors/previewhelper.cpp editors/previewhelper.h
     editors/previewscaleutils.cpp editors/previewscaleutils.h
+    editors/richtextviewer.cpp editors/richtextviewer.h
+    editors/richtextvieweradapter.cpp editors/richtextvieweradapter.h
     editors/simplemarkdowneditor.cpp editors/simplemarkdowneditor.h
     editors/statusbar.cpp editors/statusbar.h
     editors/editorstatusbarbinder.cpp editors/editorstatusbarbinder.h
@@ -139,6 +141,7 @@ target_sources(vnote PRIVATE
     presentationtoolbareffect.cpp presentationtoolbareffect.h
     pdfviewwindow2.cpp pdfviewwindow2.h
     propertydefs.cpp propertydefs.h
+    richtextviewwindow.cpp richtextviewwindow.h
     quickselector.cpp quickselector.h
     searchpanel2.cpp searchpanel2.h
     settingswidget.cpp settingswidget.h

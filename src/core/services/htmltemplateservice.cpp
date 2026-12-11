@@ -435,6 +435,57 @@ const QString &HtmlTemplateService::getMarkdownViewerTemplate() const {
   return m_markdownViewerTemplate.m_template;
 }
 
+// ============ Rich Text Editor Template ============
+
+void HtmlTemplateService::updateRichTextEditorTemplate(const QString &p_webStyleContent,
+                                                       bool p_force) {
+  if (!p_force && !m_richTextEditorTemplate.m_template.isEmpty() &&
+      p_webStyleContent == m_richTextEditorWebStyleContent) {
+    return;
+  }
+
+  m_richTextEditorWebStyleContent = p_webStyleContent;
+  m_richTextEditorTemplate.m_templatePath =
+      resolveConfigFile(QStringLiteral("web/richtext-editor-template.html"));
+  m_richTextEditorTemplate.m_template = readFile(m_richTextEditorTemplate.m_templatePath);
+  if (m_richTextEditorTemplate.m_template.isEmpty()) {
+    m_richTextEditorTemplate.m_template = errorPage();
+    return;
+  }
+
+  QString safeThemeCss;
+  if (!p_webStyleContent.isEmpty()) {
+    if (p_webStyleContent.contains(QStringLiteral("</style>"), Qt::CaseInsensitive)) {
+      qWarning()
+          << "HtmlTemplateService: rich text web style contains </style>, refusing to inline";
+    } else {
+      safeThemeCss = p_webStyleContent;
+    }
+  }
+  m_richTextEditorTemplate.m_template.replace(QStringLiteral("/* VX_THEME_STYLE_PLACEHOLDER */"),
+                                              safeThemeCss);
+
+  QString styles;
+  styles += fillStyleTag(resolveConfigFile(QStringLiteral("web/css/richtexteditor.css")));
+  m_richTextEditorTemplate.m_template.replace(QStringLiteral("<!-- VX_STYLES_PLACEHOLDER -->"),
+                                              styles);
+
+  qsizetype remainingBudget =
+      c_maxSetHtmlEncodedBytes - percentEncodedUtf8Size(m_richTextEditorTemplate.m_template);
+  QString scripts;
+  scripts += fillScriptTagOrInline(resolveConfigFile(QStringLiteral("web/js/qwebchannel.js")),
+                                   remainingBudget);
+  scripts += fillScriptTag(resolveConfigFile(QStringLiteral("web/tiptap/tiptap.bundle.js")));
+  scripts += fillScriptTagOrInline(resolveConfigFile(QStringLiteral("web/js/richtexteditor.js")),
+                                   remainingBudget);
+  m_richTextEditorTemplate.m_template.replace(QStringLiteral("<!-- VX_SCRIPTS_PLACEHOLDER -->"),
+                                              scripts);
+}
+
+const QString &HtmlTemplateService::getRichTextEditorTemplate() const {
+  return m_richTextEditorTemplate.m_template;
+}
+
 QString HtmlTemplateService::protectedContentSecurityPolicy(const QString &p_nonce) {
   return QStringLiteral("default-src 'none'; script-src 'nonce-%1'; "
                         "style-src 'unsafe-inline' vxnote:; img-src vxnote: data:; "

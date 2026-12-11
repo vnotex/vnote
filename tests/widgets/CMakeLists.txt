@@ -2121,6 +2121,17 @@ if(WIN32)
   set_property(TEST test_notelinkextractors APPEND PROPERTY ENVIRONMENT "PATH=${_markdown_job_path}")
 endif()
 
+add_qt_test(test_richtextvieweradapter
+  GUILESS
+  SOURCES
+    test_richtextvieweradapter.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/editors/richtextvieweradapter.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/editors/webviewadapter.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/callbackpool.cpp
+  LINKS
+    core_services
+)
+
 if(WIN32)
   # Every widget executable uses this directory. Serialize the two DLL copies,
   # and refresh them even when building one already-linked test target.
