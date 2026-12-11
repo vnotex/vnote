@@ -154,6 +154,10 @@ try {
     Assert-True ($ghUrl -ceq 'https://github.com/vnotex/vnote-utils/releases/download/v1.0.0/wkhtmltox.zip') "GitHub URL: $ghUrl"
     $geUrl = Get-VNoteUtilDownloadUrl -Source 'gitee' -Util 'wkhtmltopdf'
     Assert-True ($geUrl -ceq 'https://gitee.com/vnotex/vnote-utils/releases/download/v1.0.0/wkhtmltox.zip') "Gitee URL: $geUrl"
+    $ghPandocUrl = Get-VNoteUtilDownloadUrl -Source 'github' -Util 'pandoc'
+    Assert-True ($ghPandocUrl -ceq 'https://github.com/vnotex/vnote-utils/releases/download/v1.0.0/pandoc.zip') "GitHub Pandoc URL: $ghPandocUrl"
+    $gePandocUrl = Get-VNoteUtilDownloadUrl -Source 'gitee' -Util 'pandoc'
+    Assert-True ($gePandocUrl -ceq 'https://gitee.com/vnotex/vnote-utils/releases/download/v1.0.0/pandoc.zip') "Gitee Pandoc URL: $gePandocUrl"
 
     $null = Assert-VNoteUtilProductionUrl -Url 'https://objects.githubusercontent.com/file.zip' -Source 'github'
     $null = Assert-VNoteUtilProductionUrl -Url 'https://files.gitee.com/file.zip' -Source 'gitee'
@@ -170,6 +174,10 @@ try {
         'wkhtmltox.dll' = 'dll-bytes'
         'wkhtmltopdf.exe' = 'pdf-exe-bytes'
         'wkhtmltoimage.exe' = 'img-exe-bytes'
+    })
+    $pandocZip = Join-Path $tempRoot 'pandoc.zip'
+    New-TestZip -Path $pandocZip -Entries ([ordered]@{
+        'pandoc.exe' = 'pandoc-exe-bytes'
     })
     $missingZip = Join-Path $tempRoot 'missing.zip'
     New-TestZip -Path $missingZip -Entries @{
@@ -196,6 +204,8 @@ try {
         '/github/v1.0.0/wkhtmltox.zip' = @{ Status = 302; Location = '/cdn/wkhtmltox.zip' }
         '/cdn/wkhtmltox.zip' = @{ Status = 200; FilePath = $goodZip }
         '/gitee/v1.0.0/wkhtmltox.zip' = @{ Status = 200; FilePath = $goodZip }
+        '/github/v1.0.0/pandoc.zip' = @{ Status = 200; FilePath = $pandocZip }
+        '/gitee/v1.0.0/pandoc.zip' = @{ Status = 200; FilePath = $pandocZip }
         '/off-origin/v1.0.0/wkhtmltox.zip' = @{ Status = 302; Location = 'https://example.com/wkhtmltox.zip' }
         '/missing/v1.0.0/wkhtmltox.zip' = @{ Status = 200; FilePath = $missingZip }
         '/extra/v1.0.0/wkhtmltox.zip' = @{ Status = 200; FilePath = $extraZip }
@@ -235,6 +245,10 @@ try {
             Assert-True ([IO.File]::ReadAllText((Join-Path $installDir 'wkhtmltox.dll')) -ceq 'dll-bytes') 'wkhtmltox.dll extracted'
             Assert-True ([IO.File]::ReadAllText((Join-Path $installDir 'wkhtmltopdf.exe')) -ceq 'pdf-exe-bytes') 'wkhtmltopdf.exe extracted'
             Assert-True ([IO.File]::ReadAllText((Join-Path $installDir 'wkhtmltoimage.exe')) -ceq 'img-exe-bytes') 'wkhtmltoimage.exe extracted'
+
+            $rcPandoc = Invoke-VNoteUtilDownload -Source $sourceName -Util 'pandoc' -InstallDir $installDir
+            Assert-True ($rcPandoc -eq 0) "Pandoc install from $sourceName returned $rcPandoc"
+            Assert-True ([IO.File]::ReadAllText((Join-Path $installDir 'pandoc.exe')) -ceq 'pandoc-exe-bytes') 'pandoc.exe extracted'
         }
 
         # 4. Off-origin redirect rejected.

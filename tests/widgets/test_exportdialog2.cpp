@@ -543,7 +543,10 @@ void TestExportDialog2::verifyPdfRows(bool layout, bool toc, bool wkhtmltopdf) {
     QVERIFY2(label->isVisibleTo(m_dialog.get()) == wkhtmltopdf, qPrintable(name));
   }
 #ifdef Q_OS_WIN
-  QCOMPARE(control("downloadWkhtmltopdfButton")->isVisibleTo(m_dialog.get()), wkhtmltopdf);
+  const bool expectDownloadVisible =
+      wkhtmltopdf && control<QLineEdit>("wkhtmltopdfExePathEdit")->text().trimmed().isEmpty();
+  QCOMPARE(control("downloadWkhtmltopdfButton")->isVisibleTo(m_dialog.get()),
+           expectDownloadVisible);
 #endif
 }
 
@@ -1469,31 +1472,47 @@ void TestExportDialog2::windowsWkhtmltopdfDownloadFlow() {
   const auto scriptPath = fakeInstall.filePath(QStringLiteral("download-vnote-util.ps1"));
   const auto sourceRecordPath = fakeInstall.filePath(QStringLiteral("recorded-source.txt"));
   const auto exePath = fakeInstall.filePath(QStringLiteral("wkhtmltopdf.exe"));
+  const auto pandocExePath = fakeInstall.filePath(QStringLiteral("pandoc.exe"));
   const QByteArray fakeScript =
       QStringLiteral(
           "param([string]$Source, [string]$Util, [string]$InstallDir, [switch]$NoPause)\n"
           "[IO.File]::WriteAllText('%1', $Source + '|' + $Util)\n"
           "if ($env:VNOTE_TEST_DELAY_MS) { Start-Sleep -Milliseconds "
           "([int]$env:VNOTE_TEST_DELAY_MS) }\n"
-          "[IO.File]::WriteAllText((Join-Path $InstallDir 'wkhtmltopdf.exe'), 'fake-exe')\n"
+          "$target = if ($Util -eq 'pandoc') { 'pandoc.exe' } else { 'wkhtmltopdf.exe' }\n"
+          "[IO.File]::WriteAllText((Join-Path $InstallDir $target), 'fake-exe')\n"
           "exit 0\n")
           .arg(QDir::toNativeSeparators(sourceRecordPath))
           .toUtf8();
   QVERIFY(writeBytes(scriptPath, fakeScript));
 
   QVERIFY(openDialog(context()));
+  QVERIFY(selectSource(ExportSource::Workspace, m_markdownWorkspace));
   QVERIFY(selectFormat(ExportFormat::PDF));
   auto *useCheck = control<QCheckBox>("useWkhtmltopdfCheck");
   auto *pathEdit = control<QLineEdit>("wkhtmltopdfExePathEdit");
+  pathEdit->clear();
   auto *downloadBtn = control<QPushButton>("downloadWkhtmltopdfButton");
   QVERIFY(downloadBtn);
   QCOMPARE(downloadBtn->text(), QStringLiteral("Download"));
+
+  // Empty path shows Download button; non-empty path hides it.
+  QVERIFY(downloadBtn->isVisibleTo(m_dialog.get()));
+  pathEdit->setText(QStringLiteral("C:\\tools\\wkhtmltopdf.exe"));
+  QVERIFY(!downloadBtn->isVisibleTo(m_dialog.get()));
+  pathEdit->clear();
+  QVERIFY(downloadBtn->isVisibleTo(m_dialog.get()));
 
   useCheck->setChecked(false);
   QVERIFY(!downloadBtn->isEnabled());
   useCheck->setChecked(true);
   QVERIFY(downloadBtn->isEnabled());
 
+  // Download Pandoc button is hidden in PDF format.
+  auto *pandocBtn = control<QPushButton>("downloadPandocButton");
+  QVERIFY(pandocBtn);
+  QCOMPARE(pandocBtn->text(), QStringLiteral("Download Pandoc"));
+  QVERIFY(!pandocBtn->isVisibleTo(m_dialog.get()));
   // 1. FailedToStart error clears busy state, logs error, and allows retry.
   ExportController::setWkhtmltopdfDownloadTestOverrides(
       m_services, fakeInstall.path(),
@@ -1509,6 +1528,7 @@ void TestExportDialog2::windowsWkhtmltopdfDownloadFlow() {
   downloadBtn->click();
   QTRY_COMPARE_WITH_TIMEOUT(pathEdit->text(), QDir::toNativeSeparators(exePath), 15000);
   QVERIFY(downloadBtn->isEnabled());
+  QVERIFY(!downloadBtn->isVisibleTo(m_dialog.get()));
   QCOMPARE(QString::fromUtf8(readBytes(sourceRecordPath)).trimmed(),
            QStringLiteral("github|wkhtmltopdf"));
 
@@ -1544,12 +1564,28 @@ void TestExportDialog2::windowsWkhtmltopdfDownloadFlow() {
   m_dialog->reject();
   QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(exePath).isFile(), 15000);
   ExportController probeController(m_services);
-  QTRY_VERIFY_WITH_TIMEOUT(!probeController.isDownloadingWkhtmltopdf(), 15000);
+  QTRY_VERIFY_WITH_TIMEOUT(!probeController.isDownloadingUtil(), 15000);
   m_dialog.reset();
 
   QVERIFY(openDialog(context()));
+  QVERIFY(selectSource(ExportSource::Workspace, m_markdownWorkspace));
   QVERIFY(selectFormat(ExportFormat::PDF));
   QCOMPARE(control<QLineEdit>("wkhtmltopdfExePathEdit")->text(), QDir::toNativeSeparators(exePath));
+  QVERIFY(!control("downloadWkhtmltopdfButton")->isVisibleTo(m_dialog.get()));
+
+  // 5. Custom format shows "Download Pandoc" at the front of Custom options and downloads pandoc.
+  QVERIFY(selectFormat(ExportFormat::Custom));
+  auto *customPandocBtn = control<QPushButton>("downloadPandocButton");
+  QVERIFY(customPandocBtn->isVisibleTo(m_dialog.get()));
+  QVERIFY(customPandocBtn->isEnabled());
+  QFile::remove(pandocExePath);
+  QFile::remove(sourceRecordPath);
+  m_config->getCoreConfig().setUpdateSource(QStringLiteral("github"));
+  customPandocBtn->click();
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(pandocExePath).isFile(), 15000);
+  QTRY_VERIFY_WITH_TIMEOUT(customPandocBtn->isEnabled(), 15000);
+  QCOMPARE(QString::fromUtf8(readBytes(sourceRecordPath)).trimmed(),
+           QStringLiteral("github|pandoc"));
 }
 #endif
 

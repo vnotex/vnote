@@ -38,6 +38,13 @@ $script:VNoteUtilPackages = @{
         ExpectedFiles = @('wkhtmltox.dll', 'wkhtmltopdf.exe', 'wkhtmltoimage.exe')
         MainExecutable = 'wkhtmltopdf.exe'
     }
+    pandoc = @{
+        Asset = 'pandoc.zip'
+        MaxBytes = [int64](256 * 1024 * 1024)
+        MaxExtractedBytes = [int64](512 * 1024 * 1024)
+        ExpectedFiles = @('pandoc.exe')
+        MainExecutable = 'pandoc.exe'
+    }
 }
 $script:VNoteUtilStageRoot = $null
 # Tests may change these constants in a dot-sourced scope, never via CLI or environment.

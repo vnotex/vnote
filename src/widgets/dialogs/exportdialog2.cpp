@@ -86,6 +86,8 @@ constexpr const char *kWkhtmltopdfExePathEditName = "wkhtmltopdfExePathEdit";
 #ifdef Q_OS_WIN
 constexpr const char *kWkhtmltopdfExePathRowName = "wkhtmltopdfExePathRow";
 constexpr const char *kDownloadWkhtmltopdfButtonName = "downloadWkhtmltopdfButton";
+constexpr const char *kDownloadPandocRowName = "downloadPandocRow";
+constexpr const char *kDownloadPandocButtonName = "downloadPandocButton";
 #endif
 constexpr const char *kWkhtmltopdfArgsEditName = "wkhtmltopdfArgsEdit";
 constexpr const char *kCustomSchemeComboName = "customSchemeCombo";
@@ -327,8 +329,12 @@ ExportDialog2::ExportDialog2(ServiceLocator &p_services, const ExportContext &p_
           &ExportDialog2::onProgressUpdated);
   connect(m_controller, &ExportController::logRequested, this, &ExportDialog2::onLogRequested);
 #ifdef Q_OS_WIN
-  connect(m_controller, &ExportController::wkhtmltopdfDownloadStateChanged, this,
-          [this](bool) { updatePdfWidgetsByWkhtmltopdf(); });
+  connect(m_controller, &ExportController::utilDownloadStateChanged, this, [this](bool) {
+    updatePdfWidgetsByWkhtmltopdf();
+    if (m_downloadPandocBtn) {
+      m_downloadPandocBtn->setEnabled(!m_controller->isDownloadingUtil());
+    }
+  });
   connect(m_controller, &ExportController::wkhtmltopdfDownloaded, this,
           [this](const QString &p_exePath) {
             if (m_finished) {
@@ -614,6 +620,8 @@ void ExportDialog2::setupUI() {
     wkhtmltopdfPathLayout->addWidget(m_downloadWkhtmltopdfBtn);
     connect(m_downloadWkhtmltopdfBtn, &QPushButton::clicked, this,
             [this]() { m_controller->downloadWkhtmltopdf(); });
+    connect(m_wkhtmltopdfExePathEdit, &QLineEdit::textChanged, this,
+            [this](const QString &) { updatePdfWidgetsByWkhtmltopdf(); });
     layout->addRow(tr("Wkhtmltopdf path"), m_wkhtmltopdfExePathRow);
     if (auto *pathLabel = qobject_cast<QLabel *>(layout->labelForField(m_wkhtmltopdfExePathRow))) {
       pathLabel->setBuddy(m_wkhtmltopdfExePathEdit);
@@ -781,6 +789,21 @@ void ExportDialog2::setupUI() {
   m_mixedFormatInfo->setObjectName(QLatin1String(kMixedFormatInfoName));
   m_mixedFormatInfo->setWordWrap(true);
   groupBoxLayout->addWidget(m_mixedFormatInfo);
+
+#ifdef Q_OS_WIN
+  m_downloadPandocRow = new QWidget(m_formatGroupBox);
+  m_downloadPandocRow->setObjectName(QLatin1String(kDownloadPandocRowName));
+  auto *pandocLayout = new QHBoxLayout(m_downloadPandocRow);
+  pandocLayout->setContentsMargins(0, 0, 0, 0);
+  m_downloadPandocBtn = new QPushButton(tr("Download Pandoc"), m_downloadPandocRow);
+  m_downloadPandocBtn->setObjectName(QLatin1String(kDownloadPandocButtonName));
+  m_downloadPandocBtn->setToolTip(tr("Download and extract Pandoc next to VNote"));
+  pandocLayout->addWidget(m_downloadPandocBtn);
+  pandocLayout->addStretch();
+  groupBoxLayout->addWidget(m_downloadPandocRow);
+  connect(m_downloadPandocBtn, &QPushButton::clicked, this,
+          [this]() { m_controller->downloadPandoc(); });
+#endif
 
   m_customStylesRow = new QWidget(m_formatGroupBox);
   auto *styleLayout = new QHBoxLayout(m_customStylesRow);
@@ -1311,7 +1334,9 @@ void ExportDialog2::updatePdfWidgetsByWkhtmltopdf() {
   m_wkhtmltopdfExePathEdit->setEnabled(enabled);
 #ifdef Q_OS_WIN
   if (m_downloadWkhtmltopdfBtn) {
-    m_downloadWkhtmltopdfBtn->setEnabled(enabled && !m_controller->isDownloadingWkhtmltopdf());
+    const bool pathEmpty = m_wkhtmltopdfExePathEdit->text().trimmed().isEmpty();
+    m_downloadWkhtmltopdfBtn->setVisible(pathEmpty);
+    m_downloadWkhtmltopdfBtn->setEnabled(enabled && !m_controller->isDownloadingUtil());
   }
 #endif
   m_wkhtmltopdfArgsEdit->setEnabled(enabled);
@@ -1443,6 +1468,14 @@ void ExportDialog2::updateOptionVisibility() {
   m_htmlLayout->setRowVisible(m_useMimeHtmlFormatCheck, false);
   m_embedImagesCheck->setEnabled(m_completePageCheck->isChecked());
   m_customStylesRow->setVisible(html || anyHtmlPdf || (custom && m_useHtmlInputCheck->isChecked()));
+#ifdef Q_OS_WIN
+  if (m_downloadPandocRow) {
+    m_downloadPandocRow->setVisible(custom);
+  }
+  if (m_downloadPandocBtn) {
+    m_downloadPandocBtn->setEnabled(!m_controller->isDownloadingUtil());
+  }
+#endif
 
   m_pdfLayout->setRowVisible(m_pageLayoutBtn, pdf && groups.testFlag(ExportOptionGroup::PdfLayout));
   m_pdfLayout->setRowVisible(m_addTableOfContentsCheck,

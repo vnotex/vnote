@@ -96,6 +96,10 @@ private:
   QStackedLayout *m_stackedLayout = nullptr;
   QGroupBox *m_formatGroupBox = nullptr;
   QWidget *m_customStylesRow = nullptr;
+#ifdef Q_OS_WIN
+  QWidget *m_downloadPandocRow = nullptr;
+  QPushButton *m_downloadPandocBtn = nullptr;
+#endif
   QCheckBox *m_applyCustomizedStylesCheck = nullptr;
   QPushButton *m_editExportStyleButton = nullptr;
   std::optional<bool> m_applyCustomizedStyles;

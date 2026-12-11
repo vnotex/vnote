@@ -35,7 +35,8 @@ public:
 
 #ifdef Q_OS_WIN
   bool downloadWkhtmltopdf();
-  bool isDownloadingWkhtmltopdf() const;
+  bool downloadPandoc();
+  bool isDownloadingUtil() const;
   QString takePendingDownloadedWkhtmltopdfPath();
 
   static void setWkhtmltopdfDownloadTestOverrides(ServiceLocator &p_services,
@@ -56,8 +57,9 @@ signals:
   void exportFinished(const QStringList &p_outputFiles);
   void progressUpdated(int p_val, int p_maximum);
   void logRequested(const QString &p_log);
-  void wkhtmltopdfDownloadStateChanged(bool p_downloading);
+  void utilDownloadStateChanged(bool p_downloading);
   void wkhtmltopdfDownloaded(const QString &p_exePath);
+  void pandocDownloaded(const QString &p_exePath);
 
 private:
   Exporter *ensureExporter();

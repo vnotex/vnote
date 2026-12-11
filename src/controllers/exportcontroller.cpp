@@ -46,35 +46,44 @@ public:
         broadcastState(false);
       }
     });
-    connect(
-        &m_process, &QProcess::finished, this,
-        [this](int p_exitCode, QProcess::ExitStatus p_exitStatus) {
-          if (!m_busy || m_shuttingDown) {
-            return;
-          }
-          m_busy = false;
-          if (p_exitStatus == QProcess::NormalExit && p_exitCode == 0) {
-            const auto exePath = QDir(m_installDir).filePath(QStringLiteral("wkhtmltopdf.exe"));
-            if (QFileInfo(exePath).isFile()) {
-              const auto nativePath = QDir::toNativeSeparators(exePath);
-              m_pendingDownloadedExePath = nativePath;
-              broadcastLog(ExportController::tr("Downloaded wkhtmltopdf to %1.").arg(nativePath));
-              broadcastDownloaded(nativePath);
-            } else {
-              broadcastLog(ExportController::tr(
-                               "The download finished, but wkhtmltopdf.exe was not found in %1.")
-                               .arg(QDir::toNativeSeparators(m_installDir)));
-            }
-          } else {
-            const auto message =
-                p_exitStatus == QProcess::CrashExit
-                    ? ExportController::tr("The wkhtmltopdf download helper stopped unexpectedly.")
-                    : ExportController::tr("Failed to download wkhtmltopdf (exit code %1).")
-                          .arg(p_exitCode);
-            broadcastLog(message);
-          }
-          broadcastState(false);
-        });
+    connect(&m_process, &QProcess::finished, this,
+            [this](int p_exitCode, QProcess::ExitStatus p_exitStatus) {
+              if (!m_busy || m_shuttingDown) {
+                return;
+              }
+              m_busy = false;
+              if (p_exitStatus == QProcess::NormalExit && p_exitCode == 0) {
+                const QString exeName = m_util == QLatin1String("pandoc")
+                                            ? QStringLiteral("pandoc.exe")
+                                            : QStringLiteral("wkhtmltopdf.exe");
+                const auto exePath = QDir(m_installDir).filePath(exeName);
+                if (QFileInfo(exePath).isFile()) {
+                  const auto nativePath = QDir::toNativeSeparators(exePath);
+                  broadcastLog(
+                      ExportController::tr("Downloaded %1 to %2.").arg(m_util, nativePath));
+                  if (m_util == QLatin1String("pandoc")) {
+                    broadcastPandocDownloaded(nativePath);
+                  } else {
+                    m_pendingDownloadedExePath = nativePath;
+                    broadcastWkhtmltopdfDownloaded(nativePath);
+                  }
+                } else {
+                  broadcastLog(
+                      ExportController::tr("The download finished, but %1 was not found in %2.")
+                          .arg(exeName, QDir::toNativeSeparators(m_installDir)));
+                }
+              } else {
+                const auto message =
+                    p_exitStatus == QProcess::CrashExit
+                        ? ExportController::tr("The %1 download helper stopped unexpectedly.")
+                              .arg(m_util)
+                        : ExportController::tr("Failed to download %1 (exit code %2).")
+                              .arg(m_util)
+                              .arg(p_exitCode);
+                broadcastLog(message);
+              }
+              broadcastState(false);
+            });
     if (auto *app = QCoreApplication::instance()) {
       connect(app, &QCoreApplication::aboutToQuit, this, &WindowsUtilDownloadSession::shutdown);
     }
@@ -120,7 +129,7 @@ public:
     m_createConsole = true;
   }
 
-  bool start(const QString &p_source) {
+  bool start(const QString &p_source, const QString &p_util) {
     if (m_busy || m_shuttingDown) {
       return false;
     }
@@ -156,10 +165,10 @@ public:
     }
 
     m_busy = true;
+    m_util = p_util;
     m_installDir = installDir;
     broadcastState(true);
-    broadcastLog(ExportController::tr("Downloading wkhtmltopdf from %1...").arg(p_source));
-
+    broadcastLog(ExportController::tr("Downloading %1 from %2...").arg(p_util, p_source));
     m_process.setWorkingDirectory(installDir);
     const bool createConsole = m_createConsole;
     m_process.setCreateProcessArgumentsModifier([createConsole](
@@ -181,7 +190,7 @@ public:
                           QStringLiteral("-Source"),
                           p_source,
                           QStringLiteral("-Util"),
-                          QStringLiteral("wkhtmltopdf"),
+                          p_util,
                           QStringLiteral("-InstallDir"),
                           QDir::toNativeSeparators(installDir)};
     if (!createConsole) {
@@ -232,17 +241,27 @@ private:
     const auto snapshot = m_listeners;
     for (const auto &listener : snapshot) {
       if (listener) {
-        emit listener->wkhtmltopdfDownloadStateChanged(p_downloading);
+        emit listener->utilDownloadStateChanged(p_downloading);
       }
     }
   }
 
-  void broadcastDownloaded(const QString &p_exePath) {
+  void broadcastWkhtmltopdfDownloaded(const QString &p_exePath) {
     pruneListeners();
     const auto snapshot = m_listeners;
     for (const auto &listener : snapshot) {
       if (listener) {
         emit listener->wkhtmltopdfDownloaded(p_exePath);
+      }
+    }
+  }
+
+  void broadcastPandocDownloaded(const QString &p_exePath) {
+    pruneListeners();
+    const auto snapshot = m_listeners;
+    for (const auto &listener : snapshot) {
+      if (listener) {
+        emit listener->pandocDownloaded(p_exePath);
       }
     }
   }
@@ -262,6 +281,7 @@ private:
   bool m_shuttingDown = false;
   bool m_hasTestOverrides = false;
   bool m_createConsole = true;
+  QString m_util;
   QString m_installDir;
   QString m_pendingDownloadedExePath;
   QString m_installDirOverride;
@@ -815,14 +835,22 @@ bool ExportController::downloadWkhtmltopdf() {
       cfg ? cfg->getCoreConfig().getUpdateSource() : CoreConfig::normalizeUpdateSource(QString());
   auto *session = WindowsUtilDownloadSession::ensureIn(m_services);
   session->attach(this);
-  return session->start(source);
+  return session->start(source, QStringLiteral("wkhtmltopdf"));
 }
 
-bool ExportController::isDownloadingWkhtmltopdf() const {
+bool ExportController::downloadPandoc() {
+  auto *cfg = m_services.get<ConfigMgr2>();
+  const QString source =
+      cfg ? cfg->getCoreConfig().getUpdateSource() : CoreConfig::normalizeUpdateSource(QString());
+  auto *session = WindowsUtilDownloadSession::ensureIn(m_services);
+  session->attach(this);
+  return session->start(source, QStringLiteral("pandoc"));
+}
+
+bool ExportController::isDownloadingUtil() const {
   const auto *session = m_services.get<WindowsUtilDownloadSession>();
   return session && session->isBusy();
 }
-
 QString ExportController::takePendingDownloadedWkhtmltopdfPath() {
   auto *session = m_services.get<WindowsUtilDownloadSession>();
   return session ? session->takePendingDownloadedExePath() : QString();
