@@ -10262,6 +10262,50 @@ Continue?</source>
         <source>Sync operation failed.</source>
         <translation>同步操作失败。</translation>
     </message>
+    <message>
+        <source>Take over the existing remote collection</source>
+        <translation>接管现有远端集合</translation>
+    </message>
+    <message>
+        <source>Import files from a remote collection that is not yet managed by VNote. The local notebook root must be empty; VNote will create its identity and use the existing files as the initial sync baseline</source>
+        <translation>从尚未由 VNote 管理的远端集合导入文件。本地笔记本根目录必须为空；VNote 将创建笔记本身份，并把现有文件作为初始同步基线</translation>
+    </message>
+    <message>
+        <source>Ignore TLS certificate errors (including revocation)</source>
+        <translation>忽略 TLS 证书错误（包括吊销检查）</translation>
+    </message>
+    <message>
+        <source>Insecure: skip certificate chain, hostname and revocation checks. Only use this with a trusted WebDAV server whose certificate cannot be validated</source>
+        <translation>不安全：跳过证书链、主机名和吊销检查。仅当 WebDAV 服务器可信但其证书无法验证时使用</translation>
+    </message>
+    <message>
+        <source>Take over existing remote content</source>
+        <translation>接管现有远端内容</translation>
+    </message>
+    <message>
+        <source>The remote collection will be imported into the new notebook: its files will be downloaded, VNote will create the notebook identity and use the existing files as the initial sync baseline.
+
+The local notebook root must be empty. Collections with partial VNote metadata or synchronization state will be refused.
+
+Continue?</source>
+        <translation>远端集合将作为新笔记本的初始内容导入：下载其中的文件，VNote 创建笔记本身份，并把现有文件作为初始同步基线。
+
+本地笔记本根目录必须为空。含半成品 VNote 元数据或同步状态的集合将被拒绝。
+
+是否继续？</translation>
+    </message>
+    <message>
+        <source>Insecure TLS option</source>
+        <translation>不安全的 TLS 选项</translation>
+    </message>
+    <message>
+        <source>This disables certificate chain, hostname and revocation verification for the WebDAV connection. An attacker could impersonate the server and read or modify your notes. Only continue if you trust the server and network.
+
+Continue?</source>
+        <translation>此操作将禁用 WebDAV 连接的证书链、主机名和吊销验证。攻击者可能冒充服务器并读取或修改你的笔记。仅当你信任该服务器和网络时继续。
+
+是否继续？</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::NotificationButton2</name>

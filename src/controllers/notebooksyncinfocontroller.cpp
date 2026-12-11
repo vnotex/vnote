@@ -427,6 +427,13 @@ QString NotebookSyncInfoController::backend() const {
                  : QString();
 }
 
+bool NotebookSyncInfoController::ignoreTlsErrors() const {
+  auto *service = m_services.get<NotebookCoreService>();
+  return service && service->getNotebookConfig(m_notebookId)
+                        .value(QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors))
+                        .toBool();
+}
+
 bool NotebookSyncInfoController::syncEnabled() const {
   auto *service = m_services.get<NotebookCoreService>();
   return service && service->getNotebookConfig(m_notebookId)

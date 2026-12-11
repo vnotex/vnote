@@ -8,6 +8,7 @@
 #include <core/services/syncsettings.h>
 #include <vxcore/vxcore_types.h>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -74,6 +75,8 @@ private:
   QLineEdit *m_remoteUrlEdit = nullptr;
   QLabel *m_remoteUrlHintLabel = nullptr;
   InlineBanner *m_webdavHint = nullptr;
+  QCheckBox *m_takeoverCheckBox = nullptr;
+  QCheckBox *m_ignoreTlsErrorsCheckBox = nullptr;
   QLabel *m_gitUsernameLabel = nullptr;
   QLineEdit *m_gitUsernameEdit = nullptr;
   QLabel *m_webdavUsernameLabel = nullptr;
@@ -86,6 +89,7 @@ private:
 
   QString m_lastAppliedRemoteUrl;
   QString m_lastAppliedBackend = QStringLiteral("git");
+  bool m_lastAppliedIgnoreTlsErrors = false;
   bool m_bootstrapMode = false;
   bool m_preCreateMode = false;
   bool m_isReadOnlyNotebook = false;
