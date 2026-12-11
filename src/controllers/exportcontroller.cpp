@@ -10,7 +10,14 @@
 #include <QWidget>
 #include <exception>
 #include <utility>
+#ifdef Q_OS_WIN
+#include <QCoreApplication>
+#include <QProcess>
+#include <windows.h>
+#endif
 
+#include <core/configmgr2.h>
+#include <core/coreconfig.h>
 #include <core/exception.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
@@ -26,12 +33,254 @@
 
 using namespace vnotex;
 
+#ifdef Q_OS_WIN
+namespace {
+class WindowsUtilDownloadSession : public QObject {
+public:
+  explicit WindowsUtilDownloadSession(QObject *p_parent) : QObject(p_parent) {
+    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError p_error) {
+      if (p_error == QProcess::FailedToStart && m_busy && !m_shuttingDown) {
+        m_busy = false;
+        broadcastLog(ExportController::tr("Failed to start Windows PowerShell: %1")
+                         .arg(m_process.errorString()));
+        broadcastState(false);
+      }
+    });
+    connect(
+        &m_process, &QProcess::finished, this,
+        [this](int p_exitCode, QProcess::ExitStatus p_exitStatus) {
+          if (!m_busy || m_shuttingDown) {
+            return;
+          }
+          m_busy = false;
+          if (p_exitStatus == QProcess::NormalExit && p_exitCode == 0) {
+            const auto exePath = QDir(m_installDir).filePath(QStringLiteral("wkhtmltopdf.exe"));
+            if (QFileInfo(exePath).isFile()) {
+              const auto nativePath = QDir::toNativeSeparators(exePath);
+              m_pendingDownloadedExePath = nativePath;
+              broadcastLog(ExportController::tr("Downloaded wkhtmltopdf to %1.").arg(nativePath));
+              broadcastDownloaded(nativePath);
+            } else {
+              broadcastLog(ExportController::tr(
+                               "The download finished, but wkhtmltopdf.exe was not found in %1.")
+                               .arg(QDir::toNativeSeparators(m_installDir)));
+            }
+          } else {
+            const auto message =
+                p_exitStatus == QProcess::CrashExit
+                    ? ExportController::tr("The wkhtmltopdf download helper stopped unexpectedly.")
+                    : ExportController::tr("Failed to download wkhtmltopdf (exit code %1).")
+                          .arg(p_exitCode);
+            broadcastLog(message);
+          }
+          broadcastState(false);
+        });
+    if (auto *app = QCoreApplication::instance()) {
+      connect(app, &QCoreApplication::aboutToQuit, this, &WindowsUtilDownloadSession::shutdown);
+    }
+  }
+
+  ~WindowsUtilDownloadSession() override { shutdown(); }
+
+  static WindowsUtilDownloadSession *ensureIn(ServiceLocator &p_services) {
+    if (auto *existing = p_services.get<WindowsUtilDownloadSession>()) {
+      return existing;
+    }
+    auto *session = new WindowsUtilDownloadSession(QCoreApplication::instance());
+    p_services.registerService(session);
+    return session;
+  }
+  void attach(ExportController *p_controller) {
+    pruneListeners();
+    if (p_controller && !m_listeners.contains(p_controller)) {
+      m_listeners.append(p_controller);
+    }
+  }
+
+  bool isBusy() const { return m_busy; }
+
+  QString takePendingDownloadedExePath() {
+    auto path = m_pendingDownloadedExePath;
+    m_pendingDownloadedExePath.clear();
+    return path;
+  }
+
+  void setTestOverrides(const QString &p_installDir, const QString &p_program,
+                        bool p_createConsole) {
+    m_hasTestOverrides = true;
+    m_installDirOverride = p_installDir;
+    m_programOverride = p_program;
+    m_createConsole = p_createConsole;
+  }
+
+  void clearTestOverrides() {
+    m_hasTestOverrides = false;
+    m_installDirOverride.clear();
+    m_programOverride.clear();
+    m_createConsole = true;
+  }
+
+  bool start(const QString &p_source) {
+    if (m_busy || m_shuttingDown) {
+      return false;
+    }
+
+    const QString installDir = m_hasTestOverrides && !m_installDirOverride.isEmpty()
+                                   ? m_installDirOverride
+                                   : QCoreApplication::applicationDirPath();
+    const QString scriptPath = QDir(installDir).filePath(QStringLiteral("download-vnote-util.ps1"));
+    if (!QFileInfo(scriptPath).isFile()) {
+      broadcastLog(ExportController::tr("The utility download script is missing: %1")
+                       .arg(QDir::toNativeSeparators(scriptPath)));
+      return false;
+    }
+
+    QString program;
+    if (m_hasTestOverrides && !m_programOverride.isEmpty()) {
+      program = m_programOverride;
+    } else {
+      wchar_t systemDirectory[MAX_PATH + 1];
+      const UINT systemDirectorySize = GetSystemDirectoryW(systemDirectory, MAX_PATH + 1);
+      if (systemDirectorySize == 0 || systemDirectorySize > MAX_PATH) {
+        broadcastLog(ExportController::tr("Could not locate the Windows system directory."));
+        return false;
+      }
+      program =
+          QDir(QString::fromWCharArray(systemDirectory, static_cast<int>(systemDirectorySize)))
+              .filePath(QStringLiteral("WindowsPowerShell/v1.0/powershell.exe"));
+      if (!QFileInfo(program).isFile()) {
+        broadcastLog(ExportController::tr("Windows PowerShell is unavailable at %1.")
+                         .arg(QDir::toNativeSeparators(program)));
+        return false;
+      }
+    }
+
+    m_busy = true;
+    m_installDir = installDir;
+    broadcastState(true);
+    broadcastLog(ExportController::tr("Downloading wkhtmltopdf from %1...").arg(p_source));
+
+    m_process.setWorkingDirectory(installDir);
+    const bool createConsole = m_createConsole;
+    m_process.setCreateProcessArgumentsModifier([createConsole](
+                                                    QProcess::CreateProcessArguments *p_arguments) {
+      if (createConsole) {
+        p_arguments->flags &= ~DWORD(DETACHED_PROCESS | CREATE_NO_WINDOW);
+        p_arguments->flags |= CREATE_NEW_CONSOLE;
+        p_arguments->startupInfo->dwFlags &= ~DWORD(STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW);
+      } else {
+        p_arguments->flags |= CREATE_NO_WINDOW;
+      }
+    });
+    QStringList arguments{QStringLiteral("-NoLogo"),
+                          QStringLiteral("-NoProfile"),
+                          QStringLiteral("-ExecutionPolicy"),
+                          QStringLiteral("Bypass"),
+                          QStringLiteral("-File"),
+                          QDir::toNativeSeparators(scriptPath),
+                          QStringLiteral("-Source"),
+                          p_source,
+                          QStringLiteral("-Util"),
+                          QStringLiteral("wkhtmltopdf"),
+                          QStringLiteral("-InstallDir"),
+                          QDir::toNativeSeparators(installDir)};
+    if (!createConsole) {
+      arguments << QStringLiteral("-NoPause");
+    }
+    m_process.start(program, arguments);
+    return true;
+  }
+
+  void shutdown() {
+    if (m_shuttingDown) {
+      return;
+    }
+    m_shuttingDown = true;
+    m_busy = false;
+    disconnect(&m_process, nullptr, this, nullptr);
+    if (m_process.state() != QProcess::NotRunning && !m_process.waitForFinished(3000)) {
+      m_process.kill();
+      m_process.waitForFinished(1000);
+    }
+  }
+
+  void resetForTesting() {
+    const bool wasBusy = m_busy;
+    m_shuttingDown = false;
+    m_busy = false;
+    m_pendingDownloadedExePath.clear();
+    if (m_process.state() != QProcess::NotRunning && !m_process.waitForFinished(3000)) {
+      m_process.kill();
+      m_process.waitForFinished(1000);
+    }
+    clearTestOverrides();
+    if (wasBusy) {
+      broadcastState(false);
+    }
+  }
+
+private:
+  void pruneListeners() {
+    m_listeners.erase(
+        std::remove_if(m_listeners.begin(), m_listeners.end(),
+                       [](const QPointer<ExportController> &p_listener) { return !p_listener; }),
+        m_listeners.end());
+  }
+
+  void broadcastState(bool p_downloading) {
+    pruneListeners();
+    const auto snapshot = m_listeners;
+    for (const auto &listener : snapshot) {
+      if (listener) {
+        emit listener->wkhtmltopdfDownloadStateChanged(p_downloading);
+      }
+    }
+  }
+
+  void broadcastDownloaded(const QString &p_exePath) {
+    pruneListeners();
+    const auto snapshot = m_listeners;
+    for (const auto &listener : snapshot) {
+      if (listener) {
+        emit listener->wkhtmltopdfDownloaded(p_exePath);
+      }
+    }
+  }
+
+  void broadcastLog(const QString &p_log) {
+    pruneListeners();
+    const auto snapshot = m_listeners;
+    for (const auto &listener : snapshot) {
+      if (listener) {
+        emit listener->logRequested(p_log);
+      }
+    }
+  }
+
+  QProcess m_process;
+  bool m_busy = false;
+  bool m_shuttingDown = false;
+  bool m_hasTestOverrides = false;
+  bool m_createConsole = true;
+  QString m_installDir;
+  QString m_pendingDownloadedExePath;
+  QString m_installDirOverride;
+  QString m_programOverride;
+  QVector<QPointer<ExportController>> m_listeners;
+};
+} // namespace
+#endif
+
 ExportController::ExportController(ServiceLocator &p_services, QObject *p_parent)
     : ExportController(p_services, nullptr, p_parent) {}
 
 ExportController::ExportController(ServiceLocator &p_services, QWidget *p_widgetParent,
                                    QObject *p_parentObject)
-    : QObject(p_parentObject), m_services(p_services), m_widgetParent(p_widgetParent) {}
+    : QObject(p_parentObject), m_services(p_services), m_widgetParent(p_widgetParent) {
+#ifdef Q_OS_WIN
+  WindowsUtilDownloadSession::ensureIn(m_services)->attach(this);
+#endif
+}
 
 void ExportController::doExport(const ExportOption &p_option, const ExportContext &p_context) {
   if (m_isExporting) {
@@ -558,3 +807,44 @@ QString ExportController::workspaceBatchName(const QString &p_workspaceId) const
 
   return fallback.isEmpty() ? QStringLiteral("workspace") : fallback;
 }
+
+#ifdef Q_OS_WIN
+bool ExportController::downloadWkhtmltopdf() {
+  auto *cfg = m_services.get<ConfigMgr2>();
+  const QString source =
+      cfg ? cfg->getCoreConfig().getUpdateSource() : CoreConfig::normalizeUpdateSource(QString());
+  auto *session = WindowsUtilDownloadSession::ensureIn(m_services);
+  session->attach(this);
+  return session->start(source);
+}
+
+bool ExportController::isDownloadingWkhtmltopdf() const {
+  const auto *session = m_services.get<WindowsUtilDownloadSession>();
+  return session && session->isBusy();
+}
+
+QString ExportController::takePendingDownloadedWkhtmltopdfPath() {
+  auto *session = m_services.get<WindowsUtilDownloadSession>();
+  return session ? session->takePendingDownloadedExePath() : QString();
+}
+
+void ExportController::setWkhtmltopdfDownloadTestOverrides(ServiceLocator &p_services,
+                                                           const QString &p_installDir,
+                                                           const QString &p_program,
+                                                           bool p_createConsole) {
+  WindowsUtilDownloadSession::ensureIn(p_services)
+      ->setTestOverrides(p_installDir, p_program, p_createConsole);
+}
+
+void ExportController::clearWkhtmltopdfDownloadTestOverrides(ServiceLocator &p_services) {
+  if (auto *session = p_services.get<WindowsUtilDownloadSession>()) {
+    session->clearTestOverrides();
+  }
+}
+
+void ExportController::shutdownWkhtmltopdfDownloadForTesting(ServiceLocator &p_services) {
+  if (auto *session = p_services.get<WindowsUtilDownloadSession>()) {
+    session->resetForTesting();
+  }
+}
+#endif

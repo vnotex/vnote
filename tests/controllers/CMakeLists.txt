@@ -206,6 +206,7 @@ add_qt_test(test_exportcontroller
   LINKS
     VTextEdit
     core_services
+    core_configs
     vxcore
     Qt6::Gui
     Qt6::Widgets
@@ -558,6 +559,15 @@ if(WIN32)
   set_tests_properties(test_windows_script_update PROPERTIES
     TIMEOUT 180
     REQUIRED_FILES "${CMAKE_BINARY_DIR}/src/win-updater/minisign.exe"
+  )
+
+  add_test(NAME test_windows_download_vnote_util
+    COMMAND "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+      -NoLogo -NoProfile -ExecutionPolicy Bypass
+      -File "${CMAKE_SOURCE_DIR}/scripts/e2e/test-download-vnote-util.ps1"
+  )
+  set_tests_properties(test_windows_download_vnote_util PROPERTIES
+    TIMEOUT 120
   )
 endif()
 

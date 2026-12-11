@@ -122,6 +122,10 @@ private:
   QCheckBox *m_addTableOfContentsCheck = nullptr;
   QCheckBox *m_useWkhtmltopdfCheck = nullptr;
   QLineEdit *m_wkhtmltopdfExePathEdit = nullptr;
+#ifdef Q_OS_WIN
+  QWidget *m_wkhtmltopdfExePathRow = nullptr;
+  QPushButton *m_downloadWkhtmltopdfBtn = nullptr;
+#endif
   QLineEdit *m_wkhtmltopdfArgsEdit = nullptr;
   QLineEdit *m_pdfHeaderLeftEdit = nullptr;
   QLineEdit *m_pdfHeaderCenterEdit = nullptr;
@@ -169,6 +173,7 @@ private:
   QPushButton *m_cancelBtn = nullptr;
 
   bool m_exporting = false;
+  bool m_finished = false;
 };
 
 } // namespace vnotex

@@ -24,7 +24,9 @@
 #include <atomic>
 #include <memory>
 
+#include <controllers/exportcontroller.h>
 #include <core/configmgr2.h>
+#include <core/coreconfig.h>
 #include <core/hooknames.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
@@ -183,6 +185,9 @@ private slots:
   void editExportStyle();
   void editingDisabledAndCancel_data();
   void editingDisabledAndCancel();
+#ifdef Q_OS_WIN
+  void windowsWkhtmltopdfDownloadFlow();
+#endif
 
 private:
   template <typename T = QWidget> T *control(const char *name) const {
@@ -528,10 +533,18 @@ void TestExportDialog2::verifyPdfRows(bool layout, bool toc, bool wkhtmltopdf) {
   for (const auto &name : kPdfFields) {
     auto *field = m_dialog->findChild<QWidget *>(name);
     auto *label = form->labelForField(field);
+#ifdef Q_OS_WIN
+    if (!label && name == QLatin1String("wkhtmltopdfExePathEdit")) {
+      label = form->labelForField(field->parentWidget());
+    }
+#endif
     QVERIFY2(label, qPrintable(name));
     QVERIFY2(field->isVisibleTo(m_dialog.get()) == wkhtmltopdf, qPrintable(name));
     QVERIFY2(label->isVisibleTo(m_dialog.get()) == wkhtmltopdf, qPrintable(name));
   }
+#ifdef Q_OS_WIN
+  QCOMPARE(control("downloadWkhtmltopdfButton")->isVisibleTo(m_dialog.get()), wkhtmltopdf);
+#endif
 }
 
 void TestExportDialog2::targetOrderAndExplicitPages() {
@@ -794,9 +807,19 @@ void TestExportDialog2::nativeAndWebOptionVisibility() {
   QVERIFY(form);
   for (const auto &name : kPdfFields) {
     auto *field = m_dialog->findChild<QWidget *>(name);
+    auto *label = form->labelForField(field);
+#ifdef Q_OS_WIN
+    if (!label && name == QLatin1String("wkhtmltopdfExePathEdit")) {
+      label = form->labelForField(field->parentWidget());
+    }
+#endif
     QVERIFY(!field->isEnabled());
-    QVERIFY(!form->labelForField(field)->isEnabled());
+    QVERIFY(label);
+    QVERIFY(!label->isEnabled());
   }
+#ifdef Q_OS_WIN
+  QVERIFY(!control("downloadWkhtmltopdfButton")->isEnabled());
+#endif
   QVERIFY(!control("pdfAllInOneCheck")->isVisibleTo(m_dialog.get()));
 }
 
@@ -1433,6 +1456,102 @@ void TestExportDialog2::editingDisabledAndCancel() {
   control<QPushButton>("cancelButton")->click();
   QVERIFY(!m_dialog->isVisible());
 }
+
+#ifdef Q_OS_WIN
+void TestExportDialog2::windowsWkhtmltopdfDownloadFlow() {
+  const auto cleanupOverrides = qScopeGuard([this] {
+    ExportController::shutdownWkhtmltopdfDownloadForTesting(m_services);
+    ExportController::clearWkhtmltopdfDownloadTestOverrides(m_services);
+  });
+
+  QTemporaryDir fakeInstall;
+  QVERIFY(fakeInstall.isValid());
+  const auto scriptPath = fakeInstall.filePath(QStringLiteral("download-vnote-util.ps1"));
+  const auto sourceRecordPath = fakeInstall.filePath(QStringLiteral("recorded-source.txt"));
+  const auto exePath = fakeInstall.filePath(QStringLiteral("wkhtmltopdf.exe"));
+  const QByteArray fakeScript =
+      QStringLiteral(
+          "param([string]$Source, [string]$Util, [string]$InstallDir, [switch]$NoPause)\n"
+          "[IO.File]::WriteAllText('%1', $Source + '|' + $Util)\n"
+          "if ($env:VNOTE_TEST_DELAY_MS) { Start-Sleep -Milliseconds "
+          "([int]$env:VNOTE_TEST_DELAY_MS) }\n"
+          "[IO.File]::WriteAllText((Join-Path $InstallDir 'wkhtmltopdf.exe'), 'fake-exe')\n"
+          "exit 0\n")
+          .arg(QDir::toNativeSeparators(sourceRecordPath))
+          .toUtf8();
+  QVERIFY(writeBytes(scriptPath, fakeScript));
+
+  QVERIFY(openDialog(context()));
+  QVERIFY(selectFormat(ExportFormat::PDF));
+  auto *useCheck = control<QCheckBox>("useWkhtmltopdfCheck");
+  auto *pathEdit = control<QLineEdit>("wkhtmltopdfExePathEdit");
+  auto *downloadBtn = control<QPushButton>("downloadWkhtmltopdfButton");
+  QVERIFY(downloadBtn);
+  QCOMPARE(downloadBtn->text(), QStringLiteral("Download"));
+
+  useCheck->setChecked(false);
+  QVERIFY(!downloadBtn->isEnabled());
+  useCheck->setChecked(true);
+  QVERIFY(downloadBtn->isEnabled());
+
+  // 1. FailedToStart error clears busy state, logs error, and allows retry.
+  ExportController::setWkhtmltopdfDownloadTestOverrides(
+      m_services, fakeInstall.path(),
+      fakeInstall.filePath(QStringLiteral("missing-powershell.exe")), false);
+  downloadBtn->click();
+  QTRY_VERIFY_WITH_TIMEOUT(downloadBtn->isEnabled(), 5000);
+  QVERIFY(logs().contains(QStringLiteral("Failed to start Windows PowerShell")));
+
+  // 2. Successful download respects configured source ("github") and populates path edit.
+  m_config->getCoreConfig().setUpdateSource(QStringLiteral("github"));
+  ExportController::setWkhtmltopdfDownloadTestOverrides(m_services, fakeInstall.path(), QString(),
+                                                        false);
+  downloadBtn->click();
+  QTRY_COMPARE_WITH_TIMEOUT(pathEdit->text(), QDir::toNativeSeparators(exePath), 15000);
+  QVERIFY(downloadBtn->isEnabled());
+  QCOMPARE(QString::fromUtf8(readBytes(sourceRecordPath)).trimmed(),
+           QStringLiteral("github|wkhtmltopdf"));
+
+  // 3. Closing and reopening dialog while a download is in-flight preserves the download,
+  //    keeps the Download button disabled until completion, and populates the reopened dialog.
+  QFile::remove(exePath);
+  QFile::remove(sourceRecordPath);
+  m_config->getCoreConfig().setUpdateSource(QStringLiteral("gitee"));
+  qputenv("VNOTE_TEST_DELAY_MS", "1500");
+  const auto clearDelay = qScopeGuard([] { qunsetenv("VNOTE_TEST_DELAY_MS"); });
+  pathEdit->clear();
+  downloadBtn->click();
+  QVERIFY(!downloadBtn->isEnabled());
+  m_dialog.reset();
+
+  QVERIFY(openDialog(context()));
+  QVERIFY(selectFormat(ExportFormat::PDF));
+  control<QCheckBox>("useWkhtmltopdfCheck")->setChecked(true);
+  auto *reopenedBtn = control<QPushButton>("downloadWkhtmltopdfButton");
+  auto *reopenedEdit = control<QLineEdit>("wkhtmltopdfExePathEdit");
+  QVERIFY(!reopenedBtn->isEnabled());
+  QTRY_COMPARE_WITH_TIMEOUT(reopenedEdit->text(), QDir::toNativeSeparators(exePath), 15000);
+  QVERIFY(reopenedBtn->isEnabled());
+  QCOMPARE(QString::fromUtf8(readBytes(sourceRecordPath)).trimmed(),
+           QStringLiteral("gitee|wkhtmltopdf"));
+
+  // 4. Download completing after the dialog has finished (before deferred destruction)
+  //    must not be consumed by the closed dialog and must populate the next reopened dialog.
+  QFile::remove(exePath);
+  reopenedEdit->clear();
+  qunsetenv("VNOTE_TEST_DELAY_MS");
+  reopenedBtn->click();
+  m_dialog->reject();
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(exePath).isFile(), 15000);
+  ExportController probeController(m_services);
+  QTRY_VERIFY_WITH_TIMEOUT(!probeController.isDownloadingWkhtmltopdf(), 15000);
+  m_dialog.reset();
+
+  QVERIFY(openDialog(context()));
+  QVERIFY(selectFormat(ExportFormat::PDF));
+  QCOMPARE(control<QLineEdit>("wkhtmltopdfExePathEdit")->text(), QDir::toNativeSeparators(exePath));
+}
+#endif
 
 int main(int argc, char **argv) {
   // Every vxcore test-mode path and Qt/WebEngine profile belongs to this process.

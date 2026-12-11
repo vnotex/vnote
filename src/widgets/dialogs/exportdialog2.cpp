@@ -83,6 +83,10 @@ constexpr const char *kUseMimeHtmlFormatCheckName = "useMimeHtmlFormatCheck";
 constexpr const char *kScrollableCheckName = "scrollableCheck";
 constexpr const char *kAddTableOfContentsCheckName = "addTableOfContentsCheck";
 constexpr const char *kWkhtmltopdfExePathEditName = "wkhtmltopdfExePathEdit";
+#ifdef Q_OS_WIN
+constexpr const char *kWkhtmltopdfExePathRowName = "wkhtmltopdfExePathRow";
+constexpr const char *kDownloadWkhtmltopdfButtonName = "downloadWkhtmltopdfButton";
+#endif
 constexpr const char *kWkhtmltopdfArgsEditName = "wkhtmltopdfArgsEdit";
 constexpr const char *kCustomSchemeComboName = "customSchemeCombo";
 constexpr const char *kCustomSchemeMenuButtonName = "customSchemeMenuButton";
@@ -308,11 +312,12 @@ ExportDialog2::ExportDialog2(ServiceLocator &p_services, const ExportContext &p_
     : ScrollDialog(p_parent), m_services(p_services), m_context(p_context),
       m_rendererFactory(p_services) {
   registerBuiltinExportRenderers(m_rendererFactory);
-  m_controller = new ExportController(m_services, this);
+  m_controller = new ExportController(m_services, this, this);
 
   setupUI();
 
   connect(this, &QDialog::finished, this, [this](int) {
+    m_finished = true;
     saveConfig();
     m_controller->stop();
   });
@@ -321,6 +326,18 @@ ExportDialog2::ExportDialog2(ServiceLocator &p_services, const ExportContext &p_
   connect(m_controller, &ExportController::progressUpdated, this,
           &ExportDialog2::onProgressUpdated);
   connect(m_controller, &ExportController::logRequested, this, &ExportDialog2::onLogRequested);
+#ifdef Q_OS_WIN
+  connect(m_controller, &ExportController::wkhtmltopdfDownloadStateChanged, this,
+          [this](bool) { updatePdfWidgetsByWkhtmltopdf(); });
+  connect(m_controller, &ExportController::wkhtmltopdfDownloaded, this,
+          [this](const QString &p_exePath) {
+            if (m_finished) {
+              return;
+            }
+            (void)m_controller->takePendingDownloadedWkhtmltopdfPath();
+            m_wkhtmltopdfExePathEdit->setText(p_exePath);
+          });
+#endif
 
   loadConfig();
   m_sourceCombo->setFocus();
@@ -583,9 +600,29 @@ void ExportDialog2::setupUI() {
     m_useWkhtmltopdfCheck->setObjectName(QLatin1String(kUseWkhtmltopdfCheckName));
     layout->addRow(m_useWkhtmltopdfCheck);
 
+#ifdef Q_OS_WIN
+    m_wkhtmltopdfExePathRow = new QWidget(page);
+    m_wkhtmltopdfExePathRow->setObjectName(QLatin1String(kWkhtmltopdfExePathRowName));
+    auto *wkhtmltopdfPathLayout = new QHBoxLayout(m_wkhtmltopdfExePathRow);
+    wkhtmltopdfPathLayout->setContentsMargins(0, 0, 0, 0);
+    m_wkhtmltopdfExePathEdit = WidgetsFactory::createLineEdit(m_wkhtmltopdfExePathRow);
+    m_wkhtmltopdfExePathEdit->setObjectName(QLatin1String(kWkhtmltopdfExePathEditName));
+    wkhtmltopdfPathLayout->addWidget(m_wkhtmltopdfExePathEdit, 1);
+    m_downloadWkhtmltopdfBtn = new QPushButton(tr("Download"), m_wkhtmltopdfExePathRow);
+    m_downloadWkhtmltopdfBtn->setObjectName(QLatin1String(kDownloadWkhtmltopdfButtonName));
+    m_downloadWkhtmltopdfBtn->setToolTip(tr("Download and extract wkhtmltopdf next to VNote"));
+    wkhtmltopdfPathLayout->addWidget(m_downloadWkhtmltopdfBtn);
+    connect(m_downloadWkhtmltopdfBtn, &QPushButton::clicked, this,
+            [this]() { m_controller->downloadWkhtmltopdf(); });
+    layout->addRow(tr("Wkhtmltopdf path"), m_wkhtmltopdfExePathRow);
+    if (auto *pathLabel = qobject_cast<QLabel *>(layout->labelForField(m_wkhtmltopdfExePathRow))) {
+      pathLabel->setBuddy(m_wkhtmltopdfExePathEdit);
+    }
+#else
     m_wkhtmltopdfExePathEdit = WidgetsFactory::createLineEdit(page);
     m_wkhtmltopdfExePathEdit->setObjectName(QLatin1String(kWkhtmltopdfExePathEditName));
     layout->addRow(tr("Wkhtmltopdf path"), m_wkhtmltopdfExePathEdit);
+#endif
 
     m_wkhtmltopdfArgsEdit = WidgetsFactory::createLineEdit(page);
     m_wkhtmltopdfArgsEdit->setObjectName(QLatin1String(kWkhtmltopdfArgsEditName));
@@ -626,13 +663,20 @@ void ExportDialog2::setupUI() {
     // still introduced by a fully enabled label.
     m_wkhtmltopdfLabels.clear();
     for (auto *field :
+#ifdef Q_OS_WIN
+         {
+           static_cast<QWidget *>(m_wkhtmltopdfExePathRow),
+#else
          {static_cast<QWidget *>(m_wkhtmltopdfExePathEdit),
-          static_cast<QWidget *>(m_wkhtmltopdfArgsEdit),
-          static_cast<QWidget *>(m_pdfHeaderLeftEdit),
-          static_cast<QWidget *>(m_pdfHeaderCenterEdit),
-          static_cast<QWidget *>(m_pdfHeaderRightEdit), static_cast<QWidget *>(m_pdfFooterLeftEdit),
-          static_cast<QWidget *>(m_pdfFooterCenterEdit),
-          static_cast<QWidget *>(m_pdfFooterRightEdit)}) {
+#endif
+               static_cast<QWidget *>(m_wkhtmltopdfArgsEdit),
+               static_cast<QWidget *>(m_pdfHeaderLeftEdit),
+               static_cast<QWidget *>(m_pdfHeaderCenterEdit),
+               static_cast<QWidget *>(m_pdfHeaderRightEdit),
+               static_cast<QWidget *>(m_pdfFooterLeftEdit),
+               static_cast<QWidget *>(m_pdfFooterCenterEdit),
+               static_cast<QWidget *>(m_pdfFooterRightEdit)
+         }) {
       if (auto *label = layout->labelForField(field)) {
         m_wkhtmltopdfLabels.append(label);
       }
@@ -843,6 +887,12 @@ void ExportDialog2::loadConfig() {
 
   refreshCustomSchemes(option.m_customExport);
   restoreFields(option);
+#ifdef Q_OS_WIN
+  const auto downloadedPath = m_controller->takePendingDownloadedWkhtmltopdfPath();
+  if (!downloadedPath.isEmpty() && QFileInfo(downloadedPath).isFile()) {
+    m_wkhtmltopdfExePathEdit->setText(downloadedPath);
+  }
+#endif
 
   const int presetIdx = m_sourceCombo->findData(static_cast<int>(m_context.presetSource));
   if (presetIdx >= 0 && m_sourceCombo->model()
@@ -1259,6 +1309,11 @@ void ExportDialog2::onLogRequested(const QString &p_log) {
 void ExportDialog2::updatePdfWidgetsByWkhtmltopdf() {
   const bool enabled = m_useWkhtmltopdfCheck->isChecked();
   m_wkhtmltopdfExePathEdit->setEnabled(enabled);
+#ifdef Q_OS_WIN
+  if (m_downloadWkhtmltopdfBtn) {
+    m_downloadWkhtmltopdfBtn->setEnabled(enabled && !m_controller->isDownloadingWkhtmltopdf());
+  }
+#endif
   m_wkhtmltopdfArgsEdit->setEnabled(enabled);
   m_pdfHeaderLeftEdit->setEnabled(enabled);
   m_pdfHeaderCenterEdit->setEnabled(enabled);
@@ -1395,8 +1450,20 @@ void ExportDialog2::updateOptionVisibility() {
   const bool wkhtmltopdf = pdf && groups.testFlag(ExportOptionGroup::Wkhtmltopdf);
   m_pdfLayout->setRowVisible(m_useWkhtmltopdfCheck, wkhtmltopdf);
   for (auto *field :
-       {m_wkhtmltopdfExePathEdit, m_wkhtmltopdfArgsEdit, m_pdfHeaderLeftEdit, m_pdfHeaderCenterEdit,
-        m_pdfHeaderRightEdit, m_pdfFooterLeftEdit, m_pdfFooterCenterEdit, m_pdfFooterRightEdit}) {
+#ifdef Q_OS_WIN
+       {
+         static_cast<QWidget *>(m_wkhtmltopdfExePathRow),
+#else
+       {static_cast<QWidget *>(m_wkhtmltopdfExePathEdit),
+#endif
+             static_cast<QWidget *>(m_wkhtmltopdfArgsEdit),
+             static_cast<QWidget *>(m_pdfHeaderLeftEdit),
+             static_cast<QWidget *>(m_pdfHeaderCenterEdit),
+             static_cast<QWidget *>(m_pdfHeaderRightEdit),
+             static_cast<QWidget *>(m_pdfFooterLeftEdit),
+             static_cast<QWidget *>(m_pdfFooterCenterEdit),
+             static_cast<QWidget *>(m_pdfFooterRightEdit)
+       }) {
     m_pdfLayout->setRowVisible(field, wkhtmltopdf);
   }
   m_pdfAllInOneAvailable = batch && allHtmlPdf && m_useWkhtmltopdfCheck->isChecked();
