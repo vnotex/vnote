@@ -348,6 +348,9 @@ void OpenNotebookController::cloneAndOpen(const CloneAndOpenInput &p_input) {
   configObj[QLatin1String(vxcore::kJsonKeyBackend)] = settings.m_backend;
   configObj[QLatin1String(vxcore::kJsonKeyRemoteUrl)] = settings.m_remoteUrl;
   configObj[QLatin1String(vxcore::kJsonKeyAutoSyncEnabled)] = p_input.autoSyncEnabled;
+  if (settings.m_ignoreTlsErrors) {
+    configObj[QLatin1String(vxcore::kJsonKeyIgnoreTlsErrors)] = true;
+  }
   const QString configJson =
       QString::fromUtf8(QJsonDocument(configObj).toJson(QJsonDocument::Compact));
   const QString credentialsJson =

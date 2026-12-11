@@ -123,6 +123,14 @@ QString vnotex::validateSyncSettings(const SyncSettings &p_settings, bool p_requ
         "SyncSettings", "WebDAV requires an absolute HTTP or HTTPS collection URL with a host and "
                         "a safe path, without user information, query, or fragment.");
   }
+  if (p_settings.m_takeoverRemoteContent && p_settings.m_backend != QLatin1String("webdav")) {
+    return QCoreApplication::translate(
+        "SyncSettings", "Taking over an existing remote collection is only supported for WebDAV.");
+  }
+  if (p_settings.m_ignoreTlsErrors && p_settings.m_backend != QLatin1String("webdav")) {
+    return QCoreApplication::translate(
+        "SyncSettings", "Ignoring TLS certificate errors is only supported for WebDAV.");
+  }
 
   const auto &credentials = p_settings.m_credentials;
   const bool hasCredentials = !credentials.m_backend.isEmpty() ||

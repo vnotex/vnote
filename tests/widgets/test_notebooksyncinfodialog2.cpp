@@ -2,6 +2,7 @@
 // enable failure, and Git username reconfiguration without losing local history.
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -45,6 +46,7 @@ private slots:
   void testExistingBackendSelectionAndRawProtection();
 
   void testFailedBootstrapLeavesNotebookAndDialogIntact();
+  void testWebDavTakeoverAndTlsCheckBoxStateAndValidationOrder();
 };
 
 void TestNotebookSyncInfoDialog2::initTestCase() {
@@ -455,6 +457,103 @@ void TestNotebookSyncInfoDialog2::testFailedBootstrapLeavesNotebookAndDialogInta
     QCOMPARE(secret->text(), QStringLiteral("app-password")); // Retry retains user input.
     sync.shutdown();
     QVERIFY(notebooks.closeNotebook(id));
+  }
+  vxcore_context_destroy(context);
+}
+
+void TestNotebookSyncInfoDialog2::testWebDavTakeoverAndTlsCheckBoxStateAndValidationOrder() {
+  VxCoreContextHandle context = nullptr;
+  QCOMPARE(vxcore_context_create("{}", &context), VXCORE_OK);
+  {
+    ServiceLocator services;
+    NotebookCoreService notebooks(context);
+    services.registerService<NotebookCoreService>(&notebooks);
+    SyncService sync(services);
+    services.registerService<SyncService>(&sync);
+    TempDirFixture temp;
+    QVERIFY(temp.isValid());
+    const auto root = temp.createDir("webdav-checkbox-state");
+    const auto id = notebooks.createNotebook(
+        root, QStringLiteral(R"({"name":"WebDAV State","syncBackend":"webdav"})"),
+        NotebookType::Bundled);
+    QVERIFY(!id.isEmpty());
+
+    NotebookSyncInfoDialog2 dialog(services, id);
+    dialog.show();
+    auto *takeover = dialog.findChild<QCheckBox *>(QStringLiteral("takeoverRemoteCheckBox"));
+    auto *ignoreTls = dialog.findChild<QCheckBox *>(QStringLiteral("ignoreTlsErrorsCheckBox"));
+    auto *url = dialog.findChild<QLineEdit *>(QStringLiteral("remoteUrlEdit"));
+    auto *ok = dialog.findChild<QPushButton *>(QStringLiteral("okButton"));
+    auto *reset = dialog.findChild<QPushButton *>(QStringLiteral("resetButton"));
+    QVERIFY(takeover && ignoreTls && url && ok && reset);
+
+    // Before setBootstrapMode(true), takeover is hidden even though saved backend is webdav.
+    QVERIFY(!takeover->isVisible());
+    QVERIFY(ignoreTls->isVisible());
+
+    // Calling setBootstrapMode(true) after construction must reveal takeoverCheckBox.
+    dialog.setBootstrapMode(true);
+    QVERIFY(takeover->isVisible());
+    QVERIFY(takeover->isEnabled());
+
+    // Validation (including missing bootstrap credentials) must run BEFORE confirmation modals.
+    url->setText(QStringLiteral("https://example.com/dav/notes/"));
+    takeover->setChecked(true);
+    ignoreTls->setChecked(true);
+    bool sawModal = false;
+    QTimer modalWatcher;
+    connect(&modalWatcher, &QTimer::timeout, this, [&]() {
+      if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+        sawModal = true;
+        box->reject();
+      }
+    });
+    modalWatcher.start(10);
+    ok->click();
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+    modalWatcher.stop();
+    QVERIFY2(!sawModal, "Invalid/incomplete bootstrap input must fail validation before modals");
+    QVERIFY(dialog.isVisible());
+
+    // Reset must restore ignoreTlsErrorsCheckBox and clear takeoverRemoteCheckBox.
+    dialog.setBootstrapMode(false);
+    QVERIFY(!takeover->isVisible());
+    QVERIFY(!takeover->isChecked());
+    ignoreTls->setChecked(true);
+    QVERIFY(dialog.changesPending());
+    reset->click();
+    QVERIFY(!ignoreTls->isChecked());
+    QVERIFY(!dialog.changesPending());
+
+    // Raw notebooks must never expose takeover or ignoreTlsErrors even in bootstrap mode.
+    const auto rawRoot = temp.createDir("raw-webdav-check");
+    const auto rawId =
+        notebooks.createNotebook(rawRoot, QStringLiteral(R"({"name":"Raw"})"), NotebookType::Raw);
+    QVERIFY(!rawId.isEmpty());
+    QTimer dismissRawError;
+    connect(&dismissRawError, &QTimer::timeout, this, []() {
+      if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+        if (auto *button = box->button(QMessageBox::Ok)) {
+          button->click();
+        }
+      }
+    });
+    dismissRawError.start(10);
+    NotebookSyncInfoDialog2 rawDialog(services, rawId);
+    dismissRawError.stop();
+    rawDialog.setBootstrapMode(true);
+    rawDialog.setBackend(QStringLiteral("webdav"));
+    rawDialog.show();
+    auto *rawTakeover = rawDialog.findChild<QCheckBox *>(QStringLiteral("takeoverRemoteCheckBox"));
+    auto *rawIgnoreTls =
+        rawDialog.findChild<QCheckBox *>(QStringLiteral("ignoreTlsErrorsCheckBox"));
+    QVERIFY(rawTakeover && rawIgnoreTls);
+    QVERIFY(!rawTakeover->isVisible());
+    QVERIFY(!rawIgnoreTls->isVisible());
+
+    sync.shutdown();
+    QVERIFY(notebooks.closeNotebook(id));
+    QVERIFY(notebooks.closeNotebook(rawId));
   }
   vxcore_context_destroy(context);
 }

@@ -1,6 +1,7 @@
 #include "opennotebookdialog2.h"
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -9,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
@@ -38,6 +40,7 @@ const char *const kGitUsernameEditName = "gitUsernameEdit";
 const char *const kBackendComboName = "syncBackendCombo";
 const char *const kManagedStorageHintName = "managedStorageHint";
 const char *const kWebdavUsernameEditName = "webdavUsernameEdit";
+const char *const kIgnoreTlsErrorsCheckBoxName = "ignoreTlsErrorsCheckBox";
 const char *const kRemoteDestInputName = "remoteDestInput";
 const char *const kProgressBarName = "openNotebookProgressBar";
 const char *const kOpenButtonName = "openButton";
@@ -248,6 +251,14 @@ void OpenNotebookDialog2::setupRemotePage(QWidget *p_page) {
   m_secretLabel = new QLabel(tr("Personal Access Token"), p_page);
   layout->addRow(m_secretLabel, m_remotePatEdit);
 
+  m_ignoreTlsErrorsCheckBox =
+      new QCheckBox(tr("Ignore TLS certificate errors (including revocation)"), p_page);
+  m_ignoreTlsErrorsCheckBox->setObjectName(QLatin1String(kIgnoreTlsErrorsCheckBoxName));
+  m_ignoreTlsErrorsCheckBox->setToolTip(
+      tr("Insecure: skip certificate chain, hostname and revocation checks. Only use this with "
+         "a trusted WebDAV server whose certificate cannot be validated"));
+  layout->addRow(m_ignoreTlsErrorsCheckBox);
+
   // The owned staging directory is renamed into a destination that must not exist.
   m_remoteDestInput = new LocationInputWithBrowseButton(p_page);
   m_remoteDestInput->setObjectName(QLatin1String(kRemoteDestInputName));
@@ -289,6 +300,7 @@ SyncSettings OpenNotebookDialog2::enteredSettings() const {
   if (isPasswordSyncBackend(settings.m_backend)) {
     settings.m_credentials.m_username = m_webdavUsernameEdit->text();
   }
+  settings.m_ignoreTlsErrors = m_ignoreTlsErrorsCheckBox && m_ignoreTlsErrorsCheckBox->isChecked();
   return settings;
 }
 
@@ -327,6 +339,14 @@ void OpenNotebookDialog2::refreshBackendFields() {
   m_remoteUsernameEdit->setVisible(!passwordBackend);
   m_webdavUsernameLabel->setVisible(passwordBackend);
   m_webdavUsernameEdit->setVisible(passwordBackend);
+  const bool webdav = backend == QLatin1String("webdav");
+  if (m_ignoreTlsErrorsCheckBox) {
+    m_ignoreTlsErrorsCheckBox->setVisible(webdav);
+    m_ignoreTlsErrorsCheckBox->setEnabled(webdav && !m_cloneInProgress);
+    if (!webdav) {
+      m_ignoreTlsErrorsCheckBox->setChecked(false);
+    }
+  }
 }
 
 OpenNotebookDialog2::Mode OpenNotebookDialog2::currentMode() const {
@@ -510,6 +530,17 @@ void OpenNotebookDialog2::handleRemoteOpen() {
   input.syncSettings = enteredSettings();
   input.finalDestDir = m_remoteDestInput ? m_remoteDestInput->text().trimmed() : QString();
   // autoSyncEnabled keeps the controller input's default.
+  if (input.syncSettings.m_ignoreTlsErrors) {
+    const auto answer = QMessageBox::warning(
+        this, tr("Insecure TLS option"),
+        tr("This disables certificate chain, hostname and revocation verification for the "
+           "WebDAV connection. An attacker could impersonate the server and read or modify "
+           "your notes. Only continue if you trust the server and network.\n\nContinue?"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+      return;
+    }
+  }
 
   // Disable inputs so the user cannot mutate them mid-clone. The Cancel
   // button stays ENABLED so the user can abort the in-flight clone (the
@@ -550,6 +581,10 @@ void OpenNotebookDialog2::setRemoteInputsEnabled(bool p_enabled) {
                       m_remoteUrlEdit->text().startsWith(QLatin1String("https://"))));
   if (m_remoteDestInput)
     m_remoteDestInput->setEnabled(p_enabled);
+  if (m_ignoreTlsErrorsCheckBox) {
+    const bool webdav = m_backendCombo->currentData().toString() == QLatin1String("webdav");
+    m_ignoreTlsErrorsCheckBox->setEnabled(p_enabled && webdav);
+  }
 }
 
 void OpenNotebookDialog2::onCloneProgressUpdated(int p_current, int p_total,

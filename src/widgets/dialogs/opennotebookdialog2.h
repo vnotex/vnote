@@ -7,6 +7,7 @@
 #include <QString>
 
 class QButtonGroup;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -167,6 +168,7 @@ private:
   QLineEdit *m_remoteUrlEdit = nullptr;
   QLineEdit *m_remotePatEdit = nullptr;
   QLineEdit *m_remoteUsernameEdit = nullptr;
+  QCheckBox *m_ignoreTlsErrorsCheckBox = nullptr;
   LocationInputWithBrowseButton *m_remoteDestInput = nullptr;
 
   // Bottom progress (hidden by default; shown during a remote clone).

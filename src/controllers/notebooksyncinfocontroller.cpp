@@ -526,6 +526,7 @@ void NotebookSyncInfoController::startApply(const SyncSettings &p_settings, bool
   SyncSettings current;
   current.m_backend = configuredBackend;
   current.m_remoteUrl = remoteUrl();
+  current.m_ignoreTlsErrors = ignoreTlsErrors();
   if (isSupportedSyncBackend(current.m_backend) && !current.m_remoteUrl.isEmpty()) {
     bindings.append(current);
   }
@@ -566,7 +567,8 @@ void NotebookSyncInfoController::startApply(const SyncSettings &p_settings, bool
     }
     if (!p_bootstrap && sync->isSyncRegistered(m_notebookId) &&
         current.m_backend == resolved.m_backend &&
-        canonicalSyncRemoteUrl(current) == resolved.m_remoteUrl) {
+        canonicalSyncRemoteUrl(current) == resolved.m_remoteUrl &&
+        current.m_ignoreTlsErrors == resolved.m_ignoreTlsErrors) {
       auto connection = std::make_shared<QMetaObject::Connection>();
       *connection =
           connect(sync, &SyncService::credentialsSetFinished, this,

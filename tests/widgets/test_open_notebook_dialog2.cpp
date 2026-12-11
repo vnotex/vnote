@@ -21,6 +21,7 @@
 
 #include <QApplication>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -129,6 +130,7 @@ private slots:
   void testDispatchRejectsMissingAndWhitespaceOnly();
   void testDispatchAcceptsTextVerbatim();
   void testDispatchWithoutCallbackIsRefused();
+  void testIgnoreTlsErrorsCheckBoxVisibleOnlyForWebDav();
 
 private:
   // Build a ServiceLocator with a real NotebookCoreService bound to the shared
@@ -558,7 +560,7 @@ void TestOpenNotebookDialog2::testHttpUsernameEditableAfterCloneFailure() {
   failure.success = false;
   failure.errorMessage = QStringLiteral("fixture clone failure");
   QVERIFY(QMetaObject::invokeMethod(&dialog, "onCloneFinished", Qt::DirectConnection,
-                                   Q_ARG(CloneAndOpenResult, failure)));
+                                    Q_ARG(CloneAndOpenResult, failure)));
   QVERIFY(urlEdit->isEnabled());
   QVERIFY(patEdit->isEnabled());
   QVERIFY(usernameEdit->isEnabled());
@@ -1402,6 +1404,34 @@ void TestOpenNotebookDialog2::testDispatchWithoutCallbackIsRefused() {
 
   QVERIFY(!accepted);
   QVERIFY(!error.isEmpty());
+}
+
+void TestOpenNotebookDialog2::testIgnoreTlsErrorsCheckBoxVisibleOnlyForWebDav() {
+  ServiceLocator services;
+  NotebookCoreService *svc = nullptr;
+  buildServices(services, svc);
+  const auto cleanup = qScopeGuard([&]() { delete svc; });
+  OpenNotebookDialog2 dialog(services);
+  dialog.show();
+  auto *remoteRadio = dialog.findChild<QRadioButton *>(QStringLiteral("remoteModeRadio"));
+  auto *backend = dialog.findChild<QComboBox *>(QStringLiteral("syncBackendCombo"));
+  auto *ignoreTls = dialog.findChild<QCheckBox *>(QStringLiteral("ignoreTlsErrorsCheckBox"));
+  QVERIFY(remoteRadio && backend && ignoreTls);
+  remoteRadio->setChecked(true);
+
+  backend->setCurrentIndex(backend->findData(QStringLiteral("git")));
+  QVERIFY(!ignoreTls->isVisible());
+  QVERIFY(!ignoreTls->isChecked());
+
+  backend->setCurrentIndex(backend->findData(QStringLiteral("webdav")));
+  QVERIFY(ignoreTls->isVisible());
+  QVERIFY(ignoreTls->isEnabled());
+  ignoreTls->setChecked(true);
+  QVERIFY(ignoreTls->isChecked());
+
+  backend->setCurrentIndex(backend->findData(QStringLiteral("jianguoyun")));
+  QVERIFY(!ignoreTls->isVisible());
+  QVERIFY(!ignoreTls->isChecked());
 }
 
 } // namespace tests

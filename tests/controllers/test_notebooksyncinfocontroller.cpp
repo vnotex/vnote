@@ -192,6 +192,7 @@ private slots:
   void mismatchedStoredCredentialsFailBeforeEnable();
   void pendingRecoveryAndQueuedWorkBlockRetirement_data();
   void pendingRecoveryAndQueuedWorkBlockRetirement();
+  void validateSyncSettingsRejectsWebDavOnlyFlagsForOtherBackends();
 
   // W3.T3 — URL-change-on-S5 atomic disable+re-enable flow. Closes bug B4
   // (URL change leaves runtime stale or causes silent split-brain push).
@@ -1703,6 +1704,39 @@ void TestNotebookSyncInfoController::mismatchedStoredCredentialsFailBeforeEnable
   QCOMPARE(fixture.notebooks->getNotebookConfig(fixture.id), config);
   QCOMPARE(RetirementFixture::bytes(fixture.statePath), fixture.stateBytes);
   QVERIFY(!fixture.sync->isSyncRegistered(fixture.id));
+}
+
+void TestNotebookSyncInfoController::validateSyncSettingsRejectsWebDavOnlyFlagsForOtherBackends() {
+  SyncSettings gitTakeover;
+  gitTakeover.m_backend = QStringLiteral("git");
+  gitTakeover.m_remoteUrl = QStringLiteral("https://example.com/repo.git");
+  gitTakeover.m_takeoverRemoteContent = true;
+  QVERIFY(!validateSyncSettings(gitTakeover, false).isEmpty());
+
+  SyncSettings gitTls;
+  gitTls.m_backend = QStringLiteral("git");
+  gitTls.m_remoteUrl = QStringLiteral("https://example.com/repo.git");
+  gitTls.m_ignoreTlsErrors = true;
+  QVERIFY(!validateSyncSettings(gitTls, false).isEmpty());
+
+  SyncSettings jgyTakeover;
+  jgyTakeover.m_backend = QStringLiteral("jianguoyun");
+  jgyTakeover.m_remoteUrl = QStringLiteral("https://dav.jianguoyun.com/dav/notes/");
+  jgyTakeover.m_takeoverRemoteContent = true;
+  QVERIFY(!validateSyncSettings(jgyTakeover, false).isEmpty());
+
+  SyncSettings jgyTls;
+  jgyTls.m_backend = QStringLiteral("jianguoyun");
+  jgyTls.m_remoteUrl = QStringLiteral("https://dav.jianguoyun.com/dav/notes/");
+  jgyTls.m_ignoreTlsErrors = true;
+  QVERIFY(!validateSyncSettings(jgyTls, false).isEmpty());
+
+  SyncSettings webdavBoth;
+  webdavBoth.m_backend = QStringLiteral("webdav");
+  webdavBoth.m_remoteUrl = QStringLiteral("https://example.com/dav/notes/");
+  webdavBoth.m_takeoverRemoteContent = true;
+  webdavBoth.m_ignoreTlsErrors = true;
+  QVERIFY(validateSyncSettings(webdavBoth, false).isEmpty());
 }
 
 } // namespace tests

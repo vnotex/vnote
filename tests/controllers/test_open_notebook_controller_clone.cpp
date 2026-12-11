@@ -48,6 +48,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
@@ -57,6 +58,7 @@
 #include <curl/curl.h>
 #include <stdexcept>
 
+#include <controllers/notebooksyncinfocontroller.h>
 #include <controllers/opennotebookcontroller.h>
 #include <core/servicelocator.h>
 #include <core/services/notebookcoreservice.h>
@@ -139,6 +141,8 @@ private slots:
   void testCloneFailureRollback();
   void testCancellationRemovesOnlyOwnedStaging();
   void testWebDavAnonymousCloneUsesEmptyOwnedStaging();
+  void testWebDavCloneWithIgnoreTlsErrorsSucceedsWithoutCa();
+  void testToggleIgnoreTlsErrorsOnRegisteredWebDavNotebook();
 
 private:
   // Initialize a bare git repo at p_bareRepoPath and seed it with a VNote
@@ -722,6 +726,148 @@ void TestOpenNotebookControllerClone::testWebDavAnonymousCloneUsesEmptyOwnedStag
             method == QLatin1String("OPTIONS"));
   }
   notebooks->closeNotebook(remoteId);
+}
+
+void TestOpenNotebookControllerClone::testWebDavCloneWithIgnoreTlsErrorsSucceedsWithoutCa() {
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  QVERIFY(notebooks != nullptr);
+  QTemporaryDir localTemp;
+  QVERIFY(localTemp.isValid());
+  const auto sourceDir = localTemp.filePath(QStringLiteral("source"));
+  const auto sourceId = notebooks->createNotebook(
+      sourceDir, QStringLiteral(R"({"name":"TLS Bypass Clone"})"), NotebookType::Bundled);
+  QVERIFY(!sourceId.isEmpty());
+  QFile folder(QDir(sourceDir).filePath(QStringLiteral("vx_notebook/contents/vx.json")));
+  QVERIFY(folder.open(QIODevice::ReadOnly));
+  const auto folderBytes = folder.readAll();
+  folder.close();
+  auto remoteConfig = notebooks->getNotebookConfig(sourceId);
+  notebooks->closeNotebook(sourceId);
+  const auto remoteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  remoteConfig[QStringLiteral("id")] = remoteId;
+  tlsControl({{QStringLiteral("action"), QStringLiteral("reset")}});
+  tlsControl({{QStringLiteral("action"), QStringLiteral("configure")},
+              {QStringLiteral("anonymous_read"), true}});
+  const auto put = [](const QString &path, const QByteArray &bytes) {
+    tlsControl({{QStringLiteral("action"), QStringLiteral("put")},
+                {QStringLiteral("path"), path},
+                {QStringLiteral("content_base64"), QString::fromLatin1(bytes.toBase64())},
+                {QStringLiteral("parents"), true}});
+  };
+  put(QStringLiteral("vx_notebook/config.json"),
+      QJsonDocument(remoteConfig).toJson(QJsonDocument::Compact));
+  put(QStringLiteral("vx_notebook/contents/vx.json"), folderBytes);
+
+  const QByteArray savedCa = qgetenv("VXCORE_WEBDAV_TEST_CA_FILE");
+  QVERIFY(!savedCa.isEmpty());
+  const auto restoreCa =
+      qScopeGuard([savedCa]() { qputenv("VXCORE_WEBDAV_TEST_CA_FILE", savedCa); });
+  qunsetenv("VXCORE_WEBDAV_TEST_CA_FILE");
+
+  // Without test CA, strict clone must fail.
+  {
+    CloneAndOpenInput strictInput;
+    strictInput.syncSettings.m_backend = QStringLiteral("webdav");
+    strictInput.syncSettings.m_remoteUrl = QString::fromUtf8(qgetenv("VXCORE_WEBDAV_TEST_URL"));
+    strictInput.syncSettings.m_ignoreTlsErrors = false;
+    strictInput.finalDestDir = localTemp.filePath(QStringLiteral("strict-download"));
+    OpenNotebookController controller(m_services);
+    QSignalSpy finished(&controller, &OpenNotebookController::cloneFinished);
+    controller.cloneAndOpen(strictInput);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 30000);
+    const auto result = finished.first().at(0).value<CloneAndOpenResult>();
+    QVERIFY(!result.success);
+  }
+
+  // With m_ignoreTlsErrors = true, clone forwards ignoreTlsErrors and persists syncIgnoreTlsErrors.
+  CloneAndOpenInput bypassInput;
+  bypassInput.syncSettings.m_backend = QStringLiteral("webdav");
+  bypassInput.syncSettings.m_remoteUrl = QString::fromUtf8(qgetenv("VXCORE_WEBDAV_TEST_URL"));
+  bypassInput.syncSettings.m_ignoreTlsErrors = true;
+  bypassInput.finalDestDir = localTemp.filePath(QStringLiteral("bypass-download"));
+  OpenNotebookController controller(m_services);
+  QSignalSpy finished(&controller, &OpenNotebookController::cloneFinished);
+  controller.cloneAndOpen(bypassInput);
+  QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 30000);
+  const auto result = finished.first().at(0).value<CloneAndOpenResult>();
+  QVERIFY2(result.success, qPrintable(result.errorMessage));
+  QCOMPARE(result.notebookId, remoteId);
+  const auto config = notebooks->getNotebookConfig(remoteId);
+  QVERIFY(config.value(QStringLiteral("syncIgnoreTlsErrors")).toBool());
+  notebooks->closeNotebook(remoteId);
+}
+
+void TestOpenNotebookControllerClone::testToggleIgnoreTlsErrorsOnRegisteredWebDavNotebook() {
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  auto *sync = m_services.get<SyncService>();
+  QVERIFY(notebooks && sync);
+  tlsControl({{QStringLiteral("action"), QStringLiteral("reset")}});
+  QTemporaryDir localTemp;
+  QVERIFY(localTemp.isValid());
+  const auto root = localTemp.filePath(QStringLiteral("toggle-tls"));
+  const auto id = notebooks->createNotebook(root, QStringLiteral(R"({"name":"Toggle TLS"})"),
+                                            NotebookType::Bundled);
+  QVERIFY(!id.isEmpty());
+
+  SyncSettings initial;
+  initial.m_backend = QStringLiteral("webdav");
+  initial.m_remoteUrl = QString::fromUtf8(qgetenv("VXCORE_WEBDAV_TEST_URL"));
+  initial.m_credentials.m_backend = QStringLiteral("webdav");
+  initial.m_credentials.m_username = QString::fromUtf8(qgetenv("VXCORE_WEBDAV_TEST_USERNAME"));
+  initial.m_credentials.m_secret = QString::fromUtf8(qgetenv("VXCORE_WEBDAV_TEST_PASSWORD"));
+  initial.m_ignoreTlsErrors = false;
+
+  NotebookSyncInfoController controller(m_services, id);
+  {
+    QSignalSpy applied(&controller, &NotebookSyncInfoController::applyComplete);
+    controller.bootstrapApply(initial);
+    QTRY_COMPARE_WITH_TIMEOUT(applied.count(), 1, 30000);
+    QVERIFY(applied.first().at(0).toBool());
+  }
+  QVERIFY(sync->isSyncRegistered(id));
+  QVERIFY(!controller.ignoreTlsErrors());
+
+  // Wait for initial sync triggered by bootstrapAndPersist to settle.
+  QTRY_VERIFY_WITH_TIMEOUT(!sync->isSyncInProgress(id), 30000);
+
+  // Toggle ignoreTlsErrors ON on the already-registered notebook (leaving secret empty to reuse).
+  const QByteArray savedCa = qgetenv("VXCORE_WEBDAV_TEST_CA_FILE");
+  const auto restoreCa =
+      qScopeGuard([savedCa]() { qputenv("VXCORE_WEBDAV_TEST_CA_FILE", savedCa); });
+  qunsetenv("VXCORE_WEBDAV_TEST_CA_FILE");
+  {
+    SyncSettings enableBypass;
+    enableBypass.m_backend = initial.m_backend;
+    enableBypass.m_remoteUrl = initial.m_remoteUrl;
+    enableBypass.m_credentials.m_backend = initial.m_backend;
+    enableBypass.m_ignoreTlsErrors = true;
+    QSignalSpy applied(&controller, &NotebookSyncInfoController::applyComplete);
+    controller.applyChanges(enableBypass);
+    QTRY_COMPARE_WITH_TIMEOUT(applied.count(), 1, 30000);
+    QVERIFY(applied.first().at(0).toBool());
+  }
+  QVERIFY(controller.ignoreTlsErrors());
+  QVERIFY(notebooks->getNotebookConfig(id).value(QStringLiteral("syncIgnoreTlsErrors")).toBool());
+  QTRY_VERIFY_WITH_TIMEOUT(!sync->isSyncInProgress(id), 30000);
+
+  // Restore CA and toggle ignoreTlsErrors back OFF on the registered notebook.
+  qputenv("VXCORE_WEBDAV_TEST_CA_FILE", savedCa);
+  {
+    SyncSettings disableBypass;
+    disableBypass.m_backend = initial.m_backend;
+    disableBypass.m_remoteUrl = initial.m_remoteUrl;
+    disableBypass.m_credentials = initial.m_credentials;
+    disableBypass.m_ignoreTlsErrors = false;
+    QSignalSpy applied(&controller, &NotebookSyncInfoController::applyComplete);
+    controller.applyChanges(disableBypass);
+    QTRY_COMPARE_WITH_TIMEOUT(applied.count(), 1, 30000);
+    QVERIFY(applied.first().at(0).toBool());
+  }
+  QVERIFY(!controller.ignoreTlsErrors());
+  QVERIFY(!notebooks->getNotebookConfig(id).value(QStringLiteral("syncIgnoreTlsErrors")).toBool());
+  QTRY_VERIFY_WITH_TIMEOUT(!sync->isSyncInProgress(id), 30000);
+
+  notebooks->closeNotebook(id);
 }
 
 } // namespace tests

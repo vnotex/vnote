@@ -1110,6 +1110,14 @@ Trust is remembered until you close this notebook.</source>
         <source>A password or app password is required to enable WebDAV sync.</source>
         <translation>启用 WebDAV 同步需要密码或应用密码。</translation>
     </message>
+    <message>
+        <source>Taking over an existing remote collection is only supported for WebDAV.</source>
+        <translation>接管现有远端集合仅支持 WebDAV。</translation>
+    </message>
+    <message>
+        <source>Ignoring TLS certificate errors is only supported for WebDAV.</source>
+        <translation>忽略 TLS 证书错误仅支持 WebDAV。</translation>
+    </message>
 </context>
 <context>
     <name>TodoDocument</name>
@@ -10838,6 +10846,26 @@ Continue?</source>
         <location line="+66"/>
         <source>Clone cancelled.</source>
         <translation>克隆已取消。</translation>
+    </message>
+    <message>
+        <source>Ignore TLS certificate errors (including revocation)</source>
+        <translation>忽略 TLS 证书错误（包括吊销检查）</translation>
+    </message>
+    <message>
+        <source>Insecure: skip certificate chain, hostname and revocation checks. Only use this with a trusted WebDAV server whose certificate cannot be validated</source>
+        <translation>不安全：跳过证书链、主机名和吊销检查。仅当 WebDAV 服务器可信但其证书无法验证时使用</translation>
+    </message>
+    <message>
+        <source>Insecure TLS option</source>
+        <translation>不安全的 TLS 选项</translation>
+    </message>
+    <message>
+        <source>This disables certificate chain, hostname and revocation verification for the WebDAV connection. An attacker could impersonate the server and read or modify your notes. Only continue if you trust the server and network.
+
+Continue?</source>
+        <translation>此操作将禁用 WebDAV 连接的证书链、主机名和吊销验证。攻击者可能冒充服务器并读取或修改你的笔记。仅当你信任该服务器和网络时继续。
+
+是否继续？</translation>
     </message>
 </context>
 <context>

@@ -385,6 +385,7 @@ add_qt_test(test_open_notebook_controller_clone
   SOURCES
     test_open_notebook_controller_clone.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/opennotebookcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/notebooksyncinfocontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/fileutils2.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/pathutils.cpp
     ${CMAKE_SOURCE_DIR}/src/core/error.cpp

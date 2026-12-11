@@ -248,8 +248,8 @@ void NotebookSyncInfoDialog2::setupUI() {
   formLayout->addRow(m_takeoverCheckBox);
   connect(m_takeoverCheckBox, &QCheckBox::toggled, this, &NotebookSyncInfoDialog2::onFieldEdited);
 
-  m_ignoreTlsErrorsCheckBox = new QCheckBox(
-      tr("Ignore TLS certificate errors (including revocation)"), centralWidget);
+  m_ignoreTlsErrorsCheckBox =
+      new QCheckBox(tr("Ignore TLS certificate errors (including revocation)"), centralWidget);
   m_ignoreTlsErrorsCheckBox->setObjectName(QLatin1String(kIgnoreTlsErrorsCheckBoxName));
   m_ignoreTlsErrorsCheckBox->setToolTip(
       tr("Insecure: skip certificate chain, hostname and revocation checks. Only use this with "
@@ -392,7 +392,7 @@ void NotebookSyncInfoDialog2::setBootstrapMode(bool p_enabled) {
     okBtn->setText(p_enabled ? tr("Bootstrap") : tr("OK"));
   }
 
-  refreshDirtyButtons();
+  refreshBackendFields();
 }
 
 void NotebookSyncInfoDialog2::setPreCreateNotebookName(const QString &p_name) {
@@ -415,8 +415,8 @@ bool NotebookSyncInfoDialog2::changesPending() const {
           m_backendCombo->currentData().toString() != m_lastAppliedBackend ||
           !m_patEdit->text().isEmpty() || !m_webdavUsernameEdit->text().isEmpty() ||
           (m_takeoverCheckBox && m_takeoverCheckBox->isChecked()) ||
-          (m_ignoreTlsErrorsCheckBox && m_ignoreTlsErrorsCheckBox->isChecked() !=
-                                            m_lastAppliedIgnoreTlsErrors));
+          (m_ignoreTlsErrorsCheckBox &&
+           m_ignoreTlsErrorsCheckBox->isChecked() != m_lastAppliedIgnoreTlsErrors));
 }
 
 void NotebookSyncInfoDialog2::onFieldEdited() { refreshDirtyButtons(); }
@@ -460,6 +460,22 @@ void NotebookSyncInfoDialog2::applySettings(bool p_closeOnSuccess) {
     return;
   }
   const auto settings = enteredSettings();
+  auto *syncSvc = m_services.get<SyncService>();
+  const bool bootstrap =
+      !m_preCreateMode &&
+      (m_bootstrapMode || !m_syncEnabled || (syncSvc && !syncSvc->isSyncRegistered(m_notebookId)));
+  auto error = validateSyncSettings(settings, m_preCreateMode);
+  if (error.isEmpty() && isPasswordSyncBackend(settings.m_backend) &&
+      !settings.m_credentials.m_username.isEmpty() && settings.m_credentials.m_secret.isEmpty()) {
+    error = tr("Enter a new password or app password when specifying a username.");
+  }
+  if (error.isEmpty() && bootstrap && settings.m_credentials.m_secret.isEmpty()) {
+    error = validateSyncSettings(settings, true);
+  }
+  if (!error.isEmpty()) {
+    setInformationText(error, InformationLevel::Error);
+    return;
+  }
   if (settings.m_takeoverRemoteContent) {
     const auto answer = QMessageBox::question(
         this, tr("Take over existing remote content"),
@@ -472,7 +488,7 @@ void NotebookSyncInfoDialog2::applySettings(bool p_closeOnSuccess) {
       return;
     }
   }
-  if (settings.m_ignoreTlsErrors) {
+  if (settings.m_ignoreTlsErrors && !m_lastAppliedIgnoreTlsErrors) {
     const auto answer = QMessageBox::warning(
         this, tr("Insecure TLS option"),
         tr("This disables certificate chain, hostname and revocation verification for the "
@@ -483,15 +499,6 @@ void NotebookSyncInfoDialog2::applySettings(bool p_closeOnSuccess) {
       return;
     }
   }
-  auto error = validateSyncSettings(settings, m_preCreateMode);
-  if (error.isEmpty() && isPasswordSyncBackend(settings.m_backend) &&
-      !settings.m_credentials.m_username.isEmpty() && settings.m_credentials.m_secret.isEmpty()) {
-    error = tr("Enter a new password or app password when specifying a username.");
-  }
-  if (!error.isEmpty()) {
-    setInformationText(error, InformationLevel::Error);
-    return;
-  }
   if (m_preCreateMode) {
     accept();
     return;
@@ -500,9 +507,6 @@ void NotebookSyncInfoDialog2::applySettings(bool p_closeOnSuccess) {
     return;
   }
 
-  auto *syncSvc = m_services.get<SyncService>();
-  const bool bootstrap =
-      m_bootstrapMode || !m_syncEnabled || (syncSvc && !syncSvc->isSyncRegistered(m_notebookId));
   const bool showReadOnlyNotice =
       m_isReadOnlyNotebook && !settings.m_credentials.m_secret.isEmpty();
   m_applying = true;
@@ -511,6 +515,12 @@ void NotebookSyncInfoDialog2::applySettings(bool p_closeOnSuccess) {
   m_gitUsernameEdit->setEnabled(false);
   m_webdavUsernameEdit->setEnabled(false);
   m_patEdit->setEnabled(false);
+  if (m_takeoverCheckBox) {
+    m_takeoverCheckBox->setEnabled(false);
+  }
+  if (m_ignoreTlsErrorsCheckBox) {
+    m_ignoreTlsErrorsCheckBox->setEnabled(false);
+  }
   m_disableSyncButton->setEnabled(false);
   refreshDirtyButtons();
   auto conn = std::make_shared<QMetaObject::Connection>();
@@ -522,6 +532,13 @@ void NotebookSyncInfoDialog2::applySettings(bool p_closeOnSuccess) {
                       m_lastAppliedRemoteUrl = m_remoteUrlEdit->text();
                       m_lastAppliedBackend = m_backendCombo->currentData().toString();
                       m_syncEnabled = m_controller->syncEnabled();
+                      m_lastAppliedIgnoreTlsErrors = m_controller->ignoreTlsErrors();
+                      if (m_ignoreTlsErrorsCheckBox) {
+                        m_ignoreTlsErrorsCheckBox->setChecked(m_lastAppliedIgnoreTlsErrors);
+                      }
+                      if (m_takeoverCheckBox) {
+                        m_takeoverCheckBox->setChecked(false);
+                      }
                       m_patEdit->clear();
                       m_webdavUsernameEdit->clear();
                       if (showReadOnlyNotice) {
@@ -548,6 +565,12 @@ void NotebookSyncInfoDialog2::resetButtonClicked() {
   setBackend(m_lastAppliedBackend);
   m_webdavUsernameEdit->clear();
   m_patEdit->clear();
+  if (m_ignoreTlsErrorsCheckBox) {
+    m_ignoreTlsErrorsCheckBox->setChecked(m_lastAppliedIgnoreTlsErrors);
+  }
+  if (m_takeoverCheckBox) {
+    m_takeoverCheckBox->setChecked(false);
+  }
   refreshDirtyButtons();
 }
 
@@ -722,7 +745,7 @@ void NotebookSyncInfoDialog2::refreshBackendFields() {
                "Safe conditional writes are required; empty remote folders may be retained."));
   m_webdavHint->setVisible(passwordBackend && !m_rawNotebook);
   const bool takeoverAvailable =
-      backend == QLatin1String("webdav") && (m_bootstrapMode || m_preCreateMode);
+      backend == QLatin1String("webdav") && !m_rawNotebook && (m_bootstrapMode || m_preCreateMode);
   m_takeoverCheckBox->setVisible(takeoverAvailable);
   m_takeoverCheckBox->setEnabled(takeoverAvailable && !m_applying);
   if (!takeoverAvailable) {
@@ -736,10 +759,9 @@ void NotebookSyncInfoDialog2::refreshBackendFields() {
   }
   m_gitUsernameLabel->setVisible(git && !m_rawNotebook);
   m_gitUsernameEdit->setVisible(git && !m_rawNotebook);
-  m_gitUsernameEdit->setEnabled(
-      git && !m_rawNotebook && !m_applying &&
-      (m_remoteUrlEdit->text().startsWith(QLatin1String("http://")) ||
-       m_remoteUrlEdit->text().startsWith(QLatin1String("https://"))));
+  m_gitUsernameEdit->setEnabled(git && !m_rawNotebook && !m_applying &&
+                                (m_remoteUrlEdit->text().startsWith(QLatin1String("http://")) ||
+                                 m_remoteUrlEdit->text().startsWith(QLatin1String("https://"))));
   m_webdavUsernameLabel->setVisible(passwordBackend && !m_rawNotebook);
   m_webdavUsernameEdit->setVisible(passwordBackend && !m_rawNotebook);
   m_webdavUsernameEdit->setEnabled(available && !m_applying);
