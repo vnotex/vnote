@@ -60,6 +60,12 @@ public:
 
   QString selectedCandidateNotebookId() const;
 
+  QString selectedFilePath() const;
+
+  QString selectedHeadingAnchor() const;
+
+  QString selectedHeadingTitle() const;
+
   bool hasPendingCreation() const;
 
   QString pendingCreationLeafName() const;

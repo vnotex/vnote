@@ -58,7 +58,7 @@ LocationInputWithBrowseButton::LocationInputWithBrowseButton(QWidget *p_parent,
   m_lineEdit->installEventFilter(this);
   connect(m_lineEdit, &QLineEdit::textChanged, this, [this](const QString &p_text) {
     if (!m_suppressSearch) {
-      m_searchController->clearSelectionProvenance();
+      m_searchController->onInputTextEdited(p_text);
       if (m_searchController->hasContext() && !m_lineEdit->isReadOnly() && m_lineEdit->hasFocus() &&
           isVisible()) {
         m_searchController->requestCandidates(p_text, false);
@@ -165,6 +165,18 @@ void LocationInputWithBrowseButton::setResourceCreatedCallback(
 
 QString LocationInputWithBrowseButton::selectedCandidateNotebookId() const {
   return m_searchController->selectedCandidateNotebookId();
+}
+
+QString LocationInputWithBrowseButton::selectedFilePath() const {
+  return m_searchController->selectedFilePath();
+}
+
+QString LocationInputWithBrowseButton::selectedHeadingAnchor() const {
+  return m_searchController->selectedHeadingAnchor();
+}
+
+QString LocationInputWithBrowseButton::selectedHeadingTitle() const {
+  return m_searchController->selectedHeadingTitle();
 }
 
 bool LocationInputWithBrowseButton::hasPendingCreation() const {
@@ -430,6 +442,7 @@ QIcon LocationInputWithBrowseButton::iconForCandidateKind(
   case LocationSearchCandidate::Kind::CreateAttachment:
   case LocationSearchCandidate::Kind::CreateNote:
     return style()->standardIcon(QStyle::SP_FileIcon);
+  case LocationSearchCandidate::Kind::Heading:
   case LocationSearchCandidate::Kind::Usage:
   case LocationSearchCandidate::Kind::Message:
   default:
@@ -558,17 +571,23 @@ bool LocationInputWithBrowseButton::completeCandidateItem(QListWidgetItem *p_ite
     return false;
   }
 
-  m_suppressSearch = true;
-  m_lineEdit->setText(result.updatedInputText);
-  if (result.moveCursorToEnd) {
-    m_lineEdit->setCursorPosition(m_lineEdit->text().size());
-  }
-  m_suppressSearch = false;
-
-  m_lineEdit->setFocus();
   if (result.refreshImmediately) {
+    m_suppressSearch = true;
+    m_lineEdit->setText(result.updatedInputText);
+    if (result.moveCursorToEnd) {
+      m_lineEdit->setCursorPosition(m_lineEdit->text().size());
+    }
+    m_suppressSearch = false;
+
+    m_lineEdit->setFocus();
     m_searchController->requestCandidates(m_lineEdit->text(), true);
+    return true;
   }
+
+  dismissPopup();
+  m_suppressSearch = true;
+  setText(result.updatedInputText);
+  m_suppressSearch = false;
   return true;
 }
 

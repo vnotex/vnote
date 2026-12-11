@@ -21,17 +21,23 @@
 #include <QtTest>
 
 #include <QMessageBox>
+#include <atomic>
+#include <condition_variable>
 #include <core/fileopensettings.h>
 #include <core/hookevents.h>
 #include <core/hooknames.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
 #include <core/services/bufferservice.h>
+#include <core/services/filetypecoreservice.h>
 #include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/searchcoreservice.h>
 #include <core/services/searchservice.h>
+#include <mutex>
+#include <utils/fileoutlineextractor.h>
+#include <vtextedit/typstruntime.h>
 #include <vxcore/vxcore.h>
 #include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/locationinputsearchhelper.h>
@@ -248,6 +254,14 @@ private slots:
   void testNoteCreationEdgeCasesAndContainment();
   void testTabAutoCompleteAndFolderChildrenListing();
   void testLinkInsertDialogAutoCompletedTextUpdatesWithUrl();
+  void testFileOutlineExtractorMarkdownAndMindMap();
+  void testHeadingSearchBareCurrentBufferAndUnsavedWriter();
+  void testHeadingSearchFileAndAttachmentEnterAndTabPaths();
+  void testHeadingSearchFilenameWithHashAmbiguity();
+  void testHeadingSearchCoalescingSingleSlotAndCancellation();
+  void testHeadingSearchTypstEvaluatedAndDependencyInvalidation();
+  void testLinkInsertDialogHeadingUrlAndText();
+  void testHeadingSearchReviewRegressions();
 };
 void TestLocationInputWithBrowseButton::initTestCase() {
   QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -645,12 +659,31 @@ void TestLocationInputWithBrowseButton::testSearchHelperParsingAndFiltering() {
       QStringLiteral("..\\rel.md"),
       QStringLiteral("."),
       QStringLiteral(".."),
-      QStringLiteral("#heading-1"),
   };
   for (const QString &input : directInputs) {
     QVERIFY2(LocationInputSearchHelper::isDirectLocation(input), qPrintable(input));
     QCOMPARE(LocationInputSearchHelper::parse(input, notebooks).mode,
              LocationInputParsedQuery::Mode::PassThrough);
+  }
+
+  // Bare '#<filter>' is still recognized as a direct location for Tab-prefix guards,
+  // but parses as Mode::HeadingSearch targeting the current buffer.
+  QVERIFY(LocationInputSearchHelper::isDirectLocation(QStringLiteral("#heading-1")));
+  {
+    const auto parsed = LocationInputSearchHelper::parse(QStringLiteral("#heading-1"), notebooks);
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::HeadingSearch);
+    QVERIFY(parsed.headingTargetIsCurrentBuffer);
+    QCOMPARE(parsed.headingFilter, QStringLiteral("heading-1"));
+  }
+  // Pinned target + '#' -> HeadingSearch with literal target preserved.
+  {
+    const auto parsed = LocationInputSearchHelper::parse(QStringLiteral("/tmp/my note #1.md#intro"),
+                                                         notebooks, QString(), QString(),
+                                                         QStringLiteral("/tmp/my note #1.md"));
+    QCOMPARE(parsed.mode, LocationInputParsedQuery::Mode::HeadingSearch);
+    QVERIFY(!parsed.headingTargetIsCurrentBuffer);
+    QCOMPARE(parsed.headingTarget, QStringLiteral("/tmp/my note #1.md"));
+    QCOMPARE(parsed.headingFilter, QStringLiteral("intro"));
   }
 
   // '@' -> NotebookSelect.
@@ -2708,6 +2741,717 @@ void TestLocationInputWithBrowseButton::testLinkInsertDialogAutoCompletedTextUpd
     auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
     urlInput->setText(QStringLiteral("docs/guide.md"));
     QCOMPARE(dialog.getLinkText(), QStringLiteral("Custom Title"));
+  }
+}
+
+void TestLocationInputWithBrowseButton::testFileOutlineExtractorMarkdownAndMindMap() {
+  // Markdown: duplicate headings and nested levels match HeadingSlugger / MarkdownHtmlRenderer.
+  {
+    const QByteArray md = "# Intro\n\n## Details\n\n## Details\n\n### Sub Section\n";
+    QString err;
+    const auto items =
+        FileOutlineExtractor::extractFromBytes(FileOutlineExtractor::Format::Markdown, md, &err);
+    QVERIFY(err.isEmpty());
+    QCOMPARE(items.size(), 4);
+    QCOMPARE(items[0].title, QStringLiteral("Intro"));
+    QCOMPARE(items[0].anchor, QStringLiteral("intro"));
+    QCOMPARE(items[0].level, 1);
+    QCOMPARE(items[1].anchor, QStringLiteral("details"));
+    QCOMPARE(items[2].anchor, QStringLiteral("details-1"));
+    QCOMPARE(items[3].anchor, QStringLiteral("sub-section"));
+    QCOMPARE(items[3].level, 3);
+  }
+
+  // MindMap: preorder traversal with stable node IDs (not slugified topics) and orphans.
+  {
+    const QByteArray mm = R"({
+      "schemaVersion": 1,
+      "rootId": "r1",
+      "orphanIds": ["o1"],
+      "nodes": [
+        {"id": "r1", "topic": "Root Topic", "children": ["c1", "c2"]},
+        {"id": "c1", "topic": "First Child", "children": []},
+        {"id": "c2", "topic": "", "children": []},
+        {"id": "o1", "topic": "Orphan Root", "children": []}
+      ],
+      "crossLinks": []
+    })";
+    QString err;
+    const auto items =
+        FileOutlineExtractor::extractFromBytes(FileOutlineExtractor::Format::MindMap, mm, &err);
+    QVERIFY(err.isEmpty());
+    QCOMPARE(items.size(), 4);
+    QCOMPARE(items[0].title, QStringLiteral("Root Topic"));
+    QCOMPARE(items[0].anchor, QStringLiteral("r1"));
+    QCOMPARE(items[0].level, 1);
+    QCOMPARE(items[1].title, QStringLiteral("First Child"));
+    QCOMPARE(items[1].anchor, QStringLiteral("c1"));
+    QCOMPARE(items[1].level, 2);
+    QCOMPARE(items[2].title, QStringLiteral("(untitled)"));
+    QCOMPARE(items[2].anchor, QStringLiteral("c2"));
+    QCOMPARE(items[3].title, QStringLiteral("Orphan Root"));
+    QCOMPARE(items[3].anchor, QStringLiteral("o1"));
+    QCOMPARE(items[3].level, 1);
+  }
+}
+
+void TestLocationInputWithBrowseButton::testHeadingSearchBareCurrentBufferAndUnsavedWriter() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<HookManager>(&hookMgr);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  const QString noteAbsPath =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/guide.md"));
+  {
+    QFile f(noteAbsPath);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# Saved Heading\n");
+  }
+
+  Buffer2 buf = bufferSvc.openBuffer({fixture.nb1Id, QStringLiteral("docs/guide.md")});
+  QVERIFY(buf.isValid());
+
+  // Register an active writer with unsaved edits (core bytes still have only "# Saved Heading").
+  QString unsavedText = QStringLiteral("# Saved Heading\n\n## Unsaved Draft\n");
+  bool captureOk = true;
+  constexpr quintptr kWriterKey = 1;
+  bufferSvc.registerActiveWriter(buf.id(), kWriterKey, [&unsavedText, &captureOk]() -> QString {
+    if (!captureOk) {
+      throw std::runtime_error("capture failed");
+    }
+    return unsavedText;
+  });
+
+  LocationInputSearchController controller;
+  controller.setContext(&fixture.services, fixture.nb1Id, buf.id());
+
+  QVector<LocationSearchCandidate> lastCandidates;
+  QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                   [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+
+  // 1. Bare '#' finds unsaved heading from active writer.
+  controller.requestCandidates(QStringLiteral("#unsaved"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(lastCandidates.size(), 1);
+  QCOMPARE(lastCandidates.first().headingTitle, QStringLiteral("Unsaved Draft"));
+  QCOMPARE(lastCandidates.first().headingAnchor, QStringLiteral("unsaved-draft"));
+
+  // Confirming bare heading produces "#unsaved-draft".
+  const auto confirmed = controller.confirmCandidate(lastCandidates.first());
+  QVERIFY(confirmed.accepted);
+  QCOMPARE(confirmed.updatedInputText, QStringLiteral("#unsaved-draft"));
+  QCOMPARE(controller.selectedHeadingAnchor(), QStringLiteral("unsaved-draft"));
+  QCOMPARE(controller.selectedHeadingTitle(), QStringLiteral("Unsaved Draft"));
+
+  // 2. When active writer capture fails, fail closed (do NOT fall back to stale core bytes).
+  captureOk = false;
+  lastCandidates.clear();
+  controller.requestCandidates(QStringLiteral("#"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+  QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::Message);
+
+  // 3. Without active writer, non-UTF-8 buffer encoding override is honored.
+  bufferSvc.unregisterActiveWriter(buf.id(), kWriterKey);
+  // Latin-1 encoded heading: "# Café\n" (0xE9 = é in ISO-8859-1).
+  QVERIFY(buf.setContentRaw(QByteArray("# Caf\xe9\n")));
+  bufferSvc.setBufferEncoding(buf.id(), QStringLiteral("ISO-8859-1"));
+  lastCandidates.clear();
+  controller.requestCandidates(QStringLiteral("#caf"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(lastCandidates.first().headingTitle, QStringLiteral("Caf\u00e9"));
+  QCOMPARE(lastCandidates.first().headingAnchor, QStringLiteral("caf\u00e9"));
+}
+
+void TestLocationInputWithBrowseButton::testHeadingSearchFileAndAttachmentEnterAndTabPaths() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<HookManager>(&hookMgr);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  const QString guideAbs =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/guide.md"));
+  {
+    QFile f(guideAbs);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# Alpha Section\n\n## Beta Details\n");
+  }
+
+  // Create an open current note and attach a MindMap attachment to it.
+  Buffer2 curBuf = bufferSvc.openBuffer({fixture.nb1Id, QStringLiteral("root_note.md")});
+  QVERIFY(curBuf.isValid());
+  const QString attSrc = fixture.tempDir.filePath(QStringLiteral("map.emind"));
+  {
+    QFile f(attSrc);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(
+        R"({"schemaVersion":1,"rootId":"n-root","nodes":[{"id":"n-root","topic":"Map Root","children":["n-1"]},{"id":"n-1","topic":"Branch One","children":[]}],"crossLinks":[]})");
+  }
+  const QString attName = curBuf.insertAttachment(attSrc);
+  QVERIFY(!attName.isEmpty());
+
+  LocationInputSearchController controller;
+  controller.setContext(&fixture.services, fixture.nb1Id, curBuf.id());
+
+  QVector<LocationSearchCandidate> lastCandidates;
+  QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                   [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+
+  // 1. Notebook -> File (Enter) -> '#' -> Heading.
+  controller.requestCandidates(QStringLiteral("docs/guide.md"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() &&
+                               lastCandidates.first().kind == LocationSearchCandidate::Kind::File,
+                           3000);
+  const auto confirmedFile = controller.confirmCandidate(lastCandidates.first());
+  QVERIFY(confirmedFile.accepted);
+  QCOMPARE(confirmedFile.updatedInputText, guideAbs);
+
+  // Appending '#' preserves provenance and enters heading search.
+  const QString withHash = confirmedFile.updatedInputText + QStringLiteral("#beta");
+  controller.onInputTextEdited(withHash);
+  lastCandidates.clear();
+  controller.requestCandidates(withHash, true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(lastCandidates.size(), 1);
+  QCOMPARE(lastCandidates.first().headingAnchor, QStringLiteral("beta-details"));
+  const auto confirmedHeading = controller.confirmCandidate(lastCandidates.first());
+  QVERIFY(confirmedHeading.accepted);
+  QCOMPARE(confirmedHeading.updatedInputText, guideAbs + QStringLiteral("#beta-details"));
+  QCOMPARE(controller.selectedCandidateNotebookId(), fixture.nb1Id);
+
+  // 2. File (Tab) -> '#' -> Heading.
+  controller.clearSelectionProvenance();
+  lastCandidates.clear();
+  controller.requestCandidates(QStringLiteral("docs/guide.md"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() &&
+                               lastCandidates.first().kind == LocationSearchCandidate::Kind::File,
+                           3000);
+  const auto tabbedFile = controller.completeCandidate(lastCandidates.first());
+  QVERIFY(tabbedFile.accepted);
+  const QString tabbedWithHash = tabbedFile.updatedInputText + QStringLiteral("#alpha");
+  controller.onInputTextEdited(tabbedWithHash);
+  lastCandidates.clear();
+  controller.requestCandidates(tabbedWithHash, true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(lastCandidates.first().headingAnchor, QStringLiteral("alpha-section"));
+
+  // 3. Attachment (Tab) -> '#' -> MindMap node ID anchor.
+  controller.clearSelectionProvenance();
+  lastCandidates.clear();
+  controller.requestCandidates(QStringLiteral("!map"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() &&
+                               lastCandidates.first().kind ==
+                                   LocationSearchCandidate::Kind::Attachment,
+                           3000);
+  const auto tabbedAtt = controller.completeCandidate(lastCandidates.first());
+  QVERIFY(tabbedAtt.accepted);
+  const QString attWithHash = tabbedAtt.updatedInputText + QStringLiteral("#branch");
+  controller.onInputTextEdited(attWithHash);
+  lastCandidates.clear();
+  controller.requestCandidates(attWithHash, true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(lastCandidates.first().headingTitle, QStringLiteral("Branch One"));
+  QCOMPARE(lastCandidates.first().headingAnchor, QStringLiteral("n-1"));
+}
+
+void TestLocationInputWithBrowseButton::testHeadingSearchFilenameWithHashAmbiguity() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  // Both "docs/guide.md" and "docs/guide.md#notes.md" exist simultaneously.
+  fixture.notebookSvc->createFile(fixture.nb1Id, QStringLiteral("docs"),
+                                  QStringLiteral("guide.md#notes.md"));
+  const QString guideAbs =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/guide.md"));
+  const QString hashFileAbs = fixture.notebookSvc->buildAbsolutePath(
+      fixture.nb1Id, QStringLiteral("docs/guide.md#notes.md"));
+  {
+    QFile f(guideAbs);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# Guide Heading\n");
+  }
+  {
+    QFile f(hashFileAbs);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# Notes File Heading\n");
+  }
+
+  // Without provenance, splitLocalPathAndFragment must NOT split an existing literal file.
+  QString splitPath;
+  QString splitFrag;
+  QVERIFY(!LocationInputSearchHelper::splitLocalPathAndFragment(hashFileAbs, QString(), QString(),
+                                                                &splitPath, &splitFrag));
+  // Appending a real fragment DOES split at the last '#' matching hashFileAbs.
+  QVERIFY(LocationInputSearchHelper::splitLocalPathAndFragment(
+      hashFileAbs + QStringLiteral("#notes-file-heading"), QString(), QString(), &splitPath,
+      &splitFrag));
+  QCOMPARE(splitPath, hashFileAbs);
+  QCOMPARE(splitFrag, QStringLiteral("notes-file-heading"));
+
+  LocationInputSearchController controller;
+  controller.setContext(&fixture.services, fixture.nb1Id);
+  QVector<LocationSearchCandidate> lastCandidates;
+  QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                   [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+
+  // Tab-completing "docs/guide.md#notes.md" must NOT prematurely enter heading mode for guide.md.
+  LocationSearchCandidate hashFileCand;
+  hashFileCand.kind = LocationSearchCandidate::Kind::File;
+  hashFileCand.notebookId = fixture.nb1Id;
+  hashFileCand.relativePath = QStringLiteral("docs/guide.md#notes.md");
+  const auto tabbed = controller.completeCandidate(hashFileCand);
+  QVERIFY(tabbed.accepted);
+  QCOMPARE(tabbed.updatedInputText, QStringLiteral("docs/guide.md#notes.md"));
+  controller.requestCandidates(tabbed.updatedInputText, true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+  QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::File);
+
+  // Appending '#' after the completed literal filename enters heading mode for guide.md#notes.md.
+  const QString afterHash = tabbed.updatedInputText + QStringLiteral("#");
+  controller.onInputTextEdited(afterHash);
+  lastCandidates.clear();
+  controller.requestCandidates(afterHash, true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(lastCandidates.first().headingTitle, QStringLiteral("Notes File Heading"));
+}
+
+void TestLocationInputWithBrowseButton::testHeadingSearchCoalescingSingleSlotAndCancellation() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  const QString fileA = fixture.tempDir.filePath(QStringLiteral("a.md"));
+  const QString fileB = fixture.tempDir.filePath(QStringLiteral("b.md"));
+  const QString fileC = fixture.tempDir.filePath(QStringLiteral("c.md"));
+  for (const QString &p : {fileA, fileB, fileC}) {
+    QFile f(p);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# Heading\n");
+  }
+
+  std::mutex mtx;
+  std::condition_variable cv;
+  bool releaseFirst = false;
+  bool firstEntered = false;
+  std::atomic<int> activeWorkers{0};
+  std::atomic<int> maxConcurrent{0};
+  QStringList executedPaths;
+
+  LocationInputSearchController controller;
+  controller.setContext(&fixture.services, fixture.nb1Id);
+  controller.setSyncOutlineWorkerForTesting([&](FileOutlineExtractor::Format, const QString &p_path,
+                                                const QByteArray &, bool,
+                                                QString *) -> QVector<FileOutlineItem> {
+    const int cur = ++activeWorkers;
+    int prevMax = maxConcurrent.load();
+    while (cur > prevMax && !maxConcurrent.compare_exchange_weak(prevMax, cur)) {
+    }
+    {
+      std::unique_lock<std::mutex> lock(mtx);
+      executedPaths.append(p_path);
+      if (p_path == fileA) {
+        firstEntered = true;
+        cv.notify_all();
+        cv.wait(lock, [&]() { return releaseFirst; });
+      }
+    }
+    --activeWorkers;
+    return {{QFileInfo(p_path).baseName() + QStringLiteral(" Title"),
+             QFileInfo(p_path).baseName() + QStringLiteral("-title"), 1}};
+  });
+
+  QVector<LocationSearchCandidate> lastCandidates;
+  QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                   [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+
+  // Start A, wait until worker is inside A.
+  controller.requestCandidates(fileA + QStringLiteral("#"), true);
+  QVERIFY(controller.isSearchPending());
+  {
+    std::unique_lock<std::mutex> lock(mtx);
+    QVERIFY(cv.wait_for(lock, std::chrono::seconds(3), [&]() { return firstEntered; }));
+  }
+
+  // Rapid filter typing on A must coalesce (not enqueue a second job).
+  controller.requestCandidates(fileA + QStringLiteral("#a"), true);
+  // Switch target A -> B -> C while A is still running: B must be replaced by C.
+  controller.requestCandidates(fileB + QStringLiteral("#"), true);
+  controller.requestCandidates(fileC + QStringLiteral("#"), true);
+
+  // Release A; only C should run next and deliver results.
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    releaseFirst = true;
+  }
+  cv.notify_all();
+
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() &&
+                               lastCandidates.first().kind ==
+                                   LocationSearchCandidate::Kind::Heading &&
+                               lastCandidates.first().headingAnchor == QStringLiteral("c-title"),
+                           3000);
+  QCOMPARE(maxConcurrent.load(), 1);
+  QCOMPARE(executedPaths, QStringList({fileA, fileC}));
+
+  // Cancel mid-flight must suppress late delivery.
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    releaseFirst = false;
+    firstEntered = false;
+  }
+  const QString fileD = fixture.tempDir.filePath(QStringLiteral("d.md"));
+  {
+    QFile f(fileD);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# D\n");
+  }
+  controller.setSyncOutlineWorkerForTesting([&](FileOutlineExtractor::Format, const QString &,
+                                                const QByteArray &, bool,
+                                                QString *) -> QVector<FileOutlineItem> {
+    std::unique_lock<std::mutex> lock(mtx);
+    firstEntered = true;
+    cv.notify_all();
+    cv.wait(lock, [&]() { return releaseFirst; });
+    return {{QStringLiteral("Late Heading"), QStringLiteral("late-heading"), 1}};
+  });
+  lastCandidates.clear();
+  controller.requestCandidates(fileD + QStringLiteral("#"), true);
+  QVERIFY(controller.isSearchPending());
+  {
+    std::unique_lock<std::mutex> lock(mtx);
+    QVERIFY(cv.wait_for(lock, std::chrono::seconds(3), [&]() { return firstEntered; }));
+  }
+  controller.cancelPendingSearch();
+  QVERIFY(!controller.isSearchPending());
+  {
+    std::lock_guard<std::mutex> lock(mtx);
+    releaseFirst = true;
+  }
+  cv.notify_all();
+  QTest::qWait(100);
+  QVERIFY(lastCandidates.isEmpty());
+}
+
+void TestLocationInputWithBrowseButton::testHeadingSearchTypstEvaluatedAndDependencyInvalidation() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  vte::TypstRuntime typstRuntime;
+  if (!typstRuntime.isAvailable()) {
+    QSKIP("Typst runtime is unavailable in this test environment");
+  }
+
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+  fixture.services.registerService<vte::TypstRuntime>(&typstRuntime);
+
+  const QString mainTyp = fixture.tempDir.filePath(QStringLiteral("main.typst"));
+  const QString partTyp = fixture.tempDir.filePath(QStringLiteral("part.typ"));
+  {
+    QFile f(partTyp);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("== Included V1\n");
+  }
+  {
+    QFile f(mainTyp);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("= *Evaluated* #(\"Title\")\n"
+            "#heading(outlined: false)[Hidden]\n"
+            "#include \"part.typ\"\n");
+  }
+
+  LocationInputSearchController controller;
+  controller.setContext(&fixture.services, fixture.nb1Id);
+  QVector<LocationSearchCandidate> lastCandidates;
+  QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                   [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+
+  // 1. Evaluated Typst outline matches compiled headings (excludes outlined:false, includes
+  // part.typ).
+  controller.requestCandidates(mainTyp + QStringLiteral("#"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           10000);
+  QCOMPARE(lastCandidates.size(), 2);
+  QCOMPARE(lastCandidates[0].headingTitle, QStringLiteral("Evaluated Title"));
+  QCOMPARE(lastCandidates[0].headingAnchor, QStringLiteral("evaluated-title"));
+  QCOMPARE(lastCandidates[1].headingTitle, QStringLiteral("Included V1"));
+  QCOMPARE(lastCandidates[1].headingAnchor, QStringLiteral("included-v1"));
+
+  // 2. Modifying only the included file invalidates the cached Typst outline.
+  QTest::qWait(20);
+  {
+    QFile f(partTyp);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("== Included V2 Updated\n");
+  }
+  lastCandidates.clear();
+  controller.requestCandidates(mainTyp + QStringLiteral("#v2"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           10000);
+  QCOMPARE(lastCandidates.size(), 1);
+  QCOMPARE(lastCandidates[0].headingTitle, QStringLiteral("Included V2 Updated"));
+  QCOMPARE(lastCandidates[0].headingAnchor, QStringLiteral("included-v2-updated"));
+}
+
+void TestLocationInputWithBrowseButton::testLinkInsertDialogHeadingUrlAndText() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<HookManager>(&hookMgr);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  const QString docsDir = QDir(fixture.nb1Root).filePath(QStringLiteral("docs"));
+  const QString hashNoteAbs =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/my note #1.md"));
+  {
+    QFile f(hashNoteAbs);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# First Section\n\n## Deep Dive\n");
+  }
+
+  LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+  dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, true);
+  auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+  auto *lineEdit = urlInput->findChild<QLineEdit *>();
+  auto *box = dialog.findChild<QDialogButtonBox *>();
+  QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+  QTimer::singleShot(30, &dialog, [&]() {
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("docs/my note #1.md"));
+    QApplication::processEvents();
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QApplication::processEvents();
+    QCOMPARE(urlInput->text(), hashNoteAbs);
+
+    // Append '#' to search headings in the selected file (whose filename contains '#').
+    lineEdit->setText(hashNoteAbs + QStringLiteral("#deep"));
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<QListWidget *>() &&
+                                 dialog.findChild<QListWidget *>()->isVisible() &&
+                                 dialog.findChild<QListWidget *>()->count() == 1 &&
+                                 dialog.findChild<QListWidget *>()->item(0)->text().contains(
+                                     QStringLiteral("Deep Dive")),
+                             3000);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QApplication::processEvents();
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("Deep Dive"));
+    okBtn->click();
+  });
+
+  QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+  QCOMPARE(dialog.getLinkText(), QStringLiteral("Deep Dive"));
+  QCOMPARE(dialog.getLinkUrl(), QStringLiteral("./my%20note%20%231.md#deep-dive"));
+}
+
+void TestLocationInputWithBrowseButton::testHeadingSearchReviewRegressions() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<HookManager>(&hookMgr);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  const QString fileA = fixture.tempDir.filePath(QStringLiteral("reg_a.md"));
+  const QString fileB = fixture.tempDir.filePath(QStringLiteral("reg_b.md"));
+  {
+    QFile f(fileA);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# Heading From A\n");
+  }
+  {
+    QFile f(fileB);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# Heading From B\n");
+  }
+
+  // 1. Stale heading rows are dismissed immediately when switching to an uncached target,
+  //    and heading candidates carry their own target path (cannot misbind to B).
+  {
+    std::mutex mtx;
+    std::condition_variable cv;
+    bool releaseB = false;
+    bool enteredB = false;
+
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, fixture.nb1Id);
+    controller.setSyncOutlineWorkerForTesting([&](FileOutlineExtractor::Format,
+                                                  const QString &p_path, const QByteArray &, bool,
+                                                  QString *) -> QVector<FileOutlineItem> {
+      if (p_path == fileB) {
+        std::unique_lock<std::mutex> lock(mtx);
+        enteredB = true;
+        cv.notify_all();
+        cv.wait(lock, [&]() { return releaseB; });
+        return {{QStringLiteral("Heading From B"), QStringLiteral("heading-from-b"), 1}};
+      }
+      return {{QStringLiteral("Heading From A"), QStringLiteral("heading-from-a"), 1}};
+    });
+
+    QVector<LocationSearchCandidate> lastCandidates;
+    int dismissCount = 0;
+    QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                     [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+    QObject::connect(&controller, &LocationInputSearchController::dismissRequested,
+                     [&]() { ++dismissCount; });
+
+    controller.requestCandidates(fileA + QStringLiteral("#"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() &&
+                                 lastCandidates.first().kind ==
+                                     LocationSearchCandidate::Kind::Heading,
+                             3000);
+    const auto candidateFromA = lastCandidates.first();
+    QCOMPARE(candidateFromA.headingTargetPath, fileA);
+
+    const int dismissBefore = dismissCount;
+    controller.requestCandidates(fileB + QStringLiteral("#"), true);
+    QVERIFY(dismissCount > dismissBefore);
+    {
+      std::unique_lock<std::mutex> lock(mtx);
+      QVERIFY(cv.wait_for(lock, std::chrono::seconds(3), [&]() { return enteredB; }));
+    }
+    // Even if a stale candidate from A were confirmed, it must still resolve to A, never B.
+    const auto confirmed = controller.confirmCandidate(candidateFromA);
+    QVERIFY(confirmed.accepted);
+    QCOMPARE(confirmed.updatedInputText, fileA + QStringLiteral("#heading-from-a"));
+
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      releaseB = true;
+    }
+    cv.notify_all();
+    QTest::qWait(50);
+  }
+
+  // 2. Bare pre-encoded fragment URLs are NOT double-encoded by LinkInsertDialog::getLinkUrl(),
+  //    while decoded Unicode heading selections ARE percent-encoded once.
+  {
+    LinkInsertDialog preEncoded(QStringLiteral("Insert Link"), QStringLiteral("Sec"),
+                                QStringLiteral("#%E7%AB%A0%E8%8A%82"), false);
+    QCOMPARE(preEncoded.getLinkUrl(), QStringLiteral("#%E7%AB%A0%E8%8A%82"));
+
+    const QString cnNote =
+        fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/guide.md"));
+    {
+      QFile f(cnNote);
+      QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      f.write("# \xE7\xAB\xA0\xE8\x8A\x82 1\n"); // "# 章节 1\n"
+    }
+    Buffer2 buf = bufferSvc.openBuffer({fixture.nb1Id, QStringLiteral("docs/guide.md")});
+    QVERIFY(buf.isValid());
+
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, QString(), false, buf.id());
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+    QTimer::singleShot(30, &dialog, [&]() {
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("#"));
+      QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<QListWidget *>() &&
+                                   dialog.findChild<QListWidget *>()->isVisible() &&
+                                   dialog.findChild<QListWidget *>()->count() == 1,
+                               3000);
+      // 4. Tab-selecting a heading must dismiss the popup cleanly.
+      QTest::keyClick(lineEdit, Qt::Key_Tab);
+      QApplication::processEvents();
+      QVERIFY(!dialog.findChild<QListWidget *>()->isVisible());
+      okBtn->click();
+    });
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+    QCOMPARE(dialog.getLinkUrl(), QStringLiteral("#%E7%AB%A0%E8%8A%82-1"));
+  }
+
+  // 5. Extremely large heading level does not cause unbounded indent allocation.
+  {
+    LocationInputSearchController controller;
+    controller.setContext(&fixture.services, fixture.nb1Id);
+    controller.setSyncOutlineWorkerForTesting([](FileOutlineExtractor::Format, const QString &,
+                                                 const QByteArray &, bool,
+                                                 QString *) -> QVector<FileOutlineItem> {
+      return {{QStringLiteral("Huge"), QStringLiteral("huge"), 1000000}};
+    });
+    QVector<LocationSearchCandidate> lastCandidates;
+    QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                     [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+    controller.requestCandidates(fileA + QStringLiteral("#"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() &&
+                                 lastCandidates.first().kind ==
+                                     LocationSearchCandidate::Kind::Heading,
+                             3000);
+    QVERIFY(lastCandidates.first().displayText.size() < 64);
+    QCOMPARE(lastCandidates.first().headingLevel, 1000000);
+  }
+
+  // 3. Context change during Typst compilation does not leak the single-slot execution flag.
+  {
+    vte::TypstRuntime typstRuntime;
+    if (typstRuntime.isAvailable()) {
+      fixture.services.registerService<vte::TypstRuntime>(&typstRuntime);
+      const QString typPath = fixture.tempDir.filePath(QStringLiteral("ctx_switch.typst"));
+      {
+        QFile f(typPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("= Typst Context Heading\n");
+      }
+      LocationInputSearchController controller;
+      controller.setContext(&fixture.services, fixture.nb1Id);
+      QVector<LocationSearchCandidate> lastCandidates;
+      QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                       [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+      controller.requestCandidates(typPath + QStringLiteral("#"), true);
+      // Immediately switch context mid-compilation.
+      controller.setContext(&fixture.services, fixture.nb1Id);
+      // Subsequent heading search must still complete (slot was not leaked).
+      lastCandidates.clear();
+      controller.requestCandidates(fileA + QStringLiteral("#"), true);
+      QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() &&
+                                   lastCandidates.first().kind ==
+                                       LocationSearchCandidate::Kind::Heading,
+                               10000);
+      QCOMPARE(lastCandidates.first().headingTitle, QStringLiteral("Heading From A"));
+    }
   }
 }
 

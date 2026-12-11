@@ -1,15 +1,23 @@
 #ifndef LOCATIONINPUTSEARCHCONTROLLER_H
 #define LOCATIONINPUTSEARCHCONTROLLER_H
 
+#include <QHash>
 #include <QMetaObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <functional>
+#include <memory>
+
+#include <utils/fileoutlineextractor.h>
 
 class QTimer;
 
+namespace vte {
+class TypstCompiler;
+}
 namespace vnotex {
 class Buffer2;
 class Error;
@@ -25,7 +33,8 @@ struct LocationSearchCandidate {
     Folder,
     Attachment,
     CreateAttachment,
-    CreateNote
+    CreateNote,
+    Heading
   };
 
   Kind kind = Kind::Message;
@@ -35,10 +44,16 @@ struct LocationSearchCandidate {
   QString notebookName;
   QString relativePath;
   QString attachmentName;
+  QString headingTitle;
+  QString headingAnchor;
+  QString headingTargetPath;
+  bool headingIsCurrentBuffer = false;
+  int headingLevel = 1;
 
   bool isSelectable() const {
     return kind == Kind::Notebook || kind == Kind::File || kind == Kind::Folder ||
-           kind == Kind::Attachment || kind == Kind::CreateAttachment || kind == Kind::CreateNote;
+           kind == Kind::Attachment || kind == Kind::CreateAttachment || kind == Kind::CreateNote ||
+           kind == Kind::Heading;
   }
 };
 
@@ -87,7 +102,23 @@ public:
 
   void clearSelectionProvenance();
 
+  // Keep provenance when the user extends a confirmed/completed file with '#<filter>'.
+  void onInputTextEdited(const QString &p_text);
+
   QString selectedCandidateNotebookId() const;
+
+  QString selectedFilePath() const;
+
+  QString selectedHeadingAnchor() const;
+
+  QString selectedHeadingTitle() const;
+
+  // Test seam: override synchronous Markdown/MindMap extraction worker (default uses
+  // FileOutlineExtractor).
+  using SyncOutlineWorkerFn = std::function<QVector<FileOutlineItem>(
+      FileOutlineExtractor::Format, const QString & /*p_filePath*/, const QByteArray & /*p_bytes*/,
+      bool /*p_hasBytes*/, QString * /*p_error*/)>;
+  void setSyncOutlineWorkerForTesting(SyncOutlineWorkerFn p_worker);
 
   bool hasPendingCreation() const;
 
@@ -132,8 +163,61 @@ private:
     }
   };
 
+  struct HeadingSource {
+    bool valid = false;
+    QString errorMessage;
+    FileOutlineExtractor::Format format = FileOutlineExtractor::Format::Unsupported;
+    bool isCurrentBuffer = false;
+    QString displayTargetPath; // Absolute path of target file (empty for bare '#').
+    QString targetNotebookId;
+    QString cacheKey;
+    bool hasInMemoryBytes = false;
+    QByteArray utf8Bytes;
+    QString filePath; // Disk path when !hasInMemoryBytes or for Typst project context.
+    // Typst project context:
+    bool typstMemoryOnly = false;
+    QString typstProjectRoot;
+    QString typstMainFile;
+  };
+
+  struct CachedOutline {
+    QVector<FileOutlineItem> items;
+    // Typst dependency stamps: (canonicalPath -> "mtime:size") to invalidate on included-file
+    // edits.
+    QVector<QPair<QString, QString>> dependencyStamps;
+  };
+
+  struct HeadingJob {
+    quint64 requestId = 0;
+    HeadingSource source;
+  };
+
   void executeNodeSearch(const QString &p_notebookId, const QString &p_keyword,
                          quint64 p_requestId);
+  void handleHeadingSearch(const QString &p_targetText, bool p_isCurrentBuffer,
+                           const QString &p_filter, const QString &p_explicitAbsPath = QString(),
+                           const QString &p_explicitNotebookId = QString());
+  HeadingSource resolveHeadingSource(const QString &p_targetText, bool p_isCurrentBuffer,
+                                     const QString &p_explicitAbsPath,
+                                     const QString &p_explicitNotebookId) const;
+  bool isCacheEntryFresh(const CachedOutline &p_entry) const;
+  void startOrQueueHeadingJob(HeadingJob p_job);
+  void startHeadingJob(HeadingJob p_job);
+  void onHeadingJobFinished(quint64 p_requestId, const QString &p_cacheKey,
+                            QVector<FileOutlineItem> p_items,
+                            QVector<QPair<QString, QString>> p_depStamps, const QString &p_error);
+  void drainPendingHeadingJob();
+  void cancelHeadingDelivery();
+  QVector<LocationSearchCandidate> buildHeadingCandidates(const QVector<FileOutlineItem> &p_items,
+                                                          const QString &p_filter) const;
+  bool canSearchCurrentBufferHeadings() const;
+  bool tryResolveDirectHeadingTarget(const QString &p_text, QString *p_outAbsPath,
+                                     QString *p_outFilter, QString *p_outNotebookId) const;
+  bool tryResolveAttachmentHeadingTarget(const QString &p_keyword, QString *p_outAbsPath,
+                                         QString *p_outFilter, QString *p_outNotebookId) const;
+  bool tryResolveNodeHeadingTarget(const QString &p_notebookId, const QString &p_keyword,
+                                   QString *p_outAbsPath, QString *p_outFilter) const;
+
   QVector<LocationSearchCandidate> buildUsageCandidates() const;
   QVector<LocationSearchCandidate> buildNotebookCandidates(const QString &p_filter) const;
   QVector<LocationSearchCandidate> buildAttachmentCandidates(const QString &p_filter) const;
@@ -154,7 +238,6 @@ private:
   void handleSearchFinished(int p_token, const SearchResult &p_result);
   void handleSearchFailed(int p_token, const Error &p_error);
   void handleSearchCancelled(int p_token);
-
   ServiceLocator *m_services = nullptr;
   QString m_currentNotebookId;
   QString m_currentBufferId;
@@ -162,6 +245,14 @@ private:
   bool m_allowFolders = true;
 
   QString m_selectedCandidateNotebookId;
+  QString m_selectedFilePath;
+  QString m_selectedHeadingAnchor;
+  QString m_selectedHeadingTitle;
+  // Provenance for Tab-completed or Enter-confirmed file/attachment targets so appending '#'
+  // unambiguously enters heading search even when filenames themselves contain '#'.
+  QString m_pinnedTargetText;
+  QString m_pinnedTargetAbsPath;
+  QString m_pinnedTargetNotebookId;
   QString m_pinnedNotebookId;
   QString m_pinnedNotebookName;
   QString m_activeQueryNotebookName;
@@ -172,11 +263,27 @@ private:
   std::function<void(const LocationCreatedResource &)> m_resourceCreatedCallback;
 
   QTimer *m_searchTimer = nullptr;
+  QTimer *m_headingLoadingTimer = nullptr;
   QMetaObject::Connection m_searchFinishedConn;
   QMetaObject::Connection m_searchFailedConn;
   QMetaObject::Connection m_searchCancelledConn;
   int m_activeSearchToken = 0;
   quint64 m_searchRequestId = 0;
+
+  // Heading search state: at most one physically active job + one replaceable pending job.
+  bool m_headingQueryActive = false;
+  bool m_headingJobRunning = false;
+  quint64 m_activeHeadingRequestId = 0;
+  QString m_activeHeadingCacheKey;
+  QString m_activeHeadingFilter;
+  QString m_activeHeadingTargetPath;
+  QString m_activeHeadingTargetNotebookId;
+  bool m_activeHeadingIsCurrentBuffer = false;
+  std::unique_ptr<HeadingJob> m_pendingHeadingJob;
+  std::unique_ptr<vte::TypstCompiler> m_typstCompiler;
+  QHash<QString, CachedOutline> m_outlineCache;
+  QStringList m_outlineCacheOrder;
+  SyncOutlineWorkerFn m_syncOutlineWorker;
 };
 
 } // namespace vnotex

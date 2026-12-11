@@ -1,6 +1,7 @@
 #include "locationinputsearchhelper.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -41,11 +42,30 @@ bool LocationInputSearchHelper::isDirectLocation(const QString &p_text) {
 
 LocationInputParsedQuery LocationInputSearchHelper::parse(
     const QString &p_text, const QVector<LocationInputNotebook> &p_notebooks,
-    const QString &p_pinnedNotebookId, const QString &p_pinnedNotebookName) {
+    const QString &p_pinnedNotebookId, const QString &p_pinnedNotebookName,
+    const QString &p_pinnedTargetText) {
   LocationInputParsedQuery result;
   const QString trimmed = p_text.trimmed();
   if (trimmed.isEmpty()) {
     result.mode = LocationInputParsedQuery::Mode::Usage;
+    return result;
+  }
+
+  // Pinned target (from confirming or Tab-completing a file/attachment) followed by '#'.
+  if (!p_pinnedTargetText.isEmpty() && p_text.size() > p_pinnedTargetText.size() &&
+      p_text.startsWith(p_pinnedTargetText) &&
+      p_text.at(p_pinnedTargetText.size()) == QLatin1Char('#')) {
+    result.mode = LocationInputParsedQuery::Mode::HeadingSearch;
+    result.headingTarget = p_pinnedTargetText;
+    result.headingFilter = p_text.mid(p_pinnedTargetText.size() + 1).trimmed();
+    return result;
+  }
+
+  // Bare '#<filter>' searches headings in the current buffer.
+  if (p_text.startsWith(QLatin1Char('#'))) {
+    result.mode = LocationInputParsedQuery::Mode::HeadingSearch;
+    result.headingTargetIsCurrentBuffer = true;
+    result.headingFilter = p_text.mid(1).trimmed();
     return result;
   }
 
@@ -142,6 +162,89 @@ QStringList LocationInputSearchHelper::filterAttachments(const QStringList &p_at
     }
   }
   return filtered;
+}
+
+QVector<FileOutlineItem>
+LocationInputSearchHelper::filterHeadings(const QVector<FileOutlineItem> &p_headings,
+                                          const QString &p_filter) {
+  if (p_filter.isEmpty()) {
+    return p_headings;
+  }
+
+  QVector<FileOutlineItem> filtered;
+  filtered.reserve(p_headings.size());
+  for (const auto &item : p_headings) {
+    if (item.title.contains(p_filter, Qt::CaseInsensitive) ||
+        item.anchor.contains(p_filter, Qt::CaseInsensitive)) {
+      filtered.append(item);
+    }
+  }
+  return filtered;
+}
+
+bool LocationInputSearchHelper::splitLocalPathAndFragment(const QString &p_text,
+                                                          const QString &p_selectedFilePath,
+                                                          const QString &p_selectedFragment,
+                                                          QString *p_outFilePath,
+                                                          QString *p_outFragment) {
+  if (p_outFilePath) {
+    p_outFilePath->clear();
+  }
+  if (p_outFragment) {
+    p_outFragment->clear();
+  }
+  if (p_text.isEmpty()) {
+    return false;
+  }
+
+  // 1. Exact provenance match (unambiguous even when filenames contain '#').
+  if (!p_selectedFilePath.isEmpty()) {
+    if (!p_selectedFragment.isEmpty() &&
+        p_text == p_selectedFilePath + QLatin1Char('#') + p_selectedFragment) {
+      if (p_outFilePath) {
+        *p_outFilePath = p_selectedFilePath;
+      }
+      if (p_outFragment) {
+        *p_outFragment = p_selectedFragment;
+      }
+      return true;
+    }
+    if (p_text.size() > p_selectedFilePath.size() && p_text.startsWith(p_selectedFilePath) &&
+        p_text.at(p_selectedFilePath.size()) == QLatin1Char('#')) {
+      if (p_outFilePath) {
+        *p_outFilePath = p_selectedFilePath;
+      }
+      if (p_outFragment) {
+        *p_outFragment = p_text.mid(p_selectedFilePath.size() + 1);
+      }
+      return true;
+    }
+    if (p_text == p_selectedFilePath) {
+      return false;
+    }
+  }
+
+  // 2. Without provenance, never split if the whole text is a literal existing local file.
+  if (QFileInfo(p_text).isFile()) {
+    return false;
+  }
+
+  // 3. Otherwise try splitting at '#' from right to left and accept the first existing file prefix.
+  int hashPos = p_text.lastIndexOf(QLatin1Char('#'));
+  while (hashPos > 0) {
+    const QString candidatePath = p_text.left(hashPos);
+    if (QFileInfo(candidatePath).isFile()) {
+      if (p_outFilePath) {
+        *p_outFilePath = candidatePath;
+      }
+      if (p_outFragment) {
+        *p_outFragment = p_text.mid(hashPos + 1);
+      }
+      return true;
+    }
+    hashPos = p_text.lastIndexOf(QLatin1Char('#'), hashPos - 1);
+  }
+  return false;
 }
 
 bool LocationInputSearchHelper::isValidAttachmentFileName(const QString &p_name) {

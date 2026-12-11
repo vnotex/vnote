@@ -1114,6 +1114,18 @@ void TestTypstViewWindowController::bareFragmentAnchorAndComposeHeadingLink() {
   m_controller->requestOpenLink(QUrl(QStringLiteral("#")));
   QCOMPARE(anchors.size(), 2);
   QVERIFY(errors.isEmpty());
+  // linkDestination accepts pure in-document fragments ("#heading") on a writable buffer.
+  QString destError;
+  QCOMPARE(m_controller->linkDestination(QStringLiteral("#section-1"), true, &destError),
+           QStringLiteral("#section-1"));
+  QVERIFY(destError.isEmpty());
+  QCOMPARE(
+      m_controller->linkDestination(QStringLiteral("#%E7%AB%A0%E8%8A%82%201"), true, &destError),
+      QStringLiteral("#%E7%AB%A0%E8%8A%82%201"));
+  QVERIFY(destError.isEmpty());
+  // Empty fragment "#" is rejected.
+  QVERIFY(m_controller->linkDestination(QStringLiteral("#"), true, &destError).isEmpty());
+  QVERIFY(!destError.isEmpty());
 
   // Read-only buffer still allows bare fragment navigation.
   FileOpenSettings roSettings;

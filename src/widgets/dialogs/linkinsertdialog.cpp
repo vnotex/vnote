@@ -115,9 +115,16 @@ void LinkInsertDialog::checkInput(bool p_autoCompleteText) {
   } else {
     if (p_autoCompleteText && !m_userEditedLinkText) {
       QString guessed;
-      const int idx = linkUrl.lastIndexOf(QRegularExpression(QStringLiteral("[/\\\\]")));
-      if (idx != -1 && idx != linkUrl.size() - 1) {
-        guessed = linkUrl.mid(idx + 1);
+      const QString selectedHeadingTitle = m_linkUrlEdit->selectedHeadingTitle();
+      if (!selectedHeadingTitle.isEmpty()) {
+        guessed = selectedHeadingTitle;
+      } else if (linkUrl.startsWith(QLatin1Char('#'))) {
+        guessed = linkUrl.mid(1);
+      } else {
+        const int idx = linkUrl.lastIndexOf(QRegularExpression(QStringLiteral("[/\\\\]")));
+        if (idx != -1 && idx != linkUrl.size() - 1) {
+          guessed = linkUrl.mid(idx + 1);
+        }
       }
       if (m_linkTextEdit->text() != guessed) {
         m_updatingLinkText = true;
@@ -137,13 +144,38 @@ QString LinkInsertDialog::getLinkText() const { return m_linkTextEdit->text(); }
 
 QString LinkInsertDialog::getLinkUrl() const {
   // For local file, translate to relative URL within current notebook (when configured)
-  // or file:// URL without spaces.
+  // or file:// URL without spaces, preserving any '#fragment' anchor.
   auto text = m_linkUrlEdit->text();
   if (text.isEmpty()) {
     return text;
   }
 
-  auto url = QUrl::fromUserInput(text);
+  // Bare in-document anchor ("#heading"): encode decoded heading selections, but preserve
+  // already-encoded fragment URLs entered or pre-populated by the user without double-encoding.
+  if (text.startsWith(QLatin1Char('#'))) {
+    const QString selectedAnchor = m_linkUrlEdit->selectedHeadingAnchor();
+    if (!selectedAnchor.isEmpty() && text == QLatin1Char('#') + selectedAnchor) {
+      QUrl anchorUrl;
+      anchorUrl.setFragment(selectedAnchor, QUrl::DecodedMode);
+      return anchorUrl.toString(QUrl::FullyEncoded);
+    }
+    return text;
+  }
+
+  QUrl url;
+  QString localFilePath;
+  QString fragment;
+  if (LocationInputSearchHelper::splitLocalPathAndFragment(text, m_linkUrlEdit->selectedFilePath(),
+                                                           m_linkUrlEdit->selectedHeadingAnchor(),
+                                                           &localFilePath, &fragment)) {
+    url = QUrl::fromLocalFile(localFilePath);
+    if (!fragment.isEmpty()) {
+      url.setFragment(fragment, QUrl::DecodedMode);
+    }
+  } else {
+    url = QUrl::fromUserInput(text);
+  }
+
   if (!url.isLocalFile()) {
     return text;
   }

@@ -55,6 +55,9 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/fileoutlineextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/tableinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
@@ -78,8 +81,10 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/data/core/core.qrc
   LINKS
     core_configs
+    Qt6::Concurrent
     Qt6::Widgets
     VTextEdit
+    m3::qt_editor
 )
 target_include_directories(test_simplemarkdowneditor PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
 
@@ -113,6 +118,9 @@ add_qt_test(test_locationinputwithbrowsebutton
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/fileoutlineextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
@@ -128,8 +136,10 @@ add_qt_test(test_locationinputwithbrowsebutton
     ${CMAKE_SOURCE_DIR}/src/core/logging.cpp
   LINKS
     core_configs
+    Qt6::Concurrent
     Qt6::Widgets
     VTextEdit
+    m3::qt_editor
 )
 target_include_directories(test_locationinputwithbrowsebutton PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
 
@@ -407,6 +417,9 @@ add_qt_test(test_settings_persistence
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/fileoutlineextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/messageboxhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/propertydefs.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/utils/widgetutils.cpp
@@ -417,6 +430,8 @@ add_qt_test(test_settings_persistence
     core_services
     vxcore
     VTextEdit
+    m3::qt_editor
+    Qt6::Concurrent
     Qt6::Widgets
 )
 
@@ -476,6 +491,9 @@ add_qt_test(test_syncservice_lifecycle
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/fileoutlineextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/styleditemdelegate.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/simplesegmenthighlighter.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/navigationmode.cpp
@@ -498,6 +516,8 @@ add_qt_test(test_syncservice_lifecycle
     vxcore
     # src/gui/utils/widgetutils.cpp includes <vtextedit/vtextedit.h>.
     VTextEdit
+    m3::qt_editor
+    Qt6::Concurrent
     Qt6::Widgets
 )
 target_include_directories(test_syncservice_lifecycle PRIVATE
@@ -689,6 +709,9 @@ add_qt_test(test_import_folder_dialog2
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/fileoutlineextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/selectionitemwidget.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/plaintextedit.cpp
@@ -709,6 +732,8 @@ add_qt_test(test_import_folder_dialog2
     core_services
     vxcore
     VTextEdit
+    m3::qt_editor
+    Qt6::Concurrent
     Qt6::Widgets
 )
 target_include_directories(test_import_folder_dialog2 PRIVATE
@@ -748,6 +773,9 @@ add_qt_test(test_open_notebook_dialog2
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/fileoutlineextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/plaintextedit.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/combobox.cpp
@@ -767,6 +795,7 @@ add_qt_test(test_open_notebook_dialog2
     core_configs
     vxcore
     VTextEdit
+    m3::qt_editor
     Qt6::Widgets
 )
 target_include_directories(test_open_notebook_dialog2 PRIVATE
@@ -791,6 +820,9 @@ add_qt_test(test_open_notebook_dialog2_cancel
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/fileoutlineextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/plaintextedit.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/combobox.cpp
@@ -809,6 +841,7 @@ add_qt_test(test_open_notebook_dialog2_cancel
     core_services
     vxcore
     VTextEdit
+    m3::qt_editor
     Qt6::Widgets
 )
 target_include_directories(test_open_notebook_dialog2_cancel PRIVATE
@@ -1730,6 +1763,9 @@ add_qt_test(test_mindmapeditor
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/fileoutlineextractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/selectdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
@@ -1763,6 +1799,7 @@ add_qt_test(test_mindmapeditor
     core_services
     core_configs
     VTextEdit
+    Qt6::Concurrent
     Qt6::Widgets
     Qt6::Network
     Qt6::Svg

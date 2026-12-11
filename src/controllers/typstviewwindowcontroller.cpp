@@ -982,6 +982,15 @@ QString TypstViewWindowController::linkDestination(const QString &p_source, bool
     }
     return url.toString(QUrl::FullyEncoded);
   }
+  // Pure in-document fragment ("#heading"): preserve encoded fragment without requiring a file
+  // path.
+  if (url.scheme().isEmpty() && url.authority().isEmpty() && url.path().isEmpty() &&
+      !url.hasQuery() && url.hasFragment()) {
+    if (url.fragment(QUrl::FullyDecoded).isEmpty()) {
+      return fail(tr("Unable to insert an invalid link"));
+    }
+    return QStringLiteral("#") + url.fragment(QUrl::FullyEncoded);
+  }
   if (!resourceAvailable()) {
     return fail(tr("This note has no local resource directory"));
   }
