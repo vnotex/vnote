@@ -2791,6 +2791,11 @@ void MarkdownViewWindow2::connectEditorSignals() {
     m_outlinePublishedGeneration = m_outlineContentGeneration;
     m_outlinePublishedRevision = m_editor->document()->revision();
     publishSourceOutline();
+    if (!m_pendingAnchor.isEmpty() && !isReadMode()) {
+      const QString anchor = m_pendingAnchor;
+      m_pendingAnchor.clear();
+      handleAnchorJump(anchor);
+    }
   });
   connect(m_editor, &vte::VMarkdownEditor::sourceEditStateChanged, this, [this]() {
     // headingsChanged runs inside the normalizer's publication. Only its later
@@ -4562,7 +4567,15 @@ void MarkdownViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_settin
         m_pendingAnchor = p_settings.m_anchor;
       }
     } else if (m_editor) {
-      handleAnchorJump(p_settings.m_anchor);
+      const bool headingsReady = m_outlinePublishedRevision >= 0 &&
+                                 m_outlinePublishedGeneration == m_outlineContentGeneration;
+      if (headingsReady) {
+        handleAnchorJump(p_settings.m_anchor);
+      } else {
+        // Initial async highlighter parse has not published headings yet — defer until
+        // MarkdownEditor::headingsChanged fires.
+        m_pendingAnchor = p_settings.m_anchor;
+      }
     }
   } else if (p_settings.m_lineNumber >= 0) {
     // In read mode, skip scrollToPosition when findText will handle scrolling

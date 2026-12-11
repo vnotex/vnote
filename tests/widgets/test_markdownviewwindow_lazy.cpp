@@ -379,6 +379,7 @@ private slots:
   void inactiveProtectedResources();
   void printAfterReaderRestoration();
   void warmViewerPoolAdoptionAndIsolation();
+  void editModeFirstOpenAnchorJumpWaitsForHeadings();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_source);
@@ -3823,6 +3824,29 @@ void TestMarkdownViewWindowLazy::warmViewerPoolAdoptionAndIsolation() {
   // 5. Invalidation cleanly discards the spare; deferred teardown also leaves no crash.
   pool->invalidate(false);
   QVERIFY(!pool->hasSpare());
+}
+
+void TestMarkdownViewWindowLazy::editModeFirstOpenAnchorJumpWaitsForHeadings() {
+  const auto buffer = openNote(QStringLiteral("edit-first-anchor.md"), longNote());
+  QVERIFY(buffer.isValid());
+
+  // Open directly in Edit mode and apply an anchor immediately (before async highlighter
+  // headingsChanged has fired), mirroring clicking a link to a newly opened md#anchor file.
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+
+  FileOpenSettings settings;
+  settings.m_anchor = QStringLiteral("section-20");
+  window.applyFileOpenSettings(settings);
+
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  auto *textEdit = editor->getTextEdit();
+  QVERIFY(textEdit);
+
+  // Once headings are published, the editor must jump to "# Section 20" (not stay at line 0).
+  QTRY_VERIFY_WITH_TIMEOUT(
+      textEdit->textCursor().block().text().contains(QStringLiteral("Section 20")), 10000);
 }
 
 } // namespace tests
