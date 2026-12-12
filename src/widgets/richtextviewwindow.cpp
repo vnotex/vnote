@@ -180,6 +180,15 @@ void RichTextViewWindow::setupToolBar() {
     connect(m_tableAction, &QAction::triggered, this, &RichTextViewWindow::handleInsertTableDialog);
   }
 
+  {
+    const auto iconName = QStringLiteral("type_horizontal_rule_editor.svg");
+    m_horizontalRuleAction = toolBar->addAction(
+        ViewWindowToolBarHelper2::generateIcon(getServices(), iconName), tr("Horizontal Rule"));
+    m_horizontalRuleAction->setProperty("iconName", iconName);
+    connect(m_horizontalRuleAction, &QAction::triggered, this,
+            [this]() { m_adapter->execCommand(QStringLiteral("setHorizontalRule")); });
+  }
+
   addRightCommonToolBarActions(toolBar, /*p_addFindAndReplace=*/false);
   syncToolBarState();
 }
@@ -366,6 +375,9 @@ void RichTextViewWindow::syncToolBarState() {
   syncAct(m_linkAction, st.m_link);
   if (m_tableAction) {
     m_tableAction->setEnabled(editable && !st.m_inTable);
+  }
+  if (m_horizontalRuleAction) {
+    m_horizontalRuleAction->setEnabled(editable);
   }
 }
 

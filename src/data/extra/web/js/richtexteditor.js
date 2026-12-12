@@ -203,6 +203,9 @@
         chain.insertTable({ rows: rows, cols: cols, withHeaderRow: withHeaderRow }).run();
         break;
       }
+      case 'setHorizontalRule':
+        chain.setHorizontalRule().run();
+        break;
       case 'mergeCells':
         chain.mergeCells().run();
         break;

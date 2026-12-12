@@ -83,6 +83,7 @@ private:
   QAction *m_tableAction = nullptr;
 
   bool m_propagateEditorToBuffer = false;
+  QAction *m_horizontalRuleAction = nullptr;
   bool m_sourceAvailable = false;
   bool m_viewerInitialized = false;
 };
