@@ -1554,15 +1554,34 @@ function Confirm-VNoteBackupCleanup {
     try {
         # The user may return much later. Recheck only this attempt's backup,
         # never the running installation or a wildcard collection of old backups.
-        $root = Get-VNoteInstallRoot -InstallDir $InstallDir
-        $backup = (Get-VNoteDirectoryIdentity -Path $BackupPath).Path
-        if ($backup -inotmatch ('\A' + [regex]::Escape($root) + '\.vnote-old-[0-9a-f]{32}\z')) {
-            throw 'The backup is not a GUID-named sibling of this VNote installation.'
+        # Retry only transient process-exit/file-lock errors within a short deadline.
+        $cleanupClock = [Diagnostics.Stopwatch]::StartNew()
+        $cleanupDeadlineMs = 2000
+        while ($true) {
+            try {
+                $root = Get-VNoteInstallRoot -InstallDir $InstallDir
+                $backup = (Get-VNoteDirectoryIdentity -Path $BackupPath).Path
+                if ($backup -inotmatch ('\A' + [regex]::Escape($root) + '\.vnote-old-[0-9a-f]{32}\z')) {
+                    throw 'The backup is not a GUID-named sibling of this VNote installation.'
+                }
+                Assert-VNoteNoTargetProcesses -InstallDir $backup
+                Assert-VNoteBinaryFilesUnlocked -InstallDir $backup
+                Remove-VNoteOwnedTree -Path $backup
+                Write-Host "Old version backup deleted / 旧版本备份已删除：$backup"
+                break
+            } catch {
+                $ex = $_.Exception
+                $inner = if ($null -ne $ex.InnerException) { $ex.InnerException } else { $ex }
+                $isTransientLock = ($ex -is [IO.IOException]) -or ($inner -is [IO.IOException]) -or
+                    ($ex -is [UnauthorizedAccessException]) -or ($inner -is [UnauthorizedAccessException]) -or
+                    ($ex.Message -like '*still uses this installation*')
+                $remaining = $cleanupDeadlineMs - $cleanupClock.ElapsedMilliseconds
+                if (-not $isTransientLock -or $remaining -le 0) {
+                    throw
+                }
+                Start-Sleep -Milliseconds ([int][Math]::Min(100, $remaining))
+            }
         }
-        Assert-VNoteNoTargetProcesses -InstallDir $backup
-        Assert-VNoteBinaryFilesUnlocked -InstallDir $backup
-        Remove-VNoteOwnedTree -Path $backup
-        Write-Host "Old version backup deleted / 旧版本备份已删除：$backup"
     } catch {
         Write-Host "VNote remains updated, but backup cleanup could not be completed / VNote 已更新，但备份清理未完成：$($_.Exception.Message)"
         Write-Host "Remaining backup location / 剩余备份位置：$BackupPath"

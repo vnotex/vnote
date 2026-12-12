@@ -227,11 +227,24 @@ bool LocationInputWithBrowseButton::eventFilter(QObject *p_watched, QEvent *p_ev
     }
     return false;
   }
+  if (p_watched == m_candidatePopup) {
+    if (p_event->type() == QEvent::WindowActivate &&
+        QApplication::activeWindow() == m_candidatePopup) {
+      if (auto *host = window(); host && host != m_candidatePopup) {
+        host->activateWindow();
+      }
+      if (!m_lineEdit->isReadOnly() && m_lineEdit->isVisible()) {
+        m_lineEdit->setFocus(Qt::OtherFocusReason);
+      }
+    }
+    return false;
+  }
 
   if (p_watched == m_lineEdit) {
     switch (p_event->type()) {
     case QEvent::FocusIn:
-      if (m_searchController->hasContext() && !m_lineEdit->isReadOnly() && isVisible()) {
+      if (m_searchController->hasContext() && !m_lineEdit->isReadOnly() && isVisible() &&
+          !(m_candidatePopup && m_candidatePopup->isVisible())) {
         m_searchController->requestCandidates(m_lineEdit->text(), true);
       }
       break;
@@ -239,6 +252,17 @@ bool LocationInputWithBrowseButton::eventFilter(QObject *p_watched, QEvent *p_ev
     case QEvent::FocusOut:
       if (m_searchController->hasContext()) {
         QTimer::singleShot(0, this, [this]() {
+          const bool popupStoleActivation =
+              m_candidatePopup && QApplication::activeWindow() == m_candidatePopup;
+          if (popupStoleActivation) {
+            if (auto *host = window(); host && host != m_candidatePopup) {
+              host->activateWindow();
+            }
+            if (!m_lineEdit->isReadOnly() && m_lineEdit->isVisible()) {
+              m_lineEdit->setFocus(Qt::OtherFocusReason);
+            }
+            return;
+          }
           QWidget *focus = QApplication::focusWidget();
           const bool focusInSelf =
               focus == m_lineEdit ||
@@ -359,6 +383,7 @@ void LocationInputWithBrowseButton::ensureCandidatePopup() {
   m_candidatePopup->setFrameShape(QFrame::StyledPanel);
   m_candidatePopup->setFrameShadow(QFrame::Plain);
   m_candidatePopup->setFocusPolicy(Qt::NoFocus);
+  m_candidatePopup->installEventFilter(this);
 
   auto *layout = new QVBoxLayout(m_candidatePopup);
   layout->setContentsMargins(0, 0, 0, 0);
@@ -496,6 +521,14 @@ void LocationInputWithBrowseButton::showAndPositionPopup() {
     m_candidatePopup->show();
   }
   m_candidatePopup->raise();
+  if (QApplication::activeWindow() == m_candidatePopup) {
+    if (auto *host = window(); host && host != m_candidatePopup) {
+      host->activateWindow();
+    }
+    if (!m_lineEdit->isReadOnly() && m_lineEdit->isVisible()) {
+      m_lineEdit->setFocus(Qt::OtherFocusReason);
+    }
+  }
 }
 
 void LocationInputWithBrowseButton::moveSelection(int p_delta) {

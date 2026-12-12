@@ -478,8 +478,10 @@ bool answerDialog(const char *p_name, const std::function<bool(QDialog *)> &p_fi
     if (dialog && dialog->objectName() == QLatin1String(p_name)) {
       timer.stop();
       answered = p_fill(dialog);
-      if (!answered)
+      if (!answered || dialog->isVisible()) {
+        answered = false;
         dialog->reject();
+      }
     } else if (elapsed.elapsed() > 5000) {
       if (dialog)
         dialog->reject();
@@ -763,19 +765,24 @@ bool chooseMenu(QWidget *p_widget, const QPoint &p_point, const QString &p_label
   elapsed.start();
   QTimer timer;
   timer.setInterval(10);
+  auto triggerMenu = [&](QMenu *p_menu) -> bool {
+    for (auto *action : p_menu->actions()) {
+      const QString text = action->text().section(QLatin1Char('\t'), 0, 0).remove(QLatin1Char('&'));
+      if (text == p_label && action->isEnabled()) {
+        chosen = true;
+        timer.stop();
+        QTest::mouseClick(p_menu, Qt::LeftButton, Qt::NoModifier,
+                          p_menu->actionGeometry(action).center());
+        return true;
+      }
+    }
+    return false;
+  };
   QObject::connect(&timer, &QTimer::timeout, &timer, [&] {
     auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
     if (menu) {
-      for (auto *action : menu->actions()) {
-        const QString text =
-            action->text().section(QLatin1Char('\t'), 0, 0).remove(QLatin1Char('&'));
-        if (text == p_label && action->isEnabled()) {
-          chosen = true;
-          timer.stop();
-          QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
-                            menu->actionGeometry(action).center());
-          return;
-        }
+      if (triggerMenu(menu)) {
+        return;
       }
       if (elapsed.elapsed() > 5000)
         menu->close();
@@ -787,6 +794,15 @@ bool chooseMenu(QWidget *p_widget, const QPoint &p_point, const QString &p_label
   QContextMenuEvent event(QContextMenuEvent::Mouse, p_point, p_widget->mapToGlobal(p_point));
   QCoreApplication::sendEvent(p_widget, &event);
   // TodoEditor's menus use popup(), whereas standard text menus may exec().
+  // When sendEvent returned with a popup menu open, click on the main stack
+  // instead of nesting modal dialogs inside QTimer::timeout.
+  if (!chosen) {
+    if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+      if (triggerMenu(menu)) {
+        return true;
+      }
+    }
+  }
   return QTest::qWaitFor([&] { return chosen || !timer.isActive(); }, 6000) && chosen;
 }
 
@@ -835,6 +851,7 @@ class TestTodoViewWindow : public QObject {
   Q_OBJECT
 private slots:
   void initTestCase();
+  void cleanupTestCase();
   void init();
   void cleanup();
   void factoryAndDefaultMode_data();
@@ -1014,6 +1031,7 @@ private:
 
   VxCoreContextHandle m_context = nullptr;
   std::unique_ptr<QTemporaryDir> m_directory;
+  std::unique_ptr<QTemporaryDir> m_resourceDirectory;
   QList<QPair<QByteArray, QByteArray>> m_environment;
   QStringList m_searchPaths;
   QStringList m_libraryPaths;
@@ -1045,7 +1063,38 @@ void TestTodoViewWindow::initTestCase() {
 #ifdef Q_OS_WIN
   QCOMPARE(QGuiApplication::platformName(), QStringLiteral("windows"));
 #endif
+  m_resourceDirectory = std::make_unique<QTemporaryDir>();
+  QVERIFY(m_resourceDirectory->isValid());
+  QList<QPair<QByteArray, QByteArray>> savedEnv;
+  const auto restoreEnv = qScopeGuard([&] {
+    for (const auto &entry : savedEnv) {
+      if (entry.second.isNull())
+        qunsetenv(entry.first.constData());
+      else
+        qputenv(entry.first.constData(), entry.second);
+    }
+  });
+  for (const char *name : {"TMP", "TEMP", "TMPDIR"}) {
+    savedEnv.append({QByteArray(name), qgetenv(name)});
+    QVERIFY(qputenv(name, QFile::encodeName(m_resourceDirectory->path())));
+  }
+  VxCoreContextHandle resourceContext = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &resourceContext), VXCORE_OK);
+  const auto destroy = qScopeGuard([&] { vxcore_context_destroy(resourceContext); });
+  ConfigCoreService configCore(resourceContext);
+  ConfigMgr2 config(&configCore);
+  config.init();
+  const QString rcc = QStringLiteral(VNOTE_TEST_EXTRA_RCC);
+  QVERIFY2(QFileInfo::exists(rcc), qPrintable(rcc));
+  const QStringList savedSearchPaths = QDir::searchPaths(QStringLiteral("app"));
+  const auto restoreSearchPaths =
+      qScopeGuard([&] { QDir::setSearchPaths(QStringLiteral("app"), savedSearchPaths); });
+  QDir::setSearchPaths(QStringLiteral("app"), {QFileInfo(rcc).absolutePath()});
+  config.initAfterQtAppStarted();
+  QVERIFY(config.extraDataCopyFailures().isEmpty());
 }
+
+void TestTodoViewWindow::cleanupTestCase() { m_resourceDirectory.reset(); }
 
 void TestTodoViewWindow::init() {
   m_directory = std::make_unique<QTemporaryDir>();
@@ -1073,8 +1122,7 @@ void TestTodoViewWindow::init() {
   const QString rcc = QStringLiteral(VNOTE_TEST_EXTRA_RCC);
   QVERIFY2(QFileInfo::exists(rcc), qPrintable(rcc));
   QDir::setSearchPaths(QStringLiteral("app"), {QFileInfo(rcc).absolutePath()});
-  m_config->initAfterQtAppStarted();
-  QVERIFY(m_config->extraDataCopyFailures().isEmpty());
+  // Extra resources are installed once in initTestCase(); ThemeService reads VNOTE_SRC_DIR.
   m_hooks = std::make_unique<HookManager>();
   m_gate = std::make_unique<NotebookIoGate>();
   m_queues = std::make_unique<SyncWorkQueueManager>();
@@ -3093,6 +3141,9 @@ void TestTodoViewWindow::taskMenuTogglesAndDueDates() {
     QCOMPARE(window->getLatestContent(), original);
   }
   for (const bool included : {false, true}) {
+    auto *tasks = control<QListView>(window, "todoTasks");
+    QVERIFY(tasks && activate(tasks));
+    QCoreApplication::processEvents();
     const auto menuToday = QDate::currentDate().addDays(-1);
     controller->setToday(menuToday);
     auto initial = fields();

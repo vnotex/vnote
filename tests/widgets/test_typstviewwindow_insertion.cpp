@@ -5065,12 +5065,17 @@ void TestTypstViewWindowInsertion::obsoleteImagesRespectOtherViews() {
   second = std::make_unique<Window>(*m_services, images.buffer);
   second->resize(1100, 760);
   second->show();
+  QVERIFY(QTest::qWaitForWindowExposed(second.get()));
   auto *secondEditor = second->findChild<vte::VTypstEditor *>();
   QVERIFY(secondEditor);
   secondEditor->setLivePreviewEnabled(false);
   secondEditor->setInplacePreviewEnabled(false);
   auto *secondEdit = secondEditor->getTextEditor()->getTextEdit();
   QVERIFY(secondEdit);
+  second->activateWindow();
+  secondEdit->setFocus();
+  QVERIFY(QTest::qWaitFor([&] { return secondEdit->hasFocus(); }));
+  QCoreApplication::processEvents();
   QCOMPARE(secondEdit->toPlainText(), images.oldCall + images.liveCall);
   QCOMPARE(m_edit->toPlainText(), secondEdit->toPlainText());
   // Seed both real views before either changes; neither may authorize the first close.

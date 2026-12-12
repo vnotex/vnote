@@ -3943,8 +3943,14 @@ void TestViewAreaTabReuse::graphToolbars() {
   QVERIFY(todo.isValid());
   auto *todoWindow = f->current();
   QCOMPARE(todoWindow->getBuffer().id(), todo.id());
-  QVERIFY(!todoWindow->findChild<QToolBar *>(QString(), Qt::FindDirectChildrenOnly));
-  QVERIFY(!graphButton(todoWindow));
+  QVERIFY(todoWindow->findChild<QToolBar *>(QString(), Qt::FindDirectChildrenOnly));
+  auto *todoGraphButton = graphButton(todoWindow);
+  QVERIFY(todoGraphButton);
+  auto *todoGraphAction = todoGraphButton->defaultAction();
+  QVERIFY(todoGraphAction && todoGraphAction->isVisible() && todoGraphAction->isEnabled());
+  QCOMPARE(todoGraphAction->property("iconName").toString(),
+           QStringLiteral("graph_star_editor.svg"));
+  QVERIFY(!todoGraphAction->icon().isNull());
 
   const auto memory = f->buffers->openMemoryBuffer(
       memorySource(QStringLiteral("graph-memory.txt"), QStringLiteral("Text"), "Memory"));

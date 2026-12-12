@@ -77,7 +77,7 @@ public:
                        ++m_attempts;
                        auto *dlg = findActiveFileDialog();
                        if (!dlg) {
-                         if (m_attempts > 200) {
+                         if (m_attempts > 1000) {
                            m_timer.stop();
                          }
                          return;
@@ -92,13 +92,29 @@ public:
 
                        if (p_accept) {
                          if (!p_selectPath.isEmpty()) {
+                           if (auto *focused = dlg->focusWidget()) {
+                             focused->clearFocus();
+                           }
                            if (dlg->fileMode() == QFileDialog::Directory) {
                              dlg->setDirectory(p_selectPath);
                            } else {
                              dlg->selectFile(p_selectPath);
                            }
+                           const QString expected = QDir::cleanPath(p_selectPath);
+                           bool matched = false;
+                           for (const QString &selected : dlg->selectedFiles()) {
+                             if (QDir::cleanPath(selected) == expected) {
+                               matched = true;
+                               break;
+                             }
+                           }
+                           if (!matched) {
+                             p_capture->opened = false;
+                             dlg->reject();
+                             return;
+                           }
                          }
-                         static_cast<QDialog *>(dlg)->accept();
+                         dlg->QDialog::accept();
                        } else {
                          dlg->reject();
                        }
@@ -1573,7 +1589,9 @@ void TestLocationInputWithBrowseButton::testAttachmentSearchAndSelectInLinkInser
   QVERIFY(urlInput);
   auto *lineEdit = urlInput->findChild<QLineEdit *>();
   QVERIFY(lineEdit);
+  dialog.activateWindow();
   lineEdit->setFocus();
+  QVERIFY(QTest::qWaitFor([&]() { return lineEdit->hasFocus(); }));
   QApplication::processEvents();
 
   // Usage popup includes '!' hint.
