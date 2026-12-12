@@ -223,3 +223,132 @@ bool PathUtils::isLocalFile(const QString &p_path) {
 
   return true;
 }
+
+QString PathUtils::expandPath(const QString &p_path, QString *p_unresolvedVar) {
+  if (p_unresolvedVar) {
+    p_unresolvedVar->clear();
+  }
+  if (p_path.isEmpty()) {
+    return p_path;
+  }
+
+  auto isEnvStart = [](QChar p_ch) {
+    const ushort u = p_ch.unicode();
+    return (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || u == '_';
+  };
+  auto isPosixEnvChar = [&isEnvStart](QChar p_ch) {
+    const ushort u = p_ch.unicode();
+    return isEnvStart(p_ch) || (u >= '0' && u <= '9');
+  };
+  auto isWinEnvChar = [&isPosixEnvChar](QChar p_ch) {
+    const ushort u = p_ch.unicode();
+    return isPosixEnvChar(p_ch) || u == '(' || u == ')' || u == '.' || u == '-';
+  };
+
+  auto resolveVar = [p_unresolvedVar](const QString &p_varName, QString &p_outValue) -> bool {
+    const QByteArray varUtf8 = p_varName.toUtf8();
+    if (!qEnvironmentVariableIsSet(varUtf8.constData())) {
+      if (p_unresolvedVar) {
+        *p_unresolvedVar = p_varName;
+      }
+      return false;
+    }
+    p_outValue = qEnvironmentVariable(varUtf8.constData());
+    if (p_outValue.isEmpty()) {
+      if (p_unresolvedVar) {
+        *p_unresolvedVar = p_varName;
+      }
+      return false;
+    }
+    return true;
+  };
+
+  QString result;
+  result.reserve(p_path.size());
+  int i = 0;
+  const int len = p_path.size();
+
+  // Leading tilde: "~", "~/...", or "~\...".
+  if (p_path[0] == QLatin1Char('~') &&
+      (len == 1 || p_path[1] == QLatin1Char('/') || p_path[1] == QLatin1Char('\\'))) {
+    const QString home = QDir::homePath();
+    if (home.isEmpty()) {
+      if (p_unresolvedVar) {
+        *p_unresolvedVar = QStringLiteral("~");
+      }
+      return QString();
+    }
+    result.append(home);
+    if (len > 1) {
+      result.append(QLatin1Char('/'));
+      i = 2;
+    } else {
+      i = 1;
+    }
+  }
+
+  while (i < len) {
+    const QChar ch = p_path[i];
+    if (ch == QLatin1Char('%')) {
+      int j = i + 1;
+      if (j < len && isEnvStart(p_path[j])) {
+        ++j;
+        while (j < len && isWinEnvChar(p_path[j])) {
+          ++j;
+        }
+        if (j < len && p_path[j] == QLatin1Char('%')) {
+          const QString varName = p_path.mid(i + 1, j - (i + 1));
+          QString value;
+          if (!resolveVar(varName, value)) {
+            return QString();
+          }
+          result.append(value);
+          i = j + 1;
+          continue;
+        }
+      }
+      result.append(ch);
+      ++i;
+    } else if (ch == QLatin1Char('$')) {
+      if (i + 1 < len && p_path[i + 1] == QLatin1Char('{')) {
+        int j = i + 2;
+        if (j < len && isEnvStart(p_path[j])) {
+          ++j;
+          while (j < len && isPosixEnvChar(p_path[j])) {
+            ++j;
+          }
+          if (j < len && p_path[j] == QLatin1Char('}')) {
+            const QString varName = p_path.mid(i + 2, j - (i + 2));
+            QString value;
+            if (!resolveVar(varName, value)) {
+              return QString();
+            }
+            result.append(value);
+            i = j + 1;
+            continue;
+          }
+        }
+      } else if (i + 1 < len && isEnvStart(p_path[i + 1])) {
+        int j = i + 2;
+        while (j < len && isPosixEnvChar(p_path[j])) {
+          ++j;
+        }
+        const QString varName = p_path.mid(i + 1, j - (i + 1));
+        QString value;
+        if (!resolveVar(varName, value)) {
+          return QString();
+        }
+        result.append(value);
+        i = j;
+        continue;
+      }
+      result.append(ch);
+      ++i;
+    } else {
+      result.append(ch);
+      ++i;
+    }
+  }
+
+  return QDir::cleanPath(result);
+}

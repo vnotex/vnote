@@ -31,6 +31,7 @@ public:
   QString getName() const;
   QString getDescription() const;
   QString getRootFolder() const;
+  bool isRootFolderLiteral() const;
   NotebookType getType() const;
   QString getSyncMethod() const;
   void setSyncMethod(const QString &p_method);

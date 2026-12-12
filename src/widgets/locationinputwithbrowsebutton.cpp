@@ -56,6 +56,7 @@ LocationInputWithBrowseButton::LocationInputWithBrowseButton(QWidget *p_parent,
   setFocusPolicy(m_lineEdit->focusPolicy());
   layout->addWidget(m_lineEdit, 1);
   m_lineEdit->installEventFilter(this);
+  connect(m_lineEdit, &QLineEdit::textEdited, this, [this]() { m_isLiteralPath = false; });
   connect(m_lineEdit, &QLineEdit::textChanged, this, [this](const QString &p_text) {
     if (!m_suppressSearch) {
       m_searchController->onInputTextEdited(p_text);
@@ -97,8 +98,14 @@ LocationInputWithBrowseButton::~LocationInputWithBrowseButton() {
 
 QString LocationInputWithBrowseButton::text() const { return m_lineEdit->text(); }
 
-void LocationInputWithBrowseButton::setText(const QString &p_text) {
+void LocationInputWithBrowseButton::setText(const QString &p_text, bool p_literal) {
+  const bool provenanceChanged = (m_isLiteralPath != p_literal);
+  const bool textUnchanged = (m_lineEdit->text() == p_text);
+  m_isLiteralPath = p_literal;
   m_lineEdit->setText(p_text);
+  if (provenanceChanged && textUnchanged) {
+    emit textChanged(p_text);
+  }
   if (!p_text.isEmpty()) {
     QFileInfo fi(p_text);
     if (fi.exists()) {
@@ -109,6 +116,8 @@ void LocationInputWithBrowseButton::setText(const QString &p_text) {
     }
   }
 }
+
+bool LocationInputWithBrowseButton::isLiteralPath() const { return m_isLiteralPath; }
 
 void LocationInputWithBrowseButton::selectAll() { m_lineEdit->selectAll(); }
 
@@ -363,7 +372,7 @@ void LocationInputWithBrowseButton::browse(BrowseType p_type) {
 
   if (!result.isEmpty()) {
     m_searchController->clearSelectionProvenance();
-    setText(result);
+    setText(result, true);
   }
 }
 

@@ -12,6 +12,7 @@
 
 #include <controllers/openvnote3notebookcontroller.h>
 #include <core/servicelocator.h>
+#include <utils/pathutils.h>
 
 #include "../locationinputwithbrowsebutton.h"
 
@@ -97,7 +98,8 @@ void OpenVNote3NotebookDialog2::validateInputs() {
   }
 
   // Inspect source.
-  auto inspection = m_controller->inspectSourceRootFolder(sourcePath);
+  const bool expandSource = !m_sourceInput->isLiteralPath();
+  auto inspection = m_controller->inspectSourceRootFolder(sourcePath, expandSource);
   if (!inspection.valid) {
     m_nameTitleLabel->hide();
     m_nameLabel->hide();
@@ -127,8 +129,20 @@ void OpenVNote3NotebookDialog2::validateInputs() {
 
   // Auto-fill destination if user hasn't manually edited it (tracks source changes).
   if (!m_destinationManuallyEdited) {
+    QString resolvedSource = sourcePath;
+    if (expandSource) {
+      QString unresolvedVar;
+      const QString expanded = PathUtils::expandPath(sourcePath, &unresolvedVar);
+      if (unresolvedVar.isEmpty() && !expanded.isEmpty()) {
+        resolvedSource = expanded;
+      }
+    }
+    resolvedSource = QDir::cleanPath(resolvedSource);
+    while (resolvedSource.size() > 1 && resolvedSource.endsWith(QLatin1Char('/'))) {
+      resolvedSource.chop(1);
+    }
     m_suppressDestinationTracking = true;
-    m_destinationInput->setText(QDir::cleanPath(sourcePath + "-v4"));
+    m_destinationInput->setText(resolvedSource + QStringLiteral("-v4"), true);
     m_suppressDestinationTracking = false;
   }
 
@@ -140,7 +154,9 @@ void OpenVNote3NotebookDialog2::validateInputs() {
     return;
   }
 
-  auto destResult = m_controller->validateDestinationRootFolder(sourcePath, destinationPath);
+  const bool expandDest = !m_destinationInput->isLiteralPath();
+  auto destResult = m_controller->validateDestinationRootFolder(sourcePath, destinationPath,
+                                                                expandSource, expandDest);
   if (!destResult.valid) {
     setInformationText(destResult.message, InformationLevel::Error);
     setButtonEnabled(QDialogButtonBox::Ok, false);
@@ -163,6 +179,8 @@ void OpenVNote3NotebookDialog2::acceptedButtonClicked() {
   OpenVNote3NotebookInput input;
   input.sourceRootFolderPath = m_sourceInput->text().trimmed();
   input.destinationRootFolderPath = m_destinationInput->text().trimmed();
+  input.expandSourcePath = !m_sourceInput->isLiteralPath();
+  input.expandDestinationPath = !m_destinationInput->isLiteralPath();
   input.confirmedConversion = m_confirmCheckBox->isChecked();
 
   QProgressDialog progress(tr("Converting notebook..."), QString(), 0, 0, this);
@@ -186,8 +204,8 @@ void OpenVNote3NotebookDialog2::acceptedButtonClicked() {
   // warnings are relevant on both outcomes.
   if (!result.warnings.isEmpty()) {
     QMessageBox box(QMessageBox::Information, tr("Conversion Completed"),
-                    tr("The notebook was converted with %n note(s) about degraded items.",
-                       nullptr, result.warnings.size()),
+                    tr("The notebook was converted with %n note(s) about degraded items.", nullptr,
+                       result.warnings.size()),
                     QMessageBox::Ok, this);
     box.setInformativeText(
         tr("Some items were degraded or skipped. Review the details before removing the "

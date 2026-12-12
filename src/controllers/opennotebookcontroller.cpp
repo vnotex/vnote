@@ -127,7 +127,7 @@ OpenNotebookController::OpenNotebookController(ServiceLocator &p_services, QObje
 }
 
 OpenNotebookValidationResult
-OpenNotebookController::validateRootFolder(const QString &p_path) const {
+OpenNotebookController::validateRootFolder(const QString &p_path, bool p_expandEnvVars) const {
   OpenNotebookValidationResult result;
   QString rootFolderPath = p_path.trimmed();
 
@@ -136,6 +136,16 @@ OpenNotebookController::validateRootFolder(const QString &p_path) const {
     result.valid = false;
     result.message = tr("Please specify a folder path.");
     return result;
+  }
+
+  if (p_expandEnvVars) {
+    QString unresolvedVar;
+    rootFolderPath = PathUtils::expandPath(rootFolderPath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.valid = false;
+      result.message = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
   }
 
   // Check if path is legal.
@@ -182,7 +192,8 @@ OpenNotebookResult OpenNotebookController::openNotebook(const OpenNotebookInput 
   OpenNotebookResult result;
 
   // Validate first.
-  OpenNotebookValidationResult validation = validateRootFolder(p_input.rootFolderPath);
+  OpenNotebookValidationResult validation =
+      validateRootFolder(p_input.rootFolderPath, p_input.expandRootFolderPath);
   if (!validation.valid) {
     result.success = false;
     result.errorMessage = validation.message;
@@ -203,8 +214,17 @@ OpenNotebookResult OpenNotebookController::openNotebook(const OpenNotebookInput 
   // back-compat shim would emit, so no behavior change for legacy paths.
   const QString optionsJson =
       p_input.readOnly ? QStringLiteral("{\"readOnly\":true}") : QStringLiteral("{}");
-  QString notebookId =
-      notebookService->openNotebookEx(p_input.rootFolderPath.trimmed(), optionsJson);
+  QString rootFolderPath = p_input.rootFolderPath.trimmed();
+  if (p_input.expandRootFolderPath && !rootFolderPath.isEmpty()) {
+    QString unresolvedVar;
+    rootFolderPath = PathUtils::expandPath(rootFolderPath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.success = false;
+      result.errorMessage = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
+  }
+  QString notebookId = notebookService->openNotebookEx(rootFolderPath, optionsJson);
 
   if (notebookId.isEmpty()) {
     result.success = false;
@@ -234,11 +254,20 @@ OpenNotebookController::validateCloneInput(const CloneAndOpenInput &p_input) con
     return {false, message};
   }
 
-  const QString finalDir = p_input.finalDestDir.trimmed();
+  QString finalDir = p_input.finalDestDir.trimmed();
   if (finalDir.isEmpty()) {
     result.valid = false;
     result.message = tr("Local root folder path must not be empty.");
     return result;
+  }
+  if (p_input.expandFinalDestDir) {
+    QString unresolvedVar;
+    finalDir = PathUtils::expandPath(finalDir, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.valid = false;
+      result.message = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
   }
   if (!PathUtils::isLegalPath(finalDir)) {
     result.valid = false;
@@ -319,7 +348,20 @@ void OpenNotebookController::cloneAndOpen(const CloneAndOpenInput &p_input) {
     return;
   }
 
-  const QString finalDir = QFileInfo(p_input.finalDestDir.trimmed()).absoluteFilePath();
+  QString expandedFinalDir = p_input.finalDestDir.trimmed();
+  if (p_input.expandFinalDestDir && !expandedFinalDir.isEmpty()) {
+    QString unresolvedVar;
+    expandedFinalDir = PathUtils::expandPath(expandedFinalDir, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      CloneAndOpenResult result;
+      result.success = false;
+      result.errorMessage = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      QMetaObject::invokeMethod(
+          this, [this, result]() { emit cloneFinished(result); }, Qt::QueuedConnection);
+      return;
+    }
+  }
+  const QString finalDir = QFileInfo(expandedFinalDir).absoluteFilePath();
   const QFileInfo finalInfo(finalDir);
   const QString parentDir = finalInfo.absolutePath();
   const QString leafName = finalInfo.fileName();

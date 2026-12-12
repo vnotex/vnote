@@ -45,6 +45,7 @@ private slots:
 
   void testOpenWithReadOnlyFalseProducesRWNotebook();
   void testOpenWithReadOnlyTrueProducesROnNotebook();
+  void testOpenNotebookWithEnvVarAndLiteralPickerPath();
 
 private:
   VxCoreContextHandle m_ctx = nullptr;
@@ -154,6 +155,56 @@ void TestOpenNotebookControllerReadOnlyParam::testOpenWithReadOnlyTrueProducesRO
   QCOMPARE(vxcore_notebook_is_read_only(m_ctx, result.notebookId.toUtf8().constData(), &readOnly),
            VXCORE_OK);
   QVERIFY2(readOnly, "readOnly=true input must produce a read-only notebook in vxcore");
+}
+
+void TestOpenNotebookControllerReadOnlyParam::testOpenNotebookWithEnvVarAndLiteralPickerPath() {
+  TempDirFixture temp;
+  QVERIFY(temp.isValid());
+
+  const QString root =
+      createBundledNotebookOnDisk(temp, QStringLiteral("nb_env"), QStringLiteral("Env Open NB"));
+  QVERIFY(!root.isEmpty());
+
+  qputenv("VNOTE_TEST_OPEN_ROOT", temp.path().toUtf8());
+  qunsetenv("VNOTE_TEST_OPEN_UNDEF");
+  auto envGuard = qScopeGuard([]() {
+    qunsetenv("VNOTE_TEST_OPEN_ROOT");
+    qunsetenv("VNOTE_TEST_OPEN_UNDEF");
+    qunsetenv("OPEN_LITERAL_VAR");
+  });
+
+  OpenNotebookController controller(m_services);
+
+  // Unresolved env var must fail validation.
+  const OpenNotebookValidationResult badVal =
+      controller.validateRootFolder(QStringLiteral("%VNOTE_TEST_OPEN_UNDEF%/nb_env"));
+  QVERIFY(!badVal.valid);
+  QVERIFY(badVal.message.contains(QStringLiteral("VNOTE_TEST_OPEN_UNDEF")));
+
+  // Open using %VAR%.
+  OpenNotebookInput input;
+  input.rootFolderPath = QStringLiteral("%VNOTE_TEST_OPEN_ROOT%/nb_env");
+  const OpenNotebookResult res = controller.openNotebook(input);
+  QVERIFY2(res.success, qPrintable(res.errorMessage));
+  QCOMPARE(res.notebookName, QStringLiteral("Env Open NB"));
+
+  // Duplicate check via $VAR detects already-open notebook.
+  const OpenNotebookValidationResult dupVal =
+      controller.validateRootFolder(QStringLiteral("$VNOTE_TEST_OPEN_ROOT/nb_env"));
+  QVERIFY(!dupVal.valid);
+
+  // Literal picker path containing $OPEN_LITERAL_VAR must NOT expand even when var is set.
+  const QString literalRoot = createBundledNotebookOnDisk(
+      temp, QStringLiteral("nb_$OPEN_LITERAL_VAR"), QStringLiteral("Literal Open NB"));
+  QVERIFY(!literalRoot.isEmpty());
+  qputenv("OPEN_LITERAL_VAR", "REDIRECTED");
+
+  OpenNotebookInput literalInput;
+  literalInput.rootFolderPath = literalRoot;
+  literalInput.expandRootFolderPath = false;
+  const OpenNotebookResult literalRes = controller.openNotebook(literalInput);
+  QVERIFY2(literalRes.success, qPrintable(literalRes.errorMessage));
+  QCOMPARE(literalRes.notebookName, QStringLiteral("Literal Open NB"));
 }
 
 } // namespace tests

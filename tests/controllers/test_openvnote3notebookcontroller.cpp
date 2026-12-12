@@ -41,6 +41,8 @@ private slots:
   void testConvertAndOpenInvalidDestinationFails();
   void testConvertAndOpenForcedConversionFailure();
   void testConvertAndOpenHappyPath();
+  void testConvertAndOpenWithEnvVarsAndNonRecursion();
+  void testTrailingSlashAndDotDotEnvSourceWithLiteralDestination();
 
 private:
   struct ControllerFixture {
@@ -302,6 +304,81 @@ void TestOpenVNote3NotebookController::testConvertAndOpenHappyPath() {
   QVERIFY2(result.success, qPrintable(result.errorMessage));
   QVERIFY(!result.notebookId.isEmpty());
   QCOMPARE(result.notebookName, QStringLiteral("TestNotebook"));
+}
+
+void TestOpenVNote3NotebookController::testConvertAndOpenWithEnvVarsAndNonRecursion() {
+  ControllerFixture fixture(m_ctx);
+
+  QTemporaryDir baseDir;
+  QVERIFY(baseDir.isValid());
+  const QString srcLiteral = baseDir.path() + QStringLiteral("/$V3_LITERAL_SRC");
+  QVERIFY(QDir().mkpath(srcLiteral));
+  writeVNote3Config(srcLiteral, QStringLiteral("V3 Env Notebook"));
+
+  qputenv("VNOTE_TEST_V3_SRC", srcLiteral.toUtf8());
+  qunsetenv("V3_LITERAL_SRC");
+  auto envGuard = qScopeGuard([]() {
+    qunsetenv("VNOTE_TEST_V3_SRC");
+    qunsetenv("V3_LITERAL_SRC");
+  });
+
+  // Simulate the dialog's symbolic auto-fill: "$VNOTE_TEST_V3_SRC-v4"
+  vnotex::OpenVNote3NotebookInput input;
+  input.sourceRootFolderPath = QStringLiteral("$VNOTE_TEST_V3_SRC");
+  input.destinationRootFolderPath = QStringLiteral("$VNOTE_TEST_V3_SRC-v4");
+  input.confirmedConversion = true;
+
+  const vnotex::OpenVNote3NotebookResult result = fixture.controller->convertAndOpen(input);
+  QVERIFY2(result.success, qPrintable(result.errorMessage));
+  QVERIFY(!result.notebookId.isEmpty());
+  QCOMPARE(result.notebookName, QStringLiteral("V3 Env Notebook"));
+
+  const QString expectedDest = QDir::cleanPath(srcLiteral + QStringLiteral("-v4"));
+  QVERIFY(QFileInfo::exists(expectedDest + QStringLiteral("/vx_notebook/config.json")));
+}
+
+void TestOpenVNote3NotebookController::testTrailingSlashAndDotDotEnvSourceWithLiteralDestination() {
+  ControllerFixture fixture(m_ctx);
+
+  QTemporaryDir baseDir;
+  QVERIFY(baseDir.isValid());
+  const QString subDir = baseDir.path() + QStringLiteral("/nested");
+  const QString srcLiteral = baseDir.path() + QStringLiteral("/$V3_LITERAL_DOTDOT");
+  QVERIFY(QDir().mkpath(subDir));
+  QVERIFY(QDir().mkpath(srcLiteral));
+  writeVNote3Config(srcLiteral, QStringLiteral("V3 DotDot Notebook"));
+
+  qputenv("VNOTE_TEST_V3_TRAILING", srcLiteral.toUtf8());
+  qputenv("VNOTE_TEST_V3_NESTED", subDir.toUtf8());
+  qunsetenv("V3_LITERAL_DOTDOT");
+  auto envGuard = qScopeGuard([]() {
+    qunsetenv("VNOTE_TEST_V3_TRAILING");
+    qunsetenv("VNOTE_TEST_V3_NESTED");
+    qunsetenv("V3_LITERAL_DOTDOT");
+  });
+
+  // Trailing slash on env var source + literal auto-filled destination.
+  const QString expectedDest = QDir::cleanPath(srcLiteral + QStringLiteral("-v4"));
+  const vnotex::OpenNotebookValidationResult trailingVal =
+      fixture.controller->validateDestinationRootFolder(QStringLiteral("%VNOTE_TEST_V3_TRAILING%/"),
+                                                        expectedDest, true, false);
+  QVERIFY2(trailingVal.valid, qPrintable(trailingVal.message));
+
+  // ".." and trailing slash after env var source + literal auto-filled destination.
+  const QString legacySrc = baseDir.path() + QStringLiteral("/legacy");
+  QVERIFY(QDir().mkpath(legacySrc));
+  writeVNote3Config(legacySrc, QStringLiteral("V3 Legacy"));
+  vnotex::OpenVNote3NotebookInput input;
+  input.sourceRootFolderPath = QStringLiteral("$VNOTE_TEST_V3_NESTED/../legacy/");
+  input.destinationRootFolderPath = QDir::cleanPath(legacySrc + QStringLiteral("-v4"));
+  input.expandSourcePath = true;
+  input.expandDestinationPath = false;
+  input.confirmedConversion = true;
+
+  const vnotex::OpenVNote3NotebookResult result = fixture.controller->convertAndOpen(input);
+  QVERIFY2(result.success, qPrintable(result.errorMessage));
+  QVERIFY(QFileInfo::exists(input.destinationRootFolderPath +
+                            QStringLiteral("/vx_notebook/config.json")));
 }
 
 } // namespace tests

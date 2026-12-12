@@ -386,7 +386,8 @@ void OpenNotebookDialog2::updateOpenButtonState() {
       setButtonEnabled(QDialogButtonBox::Open, false);
       return;
     }
-    OpenNotebookValidationResult validation = m_controller->validateRootFolder(path);
+    const bool expandEnvVars = m_localRootInput && !m_localRootInput->isLiteralPath();
+    OpenNotebookValidationResult validation = m_controller->validateRootFolder(path, expandEnvVars);
     if (!validation.valid) {
       setInformationText(validation.message, InformationLevel::Error);
       setButtonEnabled(QDialogButtonBox::Open, false);
@@ -430,9 +431,18 @@ OpenNotebookDialog2::RemoteValidation OpenNotebookDialog2::validateRemoteInputs(
 
   // Local root folder: empty -> silent invalid; populated-but-invalid ->
   // surfaceInBanner=true so the user gets actionable feedback.
-  const QString dest = m_remoteDestInput ? m_remoteDestInput->text().trimmed() : QString();
+  QString dest = m_remoteDestInput ? m_remoteDestInput->text().trimmed() : QString();
   if (dest.isEmpty()) {
     return result;
+  }
+  if (m_remoteDestInput && !m_remoteDestInput->isLiteralPath()) {
+    QString unresolvedVar;
+    dest = PathUtils::expandPath(dest, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.message = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      result.surfaceInBanner = true;
+      return result;
+    }
   }
   if (!PathUtils::isLegalPath(dest)) {
     result.message = tr("Local root folder path is not valid.");
@@ -505,6 +515,7 @@ void OpenNotebookDialog2::onOpenV3NotebookClicked() {
 void OpenNotebookDialog2::handleLocalOpen() {
   OpenNotebookInput input;
   input.rootFolderPath = m_localRootInput->text().trimmed();
+  input.expandRootFolderPath = m_localRootInput && !m_localRootInput->isLiteralPath();
 
   OpenNotebookResult result = m_controller->openNotebook(input);
   if (!result.success) {
@@ -529,6 +540,7 @@ void OpenNotebookDialog2::handleRemoteOpen() {
   CloneAndOpenInput input;
   input.syncSettings = enteredSettings();
   input.finalDestDir = m_remoteDestInput ? m_remoteDestInput->text().trimmed() : QString();
+  input.expandFinalDestDir = m_remoteDestInput && !m_remoteDestInput->isLiteralPath();
   // autoSyncEnabled keeps the controller input's default.
   if (input.syncSettings.m_ignoreTlsErrors) {
     const auto answer = QMessageBox::warning(

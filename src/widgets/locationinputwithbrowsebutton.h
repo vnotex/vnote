@@ -31,7 +31,11 @@ public:
 
   QString text() const;
 
-  void setText(const QString &p_text);
+  void setText(const QString &p_text, bool p_literal = false);
+
+  // True when the current text came directly from the OS file/folder picker (or explicit literal
+  // setText) and has not been edited by the user since.
+  bool isLiteralPath() const;
 
   void selectAll();
 
@@ -128,6 +132,7 @@ private:
   QFrame *m_candidatePopup = nullptr;
   QListWidget *m_candidateList = nullptr;
   bool m_suppressSearch = false;
+  bool m_isLiteralPath = false;
 
   static QString s_lastBrowsePath;
 };

@@ -19,6 +19,9 @@ struct NewNotebookInput {
   QString name;
   QString description;
   QString rootFolderPath;
+  // When true, expand leading "~" and environment variables in rootFolderPath.
+  // Concrete paths from OS folder pickers should set this to false.
+  bool expandRootFolderPath = true;
   QString assetsFolder = QStringLiteral("vx_assets");
   NotebookType type = NotebookType::Bundled;
   // Empty inherits the global editor setting; overrides apply only to bundled notebooks.
@@ -32,6 +35,7 @@ struct NewNotebookInput {
 struct NewNotebookResult {
   bool success = false;
   QString notebookId;
+  QString resolvedRootFolderPath;
   QString errorMessage;
 };
 
@@ -56,7 +60,8 @@ public:
   // Validate root folder path.
   // Checks: legal path, empty or non-existent, no duplicate notebook.
   ValidationResult validateRootFolder(const QString &p_path,
-                                      NotebookType p_type = NotebookType::Bundled) const;
+                                      NotebookType p_type = NotebookType::Bundled,
+                                      bool p_expandEnvVars = true) const;
 
   // Validate all inputs.
   ValidationResult validateAll(const NewNotebookInput &p_input) const;

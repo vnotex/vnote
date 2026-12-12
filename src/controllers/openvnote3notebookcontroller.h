@@ -16,6 +16,8 @@ class ServiceLocator;
 struct OpenVNote3NotebookInput {
   QString sourceRootFolderPath;
   QString destinationRootFolderPath;
+  bool expandSourcePath = true;
+  bool expandDestinationPath = true;
   bool confirmedConversion = false;
 };
 
@@ -40,13 +42,15 @@ public:
   explicit OpenVNote3NotebookController(ServiceLocator &p_services, QObject *p_parent = nullptr);
 
   // Delegates to VNote3MigrationService::inspectSourceNotebook()
-  VNote3SourceInspectionResult inspectSourceRootFolder(const QString &p_path) const;
+  VNote3SourceInspectionResult inspectSourceRootFolder(const QString &p_path,
+                                                       bool p_expandEnvVars = true) const;
 
   // Validates destination path for conversion target.
   // p_sourcePath needed to check overlap.
-  OpenNotebookValidationResult
-  validateDestinationRootFolder(const QString &p_sourcePath,
-                                const QString &p_destinationPath) const;
+  OpenNotebookValidationResult validateDestinationRootFolder(const QString &p_sourcePath,
+                                                             const QString &p_destinationPath,
+                                                             bool p_expandSourceEnvVars = true,
+                                                             bool p_expandDestEnvVars = true) const;
 
   OpenVNote3NotebookResult convertAndOpen(const OpenVNote3NotebookInput &p_input);
 

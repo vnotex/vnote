@@ -45,9 +45,19 @@ ValidationResult NewNotebookController::validateName(const QString &p_name) cons
 }
 
 ValidationResult NewNotebookController::validateRootFolder(const QString &p_path,
-                                                           NotebookType p_type) const {
+                                                           NotebookType p_type,
+                                                           bool p_expandEnvVars) const {
   ValidationResult result;
   QString rootFolderPath = p_path.trimmed();
+  if (p_expandEnvVars && !rootFolderPath.isEmpty()) {
+    QString unresolvedVar;
+    rootFolderPath = PathUtils::expandPath(rootFolderPath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.valid = false;
+      result.message = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
+  }
 
   // Check if path is legal.
   if (!PathUtils::isLegalPath(rootFolderPath)) {
@@ -103,7 +113,7 @@ ValidationResult NewNotebookController::validateAll(const NewNotebookInput &p_in
   }
 
   // Validate root folder.
-  result = validateRootFolder(p_input.rootFolderPath, p_input.type);
+  result = validateRootFolder(p_input.rootFolderPath, p_input.type, p_input.expandRootFolderPath);
   if (!result.valid) {
     return result;
   }
@@ -158,9 +168,19 @@ NewNotebookResult NewNotebookController::createNotebook(const NewNotebookInput &
   // Build config JSON for vxcore.
   QString configJson = buildConfigJson(p_input);
 
+  QString rootFolderPath = p_input.rootFolderPath.trimmed();
+  if (p_input.expandRootFolderPath && !rootFolderPath.isEmpty()) {
+    QString unresolvedVar;
+    rootFolderPath = PathUtils::expandPath(rootFolderPath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.success = false;
+      result.errorMessage = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
+  }
+
   // Create notebook via service.
-  QString notebookId =
-      notebookService->createNotebook(p_input.rootFolderPath.trimmed(), configJson, p_input.type);
+  QString notebookId = notebookService->createNotebook(rootFolderPath, configJson, p_input.type);
 
   if (notebookId.isEmpty()) {
     result.success = false;
@@ -177,6 +197,7 @@ NewNotebookResult NewNotebookController::createNotebook(const NewNotebookInput &
 
   result.success = true;
   result.notebookId = notebookId;
+  result.resolvedRootFolderPath = rootFolderPath;
   return result;
 }
 

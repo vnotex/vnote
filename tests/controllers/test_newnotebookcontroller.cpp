@@ -89,6 +89,8 @@ private slots:
   void testBootstrapEnableFailureRemovesOnlyOwnedRoot();
   void testBootstrapPersistenceBoundary_data();
   void testBootstrapPersistenceBoundary();
+  void testCreateNotebookWithEnvVarAndNonRecursion();
+  void testCreateNotebookLiteralPickerPathNotExpanded();
 
 private:
   void verifyNotebookRecordRemoved(const QString &p_notebookId);
@@ -529,6 +531,93 @@ void TestNewNotebookController::testBootstrapPersistenceBoundary() {
     QCOMPARE(m_service->getLastSyncUtc(created.notebookId), qint64(0));
     QVERIFY(m_service->isNotebookTrusted(created.notebookId));
   }
+}
+
+void TestNewNotebookController::testCreateNotebookWithEnvVarAndNonRecursion() {
+  const QString baseDir = m_tempDir.filePath(QStringLiteral("env_base"));
+  QVERIFY(QDir().mkpath(baseDir));
+
+  // Env var value itself contains a literal "$LITERAL_TOKEN" segment that must NOT be re-expanded.
+  const QString literalRootParent = baseDir + QStringLiteral("/$LITERAL_TOKEN");
+  QVERIFY(QDir().mkpath(literalRootParent));
+
+  qputenv("VNOTE_TEST_NB_ROOT", literalRootParent.toUtf8());
+  qunsetenv("LITERAL_TOKEN");
+  qunsetenv("VNOTE_TEST_NB_UNDEF");
+  auto envGuard = qScopeGuard([]() {
+    qunsetenv("VNOTE_TEST_NB_ROOT");
+    qunsetenv("LITERAL_TOKEN");
+    qunsetenv("VNOTE_TEST_NB_UNDEF");
+  });
+
+  NewNotebookController controller(m_services);
+
+  // Undefined env var must fail validation.
+  const ValidationResult badVal = controller.validateRootFolder(
+      QStringLiteral("%VNOTE_TEST_NB_UNDEF%/nb1"), NotebookType::Bundled);
+  QVERIFY(!badVal.valid);
+  QVERIFY(badVal.message.contains(QStringLiteral("VNOTE_TEST_NB_UNDEF")));
+
+  // Valid env var expands once and creates the notebook at the literal "$LITERAL_TOKEN/nb1" path.
+  NewNotebookInput input;
+  input.name = QStringLiteral("Env Notebook");
+  input.rootFolderPath = QStringLiteral("%VNOTE_TEST_NB_ROOT%/nb1");
+  input.type = NotebookType::Bundled;
+
+  const NewNotebookResult created = controller.createNotebook(input);
+  QVERIFY2(created.success, qPrintable(created.errorMessage));
+  QVERIFY(!created.notebookId.isEmpty());
+
+  const QString expectedRoot = QDir::cleanPath(literalRootParent + QStringLiteral("/nb1"));
+  QCOMPARE(QDir::cleanPath(created.resolvedRootFolderPath), expectedRoot);
+  QVERIFY(QFileInfo::exists(expectedRoot + QStringLiteral("/vx_notebook/config.json")));
+
+  // Duplicate check detects the already-open notebook via expanded path.
+  const ValidationResult dupVal = controller.validateRootFolder(
+      QStringLiteral("$VNOTE_TEST_NB_ROOT/nb1"), NotebookType::Bundled);
+  QVERIFY(!dupVal.valid);
+
+  // Even if LITERAL_TOKEN is later set and VNOTE_TEST_NB_ROOT is changed/unset,
+  // vxcore stored the concrete path, so reloading a fresh context loads the exact same root.
+  qputenv("LITERAL_TOKEN", "REDIRECTED");
+  qunsetenv("VNOTE_TEST_NB_ROOT");
+
+  VxCoreContextHandle freshCtx = nullptr;
+  QCOMPARE(vxcore_context_create("{}", &freshCtx), VXCORE_OK);
+  auto ctxGuard = qScopeGuard([&freshCtx]() {
+    if (freshCtx) {
+      vxcore_context_destroy(freshCtx);
+    }
+  });
+  NotebookCoreService freshSvc(freshCtx);
+  bool foundExpected = false;
+  for (const auto &nb : freshSvc.listNotebooks()) {
+    const QJsonObject obj = nb.toObject();
+    if (obj.value(QStringLiteral("id")).toString() == created.notebookId) {
+      QCOMPARE(QDir::cleanPath(obj.value(QStringLiteral("rootFolder")).toString()), expectedRoot);
+      foundExpected = true;
+    }
+  }
+  QVERIFY(foundExpected);
+}
+
+void TestNewNotebookController::testCreateNotebookLiteralPickerPathNotExpanded() {
+  const QString literalDir = m_tempDir.filePath(QStringLiteral("picker_$LITERAL_VAR/raw_nb"));
+  QVERIFY(QDir().mkpath(literalDir));
+
+  qputenv("LITERAL_VAR", "OTHER_PLACE");
+  auto envGuard = qScopeGuard([]() { qunsetenv("LITERAL_VAR"); });
+
+  NewNotebookController controller(m_services);
+  NewNotebookInput input;
+  input.name = QStringLiteral("Literal Picker NB");
+  input.rootFolderPath = literalDir;
+  input.expandRootFolderPath = false;
+  input.type = NotebookType::Raw;
+
+  const NewNotebookResult created = controller.createNotebook(input);
+  QVERIFY2(created.success, qPrintable(created.errorMessage));
+  QCOMPARE(QDir::cleanPath(created.resolvedRootFolderPath), QDir::cleanPath(literalDir));
 }
 
 } // namespace tests

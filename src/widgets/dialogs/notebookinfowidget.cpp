@@ -80,8 +80,15 @@ void NotebookInfoWidget::setupUI(ServiceLocator &p_services) {
   });
   connect(m_rootFolderInput, &LocationInputWithBrowseButton::textChanged, this, [this]() {
     if (m_mode == Mode::Create && m_nameEdit->text().isEmpty()) {
-      const auto path = getRootFolder().trimmed();
+      QString path = getRootFolder().trimmed();
       if (!path.isEmpty()) {
+        if (!m_rootFolderInput->isLiteralPath()) {
+          QString unresolvedVar;
+          const QString expanded = PathUtils::expandPath(path, &unresolvedVar);
+          if (unresolvedVar.isEmpty() && !expanded.isEmpty()) {
+            path = expanded;
+          }
+        }
         m_nameEdit->setText(PathUtils::dirName(path));
       }
     }
@@ -254,6 +261,7 @@ QString NotebookInfoWidget::getName() const {
 
 QString NotebookInfoWidget::getDescription() const { return m_descriptionEdit->toPlainText(); }
 QString NotebookInfoWidget::getRootFolder() const { return m_rootFolderInput->text(); }
+bool NotebookInfoWidget::isRootFolderLiteral() const { return m_rootFolderInput->isLiteralPath(); }
 NotebookType NotebookInfoWidget::getType() const {
   return static_cast<NotebookType>(m_typeComboBox->currentData().toInt());
 }

@@ -60,6 +60,7 @@ void NewNotebookDialog2::acceptedButtonClicked() {
   input.name = m_infoWidget->getName();
   input.description = m_infoWidget->getDescription();
   input.rootFolderPath = m_infoWidget->getRootFolder();
+  input.expandRootFolderPath = !m_infoWidget->isRootFolderLiteral();
   input.type = m_infoWidget->getType();
   input.assetsFolder = m_infoWidget->getAssetsFolder();
   input.lineEnding = m_infoWidget->getLineEnding();
@@ -75,7 +76,8 @@ void NewNotebookDialog2::acceptedButtonClicked() {
   }
 
   // Save the parent directory as the default for next time.
-  QFileInfo fi(input.rootFolderPath);
+  QFileInfo fi(result.resolvedRootFolderPath.isEmpty() ? input.rootFolderPath
+                                                       : result.resolvedRootFolderPath);
   QString parentDir = fi.absolutePath();
   auto &sessionConfig = m_services.get<ConfigMgr2>()->getSessionConfig();
   sessionConfig.setNewNotebookDefaultRootFolderPath(parentDir);

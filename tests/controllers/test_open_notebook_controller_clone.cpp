@@ -143,6 +143,7 @@ private slots:
   void testWebDavAnonymousCloneUsesEmptyOwnedStaging();
   void testWebDavCloneWithIgnoreTlsErrorsSucceedsWithoutCa();
   void testToggleIgnoreTlsErrorsOnRegisteredWebDavNotebook();
+  void testCloneWithExpandedEnvVarDestination();
 
 private:
   // Initialize a bare git repo at p_bareRepoPath and seed it with a VNote
@@ -868,6 +869,40 @@ void TestOpenNotebookControllerClone::testToggleIgnoreTlsErrorsOnRegisteredWebDa
   QTRY_VERIFY_WITH_TIMEOUT(!sync->isSyncInProgress(id), 30000);
 
   notebooks->closeNotebook(id);
+}
+
+void TestOpenNotebookControllerClone::testCloneWithExpandedEnvVarDestination() {
+  QTemporaryDir localTemp(QDir::tempPath() + QStringLiteral("/oc-env-XXXXXX"));
+  QVERIFY(localTemp.isValid());
+  const auto url = seedVNoteBareRepo(localTemp.filePath(QStringLiteral("env_clone.git")),
+                                     QStringLiteral("clone-env-dest-notebook"),
+                                     QStringLiteral("Env Cloned NB"), localTemp);
+  if (url.isEmpty()) {
+    QSKIP("git executable not available for bare repo seeding");
+  }
+
+  qputenv("VNOTE_TEST_CLONE_PARENT", localTemp.path().toUtf8());
+  auto envGuard = qScopeGuard([]() { qunsetenv("VNOTE_TEST_CLONE_PARENT"); });
+
+  CloneAndOpenInput input;
+  input.syncSettings.m_remoteUrl = url;
+  input.finalDestDir = QStringLiteral("%VNOTE_TEST_CLONE_PARENT%/cloned_env_nb");
+
+  OpenNotebookController controller(m_services);
+  QSignalSpy finishedSpy(&controller, &OpenNotebookController::cloneFinished);
+  controller.cloneAndOpen(input);
+  QVERIFY2(finishedSpy.wait(30000), "cloneAndOpen must emit cloneFinished within 30s");
+  QCOMPARE(finishedSpy.count(), 1);
+
+  const CloneAndOpenResult result = finishedSpy.first().at(0).value<CloneAndOpenResult>();
+  QVERIFY2(result.success, qPrintable(result.errorMessage));
+  QCOMPARE(result.notebookName, QStringLiteral("Env Cloned NB"));
+
+  const QString expectedDest = QDir::cleanPath(localTemp.filePath(QStringLiteral("cloned_env_nb")));
+  QVERIFY(QFileInfo::exists(expectedDest + QStringLiteral("/vx_notebook/config.json")));
+
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  notebooks->closeNotebook(result.notebookId);
 }
 
 } // namespace tests

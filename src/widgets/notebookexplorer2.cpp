@@ -1592,6 +1592,7 @@ void NotebookExplorer2::newNotebookFromFolder() {
   NewNotebookInput input;
   input.name = QFileInfo(rootFolder).fileName();
   input.rootFolderPath = rootFolder;
+  input.expandRootFolderPath = false;
   input.type = NotebookType::Raw;
 
   // Create notebook via controller.

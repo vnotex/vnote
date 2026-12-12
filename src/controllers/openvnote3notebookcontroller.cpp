@@ -8,6 +8,7 @@
 #include <core/servicelocator.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/vnote3migrationservice.h>
+#include <utils/pathutils.h>
 
 #include <vxcore/notebook_json_keys.h>
 
@@ -18,7 +19,8 @@ OpenVNote3NotebookController::OpenVNote3NotebookController(ServiceLocator &p_ser
     : QObject(p_parent), m_services(p_services) {}
 
 VNote3SourceInspectionResult
-OpenVNote3NotebookController::inspectSourceRootFolder(const QString &p_path) const {
+OpenVNote3NotebookController::inspectSourceRootFolder(const QString &p_path,
+                                                      bool p_expandEnvVars) const {
   auto *migrationService = m_services.get<VNote3MigrationService>();
   if (!migrationService) {
     VNote3SourceInspectionResult result;
@@ -26,22 +28,55 @@ OpenVNote3NotebookController::inspectSourceRootFolder(const QString &p_path) con
     result.errorMessage = tr("VNote3MigrationService not available.");
     return result;
   }
-  return migrationService->inspectSourceNotebook(p_path);
+  QString sourcePath = p_path.trimmed();
+  if (p_expandEnvVars && !sourcePath.isEmpty()) {
+    QString unresolvedVar;
+    sourcePath = PathUtils::expandPath(sourcePath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      VNote3SourceInspectionResult result;
+      result.valid = false;
+      result.errorMessage = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
+  }
+  return migrationService->inspectSourceNotebook(sourcePath);
 }
 
 OpenNotebookValidationResult OpenVNote3NotebookController::validateDestinationRootFolder(
-    const QString &p_sourcePath, const QString &p_destinationPath) const {
+    const QString &p_sourcePath, const QString &p_destinationPath, bool p_expandSourceEnvVars,
+    bool p_expandDestEnvVars) const {
   OpenNotebookValidationResult result;
 
-  if (p_destinationPath.trimmed().isEmpty()) {
+  QString destPath = p_destinationPath.trimmed();
+  if (destPath.isEmpty()) {
     result.valid = false;
     result.message = tr("Please specify a destination folder path.");
     return result;
   }
 
-  const QString src = QDir::cleanPath(p_sourcePath);
-  const QString dst = QDir::cleanPath(p_destinationPath);
+  QString sourcePath = p_sourcePath.trimmed();
+  if (p_expandSourceEnvVars && !sourcePath.isEmpty()) {
+    QString unresolvedVar;
+    sourcePath = PathUtils::expandPath(sourcePath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.valid = false;
+      result.message = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
+  }
 
+  if (p_expandDestEnvVars) {
+    QString unresolvedVar;
+    destPath = PathUtils::expandPath(destPath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.valid = false;
+      result.message = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
+  }
+
+  const QString src = QDir::cleanPath(sourcePath);
+  const QString dst = QDir::cleanPath(destPath);
   // Same path check.
   if (src == dst) {
     result.valid = false;
@@ -64,7 +99,7 @@ OpenNotebookValidationResult OpenVNote3NotebookController::validateDestinationRo
   }
 
   // Non-empty destination check.
-  QDir destDir(p_destinationPath);
+  QDir destDir(destPath);
   if (destDir.exists() && !destDir.entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty()) {
     result.valid = false;
     result.message = tr("Destination folder must be empty or non-existent.");
@@ -103,7 +138,8 @@ OpenVNote3NotebookController::convertAndOpen(const OpenVNote3NotebookInput &p_in
   }
 
   // Step 2: Inspect source folder.
-  VNote3SourceInspectionResult inspection = inspectSourceRootFolder(p_input.sourceRootFolderPath);
+  VNote3SourceInspectionResult inspection =
+      inspectSourceRootFolder(p_input.sourceRootFolderPath, p_input.expandSourcePath);
   if (!inspection.valid) {
     result.success = false;
     result.errorMessage = inspection.errorMessage;
@@ -111,14 +147,36 @@ OpenVNote3NotebookController::convertAndOpen(const OpenVNote3NotebookInput &p_in
   }
 
   // Step 3: Validate destination folder.
-  OpenNotebookValidationResult destValidation = validateDestinationRootFolder(
-      p_input.sourceRootFolderPath, p_input.destinationRootFolderPath);
+  OpenNotebookValidationResult destValidation =
+      validateDestinationRootFolder(p_input.sourceRootFolderPath, p_input.destinationRootFolderPath,
+                                    p_input.expandSourcePath, p_input.expandDestinationPath);
   if (!destValidation.valid) {
     result.success = false;
     result.errorMessage = destValidation.message;
     return result;
   }
 
+  QString sourcePath = p_input.sourceRootFolderPath.trimmed();
+  if (p_input.expandSourcePath && !sourcePath.isEmpty()) {
+    QString unresolvedVar;
+    sourcePath = PathUtils::expandPath(sourcePath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.success = false;
+      result.errorMessage = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
+  }
+
+  QString destPath = p_input.destinationRootFolderPath.trimmed();
+  if (p_input.expandDestinationPath && !destPath.isEmpty()) {
+    QString unresolvedVar;
+    destPath = PathUtils::expandPath(destPath, &unresolvedVar);
+    if (!unresolvedVar.isEmpty()) {
+      result.success = false;
+      result.errorMessage = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
+      return result;
+    }
+  }
   // Step 4: Run conversion.
   auto *migrationService = m_services.get<VNote3MigrationService>();
   if (!migrationService) {
@@ -130,8 +188,7 @@ OpenVNote3NotebookController::convertAndOpen(const OpenVNote3NotebookInput &p_in
   connect(migrationService, &VNote3MigrationService::progressUpdated, this,
           &OpenVNote3NotebookController::progressUpdated);
 
-  VNote3ConversionResult convResult = migrationService->convertNotebook(
-      p_input.sourceRootFolderPath, p_input.destinationRootFolderPath);
+  VNote3ConversionResult convResult = migrationService->convertNotebook(sourcePath, destPath);
 
   disconnect(migrationService, &VNote3MigrationService::progressUpdated, this,
              &OpenVNote3NotebookController::progressUpdated);
@@ -141,16 +198,27 @@ OpenVNote3NotebookController::convertAndOpen(const OpenVNote3NotebookInput &p_in
     return result;
   }
 
-  // Step 5: Open the converted notebook via OpenNotebookController.
-  OpenNotebookController openController(m_services);
-  OpenNotebookInput openInput;
-  openInput.rootFolderPath = p_input.destinationRootFolderPath;
-  OpenNotebookResult openResult = openController.openNotebook(openInput);
-
-  result.success = openResult.success;
-  result.notebookId = openResult.notebookId;
-  result.notebookName = openResult.notebookName;
-  result.errorMessage = openResult.errorMessage;
+  // Step 5: Open the converted notebook directly with the already-resolved destination path
+  // so it is never expanded a second time.
+  auto *notebookService = m_services.get<NotebookCoreService>();
+  if (!notebookService) {
+    result.success = false;
+    result.errorMessage = tr("NotebookService not available.");
+    result.warnings = convResult.warnings;
+    return result;
+  }
+  const QString notebookId = notebookService->openNotebookEx(destPath, QStringLiteral("{}"));
+  if (notebookId.isEmpty()) {
+    result.success = false;
+    result.errorMessage = tr("Failed to open notebook from (%1). "
+                             "The folder may not be a valid VNote notebook.")
+                              .arg(destPath);
+  } else {
+    const QJsonObject cfg = notebookService->getNotebookConfig(notebookId);
+    result.success = true;
+    result.notebookId = notebookId;
+    result.notebookName = cfg.value(QLatin1String(vxcore::kJsonKeyName)).toString();
+  }
   // The conversion already happened; surface its warnings on both the success and the
   // open-failure paths.
   result.warnings = convResult.warnings;

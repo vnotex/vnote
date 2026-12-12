@@ -95,6 +95,7 @@ private slots:
   void testJianguoyunRequiresAuthenticatedManagedCollection();
   void testNewNotebookManagedSelectionRequiresConfiguration();
   void testNewNotebookSyncFailureShowsDetails();
+  void testLocalModeSameTextTypedToLiteralRevalidates();
 
   // 5. The "Open V3 Notebook" secondary button exists, sits in ResetRole (so it
   //    sorts ahead of Open/Cancel on every platform layout), and closes the
@@ -1432,6 +1433,41 @@ void TestOpenNotebookDialog2::testIgnoreTlsErrorsCheckBoxVisibleOnlyForWebDav() 
   backend->setCurrentIndex(backend->findData(QStringLiteral("jianguoyun")));
   QVERIFY(!ignoreTls->isVisible());
   QVERIFY(!ignoreTls->isChecked());
+}
+
+void TestOpenNotebookDialog2::testLocalModeSameTextTypedToLiteralRevalidates() {
+  ServiceLocator services;
+  NotebookCoreService notebooks(m_ctx);
+  services.registerService<NotebookCoreService>(&notebooks);
+
+  TempDirFixture temp;
+  QVERIFY(temp.isValid());
+  const QString literalRoot = temp.filePath(QStringLiteral("nb_$UNSET_DIALOG_TOKEN"));
+  const QString nbId = notebooks.createNotebook(
+      literalRoot, QStringLiteral(R"({"name":"Literal Dialog NB","version":"1"})"),
+      NotebookType::Bundled);
+  QVERIFY(!nbId.isEmpty());
+  notebooks.closeNotebook(nbId);
+
+  qunsetenv("UNSET_DIALOG_TOKEN");
+  auto envGuard = qScopeGuard([]() { qunsetenv("UNSET_DIALOG_TOKEN"); });
+
+  OpenNotebookDialog2 dialog(services);
+  dialog.show();
+  auto *localInput =
+      dialog.findChild<LocationInputWithBrowseButton *>(QStringLiteral("localRootInput"));
+  auto *openBtn = dialog.findChild<QPushButton *>(QStringLiteral("openButton"));
+  QVERIFY(localInput && openBtn);
+
+  // Typed (non-literal) path with unset $UNSET_DIALOG_TOKEN -> validation fails, Open disabled.
+  localInput->setText(literalRoot, false);
+  QVERIFY(!openBtn->isEnabled());
+
+  // Selecting the exact same path via Browse flips provenance to literal without changing text;
+  // dialog must revalidate and enable Open.
+  localInput->setText(literalRoot, true);
+  QVERIFY(localInput->isLiteralPath());
+  QVERIFY(openBtn->isEnabled());
 }
 
 } // namespace tests

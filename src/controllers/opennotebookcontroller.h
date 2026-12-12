@@ -21,6 +21,9 @@ class ServiceLocator;
 // Input data structure for opening an existing notebook.
 struct OpenNotebookInput {
   QString rootFolderPath;
+  // When true, expand leading "~" and environment variables in rootFolderPath.
+  // Concrete paths from OS folder pickers should set this to false.
+  bool expandRootFolderPath = true;
   // Explicit local-folder read-only option; remote downloads remain writable.
   bool readOnly = false;
 };
@@ -45,6 +48,9 @@ struct OpenNotebookValidationResult {
 struct CloneAndOpenInput {
   SyncSettings syncSettings;
   QString finalDestDir;
+  // When true, expand leading "~" and environment variables in finalDestDir.
+  // Concrete paths from OS folder pickers should set this to false.
+  bool expandFinalDestDir = true;
   bool autoSyncEnabled = true;
 };
 
@@ -83,7 +89,8 @@ public:
 
   // Validate root folder path for opening.
   // Checks: path exists, is a valid VNote notebook, not already open.
-  OpenNotebookValidationResult validateRootFolder(const QString &p_path) const;
+  OpenNotebookValidationResult validateRootFolder(const QString &p_path,
+                                                  bool p_expandEnvVars = true) const;
 
   // Open an existing notebook with the given input.
   // Returns result with success status and notebook ID or error message.

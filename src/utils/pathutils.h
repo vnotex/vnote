@@ -12,6 +12,10 @@ public:
 
   static QString cleanPath(const QString &p_path) { return QDir::cleanPath(p_path); }
 
+  // Expand leading "~" and environment variables (%VAR%, $VAR, ${VAR}) in a single pass.
+  // On unresolved/empty variable, returns empty string and sets @p_unresolvedVar if non-null.
+  static QString expandPath(const QString &p_path, QString *p_unresolvedVar = nullptr);
+
   // See testParentDirPath().
   static QString parentDirPath(const QString &p_path);
 
