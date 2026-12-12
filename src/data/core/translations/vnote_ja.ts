@@ -202,7 +202,7 @@
 <context>
     <name>MainWindowTaskContext</name>
     <message>
-        <location filename="../../../widgets/mainwindowtaskcontext.cpp" line="+51"/>
+        <location filename="../../../widgets/mainwindowtaskcontext.cpp" line="+58"/>
         <source>Trust Notebook</source>
         <translation>ノートブックを信頼</translation>
     </message>
@@ -302,7 +302,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+6"/>
-        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="+307"/>
+        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="+352"/>
         <source>E&amp;xport</source>
         <translation>エクスポート(&amp;X)</translation>
     </message>
@@ -322,7 +322,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>クロスコピー</translation>
     </message>
     <message>
-        <location filename="../../../controllers/newnotebookcontroller.cpp" line="+212"/>
+        <location filename="../../../controllers/newnotebookcontroller.cpp" line="+233"/>
         <source>Setting up sync</source>
         <translation>同期を設定中</translation>
     </message>
@@ -457,7 +457,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>引用</translation>
     </message>
     <message>
-        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="+480"/>
+        <location filename="../../../widgets/editors/simplemarkdowneditor.cpp" line="+541"/>
         <location filename="../../../widgets/viewwindowtoolbarhelper2actions.cpp" line="+7"/>
         <source>Link</source>
         <translation>リンク</translation>
@@ -1086,7 +1086,17 @@ Trust is remembered until you close this notebook.</source>
         <translation>WebDAV には、ホストと安全なパスを含む絶対 HTTP または HTTPS コレクション URL が必要です。ユーザー情報、クエリ、フラグメントは含めないでください。</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+5"/>
+        <source>Taking over an existing remote collection is only supported for WebDAV.</source>
+        <translation>既存のリモートコレクションの引き継ぎは WebDAV でのみサポートされています。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Ignoring TLS certificate errors is only supported for WebDAV.</source>
+        <translation>TLS 証明書エラーの無視は WebDAV でのみサポートされています。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
         <source>Credentials do not match the selected sync backend.</source>
         <translation>認証情報が選択した同期バックエンドと一致しません。</translation>
     </message>
@@ -1186,7 +1196,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>m3::qt::MindMapEditor</name>
     <message>
-        <location filename="../../../controllers/mindmapviewwindowcontroller.cpp" line="+414"/>
+        <location filename="../../../controllers/mindmapviewwindowcontroller.cpp" line="+424"/>
         <source>Edit Note</source>
         <translation>ノートを編集</translation>
     </message>
@@ -1194,7 +1204,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>m3::qt::NodePropertiesPanel</name>
     <message>
-        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="-237"/>
+        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="-282"/>
         <source>Node Properties</source>
         <translation>ノードのプロパティ</translation>
     </message>
@@ -2378,7 +2388,52 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::ExportController</name>
     <message>
-        <location filename="../../../controllers/exportcontroller.cpp" line="+38"/>
+        <location filename="../../../controllers/exportcontroller.cpp" line="+44"/>
+        <source>Failed to start Windows PowerShell: %1</source>
+        <translation>Windows PowerShell を起動できませんでした: %1</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Downloaded %1 to %2.</source>
+        <translation>%1 を %2 にダウンロードしました。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>The download finished, but %1 was not found in %2.</source>
+        <translation>ダウンロードは完了しましたが、%2 に %1 が見つかりませんでした。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The %1 download helper stopped unexpectedly.</source>
+        <translation>%1 ダウンロードヘルパーが予期せず停止しました。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Failed to download %1 (exit code %2).</source>
+        <translation>%1 のダウンロードに失敗しました（終了コード %2）。</translation>
+    </message>
+    <message>
+        <location line="+62"/>
+        <source>The utility download script is missing: %1</source>
+        <translation>ユーティリティダウンロードスクリプトが見つかりません: %1</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Could not locate the Windows system directory.</source>
+        <translation>Windows システムディレクトリを特定できませんでした。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Windows PowerShell is unavailable at %1.</source>
+        <translation>%1 で Windows PowerShell を利用できません。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Downloading %1 from %2...</source>
+        <translation>%2 から %1 をダウンロードしています...</translation>
+    </message>
+    <message>
+        <location line="+136"/>
         <source>Export is already in progress.</source>
         <translation>エクスポートはすでに進行中です。</translation>
     </message>
@@ -2466,23 +2521,23 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::ExportDialog2</name>
     <message>
-        <location filename="../../../widgets/dialogs/exportdialog2.cpp" line="+443"/>
+        <location filename="../../../widgets/dialogs/exportdialog2.cpp" line="+466"/>
         <source>Follow current Markdown syntax theme</source>
         <translation>現在の Markdown 構文テーマに従う</translation>
     </message>
     <message>
-        <location line="+458"/>
+        <location line="+508"/>
         <source>Unavailable theme: %1</source>
         <translation>利用できないテーマ: %1</translation>
     </message>
     <message>
-        <location line="-438"/>
+        <location line="-488"/>
         <location line="+1"/>
         <source>Follow Theme</source>
         <translation>テーマに合わせる</translation>
     </message>
     <message>
-        <location line="-218"/>
+        <location line="-235"/>
         <source>No current buffer content available</source>
         <translation>現在のバッファーのコンテンツが利用できません</translation>
     </message>
@@ -2502,12 +2557,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>現在のノートブックが利用できません</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+111"/>
         <source>Options</source>
         <translation>オプション</translation>
     </message>
     <message>
-        <location line="-177"/>
+        <location line="-194"/>
         <source>Markdown</source>
         <translation>Markdown</translation>
     </message>
@@ -2527,7 +2582,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>カスタム</translation>
     </message>
     <message>
-        <location line="+249"/>
+        <location line="+266"/>
         <source>Select Export Output Directory</source>
         <translation>エクスポート出力ディレクトリの選択</translation>
     </message>
@@ -2597,7 +2652,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>wkhtmltopdf を使用 (アウトライン対応)</translation>
     </message>
     <message>
-        <location line="-390"/>
+        <location line="-407"/>
         <source>Current buffer (%1)</source>
         <translation>現在のバッファー (%1)</translation>
     </message>
@@ -2642,7 +2697,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>不明なソース</translation>
     </message>
     <message>
-        <location line="+174"/>
+        <location line="+191"/>
         <source>Workspace: %1</source>
         <translation>ワークスペース: %1</translation>
     </message>
@@ -2682,12 +2737,23 @@ Trust is remembered until you close this notebook.</source>
         <translation>ページレイアウト</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+40"/>
+        <source>Download</source>
+        <translation>ダウンロード</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Download and extract wkhtmltopdf next to VNote</source>
+        <translation>wkhtmltopdf をダウンロードして VNote と同じフォルダーに展開</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <location line="+7"/>
         <source>Wkhtmltopdf path</source>
         <translation>Wkhtmltopdf のパス</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Wkhtmltopdf arguments</source>
         <translation>Wkhtmltopdf の引数</translation>
     </message>
@@ -2722,7 +2788,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>フッター右</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+79"/>
         <source>Scheme</source>
         <translation>スキーム</translation>
     </message>
@@ -2742,12 +2808,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>コマンド</translation>
     </message>
     <message>
-        <location line="-102"/>
+        <location line="-109"/>
         <source>Supports placeholders such as [page], [title] and [date]</source>
         <translation>[page]、[title]、[date] などのプレースホルダーをサポートします</translation>
     </message>
     <message>
-        <location line="-437"/>
+        <location line="-476"/>
         <source>Typst</source>
         <translation>Typst</translation>
     </message>
@@ -2757,7 +2823,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>マインドマップ</translation>
     </message>
     <message>
-        <location line="+563"/>
+        <location line="+624"/>
         <source>Apply custom styles</source>
         <translation>カスタムスタイルを適用</translation>
     </message>
@@ -2772,14 +2838,14 @@ Trust is remembered until you close this notebook.</source>
         <translation>編集</translation>
     </message>
     <message>
-        <location line="-131"/>
-        <location line="+87"/>
+        <location line="-153"/>
+        <location line="+94"/>
         <source>All-in-one</source>
         <translation>オールインワン</translation>
     </message>
     <message>
-        <location line="-85"/>
-        <location line="+87"/>
+        <location line="-92"/>
+        <location line="+94"/>
         <source>Export all source files into one file</source>
         <translation>すべてのソースファイルを 1 つのファイルにエクスポート</translation>
     </message>
@@ -2819,7 +2885,17 @@ Trust is remembered until you close this notebook.</source>
         <translation>一部のオプションは対応するソース形式にのみ適用されます。</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+10"/>
+        <source>Download Pandoc</source>
+        <translation>Pandoc をダウンロード</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Download and extract Pandoc next to VNote</source>
+        <translation>Pandoc をダウンロードして VNote と同じフォルダーに展開</translation>
+    </message>
+    <message>
+        <location line="+50"/>
         <location line="+45"/>
         <source>Export</source>
         <translation>エクスポート</translation>
@@ -2830,7 +2906,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>出力ディレクトリを開く</translation>
     </message>
     <message>
-        <location line="+184"/>
+        <location line="+190"/>
         <source>The export stylesheet editor is unavailable.</source>
         <translation>エクスポート用スタイルシートのエディターを使用できません。</translation>
     </message>
@@ -2897,7 +2973,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>エクスポートが完了しました: %1 ファイル</translation>
     </message>
     <message>
-        <location line="+179"/>
+        <location line="+206"/>
         <source>Relative internal images are copied. Imported sources and dynamic image references are not bundled.</source>
         <translation>相対パスの内部画像をコピーします。インポートされたソースと動的な画像参照は同梱されません。</translation>
     </message>
@@ -3098,16 +3174,16 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+6"/>
         <location line="+21"/>
-        <source>Command (%1 = file path)</source>
-        <translation>コマンド (%1 = ファイルパス)</translation>
+        <source>Command (%1 = file path, %2 = line, %3 = column)</source>
+        <translation>コマンド（%1 = ファイルパス、%2 = 行、%3 = 列）</translation>
     </message>
     <message>
-        <location line="-19"/>
-        <source>Executable path or command. Use %1 as placeholder for the file path</source>
-        <translation>実行ファイルのパスまたはコマンド。ファイルパスのプレースホルダーとして %1 を使用してください</translation>
+        <location line="-20"/>
+        <source>Executable path or command. Use %1 for file path, %2 for line number, %3 for column number</source>
+        <translation>実行ファイルのパスまたはコマンド。%1 にファイルパス、%2 に行番号、%3 に列番号を使用します</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>File suffixes handled by this program, separated by ; (e.g. pdf;djvu)</source>
         <translation>このプログラムが処理するファイル拡張子、; で区切り (例: pdf;djvu)</translation>
     </message>
@@ -5025,12 +5101,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>フォルダーを選択</translation>
     </message>
     <message>
-        <location line="+97"/>
+        <location line="+129"/>
         <source>Failed to create target file.</source>
         <translation>対象ファイルの作成に失敗しました。</translation>
     </message>
     <message>
-        <location line="-150"/>
+        <location line="-182"/>
         <source>&amp;Url</source>
         <translation>URL(&amp;U)</translation>
     </message>
@@ -5057,13 +5133,18 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::LocationInputSearchController</name>
     <message>
-        <location filename="../../../controllers/locationinputsearchcontroller.cpp" line="+361"/>
+        <location filename="../../../controllers/locationinputsearchcontroller.cpp" line="+216"/>
+        <source>Loading headings...</source>
+        <translation>見出しを読み込んでいます...</translation>
+    </message>
+    <message>
+        <location line="+249"/>
         <source>No current notebook. Type @ to select a notebook</source>
         <translation>現在のノートブックがありません。@ を入力してノートブックを選択してください</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <location line="+222"/>
+        <location line="+19"/>
+        <location line="+226"/>
         <location line="+12"/>
         <location line="+39"/>
         <location line="+10"/>
@@ -5073,7 +5154,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>一致する項目が見つかりません</translation>
     </message>
     <message>
-        <location line="-261"/>
+        <location line="-265"/>
         <source>Search service is unavailable</source>
         <translation>検索サービスは利用できません</translation>
     </message>
@@ -5094,6 +5175,11 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+3"/>
+        <source>#: Search headings in current note</source>
+        <translation>#: 現在のノートの見出しを検索</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>&lt;keyword&gt;: Search or create a note in current notebook</source>
         <translation>&lt;キーワード&gt;: 現在のノートブックでノートを検索または作成</translation>
     </message>
@@ -5101,6 +5187,11 @@ Trust is remembered until you close this notebook.</source>
         <location line="+1"/>
         <source>&lt;keyword&gt;: Search files and folders in current notebook</source>
         <translation>&lt;キーワード&gt;: 現在のノートブックでファイルとフォルダーを検索</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>&lt;file&gt;#: Search headings in a selected file</source>
+        <translation>&lt;ファイル&gt;#: 選択したファイルの見出しを検索</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5171,17 +5262,17 @@ Trust is remembered until you close this notebook.</source>
         <translation>フォルダーは空です</translation>
     </message>
     <message>
-        <location line="+77"/>
+        <location line="+105"/>
         <source>Unable to resolve selected item path</source>
         <translation>選択した項目のパスを解決できません</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+59"/>
         <source>Unable to resolve attachment path</source>
         <translation>添付ファイルのパスを解決できません</translation>
     </message>
     <message>
-        <location line="+120"/>
+        <location line="+163"/>
         <source>Invalid attachment filename.</source>
         <translation>無効な添付ファイル名です。</translation>
     </message>
@@ -5261,16 +5352,90 @@ Trust is remembered until you close this notebook.</source>
         <source>Search failed</source>
         <translation>検索に失敗しました</translation>
     </message>
+    <message>
+        <location line="+196"/>
+        <location line="+86"/>
+        <source>Headings are not available for the current note</source>
+        <translation>現在のノートでは見出しを利用できません</translation>
+    </message>
+    <message>
+        <location line="-82"/>
+        <source>Headings are not available for protected notes</source>
+        <translation>保護されたノートでは見出しを利用できません</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <location line="+132"/>
+        <source>Headings are not supported for this file type</source>
+        <translation>このファイル形式では見出しがサポートされていません</translation>
+    </message>
+    <message>
+        <location line="-121"/>
+        <source>Unable to read current note content</source>
+        <translation>現在のノートの内容を読み取れません</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Unable to read note content</source>
+        <translation>ノートの内容を読み取れません</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <location line="+96"/>
+        <location line="+134"/>
+        <source>File is too large to extract headings</source>
+        <translation>ファイルが大きすぎるため見出しを抽出できません</translation>
+    </message>
+    <message>
+        <location line="-185"/>
+        <source>Create the file first to search its headings</source>
+        <translation>見出しを検索するには先にファイルを作成してください</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>File does not exist</source>
+        <translation>ファイルが存在しません</translation>
+    </message>
+    <message>
+        <location line="+88"/>
+        <source>Headings are not available</source>
+        <translation>見出しは利用できません</translation>
+    </message>
+    <message>
+        <location line="+65"/>
+        <source>Typst runtime is unavailable</source>
+        <translation>Typst ランタイムを利用できません</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Failed to read Typst file</source>
+        <translation>Typst ファイルの読み取りに失敗しました</translation>
+    </message>
+    <message>
+        <location line="+70"/>
+        <source>Failed to start Typst outline compile</source>
+        <translation>Typst アウトラインのコンパイルを開始できませんでした</translation>
+    </message>
+    <message>
+        <location line="+94"/>
+        <source>No headings found</source>
+        <translation>見出しが見つかりません</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>No matching headings found</source>
+        <translation>一致する見出しが見つかりません</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::LocationInputWithBrowseButton</name>
     <message>
-        <location filename="../../../widgets/locationinputwithbrowsebutton.cpp" line="+70"/>
+        <location filename="../../../widgets/locationinputwithbrowsebutton.cpp" line="+71"/>
         <source>Browse</source>
         <translation>ブラウズ</translation>
     </message>
     <message>
-        <location line="+230"/>
+        <location line="+274"/>
         <source>File</source>
         <translation>ファイル</translation>
     </message>
@@ -5370,7 +5535,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>ツール</translation>
     </message>
     <message>
-        <location line="+305"/>
+        <location line="+313"/>
         <location line="+49"/>
         <source>Global</source>
         <translation>グローバル</translation>
@@ -5428,7 +5593,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>フォルダをインポート</translation>
     </message>
     <message>
-        <location filename="../../../widgets/mainwindow2.cpp" line="-988"/>
+        <location filename="../../../widgets/mainwindow2.cpp" line="-996"/>
         <location line="+22"/>
         <location line="+334"/>
         <location filename="../../../widgets/toolbarhelper2.cpp" line="+90"/>
@@ -5858,7 +6023,7 @@ Trust is remembered until you close this notebook.</source>
         <location line="-15"/>
         <location line="+65"/>
         <location line="+87"/>
-        <location filename="../../../widgets/editors/mindmapeditor.cpp" line="+547"/>
+        <location filename="../../../widgets/editors/mindmapeditor.cpp" line="+589"/>
         <source>Resize Image</source>
         <translation>画像のサイズを変更</translation>
     </message>
@@ -6582,7 +6747,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-4"/>
-        <location line="+2601"/>
+        <location line="+2606"/>
         <location line="+16"/>
         <location line="+84"/>
         <location line="+14"/>
@@ -6618,7 +6783,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>プレビューを開けません。エディタは引き続き使用できます</translation>
     </message>
     <message>
-        <location line="+1498"/>
+        <location line="+1506"/>
         <source>Printing completed</source>
         <translation>印刷が完了しました</translation>
     </message>
@@ -6628,18 +6793,18 @@ Trust is remembered until you close this notebook.</source>
         <translation>印刷に失敗しました</translation>
     </message>
     <message>
-        <location line="-889"/>
+        <location line="-897"/>
         <source>Section numbers could not be restored now. Auto section numbering remains off. Make this note current and editable, then turn Allow Auto Section Number on and off to retry.</source>
         <translation>現在、セクション番号を復元できませんでした。セクション番号の自動付与はオフのままです。このノートを現在のノートにして編集可能な状態にし、「セクション番号の自動付与を許可」をオンにしてからオフにして再試行してください。</translation>
     </message>
     <message>
-        <location line="-3735"/>
+        <location line="-3740"/>
         <location line="+1595"/>
         <source>Unable to render Markdown</source>
         <translation>Markdown を描画できません</translation>
     </message>
     <message>
-        <location line="+2593"/>
+        <location line="+2598"/>
         <location line="+9"/>
         <source>Replace is not supported in read mode</source>
         <translation>置換は読み取りモードではサポートされていません</translation>
@@ -6651,7 +6816,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>読み取りモードではスニペットの挿入はサポートされていません</translation>
     </message>
     <message>
-        <location line="+614"/>
+        <location line="+622"/>
         <source>Failed to save the preference.</source>
         <translation>設定の保存に失敗しました。</translation>
     </message>
@@ -6810,14 +6975,19 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MindMapEditor</name>
     <message>
-        <location filename="../../../widgets/editors/mindmapeditor.cpp" line="-130"/>
+        <location filename="../../../widgets/editors/mindmapeditor.cpp" line="-163"/>
         <location line="+6"/>
-        <location line="+334"/>
+        <location line="+367"/>
         <source>The mind map buffer is unavailable.</source>
         <translation>マインドマップのバッファーが利用できません。</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-303"/>
+        <source>Copy Link</source>
+        <translation>リンクをコピー</translation>
+    </message>
+    <message>
+        <location line="+309"/>
         <source>The mind map has not been loaded.</source>
         <translation>マインドマップが読み込まれていません。</translation>
     </message>
@@ -7189,7 +7359,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>トピックの編集をソースに適用できませんでした。この下書きだけを破棄しますか? ソースに適用済みの変更は保持されます。</translation>
     </message>
     <message>
-        <location line="+228"/>
+        <location line="+273"/>
         <location line="+33"/>
         <source>Insert Link</source>
         <translation>リンクを挿入</translation>
@@ -7231,7 +7401,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>プレゼンテーションモード</translation>
     </message>
     <message>
-        <location line="+187"/>
+        <location line="+189"/>
         <source>Unable to read the mind map: %1</source>
         <translation>マインドマップを読み取れません: %1</translation>
     </message>
@@ -7258,7 +7428,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>印刷が完了しました</translation>
     </message>
     <message>
-        <location line="+259"/>
+        <location line="+297"/>
         <source>Unable to read the mind map outline.</source>
         <translation>マインドマップのアウトラインを読み取れません。</translation>
     </message>
@@ -7271,7 +7441,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MindMapViewWindowController</name>
     <message>
-        <location filename="../../../controllers/mindmapviewwindowcontroller.cpp" line="-196"/>
+        <location filename="../../../controllers/mindmapviewwindowcontroller.cpp" line="-206"/>
         <location line="+54"/>
         <source>The note is not available for image insertion</source>
         <translation>このノートには画像を挿入できません</translation>
@@ -7337,12 +7507,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>添付ファイルのリンクを解決できません</translation>
     </message>
     <message>
-        <location line="+111"/>
+        <location line="+121"/>
         <source>Unable to open an invalid link</source>
         <translation>無効なリンクを開くことはできません</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+20"/>
         <location line="+74"/>
         <source>This link is not allowed for this note</source>
         <translation>このノートではこのリンクは許可されていません</translation>
@@ -7740,17 +7910,23 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::NewNotebookController</name>
     <message>
-        <location filename="../../../controllers/newnotebookcontroller.cpp" line="-41"/>
+        <location filename="../../../controllers/newnotebookcontroller.cpp" line="-42"/>
         <source>Notebook was created, but its trust setting could not be saved</source>
         <translation>ノートブックは作成されましたが、信頼設定を保存できませんでした</translation>
     </message>
     <message>
-        <location line="-131"/>
+        <location line="-151"/>
         <source>Please specify a name for the notebook.</source>
         <translation>ノートブックの名前を指定してください。</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+16"/>
+        <location line="+120"/>
+        <source>Environment variable &apos;%1&apos; is not defined.</source>
+        <translation>環境変数「%1」は定義されていません。</translation>
+    </message>
+    <message>
+        <location line="-112"/>
         <source>Please specify a valid root folder for the notebook.</source>
         <translation>有効なルートフォルダを指定してください。</translation>
     </message>
@@ -7790,12 +7966,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>NotebookService が利用できません。</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+23"/>
         <source>Failed to create notebook in (%1).</source>
         <translation>(%1) でのノートブックの作成に失敗しました。</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="+66"/>
         <source>Sync services not available; cannot bootstrap notebook.</source>
         <translation>同期サービスが利用できないため、ノートブックをブートストラップできません。</translation>
     </message>
@@ -7808,7 +7984,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>新規ノートブック</translation>
     </message>
     <message>
-        <location line="+119"/>
+        <location line="+121"/>
         <source>Click &apos;Configure&apos; to set up sync first</source>
         <translation>まず「構成」をクリックして同期を設定してください</translation>
     </message>
@@ -8510,7 +8686,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::NotebookExplorer2</name>
     <message>
-        <location filename="../../../widgets/notebookexplorer2.cpp" line="+810"/>
+        <location filename="../../../widgets/notebookexplorer2.cpp" line="+821"/>
         <source>Select one of all the notebooks as current notebook.&lt;br/&gt;Move mouse on one item to check its details.</source>
         <translation>すべてのノートブックの1つを現在のノートブックとして選択します。&lt;br/&gt;1つの項目にマウスを移動して、その詳細を確認します。</translation>
     </message>
@@ -8689,7 +8865,7 @@ This will re-scan all files and rebuild the metadata cache from the filesystem.<
         <translation>&quot;%1&quot; のデータベースの再構築に失敗しました。</translation>
     </message>
     <message>
-        <location line="+212"/>
+        <location line="+214"/>
         <source>&lt;img src=&quot;:/vnotex/data/core/icons/read_only.svg&quot; width=&quot;14&quot; height=&quot;14&quot;&gt; Read-only</source>
         <translation>&lt;img src=&quot;:/vnotex/data/core/icons/read_only.svg&quot; width=&quot;14&quot; height=&quot;14&quot;&gt; 読み取り専用</translation>
     </message>
@@ -8699,7 +8875,7 @@ This will re-scan all files and rebuild the metadata cache from the filesystem.<
         <translation>Raw ノートブックとして開くフォルダーを選択</translation>
     </message>
     <message>
-        <location line="+114"/>
+        <location line="+115"/>
         <location line="+17"/>
         <location line="+128"/>
         <location line="+16"/>
@@ -8834,13 +9010,13 @@ This will re-scan all files and rebuild the metadata cache from the filesystem.<
 %4</translation>
     </message>
     <message>
-        <location line="-2247"/>
-        <location line="+2277"/>
+        <location line="-2250"/>
+        <location line="+2280"/>
         <source>%1: %2</source>
         <translation>%1: %2</translation>
     </message>
     <message>
-        <location line="-2401"/>
+        <location line="-2404"/>
         <source>Encrypt Note</source>
         <translation>ノートを暗号化</translation>
     </message>
@@ -9016,7 +9192,7 @@ Images and attachments stored as separate files are NOT encrypted. Comments also
         <translation>読み取り専用ノートブック</translation>
     </message>
     <message>
-        <location line="+1705"/>
+        <location line="+1708"/>
         <source>%1 copied, %2 moved, %3 left at the source, %4 failed.</source>
         <translation>%1 件をコピー、%2 件を移動、%3 件は転送元に残り、%4 件が失敗しました。</translation>
     </message>
@@ -9105,7 +9281,7 @@ Last sync init failed: error code %1</source>
         <translation>準備中…</translation>
     </message>
     <message>
-        <location line="-2119"/>
+        <location line="-2122"/>
         <source>The selected legacy note needs its original vx_notebook/encryption.vne. Restore that file from a backup. Creating a new encryption context cannot recover existing encrypted notes.</source>
         <translation>選択した従来形式のノートには、元の vx_notebook/encryption.vne が必要です。このファイルをバックアップから復元してください。新しい暗号化コンテキストを作成しても、既存の暗号化されたノートを復元することはできません。</translation>
     </message>
@@ -9184,7 +9360,7 @@ Notebook: %1
         <translation>パスワードの確認</translation>
     </message>
     <message>
-        <location line="+1954"/>
+        <location line="+1957"/>
         <location line="+72"/>
         <source>Cancel</source>
         <translation>キャンセル</translation>
@@ -9277,7 +9453,7 @@ Open the bundle location?</source>
         <translation>ファイルエクスプローラーでルートフォルダーを開く</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+24"/>
         <source>Root folder</source>
         <translation>ルートフォルダ</translation>
     </message>
@@ -9305,12 +9481,12 @@ Raw: plain folder structure with minimal VNote metadata</source>
     </message>
     <message>
         <location line="+13"/>
-        <location line="+177"/>
+        <location line="+178"/>
         <source>Jianguoyun (WebDAV)</source>
         <translation>Jianguoyun（WebDAV）</translation>
     </message>
     <message>
-        <location line="-153"/>
+        <location line="-154"/>
         <source>Advanced</source>
         <translation>詳細</translation>
     </message>
@@ -9400,24 +9576,24 @@ Raw ノートブックの場合、ファイルを含む既存のフォルダー�
     </message>
     <message>
         <location line="+8"/>
-        <location line="+177"/>
+        <location line="+178"/>
         <source>None</source>
         <translation>なし</translation>
     </message>
     <message>
-        <location line="-176"/>
-        <location line="+177"/>
+        <location line="-177"/>
+        <location line="+178"/>
         <source>Git</source>
         <translation>Git</translation>
     </message>
     <message>
-        <location line="-176"/>
-        <location line="+177"/>
+        <location line="-177"/>
+        <location line="+178"/>
         <source>WebDAV</source>
         <translation>WebDAV</translation>
     </message>
     <message>
-        <location line="-175"/>
+        <location line="-176"/>
         <source>Sync is supported only for bundled notebooks. Use Configure before notebook creation</source>
         <translation>同期はバンドルノートブックのみ対応しています。ノートブックを作成する前に「構成」を使用してください</translation>
     </message>
@@ -9435,7 +9611,7 @@ Raw ノートブックの場合、ファイルを含む既存のフォルダー�
 <context>
     <name>vnotex::NotebookNodeController</name>
     <message>
-        <location filename="../../../controllers/notebooknodecontroller.cpp" line="+580"/>
+        <location filename="../../../controllers/notebooknodecontroller.cpp" line="+584"/>
         <source>Text</source>
         <translation>テキスト</translation>
     </message>
@@ -9740,7 +9916,7 @@ Raw ノートブックの場合、ファイルを含む既存のフォルダー�
         <translation>新しいアーキテクチャでは、フォルダーのインポートはまだ実装されていません。</translation>
     </message>
     <message>
-        <location line="+273"/>
+        <location line="+284"/>
         <location line="+2"/>
         <location line="+2"/>
         <source>Quick Access</source>
@@ -9830,7 +10006,7 @@ Description: %4</source>
 <context>
     <name>vnotex::NotebookSyncInfoController</name>
     <message>
-        <location filename="../../../controllers/notebooksyncinfocontroller.cpp" line="+455"/>
+        <location filename="../../../controllers/notebooksyncinfocontroller.cpp" line="+462"/>
         <location line="+35"/>
         <source>Sync is not available for raw notebooks.</source>
         <translation>Raw ノートブックでは同期を利用できません。</translation>
@@ -9847,12 +10023,12 @@ Description: %4</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+205"/>
+        <location line="+207"/>
         <source>Wait for queued or running synchronization to finish, then try again.</source>
         <translation>待機中または実行中の同期が完了してから、もう一度お試しください。</translation>
     </message>
     <message>
-        <location line="-195"/>
+        <location line="-197"/>
         <source>Unsupported sync backend. Disable it before choosing another method.</source>
         <translation>未対応の同期バックエンドです。同期を無効にしてから別の方式を選択してください。</translation>
     </message>
@@ -9867,7 +10043,7 @@ Description: %4</source>
         <translation>同期の復旧状態を読み取れないか、無効です。復旧データを保持して修復してから設定を変更してください。</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+20"/>
         <source>Resolve conflicts and complete pending sync recovery before changing the method or URL.</source>
         <translation>同期方式や URL を変更する前に、競合を解決し、保留中の同期復旧を完了してください。</translation>
     </message>
@@ -9877,7 +10053,7 @@ Description: %4</source>
         <translation>同期が完了してから、もう一度お試しください。</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+17"/>
         <source>Failed to update sync credentials. Existing sync state was preserved.</source>
         <translation>同期の認証情報を更新できませんでした。既存の同期状態は保持されています。</translation>
     </message>
@@ -9955,50 +10131,50 @@ Description: %4</source>
 <context>
     <name>vnotex::NotebookSyncInfoDialog2</name>
     <message>
-        <location filename="../../../widgets/dialogs/notebooksyncinfodialog2.cpp" line="+103"/>
-        <location line="+163"/>
-        <location line="+256"/>
+        <location filename="../../../widgets/dialogs/notebooksyncinfodialog2.cpp" line="+110"/>
+        <location line="+182"/>
+        <location line="+305"/>
         <source>Never</source>
         <translation>常にしない</translation>
     </message>
     <message>
-        <location line="-405"/>
-        <location line="+397"/>
+        <location line="-473"/>
+        <location line="+465"/>
         <source>Idle</source>
         <translation>アイドル</translation>
     </message>
     <message>
-        <location line="-361"/>
+        <location line="-429"/>
         <source>Configure Sync</source>
         <translation>同期の構成</translation>
     </message>
     <message>
         <location line="+42"/>
-        <location line="+453"/>
+        <location line="+523"/>
         <source>https://github.com/example/notes.git</source>
         <translation>https://github.com/example/notes.git</translation>
     </message>
     <message>
-        <location line="-437"/>
+        <location line="-507"/>
         <source>The remote repository must already exist. Create an empty repo on your Git host first.</source>
         <translation>リモートリポジトリは既に存在している必要があります。先に Git ホスト上に空のリポジトリを作成してください。</translation>
     </message>
     <message>
-        <location line="+45"/>
-        <location line="+423"/>
+        <location line="+64"/>
+        <location line="+486"/>
         <location line="+7"/>
         <source>Leave blank to keep existing</source>
         <translation>既存のものを保持するには空白のままにしてください</translation>
     </message>
     <message>
-        <location line="-429"/>
+        <location line="-492"/>
         <source>Personal Access Token used to authenticate against the remote.
 Leave blank to keep the existing token</source>
         <translation>リモートに対する認証に使用する個人アクセストークン。
 既存のトークンを保持するには空白のままにしてください</translation>
     </message>
     <message>
-        <location line="-75"/>
+        <location line="-94"/>
         <source>Notebook</source>
         <translation>ノートブック</translation>
     </message>
@@ -10034,18 +10210,18 @@ Leave blank to keep the existing token</source>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+444"/>
+        <location line="+514"/>
         <source>Remote URL</source>
         <translation>リモート URL</translation>
     </message>
     <message>
-        <location line="-415"/>
-        <location line="+437"/>
+        <location line="-485"/>
+        <location line="+507"/>
         <source>Use a dedicated existing HTTP or HTTPS collection. HTTPS is recommended; HTTP sends credentials and data in plaintext. Notes remain ordinary files. Safe conditional writes are required; empty remote folders may be retained.</source>
         <translation>既存の専用 HTTP または HTTPS コレクションを使用してください。HTTPS を推奨します。HTTP では認証情報とデータが平文で送信されます。ノートは通常のファイルのままです。安全な条件付き書き込みが必要で、リモートの空フォルダーは保持される場合があります。</translation>
     </message>
     <message>
-        <location line="-428"/>
+        <location line="-479"/>
         <source>Required by Gitee; optional for GitHub</source>
         <translation>Gitee では必須、GitHub では任意</translation>
     </message>
@@ -10071,12 +10247,12 @@ Leave blank to keep the existing token</source>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+424"/>
+        <location line="+487"/>
         <source>Personal Access Token</source>
         <translation>個人アクセストークン</translation>
     </message>
     <message>
-        <location line="-415"/>
+        <location line="-478"/>
         <source>Last sync</source>
         <translation>最終同期</translation>
     </message>
@@ -10087,27 +10263,27 @@ Leave blank to keep the existing token</source>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+123"/>
+        <location line="+126"/>
         <source>Disable Sync</source>
         <translation>同期を無効化</translation>
     </message>
     <message>
-        <location line="-117"/>
+        <location line="-120"/>
         <source>Disable sync for this notebook and delete credentials from the system keychain. Local files and recovery data are preserved</source>
         <translation>このノートブックの同期を無効にし、システムキーチェーンから認証情報を削除します。ローカルファイルと復旧データは保持されます</translation>
     </message>
     <message>
-        <location line="+118"/>
+        <location line="+121"/>
         <source>Disable sync for this notebook? Local files and recovery data will be preserved. No further syncing will occur, and credentials will be deleted from the keychain.</source>
         <translation>このノートブックの同期を無効にしますか？ローカルファイルと復旧データは保持されます。以後は同期されず、認証情報はキーチェーンから削除されます。</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+35"/>
         <source>Enter a new password or app password when specifying a username.</source>
         <translation>ユーザー名を指定する場合は、新しいパスワードまたはアプリパスワードを入力してください。</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+76"/>
         <source>Credentials Saved</source>
         <translation>認証情報を保存しました</translation>
     </message>
@@ -10117,7 +10293,7 @@ Leave blank to keep the existing token</source>
         <translation>認証情報を保存しました。編集を有効にするには、ノートブックを閉じて開き直してください。</translation>
     </message>
     <message>
-        <location line="+235"/>
+        <location line="+255"/>
         <source>This changes the sync endpoint. Current working files will be kept; local sync state will be retired or rebuilt after confirmation.
 Old URL: %1
 New URL: %2
@@ -10130,18 +10306,38 @@ Continue?</source>
 続行しますか？</translation>
     </message>
     <message>
-        <location line="-394"/>
+        <location line="-457"/>
         <source>Sync Info</source>
         <translation>同期情報</translation>
     </message>
     <message>
-        <location line="-122"/>
-        <location line="+457"/>
+        <location line="-141"/>
+        <location line="+527"/>
         <source>Remote Git URL using HTTP, HTTPS, or file://. HTTPS is recommended; HTTP sends credentials and data in plaintext</source>
         <translation>HTTP、HTTPS または file:// を使用するリモート Git URL。HTTPS を推奨します。HTTP は認証情報とデータを平文で送信します</translation>
     </message>
     <message>
-        <location line="-288"/>
+        <location line="-489"/>
+        <source>Take over the existing remote collection</source>
+        <translation>既存のリモートコレクションを引き継ぐ</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Import files from a remote collection that is not yet managed by VNote. The local notebook root must be empty; VNote will create its identity and use the existing files as the initial sync baseline</source>
+        <translation>まだ VNote で管理されていないリモートコレクションからファイルをインポートします。ローカルのノートブックルートは空である必要があります。VNote は識別情報を作成し、既存のファイルを初期同期のベースラインとして使用します</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Ignore TLS certificate errors (including revocation)</source>
+        <translation>TLS 証明書エラーを無視する（失効確認を含む）</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Insecure: skip certificate chain, hostname and revocation checks. Only use this with a trusted WebDAV server whose certificate cannot be validated</source>
+        <translation>安全ではありません：証明書チェーン、ホスト名、失効確認をスキップします。証明書を検証できない信頼済み WebDAV サーバーでのみ使用してください</translation>
+    </message>
+    <message>
+        <location line="+137"/>
         <source>Bootstrap</source>
         <translation>ブートストラップ</translation>
     </message>
@@ -10151,7 +10347,39 @@ Continue?</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location line="+140"/>
+        <location line="+89"/>
+        <source>Take over existing remote content</source>
+        <translation>既存のリモートコンテンツを引き継ぐ</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The remote collection will be imported into the new notebook: its files will be downloaded, VNote will create the notebook identity and use the existing files as the initial sync baseline.
+
+The local notebook root must be empty. Collections with partial VNote metadata or synchronization state will be refused.
+
+Continue?</source>
+        <translation>リモートコレクションが新しいノートブックにインポートされます。ファイルがダウンロードされ、VNote はノートブックの識別情報を作成し、既存のファイルを初期同期のベースラインとして使用します。
+
+ローカルのノートブックルートは空である必要があります。VNote のメタデータや同期状態が部分的に残っているコレクションは拒否されます。
+
+続行しますか？</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Insecure TLS option</source>
+        <translation>安全でない TLS オプション</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This disables certificate chain, hostname and revocation verification for the WebDAV connection. An attacker could impersonate the server and read or modify your notes. Only continue if you trust the server and network.
+
+Continue?</source>
+        <translation>WebDAV 接続の証明書チェーン、ホスト名、および失効の検証を無効にします。攻撃者がサーバーになりすまし、ノートを読み取ったり改ざんしたりする可能性があります。サーバーとネットワークを信頼している場合のみ続行してください。
+
+続行しますか？</translation>
+    </message>
+    <message>
+        <location line="+87"/>
         <source>Syncing...</source>
         <translation>同期中...</translation>
     </message>
@@ -10176,7 +10404,7 @@ Continue?</source>
         <translation>競合 (%1 ファイル)</translation>
     </message>
     <message>
-        <location line="+81"/>
+        <location line="+83"/>
         <source>Unsupported (%1)</source>
         <translation>未対応（%1）</translation>
     </message>
@@ -10211,7 +10439,7 @@ Continue?</source>
         <translation>Jianguoyun の専用コレクションとアプリパスワードを使用してください。リモートは VNote が管理するストレージで、通常のノートブックファイルではありません。クラウド上で編集しないでください。履歴と削除済みデータが保持されるため、ストレージ使用量は増加します。同期を無効にしてもリモートデータは削除されません。</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+32"/>
         <source>App password</source>
         <translation>アプリパスワード</translation>
     </message>
@@ -10419,7 +10647,15 @@ Continue?</source>
         <translation>フォルダーパスを指定してください。</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+9"/>
+        <location line="+77"/>
+        <location line="+45"/>
+        <location line="+90"/>
+        <source>Environment variable &apos;%1&apos; is not defined.</source>
+        <translation>環境変数「%1」は定義されていません。</translation>
+    </message>
+    <message>
+        <location line="-204"/>
         <source>Please specify a valid folder path.</source>
         <translation>有効なフォルダーパスを指定してください。</translation>
     </message>
@@ -10439,18 +10675,18 @@ Continue?</source>
         <translation>このノートブック (%1) は既に開かれています。</translation>
     </message>
     <message>
-        <location line="+24"/>
-        <location line="+108"/>
+        <location line="+25"/>
+        <location line="+126"/>
         <source>NotebookService not available.</source>
         <translation>NotebookService が利用できません。</translation>
     </message>
     <message>
-        <location line="-93"/>
+        <location line="-102"/>
         <source>Failed to open notebook from (%1). The folder may not be a valid VNote notebook.</source>
         <translation>(%1) からノートブックを開けませんでした。フォルダーが有効な VNote ノートブックではない可能性があります。</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+49"/>
         <source>Local root folder must not already exist.</source>
         <translation>ローカルルートフォルダーには、まだ存在しないフォルダーを指定してください。</translation>
     </message>
@@ -10470,7 +10706,7 @@ Continue?</source>
         <translation>同期サービスを利用できないため、認証情報を保存できません。</translation>
     </message>
     <message>
-        <location line="+97"/>
+        <location line="+113"/>
         <source>Failed to clone remote notebook. Verify the URL is reachable, the credentials (if any) are valid, and the remote is an actual VNote notebook.</source>
         <translation>リモートノートブックを複製できませんでした。URL にアクセスできること、認証情報を指定した場合はそれが有効であること、リモートが VNote ノートブックであることを確認してください。</translation>
     </message>
@@ -10485,12 +10721,12 @@ Continue?</source>
         <translation>複製したノートブックを保存先に移動できませんでした。</translation>
     </message>
     <message>
-        <location line="-199"/>
+        <location line="-224"/>
         <source>Local root folder path must not be empty.</source>
         <translation>ローカルルートフォルダーのパスを空にすることはできません。</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+14"/>
         <source>Local root folder path is not valid.</source>
         <translation>ローカルルートフォルダーのパスが無効です。</translation>
     </message>
@@ -10500,12 +10736,12 @@ Continue?</source>
         <translation>この宛先には既にノートブック (%1) が開かれています。</translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+77"/>
         <source>Failed to create staging directory: %1</source>
         <translation>ステージングディレクトリの作成に失敗しました：%1</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+37"/>
         <source>Cloning...</source>
         <translation>クローン中...</translation>
     </message>
@@ -10520,7 +10756,7 @@ Continue?</source>
         <translation>クローンしたノートブックを %1 から再度開けませんでした。</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+23"/>
         <source>Failed to save the downloaded notebook&apos;s sync settings.</source>
         <translation>ダウンロードしたノートブックの同期設定を保存できませんでした。</translation>
     </message>
@@ -10533,7 +10769,7 @@ Continue?</source>
 <context>
     <name>vnotex::OpenNotebookDialog2</name>
     <message>
-        <location filename="../../../widgets/dialogs/opennotebookdialog2.cpp" line="+81"/>
+        <location filename="../../../widgets/dialogs/opennotebookdialog2.cpp" line="+84"/>
         <source>Local folder</source>
         <translation>ローカルフォルダー</translation>
     </message>
@@ -10545,12 +10781,12 @@ Continue?</source>
     <message>
         <location line="+3"/>
         <location line="+134"/>
-        <location line="+79"/>
+        <location line="+88"/>
         <source>Remote URL</source>
         <translation>リモート URL</translation>
     </message>
     <message>
-        <location line="-169"/>
+        <location line="-178"/>
         <source>Open</source>
         <translation>開く</translation>
     </message>
@@ -10616,35 +10852,45 @@ Continue?</source>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+90"/>
+        <location line="+99"/>
         <source>Remote Git URL using HTTP, HTTPS, or file://. HTTPS is recommended; HTTP sends credentials and data in plaintext</source>
         <translation>HTTP、HTTPS または file:// を使用するリモート Git URL。HTTPS を推奨します。HTTP は認証情報とデータを平文で送信します</translation>
     </message>
     <message>
-        <location line="-75"/>
-        <location line="+89"/>
+        <location line="-84"/>
+        <location line="+98"/>
         <source>Optional for anonymous download</source>
         <translation>匿名ダウンロードの場合は省略可能</translation>
     </message>
     <message>
-        <location line="-87"/>
-        <location line="+90"/>
+        <location line="-96"/>
+        <location line="+99"/>
         <source>WebDAV account username; leave both credentials empty for anonymous download</source>
         <translation>WebDAV アカウントのユーザー名。匿名ダウンロードでは両方の認証情報を空にしてください</translation>
     </message>
     <message>
-        <location line="-89"/>
+        <location line="-98"/>
         <source>Username</source>
         <translation>ユーザー名</translation>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+64"/>
+        <location line="+73"/>
         <source>Personal Access Token</source>
         <translation>個人アクセストークン</translation>
     </message>
     <message>
-        <location line="-56"/>
+        <location line="-69"/>
+        <source>Ignore TLS certificate errors (including revocation)</source>
+        <translation>TLS 証明書エラーを無視する（失効確認を含む）</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Insecure: skip certificate chain, hostname and revocation checks. Only use this with a trusted WebDAV server whose certificate cannot be validated</source>
+        <translation>安全ではありません：証明書チェーン、ホスト名、失効確認をスキップします。証明書を検証できない信頼済み WebDAV サーバーでのみ使用してください</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Folder to download into (must not exist)</source>
         <translation>ダウンロード先フォルダー（まだ存在しないもの）</translation>
     </message>
@@ -10659,7 +10905,7 @@ Continue?</source>
         <translation>ローカルのルートフォルダ</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+41"/>
         <source>Collection URL</source>
         <translation>コレクション URL</translation>
     </message>
@@ -10719,18 +10965,23 @@ Continue?</source>
         <translation>Jianguoyun アカウントのユーザー名。ユーザー名とアプリパスワードの両方が必要です</translation>
     </message>
     <message>
-        <location line="+100"/>
+        <location line="+106"/>
+        <source>Environment variable &apos;%1&apos; is not defined.</source>
+        <translation>環境変数「%1」は定義されていません。</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Local root folder must not already exist.</source>
         <translation>ローカルルートフォルダーには、まだ存在しないフォルダーを指定してください。</translation>
     </message>
     <message>
-        <location line="-208"/>
-        <location line="+87"/>
+        <location line="-235"/>
+        <location line="+96"/>
         <source>https://github.com/user/repo.git  or  file:///path/to/repo.git</source>
         <translation>https://github.com/user/repo.git  または  file:///path/to/repo.git</translation>
     </message>
     <message>
-        <location line="-214"/>
+        <location line="-223"/>
         <source>Download a VNote notebook from a Git remote or a WebDAV collection</source>
         <translation>Git リモートまたは WebDAV コレクションから VNote ノートブックをダウンロードします</translation>
     </message>
@@ -10751,22 +11002,22 @@ Continue?</source>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+71"/>
+        <location line="+80"/>
         <source>Optional — leave empty to open without syncing yet</source>
         <translation>任意 — 空欄のままにすると同期せずに開きます</translation>
     </message>
     <message>
-        <location line="-69"/>
+        <location line="-78"/>
         <source>If empty, the notebook opens normally (fully editable) with sync configured but inactive. Add a token later to start syncing</source>
         <translation>空欄の場合、ノートブックは通常どおり（完全に編集可能な状態で）開き、同期は構成されますが非アクティブです。後でトークンを追加すると同期を開始できます</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+17"/>
         <source>Select Local Root Folder</source>
         <translation>ローカルルートフォルダーを選択</translation>
     </message>
     <message>
-        <location line="+163"/>
+        <location line="+182"/>
         <source>Local root folder path is not valid.</source>
         <translation>ローカルルートフォルダーのパスが無効です。</translation>
     </message>
@@ -10786,12 +11037,26 @@ Continue?</source>
         <translation>クローンをキャンセル中...</translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+50"/>
+        <source>Insecure TLS option</source>
+        <translation>安全でない TLS オプション</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This disables certificate chain, hostname and revocation verification for the WebDAV connection. An attacker could impersonate the server and read or modify your notes. Only continue if you trust the server and network.
+
+Continue?</source>
+        <translation>WebDAV 接続の証明書チェーン、ホスト名、および失効の検証を無効にします。攻撃者がサーバーになりすまし、ノートを読み取ったり改ざんしたりする可能性があります。サーバーとネットワークを信頼している場合のみ続行してください。
+
+続行しますか？</translation>
+    </message>
+    <message>
+        <location line="+29"/>
         <source>Cloning...</source>
         <translation>クローン中...</translation>
     </message>
     <message>
-        <location line="+66"/>
+        <location line="+70"/>
         <source>Clone cancelled.</source>
         <translation>クローンをキャンセルしました。</translation>
     </message>
@@ -10799,18 +11064,27 @@ Continue?</source>
 <context>
     <name>vnotex::OpenVNote3NotebookController</name>
     <message>
-        <location filename="../../../controllers/openvnote3notebookcontroller.cpp" line="+26"/>
-        <location line="+100"/>
+        <location filename="../../../controllers/openvnote3notebookcontroller.cpp" line="+28"/>
+        <location line="+156"/>
         <source>VNote3MigrationService not available.</source>
         <translation>VNote3MigrationService が利用できません。</translation>
     </message>
     <message>
-        <location line="-88"/>
+        <location line="-146"/>
+        <location line="+25"/>
+        <location line="+10"/>
+        <location line="+92"/>
+        <location line="+11"/>
+        <source>Environment variable &apos;%1&apos; is not defined.</source>
+        <translation>環境変数「%1」は定義されていません。</translation>
+    </message>
+    <message>
+        <location line="-123"/>
         <source>Please specify a destination folder path.</source>
         <translation>宛先フォルダーのパスを指定してください。</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+30"/>
         <source>Destination folder must be different from the source folder.</source>
         <translation>宛先フォルダーはソースフォルダーと異なる必要があります。</translation>
     </message>
@@ -10839,11 +11113,21 @@ Continue?</source>
         <source>Conversion not confirmed by user</source>
         <translation>ユーザーによって変換が確認されていません</translation>
     </message>
+    <message>
+        <location line="+70"/>
+        <source>NotebookService not available.</source>
+        <translation>NotebookService が利用できません。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Failed to open notebook from (%1). The folder may not be a valid VNote notebook.</source>
+        <translation>(%1) からノートブックを開けませんでした。フォルダーが有効な VNote ノートブックではない可能性があります。</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::OpenVNote3NotebookDialog2</name>
     <message>
-        <location filename="../../../widgets/dialogs/openvnote3notebookdialog2.cpp" line="+34"/>
+        <location filename="../../../widgets/dialogs/openvnote3notebookdialog2.cpp" line="+35"/>
         <source>Select Source Folder</source>
         <translation>ソースフォルダーを選択</translation>
     </message>
@@ -10895,12 +11179,12 @@ The legacy notebook would be kept for data backup.</source>
 レガシーのノートブックはデータバックアップのために残されます。</translation>
     </message>
     <message>
-        <location line="+80"/>
+        <location line="+93"/>
         <source>Enter a destination folder.</source>
         <translation>宛先フォルダーを入力してください。</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+34"/>
         <source>Converting notebook...</source>
         <translation>ノートブックを変換中...</translation>
     </message>
@@ -11625,7 +11909,7 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::SearchService</name>
     <message>
-        <location filename="../../../core/services/searchservice.cpp" line="+479"/>
+        <location filename="../../../core/services/searchservice.cpp" line="+484"/>
         <source>The search result contains an invalid match range.</source>
         <translation>検索結果に無効な一致範囲が含まれています。</translation>
     </message>
@@ -12019,14 +12303,14 @@ The legacy notebook would be kept for data backup.</source>
         <translation>このノートブックの同期作業がキューに入っています (%1 項目)。閉じる前にツールバーからキュー内の同期をキャンセルしてください。</translation>
     </message>
     <message>
-        <location line="+144"/>
+        <location line="+150"/>
         <location line="+210"/>
-        <location line="+1171"/>
+        <location line="+1182"/>
         <source>Open Sync Info to restore the interrupted sync configuration change.</source>
         <translation>「同期情報」を開いて、中断された同期設定の変更を復元してください。</translation>
     </message>
     <message>
-        <location line="-1348"/>
+        <location line="-1359"/>
         <source>Sync is in progress. Try again when it finishes.</source>
         <translation>同期が進行中です。完了後に再実行してください。</translation>
     </message>
@@ -12081,7 +12365,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>同期後に開いているビューを更新できませんでした。</translation>
     </message>
     <message>
-        <location line="+150"/>
+        <location line="+156"/>
         <source>Failed to persist sync configuration to notebook after enable.</source>
         <translation>有効化後、同期設定をノートブックに保存できませんでした。</translation>
     </message>
@@ -12748,12 +13032,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+780"/>
+        <location line="+783"/>
         <source>Untitled list</source>
         <translation>無題のリスト</translation>
     </message>
     <message>
-        <location line="-774"/>
+        <location line="-777"/>
         <source>%1 / %2</source>
         <translation>%1 / %2</translation>
     </message>
@@ -12764,12 +13048,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+959"/>
+        <location line="+966"/>
         <source>Untitled task</source>
         <translation>無題のタスク</translation>
     </message>
     <message>
-        <location line="-333"/>
+        <location line="-340"/>
         <source>TODO planner</source>
         <translation>TODO プランナー</translation>
     </message>
@@ -12795,7 +13079,7 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>リストと検索</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Search tasks in this file</source>
         <translation>このファイル内のタスクを検索</translation>
     </message>
@@ -12811,58 +13095,58 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>リストとスマートビュー</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+16"/>
         <source>Lists actions</source>
         <translation>リストの操作</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+1495"/>
+        <location line="+1556"/>
         <location line="+196"/>
         <source>New List</source>
         <translation>新しいリスト</translation>
     </message>
     <message>
-        <location line="-1691"/>
-        <location line="+1494"/>
+        <location line="-1752"/>
+        <location line="+1555"/>
         <source>New list</source>
         <translation>新しいリスト</translation>
     </message>
     <message>
-        <location line="-1493"/>
+        <location line="-1554"/>
         <location line="+1"/>
-        <location line="+1554"/>
+        <location line="+1615"/>
         <source>New group</source>
         <translation>新しいグループ</translation>
     </message>
     <message>
-        <location line="-1551"/>
-        <location line="+552"/>
-        <location line="+1033"/>
+        <location line="-1612"/>
+        <location line="+558"/>
+        <location line="+1088"/>
         <source>Archive Completed Tasks</source>
         <translation>完了したタスクをアーカイブ</translation>
     </message>
     <message>
-        <location line="-1549"/>
+        <location line="-1609"/>
         <source>Tasks or details</source>
         <translation>タスクまたは詳細</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+526"/>
-        <location line="+234"/>
+        <location line="+531"/>
+        <location line="+235"/>
         <location line="+51"/>
         <source>Tasks</source>
         <translation>タスク</translation>
     </message>
     <message>
-        <location line="-803"/>
-        <location line="+1711"/>
+        <location line="-809"/>
+        <location line="+1771"/>
         <source>Add list icon</source>
         <translation>リストのアイコンを追加</translation>
     </message>
     <message>
-        <location line="-1703"/>
+        <location line="-1763"/>
         <source>List title</source>
         <translation>リストのタイトル</translation>
     </message>
@@ -12873,29 +13157,30 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+1664"/>
+        <location line="+1724"/>
         <source>List description</source>
         <translation>リストの説明</translation>
     </message>
     <message>
-        <location line="-1654"/>
+        <location line="-1714"/>
         <source>Tasks; Enter opens details, Space completes</source>
         <translation>タスク: Enter キーで詳細を開き、Space キーで完了にします</translation>
     </message>
     <message>
-        <location line="+829"/>
+        <location line="+835"/>
         <source>New task due date</source>
         <translation>新しいタスクの期限</translation>
     </message>
     <message>
-        <location line="-819"/>
+        <location line="-827"/>
+        <location line="+4"/>
         <location line="+1"/>
         <source>Add a task</source>
         <translation>タスクを追加</translation>
     </message>
     <message>
-        <location line="+143"/>
-        <location line="+3"/>
+        <location line="+144"/>
+        <location line="+4"/>
         <source>Task details</source>
         <translation>タスクの詳細</translation>
     </message>
@@ -12942,20 +13227,20 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="-37"/>
-        <location line="+417"/>
-        <location line="+1610"/>
+        <location line="+418"/>
+        <location line="+1665"/>
         <source>Add to My Day</source>
         <translation>今日の予定に追加</translation>
     </message>
     <message>
-        <location line="-1987"/>
-        <location line="+1112"/>
+        <location line="-2043"/>
+        <location line="+1168"/>
         <location line="+38"/>
         <source>Task due date</source>
         <translation>タスクの期限</translation>
     </message>
     <message>
-        <location line="-1025"/>
+        <location line="-1080"/>
         <location line="+1"/>
         <source>Task note in Markdown</source>
         <translation>Markdown 形式のタスクのメモ</translation>
@@ -12973,12 +13258,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="+6"/>
         <location line="+4"/>
-        <location line="+1533"/>
+        <location line="+1588"/>
         <source>Delete task</source>
         <translation>タスクを削除</translation>
     </message>
     <message>
-        <location line="-1297"/>
+        <location line="-1352"/>
         <source>Archive Completed Tasks (requires completed tasks in an editable file)</source>
         <translation>完了したタスクをアーカイブ（編集可能なファイル内に完了したタスクが必要）</translation>
     </message>
@@ -13008,12 +13293,12 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>重要マークを付ける</translation>
     </message>
     <message>
-        <location line="+1379"/>
+        <location line="+1434"/>
         <source>Added to My Day</source>
         <translation>今日の予定に追加済み</translation>
     </message>
     <message>
-        <location line="-1372"/>
+        <location line="-1427"/>
         <source>My Day: %1</source>
         <translation>今日の予定: %1</translation>
     </message>
@@ -13023,15 +13308,15 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>タスクを今日の予定に含める</translation>
     </message>
     <message>
-        <location line="-587"/>
-        <location line="+591"/>
-        <location line="+122"/>
+        <location line="-590"/>
+        <location line="+594"/>
+        <location line="+123"/>
         <location line="+63"/>
         <source>Add Due Date</source>
         <translation>期限を追加</translation>
     </message>
     <message>
-        <location line="-147"/>
+        <location line="-148"/>
         <source>Step title</source>
         <translation>ステップのタイトル</translation>
     </message>
@@ -13043,12 +13328,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="-17"/>
-        <location line="+646"/>
+        <location line="+701"/>
         <source>Step options</source>
         <translation>ステップのオプション</translation>
     </message>
     <message>
-        <location line="-628"/>
+        <location line="-683"/>
         <source>Complete step: %1</source>
         <translation>ステップを完了にする: %1</translation>
     </message>
@@ -13058,12 +13343,12 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>ステップのオプション: %1</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+48"/>
         <source>Choose a due date before adding to Planned</source>
         <translation>「予定」に追加する前に期限を選択してください</translation>
     </message>
     <message>
-        <location line="+580"/>
+        <location line="+634"/>
         <location line="+910"/>
         <source>Mark as Not Completed</source>
         <translation>未完了にする</translation>
@@ -13086,21 +13371,21 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>削除</translation>
     </message>
     <message>
-        <location line="-1231"/>
-        <location line="+540"/>
+        <location line="-1285"/>
+        <location line="+594"/>
         <source>Today</source>
         <translation>今日</translation>
     </message>
     <message>
-        <location line="-1359"/>
+        <location line="-1419"/>
         <location line="+1"/>
-        <location line="+1925"/>
+        <location line="+1985"/>
         <source>More</source>
         <translation>その他</translation>
     </message>
     <message>
-        <location line="-1896"/>
-        <location line="+743"/>
+        <location line="-1954"/>
+        <location line="+747"/>
         <source>Select List</source>
         <translation>リストを選択</translation>
     </message>
@@ -13125,41 +13410,41 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+76"/>
-        <location line="+540"/>
+        <location line="+594"/>
         <source>Tomorrow</source>
         <translation>明日</translation>
     </message>
     <message>
-        <location line="-539"/>
-        <location line="+540"/>
+        <location line="-593"/>
+        <location line="+594"/>
         <source>Next Week</source>
         <translation>来週</translation>
     </message>
     <message>
-        <location line="-539"/>
+        <location line="-593"/>
         <location line="+19"/>
         <location line="+2"/>
-        <location line="+519"/>
+        <location line="+573"/>
         <location line="+20"/>
         <location line="+2"/>
         <source>Pick A Date</source>
         <translation>日付を選択</translation>
     </message>
     <message>
-        <location line="-553"/>
-        <location line="+540"/>
+        <location line="-607"/>
+        <location line="+594"/>
         <source>Remove Due Date</source>
         <translation>期限を削除</translation>
     </message>
     <message>
-        <location line="-520"/>
-        <location line="+540"/>
+        <location line="-574"/>
+        <location line="+594"/>
         <source>Set due date</source>
         <translation>期限を設定</translation>
     </message>
     <message>
-        <location line="-539"/>
-        <location line="+540"/>
+        <location line="-593"/>
+        <location line="+594"/>
         <source>Cancel due date</source>
         <translation>期限の設定をキャンセル</translation>
     </message>
@@ -13386,13 +13671,14 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>HTML ファイル (*.html *.htm);;すべてのファイル (*)</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="-1967"/>
+        <location line="+2011"/>
         <source>Task actions</source>
         <translation>タスクの操作</translation>
     </message>
     <message>
-        <location line="-1587"/>
-        <location line="+1610"/>
+        <location line="-1642"/>
+        <location line="+1665"/>
         <source>Remove from My Day</source>
         <translation>今日の予定から除外</translation>
     </message>
@@ -13665,7 +13951,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TodoStickerController</name>
     <message>
-        <location filename="../../../controllers/todostickercontroller.cpp" line="+161"/>
+        <location filename="../../../controllers/todostickercontroller.cpp" line="+162"/>
         <location line="+210"/>
         <source>The TODO notebook is closed. Reopen it or choose another file.</source>
         <translation>TODO のノートブックは閉じられています。開き直すか、別のファイルを選択してください。</translation>
@@ -13817,23 +14103,33 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="+25"/>
-        <location line="+135"/>
+        <location line="+150"/>
         <source>The TODO services are unavailable.</source>
         <translation>TODO サービスを利用できません。</translation>
     </message>
     <message>
-        <location line="-84"/>
+        <location line="-99"/>
         <source>The TODO file is temporarily unavailable. Try again after the current operation finishes.</source>
         <translation>TODO ファイルを一時的に利用できません。現在の操作が完了してから再試行してください。</translation>
     </message>
     <message>
         <location line="+15"/>
-        <location line="+122"/>
+        <location line="+137"/>
         <source>Line %1: %2</source>
         <translation>%1 行目: %2</translation>
     </message>
     <message>
-        <location line="-60"/>
+        <location line="-118"/>
+        <source>TODOs</source>
+        <translation>TODO</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>TODOs sticker is using %1</source>
+        <translation>TODO ステッカーは %1 を使用しています</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Wait for the current TODO operation to finish.</source>
         <translation>現在の TODO 操作が完了するまでお待ちください。</translation>
     </message>
@@ -14005,7 +14301,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TodoTaskView</name>
     <message>
-        <location filename="../../../widgets/editors/todotaskview.cpp" line="+182"/>
+        <location filename="../../../widgets/editors/todotaskview.cpp" line="+224"/>
         <source>%1 / %2</source>
         <translation>%1 / %2</translation>
     </message>
@@ -14421,7 +14717,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TypstViewWindow</name>
     <message>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="+308"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="+309"/>
         <location line="+12"/>
         <source>Unable to clean up an uncommitted Typst resource</source>
         <translation>未確定の Typst リソースを削除できません</translation>
@@ -14543,16 +14839,17 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="+11"/>
+        <location line="+621"/>
         <source>Copy Link</source>
         <translation>リンクをコピー</translation>
     </message>
     <message>
-        <location line="+108"/>
+        <location line="-513"/>
         <source>The image source changed or cannot be resized safely</source>
         <translation>画像の参照元が変更されたか、安全にサイズを変更できません</translation>
     </message>
     <message>
-        <location line="+197"/>
+        <location line="+199"/>
         <source>Paste as Plain Text</source>
         <translation>プレーンテキストとして貼り付け</translation>
     </message>
@@ -14582,18 +14879,24 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>Typst プレビューの既定のページ背景とテキストにテーマの色を使用します。文書で明示したスタイルが優先され、エクスポートには影響しません</translation>
     </message>
     <message>
-        <location line="+331"/>
+        <location line="+391"/>
         <source>Unable to read the Typst source: %1</source>
         <translation>Typst ソースを読み込めません: %1</translation>
     </message>
     <message>
-        <location line="+778"/>
+        <location line="+787"/>
+        <location line="+8"/>
+        <source>Unable to locate the Typst heading in preview</source>
+        <translation>プレビュー内で Typst の見出しを特定できません</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <location line="+7"/>
         <source>Unable to open the Typst source location</source>
         <translation>Typst ソースの該当箇所を開けません</translation>
     </message>
     <message>
-        <location line="+137"/>
+        <location line="+131"/>
         <source>Presentation Mode</source>
         <translation>プレゼンテーションモード</translation>
     </message>
@@ -14606,7 +14909,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
 <context>
     <name>vnotex::TypstViewWindowController</name>
     <message>
-        <location filename="../../../controllers/typstviewwindowcontroller.cpp" line="+354"/>
+        <location filename="../../../controllers/typstviewwindowcontroller.cpp" line="+355"/>
         <source>Unable to resolve the Typst source file</source>
         <translation>Typst ソースファイルを解決できません</translation>
     </message>
@@ -14635,7 +14938,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>無効なリンクを開くことはできません</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+16"/>
         <location line="+12"/>
         <location line="+11"/>
         <location line="+44"/>
@@ -14712,12 +15015,12 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     </message>
     <message>
         <location line="+9"/>
-        <location line="+161"/>
+        <location line="+170"/>
         <source>Unable to clean up an uncommitted Typst resource</source>
         <translation>未確定の Typst リソースを削除できません</translation>
     </message>
     <message>
-        <location line="-155"/>
+        <location line="-164"/>
         <source>The note changed during image insertion</source>
         <translation>画像の挿入中にノートが変更されました</translation>
     </message>
@@ -14749,6 +15052,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
     <message>
         <location line="+4"/>
         <location line="+5"/>
+        <location line="+9"/>
         <source>Unable to insert an invalid link</source>
         <translation>無効なリンクは挿入できません</translation>
     </message>
@@ -15497,7 +15801,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>マインドマップ: %1</translation>
     </message>
     <message>
-        <location line="+679"/>
+        <location line="+682"/>
         <source>Preview</source>
         <translation>プレビュー</translation>
     </message>
@@ -15747,7 +16051,7 @@ They will be moved, with their group and list hierarchy, to a new .archived.todo
         <translation>スニペットを選択</translation>
     </message>
     <message>
-        <location filename="../../../widgets/viewwindow2.cpp" line="+487"/>
+        <location filename="../../../widgets/viewwindow2.cpp" line="+500"/>
         <source>Your changes will be lost if you don&apos;t save them.</source>
         <translation>保存しない場合、変更は失われます。</translation>
     </message>
@@ -15907,14 +16211,14 @@ Continue?</source>
         <translation>ノートのパス(%1)</translation>
     </message>
     <message>
-        <location line="-1830"/>
+        <location line="-1843"/>
         <source>Unable to open another note: comments could not be saved</source>
         <translation>別のノートを開けません: コメントを保存できませんでした</translation>
     </message>
     <message>
         <location line="+65"/>
         <location line="+5"/>
-        <location line="+605"/>
+        <location line="+618"/>
         <location line="+73"/>
         <location line="+44"/>
         <location line="+26"/>
@@ -15940,7 +16244,7 @@ Continue?</source>
         </translation>
     </message>
     <message>
-        <location filename="../../../widgets/viewwindow2.h" line="+177"/>
+        <location filename="../../../widgets/viewwindow2.h" line="+178"/>
         <source>Tools</source>
         <translation>ツール</translation>
     </message>
