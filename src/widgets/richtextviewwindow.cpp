@@ -23,6 +23,7 @@
 #include "editors/richtextviewer.h"
 #include "editors/richtextvieweradapter.h"
 #include "inlinebanner.h"
+#include "propertydefs.h"
 #include "tableinsertpopup.h"
 #include "textviewwindowhelper.h"
 #include "viewwindowtoolbarhelper2.h"
@@ -167,17 +168,16 @@ void RichTextViewWindow::setupToolBar() {
   m_tableAction = addFmt(ViewWindowToolBarHelper2::TypeTable, QString(), false);
   if (m_tableAction) {
     if (auto *btn = qobject_cast<QToolButton *>(toolBar->widgetForAction(m_tableAction))) {
-      auto *popup = new TableInsertPopup(btn, this);
+      btn->setPopupMode(QToolButton::InstantPopup);
+      btn->setProperty(PropertyDefs::c_toolButtonWithoutMenuIndicator, true);
+      auto *popup = new TableInsertPopup(btn, toolBar);
+      m_tableAction->setMenu(popup);
       connect(popup, &TableInsertPopup::tableSelected, this,
               &RichTextViewWindow::handleInsertTable);
       connect(popup, &TableInsertPopup::dialogRequested, this,
               &RichTextViewWindow::handleInsertTableDialog);
-      btn->setPopupMode(QToolButton::InstantPopup);
-      connect(m_tableAction, &QAction::triggered, btn, &QToolButton::click);
-    } else {
-      connect(m_tableAction, &QAction::triggered, this,
-              &RichTextViewWindow::handleInsertTableDialog);
     }
+    connect(m_tableAction, &QAction::triggered, this, &RichTextViewWindow::handleInsertTableDialog);
   }
 
   addRightCommonToolBarActions(toolBar, /*p_addFindAndReplace=*/false);
@@ -365,7 +365,7 @@ void RichTextViewWindow::syncToolBarState() {
   syncAct(m_quoteAction, st.m_blockquote);
   syncAct(m_linkAction, st.m_link);
   if (m_tableAction) {
-    m_tableAction->setEnabled(editable);
+    m_tableAction->setEnabled(editable && !st.m_inTable);
   }
 }
 
