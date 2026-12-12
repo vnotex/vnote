@@ -22,6 +22,16 @@ RichTextViewerAdapter::SelectionState::fromJson(const QJsonObject &p_obj) {
   s.m_linkHref = p_obj.value(QStringLiteral("linkHref")).toString();
   s.m_selectedText = p_obj.value(QStringLiteral("selectedText")).toString();
   s.m_inTable = p_obj.value(QStringLiteral("inTable")).toBool(false);
+  s.m_canMergeCells = p_obj.value(QStringLiteral("canMergeCells")).toBool(false);
+  s.m_canSplitCell = p_obj.value(QStringLiteral("canSplitCell")).toBool(false);
+  s.m_canAddRowBefore = p_obj.value(QStringLiteral("canAddRowBefore")).toBool(false);
+  s.m_canAddRowAfter = p_obj.value(QStringLiteral("canAddRowAfter")).toBool(false);
+  s.m_canDeleteRow = p_obj.value(QStringLiteral("canDeleteRow")).toBool(false);
+  s.m_canAddColumnBefore = p_obj.value(QStringLiteral("canAddColumnBefore")).toBool(false);
+  s.m_canAddColumnAfter = p_obj.value(QStringLiteral("canAddColumnAfter")).toBool(false);
+  s.m_canDeleteColumn = p_obj.value(QStringLiteral("canDeleteColumn")).toBool(false);
+  s.m_canDeleteTable = p_obj.value(QStringLiteral("canDeleteTable")).toBool(false);
+  s.m_tableCellAlign = p_obj.value(QStringLiteral("tableCellAlign")).toString();
   s.m_canUndo = p_obj.value(QStringLiteral("canUndo")).toBool(false);
   s.m_canRedo = p_obj.value(QStringLiteral("canRedo")).toBool(false);
   return s;
@@ -108,4 +118,5 @@ void RichTextViewerAdapter::setSelectionState(const QJsonObject &p_state) {
 
 void RichTextViewerAdapter::requestSave() { emit saveRequested(); }
 
+void RichTextViewerAdapter::copyHtml(const QString &p_html) { emit copyHtmlRequested(p_html); }
 void RichTextViewerAdapter::openLink(const QString &p_href) { emit linkOpenRequested(p_href); }

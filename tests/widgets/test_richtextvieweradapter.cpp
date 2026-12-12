@@ -112,6 +112,16 @@ void TestRichTextViewerAdapter::testSelectionStateParsing() {
       {QStringLiteral("linkHref"), QStringLiteral("https://vnote.fun")},
       {QStringLiteral("selectedText"), QStringLiteral("VNote")},
       {QStringLiteral("inTable"), true},
+      {QStringLiteral("canMergeCells"), true},
+      {QStringLiteral("canSplitCell"), false},
+      {QStringLiteral("canAddRowBefore"), true},
+      {QStringLiteral("canAddRowAfter"), true},
+      {QStringLiteral("canDeleteRow"), true},
+      {QStringLiteral("canAddColumnBefore"), true},
+      {QStringLiteral("canAddColumnAfter"), true},
+      {QStringLiteral("canDeleteColumn"), false},
+      {QStringLiteral("canDeleteTable"), true},
+      {QStringLiteral("tableCellAlign"), QStringLiteral("center")},
       {QStringLiteral("canUndo"), true},
       {QStringLiteral("canRedo"), false},
   };
@@ -131,6 +141,16 @@ void TestRichTextViewerAdapter::testSelectionStateParsing() {
   QCOMPARE(st.m_linkHref, QStringLiteral("https://vnote.fun"));
   QCOMPARE(st.m_selectedText, QStringLiteral("VNote"));
   QVERIFY(st.m_inTable);
+  QVERIFY(st.m_canMergeCells);
+  QVERIFY(!st.m_canSplitCell);
+  QVERIFY(st.m_canAddRowBefore);
+  QVERIFY(st.m_canAddRowAfter);
+  QVERIFY(st.m_canDeleteRow);
+  QVERIFY(st.m_canAddColumnBefore);
+  QVERIFY(st.m_canAddColumnAfter);
+  QVERIFY(!st.m_canDeleteColumn);
+  QVERIFY(st.m_canDeleteTable);
+  QCOMPARE(st.m_tableCellAlign, QStringLiteral("center"));
   QVERIFY(st.m_canUndo);
   QVERIFY(!st.m_canRedo);
 }
@@ -139,13 +159,18 @@ void TestRichTextViewerAdapter::testSaveAndLinkSignals() {
   RichTextViewerAdapter adapter;
   QSignalSpy saveSpy(&adapter, &RichTextViewerAdapter::saveRequested);
   QSignalSpy linkSpy(&adapter, &RichTextViewerAdapter::linkOpenRequested);
+  QSignalSpy copyHtmlSpy(&adapter, &RichTextViewerAdapter::copyHtmlRequested);
 
   adapter.requestSave();
   adapter.openLink(QStringLiteral("https://example.com"));
+  adapter.copyHtml(QStringLiteral("<table><tr><td>A</td></tr></table>"));
 
   QCOMPARE(saveSpy.count(), 1);
   QCOMPARE(linkSpy.count(), 1);
   QCOMPARE(linkSpy.at(0).at(0).toString(), QStringLiteral("https://example.com"));
+  QCOMPARE(copyHtmlSpy.count(), 1);
+  QCOMPARE(copyHtmlSpy.at(0).at(0).toString(),
+           QStringLiteral("<table><tr><td>A</td></tr></table>"));
 }
 
 } // namespace tests

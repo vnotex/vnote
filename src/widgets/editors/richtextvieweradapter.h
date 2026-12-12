@@ -32,6 +32,16 @@ public:
     QString m_linkHref;
     QString m_selectedText;
     bool m_inTable = false;
+    bool m_canMergeCells = false;
+    bool m_canSplitCell = false;
+    bool m_canAddRowBefore = false;
+    bool m_canAddRowAfter = false;
+    bool m_canDeleteRow = false;
+    bool m_canAddColumnBefore = false;
+    bool m_canAddColumnAfter = false;
+    bool m_canDeleteColumn = false;
+    bool m_canDeleteTable = false;
+    QString m_tableCellAlign;
     bool m_canUndo = false;
     bool m_canRedo = false;
 
@@ -74,6 +84,8 @@ public slots:
 
   void openLink(const QString &p_href);
 
+  void copyHtml(const QString &p_html);
+
   // Signals consumed on the C++ side.
 signals:
   void dirtyChanged(bool p_dirty);
@@ -83,6 +95,8 @@ signals:
   void selectionStateChanged();
 
   void saveRequested();
+
+  void copyHtmlRequested(const QString &p_html);
 
   void linkOpenRequested(const QString &p_href);
 

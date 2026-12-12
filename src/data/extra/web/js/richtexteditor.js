@@ -59,6 +59,12 @@
     const linkAttrs = editor.getAttributes('link') || {};
     const { from, to } = editor.state.selection;
     const selectedText = from < to ? editor.state.doc.textBetween(from, to, ' ') : '';
+    const inTable = editor.isActive('table');
+    const cellAttrs = inTable
+      ? (editor.isActive('tableHeader')
+          ? editor.getAttributes('tableHeader')
+          : editor.getAttributes('tableCell')) || {}
+      : {};
 
     return {
       editable: editor.isEditable,
@@ -77,7 +83,17 @@
       link: editor.isActive('link'),
       linkHref: linkAttrs.href || '',
       selectedText: selectedText,
-      inTable: editor.isActive('table'),
+      inTable: inTable,
+      canMergeCells: inTable && editor.can().mergeCells(),
+      canSplitCell: inTable && editor.can().splitCell(),
+      canAddRowBefore: inTable && editor.can().addRowBefore(),
+      canAddRowAfter: inTable && editor.can().addRowAfter(),
+      canDeleteRow: inTable && editor.can().deleteRow(),
+      canAddColumnBefore: inTable && editor.can().addColumnBefore(),
+      canAddColumnAfter: inTable && editor.can().addColumnAfter(),
+      canDeleteColumn: inTable && editor.can().deleteColumn(),
+      canDeleteTable: inTable && editor.can().deleteTable(),
+      tableCellAlign: cellAttrs.textAlign || '',
       canUndo: editor.can().undo(),
       canRedo: editor.can().redo(),
     };
@@ -187,6 +203,51 @@
         chain.insertTable({ rows: rows, cols: cols, withHeaderRow: withHeaderRow }).run();
         break;
       }
+      case 'mergeCells':
+        chain.mergeCells().run();
+        break;
+      case 'splitCell':
+        chain.splitCell().run();
+        break;
+      case 'addRowBefore':
+        chain.addRowBefore().run();
+        break;
+      case 'addRowAfter':
+        chain.addRowAfter().run();
+        break;
+      case 'deleteRow':
+        chain.deleteRow().run();
+        break;
+      case 'addColumnBefore':
+        chain.addColumnBefore().run();
+        break;
+      case 'addColumnAfter':
+        chain.addColumnAfter().run();
+        break;
+      case 'deleteColumn':
+        chain.deleteColumn().run();
+        break;
+      case 'deleteTable':
+        chain.deleteTable().run();
+        break;
+      case 'setTableCellAlign': {
+        const align = String(opts.align || '');
+        const value = (align === 'left' || align === 'center' || align === 'right') ? align : null;
+        chain.setCellAttribute('textAlign', value).run();
+        break;
+      }
+      case 'copyTableHtml': {
+        const domSel = window.getSelection();
+        let node = domSel && domSel.anchorNode ? domSel.anchorNode : null;
+        if (node && node.nodeType === 3) {
+          node = node.parentElement;
+        }
+        const tableEl = node && node.closest ? node.closest('table') : null;
+        if (tableEl && adapter) {
+          adapter.copyHtml(tableEl.outerHTML);
+        }
+        return;
+      }
       case 'undo':
         chain.undo().run();
         break;
@@ -200,6 +261,28 @@
         break;
     }
     pushSelectionStateNow();
+  }
+
+  function extendTableCellWithAlign(ext) {
+    return ext.extend({
+      addAttributes: function () {
+        const parentAttrs = this.parent ? this.parent() : {};
+        return Object.assign({}, parentAttrs, {
+          textAlign: {
+            default: null,
+            parseHTML: function (element) {
+              return element.style.textAlign || element.getAttribute('align') || null;
+            },
+            renderHTML: function (attributes) {
+              if (!attributes.textAlign) {
+                return {};
+              }
+              return { style: 'text-align: ' + attributes.textAlign };
+            },
+          },
+        });
+      },
+    });
   }
 
   function createEditor(targetEl, initialHtml, editable) {
@@ -241,8 +324,8 @@
           resizable: true,
         }),
         T.TableRow,
-        T.TableHeader,
-        T.TableCell,
+        extendTableCellWithAlign(T.TableHeader),
+        extendTableCellWithAlign(T.TableCell),
       ],
       content: initialHtml || '',
       editable: !!editable,
