@@ -3,6 +3,7 @@
 
 #include <QDataStream>
 #include <QList>
+#include <QPair>
 #include <QSet>
 #include <QSharedPointer>
 #include <QWidget>
@@ -11,6 +12,7 @@
 #include <core/global.h>
 #include <core/nodeidentifier.h>
 #include <core/services/nodetransferservice.h>
+#include <functional>
 #include <nodeinfo.h>
 
 class QMenu;
@@ -110,6 +112,13 @@ public:
   virtual void requestReorderNodes(const NodeIdentifier &p_parentId,
                                    const QStringList &p_orderedFolderNames,
                                    const QStringList &p_orderedFileNames) = 0;
+
+  // Callback to query 1-based <line, column> (UTF-16 column offset) for an open
+  // node when launching an external program.
+  using CursorPositionCallback = std::function<QPair<int, int>(const NodeIdentifier &)>;
+  virtual void setCursorPositionCallback(CursorPositionCallback p_callback) {
+    Q_UNUSED(p_callback);
+  }
 
   // === Inline rename ===
   // Start inline editing for a node (triggers edit mode on the view)

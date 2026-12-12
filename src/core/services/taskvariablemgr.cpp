@@ -183,6 +183,16 @@ void TaskVariableMgr::initBufferVariables() {
     auto *ctx = context();
     return ctx ? ctx->selectedText() : QString();
   });
+  addVariable("lineNumber", [this](Task *, const QString &) {
+    auto *ctx = context();
+    const int line = ctx ? ctx->currentLine() : 0;
+    return line > 0 ? QString::number(line) : QString();
+  });
+  addVariable("columnNumber", [this](Task *, const QString &) {
+    auto *ctx = context();
+    const int col = ctx ? ctx->currentColumn() : 0;
+    return col > 0 ? QString::number(col) : QString();
+  });
 }
 
 void TaskVariableMgr::initTaskVariables() {

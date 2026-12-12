@@ -2257,7 +2257,10 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
             closeUnownedOpenBuffer(p_buffer.id());
             return;
           }
-          const QStringList argv = program->fetchCommandArgs(absolutePath);
+          const auto cursorPos = getCursorLineAndColumnForNode(p_buffer.nodeId());
+          const int line = cursorPos.first > 0 ? cursorPos.first : 1;
+          const int column = cursorPos.second > 0 ? cursorPos.second : 1;
+          const QStringList argv = program->fetchCommandArgs(absolutePath, line, column);
           if (!argv.isEmpty()) {
             qInfo() << "ViewAreaController::openBuffer: launching external program for"
                     << absolutePath << "command:" << argv;
@@ -5913,4 +5916,9 @@ void ViewAreaController::checkActiveBufferForExternalChanges() {
   }
 
   m_fileCheckInProgress = false;
+}
+
+QPair<int, int>
+ViewAreaController::getCursorLineAndColumnForNode(const NodeIdentifier &p_nodeId) const {
+  return m_view ? m_view->getCursorLineAndColumnForNode(p_nodeId) : QPair<int, int>{0, 0};
 }

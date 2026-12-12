@@ -23,6 +23,7 @@ namespace vnotex {
 class MainWindowTaskContext : public ITaskContext {
 public:
   using StringProvider = std::function<QString()>;
+  using IntProvider = std::function<int()>;
 
   struct Providers {
     StringProvider currentNotebookId;
@@ -30,6 +31,8 @@ public:
     StringProvider currentBufferNotebookId;
     StringProvider currentBufferRelativePath;
     StringProvider selectedText;
+    IntProvider currentLine;
+    IntProvider currentColumn;
   };
 
   MainWindowTaskContext(Providers p_providers, QWidget *p_promptParent);
@@ -43,6 +46,10 @@ public:
   QString currentBufferRelativePath() const override;
 
   QString selectedText() const override;
+
+  int currentLine() const override;
+
+  int currentColumn() const override;
 
   QString promptString(const QString &p_title, const QString &p_label, const QString &p_default,
                        bool p_password, bool &p_cancelled) const override;

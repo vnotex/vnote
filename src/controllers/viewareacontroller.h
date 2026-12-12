@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QObject>
+#include <QPair>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -91,6 +92,10 @@ public:
 
   // Set the view interface. Called once by ViewArea2 during setup.
   void setView(ViewAreaView *p_view);
+
+  // Get 1-based <line, column> (UTF-16 column offset) for an open window
+  // matching p_nodeId, or {0, 0} if unavailable.
+  QPair<int, int> getCursorLineAndColumnForNode(const NodeIdentifier &p_nodeId) const;
 
   // Widget-owned dialogs call these synchronous orchestration entrypoints.
   // KDF and storage application run on workers; waits keep modal UI responsive.

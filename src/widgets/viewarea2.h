@@ -167,6 +167,7 @@ public:
   QVector<ID> getViewWindowIdsForWorkspace(const QString &p_workspaceId) const override;
   ID findWindowIdByBufferId(const QString &p_workspaceId, const QString &p_bufferId) const override;
   QVector<ID> findWindowIdsByNode(const NodeIdentifier &p_nodeId, bool p_isFolder) const override;
+  QPair<int, int> getCursorLineAndColumnForNode(const NodeIdentifier &p_nodeId) const override;
   QString getCurrentBufferIdForWorkspace(const QString &p_workspaceId) const override;
   QVector<ViewWindowNavInfo> getViewWindowNavInfos(const QString &p_workspaceId) const override;
   void getCurrentWindowInfoForWorkspace(const QString &p_workspaceId, ID &p_windowId,

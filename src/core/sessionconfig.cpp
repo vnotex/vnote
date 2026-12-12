@@ -106,14 +106,44 @@ bool SessionConfig::ExternalProgram::matchesSuffix(const QString &p_suffix) cons
   return false;
 }
 
-QStringList SessionConfig::ExternalProgram::fetchCommandArgs(const QString &p_file) const {
+QStringList SessionConfig::ExternalProgram::fetchCommandArgs(const QString &p_file, int p_line,
+                                                             int p_column) const {
   if (m_command.isEmpty()) {
     return QStringList();
   }
 
+  const QString lineStr = QString::number(p_line > 0 ? p_line : 1);
+  const QString colStr = QString::number(p_column > 0 ? p_column : 1);
+
   QStringList tokens = ProcessUtils::parseCombinedArgString(m_command);
   for (auto &token : tokens) {
-    token.replace(QStringLiteral("%1"), p_file);
+    if (!token.contains(QLatin1Char('%'))) {
+      continue;
+    }
+    QString expanded;
+    expanded.reserve(token.size());
+    for (int i = 0; i < token.size(); ++i) {
+      if (token[i] == QLatin1Char('%') && i + 1 < token.size()) {
+        const QChar next = token[i + 1];
+        if (next == QLatin1Char('1')) {
+          expanded.append(p_file);
+          ++i;
+          continue;
+        }
+        if (next == QLatin1Char('2')) {
+          expanded.append(lineStr);
+          ++i;
+          continue;
+        }
+        if (next == QLatin1Char('3')) {
+          expanded.append(colStr);
+          ++i;
+          continue;
+        }
+      }
+      expanded.append(token[i]);
+    }
+    token = std::move(expanded);
   }
   return tokens;
 }

@@ -1265,6 +1265,14 @@ void MainWindow2::setupDocks() {
       auto *win = m_viewArea ? m_viewArea->getCurrentViewWindow() : nullptr;
       return win ? win->getSelectedText() : QString();
     };
+    providers.currentLine = [this]() -> int {
+      auto *win = m_viewArea ? m_viewArea->getCurrentViewWindow() : nullptr;
+      return win ? win->getCursorLineAndColumn().first : 0;
+    };
+    providers.currentColumn = [this]() -> int {
+      auto *win = m_viewArea ? m_viewArea->getCurrentViewWindow() : nullptr;
+      return win ? win->getCursorLineAndColumn().second : 0;
+    };
     m_taskContext = new MainWindowTaskContext(std::move(providers), this);
     taskService->setTaskContext(m_taskContext);
 

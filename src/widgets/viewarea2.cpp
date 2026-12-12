@@ -2890,6 +2890,34 @@ QVector<ID> ViewArea2::findWindowIdsByNode(const NodeIdentifier &p_nodeId, bool 
   return result;
 }
 
+QPair<int, int> ViewArea2::getCursorLineAndColumnForNode(const NodeIdentifier &p_nodeId) const {
+  if (!p_nodeId.isValid()) {
+    return {0, 0};
+  }
+
+  auto *currentWin = getCurrentViewWindow();
+  if (currentWin && currentWin->getNodeId() == p_nodeId) {
+    const auto pos = currentWin->getCursorLineAndColumn();
+    if (pos.first > 0) {
+      return pos;
+    }
+  }
+
+  const auto windowIds = findWindowIdsByNode(p_nodeId, false);
+  for (const ID id : windowIds) {
+    auto *win = m_windows.value(id, nullptr);
+    if (!win || win == currentWin) {
+      continue;
+    }
+    const auto pos = win->getCursorLineAndColumn();
+    if (pos.first > 0) {
+      return pos;
+    }
+  }
+
+  return {0, 0};
+}
+
 QString ViewArea2::getCurrentBufferIdForWorkspace(const QString &p_workspaceId) const {
   auto *split = hostedSplitForWorkspace(p_workspaceId);
   if (!split) {

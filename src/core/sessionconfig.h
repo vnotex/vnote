@@ -87,13 +87,12 @@ public:
 
     QJsonObject toJson() const;
 
-    QStringList fetchCommandArgs(const QString &p_file) const;
+    QStringList fetchCommandArgs(const QString &p_file, int p_line = 1, int p_column = 1) const;
 
     QString m_name;
 
-    // %1: the file paths to open.
+    // %1: file path, %2: 1-based line number, %3: 1-based UTF-16 column offset in the line.
     QString m_command;
-
     QString m_shortcut;
 
     // File suffixes this program handles (without leading dots, lowercase).

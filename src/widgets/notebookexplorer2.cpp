@@ -111,6 +111,17 @@ NodeExplorerState mergeNodeExplorerStateForCache(const NodeExplorerState &p_capt
 
 void NotebookExplorer2::setViewAreaController(ViewAreaController *p_controller) {
   m_viewAreaController = p_controller;
+  wireCursorPositionCallback();
+}
+
+void NotebookExplorer2::wireCursorPositionCallback() {
+  if (!m_nodeExplorer) {
+    return;
+  }
+  m_nodeExplorer->setCursorPositionCallback([this](const NodeIdentifier &p_nodeId) {
+    return m_viewAreaController ? m_viewAreaController->getCursorLineAndColumnForNode(p_nodeId)
+                                : QPair<int, int>{0, 0};
+  });
 }
 
 void NotebookExplorer2::encryptNote(const QList<NodeIdentifier> &p_ids) {
@@ -1272,6 +1283,7 @@ void NotebookExplorer2::setupCombinedMode() {
           });
 
   m_nodeExplorer = explorer;
+  wireCursorPositionCallback();
 }
 
 void NotebookExplorer2::setupTwoColumnsMode() {
@@ -1341,6 +1353,7 @@ void NotebookExplorer2::setupTwoColumnsMode() {
           });
 
   m_nodeExplorer = explorer;
+  wireCursorPositionCallback();
 }
 
 void NotebookExplorer2::loadNotebooks() {

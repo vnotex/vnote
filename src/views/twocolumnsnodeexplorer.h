@@ -89,6 +89,8 @@ public:
                            const QStringList &p_orderedFolderNames,
                            const QStringList &p_orderedFileNames) override;
 
+  void setCursorPositionCallback(CursorPositionCallback p_callback) override;
+
   // === State capture/restore ===
   NodeExplorerState captureState() const override;
   void applyState(const NodeExplorerState &p_state) override;

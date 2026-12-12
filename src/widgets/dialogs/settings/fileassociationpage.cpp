@@ -341,9 +341,9 @@ void FileAssociationPage::addExternalProgramRow(const QString &p_name, const QSt
 
   auto *commandEdit = WidgetsFactory::createLineEdit(rowWidget);
   commandEdit->setObjectName(QStringLiteral("commandEdit"));
-  commandEdit->setPlaceholderText(tr("Command (%1 = file path)"));
-  commandEdit->setToolTip(
-      tr("Executable path or command. Use %1 as placeholder for the file path"));
+  commandEdit->setPlaceholderText(tr("Command (%1 = file path, %2 = line, %3 = column)"));
+  commandEdit->setToolTip(tr("Executable path or command. Use %1 for file path, %2 for line "
+                             "number, %3 for column number"));
   commandEdit->setText(p_command);
   connect(commandEdit, &QLineEdit::textChanged, this, &FileAssociationPage::pageIsChanged);
 
@@ -361,9 +361,9 @@ void FileAssociationPage::addExternalProgramRow(const QString &p_name, const QSt
 
   rowLayout->addWidget(
       SettingsPageHelper::createSettingRow(tr("Program name"), QString(), nameEdit, rowWidget));
-  rowLayout->addWidget(
-      SettingsPageHelper::createSettingRow(tr("Command (%1 = file path)"), QString(), commandEdit,
-                                           rowWidget, SettingsPageHelper::RowLayout::FullWidth));
+  rowLayout->addWidget(SettingsPageHelper::createSettingRow(
+      tr("Command (%1 = file path, %2 = line, %3 = column)"), QString(), commandEdit, rowWidget,
+      SettingsPageHelper::RowLayout::FullWidth));
   rowLayout->addWidget(SettingsPageHelper::createSettingRow(tr("Suffixes separated by ;"),
                                                             QString(), suffixesEdit, rowWidget));
 

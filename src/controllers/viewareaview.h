@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QIcon>
 #include <QJsonObject>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -178,6 +179,14 @@ public:
   // Used by controller to drive close-on-delete via NodeAfterDelete hook.
   virtual QVector<ID> findWindowIdsByNode(const NodeIdentifier &p_nodeId,
                                           bool p_isFolder) const = 0;
+
+  // Get 1-based <line, column> (UTF-16 column offset) for an open window
+  // matching p_nodeId (preferring the currently active window), or {0, 0} if
+  // unavailable.
+  virtual QPair<int, int> getCursorLineAndColumnForNode(const NodeIdentifier &p_nodeId) const {
+    Q_UNUSED(p_nodeId);
+    return {0, 0};
+  }
 
   // Get the buffer ID of the current (active) tab in the given workspace.
   // Returns empty string if the workspace has no tabs.

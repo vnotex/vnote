@@ -154,6 +154,10 @@ void NotebookNodeController::setSelectNodeCallback(SelectNodeCallback p_callback
   m_selectNodeCallback = p_callback;
 }
 
+void NotebookNodeController::setCursorPositionCallback(CursorPositionCallback p_callback) {
+  m_cursorPositionCallback = std::move(p_callback);
+}
+
 QList<NodeIdentifier>
 NotebookNodeController::resolveSelection(const NodeIdentifier &p_clickedId) const {
   QList<NodeIdentifier> sel;
@@ -1902,9 +1906,20 @@ void NotebookNodeController::openNodesWithCommand(const QList<NodeIdentifier> &p
           tr("Encrypted notes cannot be opened in external applications. Open the note in VNote."));
       continue;
     }
+    int line = 1;
+    int column = 1;
+    if (m_cursorPositionCallback) {
+      const auto pos = m_cursorPositionCallback(id);
+      if (pos.first > 0) {
+        line = pos.first;
+      }
+      if (pos.second > 0) {
+        column = pos.second;
+      }
+    }
     SessionConfig::ExternalProgram tempProg;
     tempProg.m_command = p_commandTemplate;
-    const QStringList argv = tempProg.fetchCommandArgs(path);
+    const QStringList argv = tempProg.fetchCommandArgs(path, line, column);
     if (argv.isEmpty()) {
       continue;
     }

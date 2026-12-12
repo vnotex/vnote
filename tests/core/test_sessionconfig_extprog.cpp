@@ -1,6 +1,6 @@
-#include <QtTest>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QtTest>
 
 #include <core/sessionconfig.h>
 
@@ -31,6 +31,11 @@ private slots:
   void testFetchCommandArgs_whitespaceOnly();
   void testFetchCommandArgs_embeddedInToken();
   void testFetchCommandArgs_quotedProgramPath();
+  void testFetchCommandArgs_lineAndColumn();
+  void testFetchCommandArgs_lineAndColumnDefaults();
+  void testFetchCommandArgs_nonPositiveLineAndColumnClamped();
+  void testFetchCommandArgs_singlePassFilenameWithPercent();
+  void testFetchCommandArgs_unknownAndTrailingPercentPreserved();
   void testIsSystemProgram();
   void testSystemProgramConstant();
   void testSystemAlwaysLast();
@@ -199,9 +204,8 @@ void TestSessionConfigExtProg::testFetchCommandArgs_injectionInert() {
   prog.m_command = "gvim %1";
 
   QStringList result = prog.fetchCommandArgs("a\" -c \":!touch /tmp/pwn\" note.md");
-  QCOMPARE(result,
-           (QStringList{QStringLiteral("gvim"),
-                        QStringLiteral("a\" -c \":!touch /tmp/pwn\" note.md")}));
+  QCOMPARE(result, (QStringList{QStringLiteral("gvim"),
+                                QStringLiteral("a\" -c \":!touch /tmp/pwn\" note.md")}));
 }
 
 // The quoted-template form must tokenize identically to the bare form: grouping
@@ -251,8 +255,8 @@ void TestSessionConfigExtProg::testFetchCommandArgs_embeddedInToken() {
   prog.m_command = "myeditor --file=%1";
 
   QStringList result = prog.fetchCommandArgs("/path/to/file.md");
-  QCOMPARE(result, (QStringList{QStringLiteral("myeditor"),
-                                QStringLiteral("--file=/path/to/file.md")}));
+  QCOMPARE(result,
+           (QStringList{QStringLiteral("myeditor"), QStringLiteral("--file=/path/to/file.md")}));
 }
 
 // A quoted program path containing spaces stays a single argv[0] element.
@@ -263,6 +267,59 @@ void TestSessionConfigExtProg::testFetchCommandArgs_quotedProgramPath() {
   QStringList result = prog.fetchCommandArgs("C:/notes/todo.md");
   QCOMPARE(result, (QStringList{QStringLiteral("C:/Program Files/App/app.exe"),
                                 QStringLiteral("C:/notes/todo.md")}));
+}
+
+void TestSessionConfigExtProg::testFetchCommandArgs_lineAndColumn() {
+  SessionConfig::ExternalProgram prog;
+  prog.m_command = "code -g \"%1:%2:%3\"";
+
+  QStringList result = prog.fetchCommandArgs("/path/to/file.md", 42, 7);
+  QCOMPARE(result, (QStringList{QStringLiteral("code"), QStringLiteral("-g"),
+                                QStringLiteral("/path/to/file.md:42:7")}));
+
+  prog.m_command = "gvim \"+call cursor(%2,%3)\" %1";
+  result = prog.fetchCommandArgs("/path/to/file.md", 12, 3);
+  QCOMPARE(result, (QStringList{QStringLiteral("gvim"), QStringLiteral("+call cursor(12,3)"),
+                                QStringLiteral("/path/to/file.md")}));
+}
+
+void TestSessionConfigExtProg::testFetchCommandArgs_lineAndColumnDefaults() {
+  SessionConfig::ExternalProgram prog;
+  prog.m_command = "notepad++ -n%2 -c%3 %1";
+
+  QStringList result = prog.fetchCommandArgs("/notes/a.md");
+  QCOMPARE(result, (QStringList{QStringLiteral("notepad++"), QStringLiteral("-n1"),
+                                QStringLiteral("-c1"), QStringLiteral("/notes/a.md")}));
+}
+
+void TestSessionConfigExtProg::testFetchCommandArgs_nonPositiveLineAndColumnClamped() {
+  SessionConfig::ExternalProgram prog;
+  prog.m_command = "subl \"%1:%2:%3\"";
+
+  QCOMPARE(prog.fetchCommandArgs("/notes/a.md", 0, -5),
+           (QStringList{QStringLiteral("subl"), QStringLiteral("/notes/a.md:1:1")}));
+  QCOMPARE(prog.fetchCommandArgs("/notes/a.md", -1, 0),
+           (QStringList{QStringLiteral("subl"), QStringLiteral("/notes/a.md:1:1")}));
+}
+
+// Single-pass substitution must not re-scan %2/%3 inside the expanded file path.
+void TestSessionConfigExtProg::testFetchCommandArgs_singlePassFilenameWithPercent() {
+  SessionConfig::ExternalProgram prog;
+  prog.m_command = "code -g \"%1:%2:%3\"";
+
+  QStringList result = prog.fetchCommandArgs("/notes/my%20note%3a.md", 15, 9);
+  QCOMPARE(result, (QStringList{QStringLiteral("code"), QStringLiteral("-g"),
+                                QStringLiteral("/notes/my%20note%3a.md:15:9")}));
+}
+
+void TestSessionConfigExtProg::testFetchCommandArgs_unknownAndTrailingPercentPreserved() {
+  SessionConfig::ExternalProgram prog;
+  prog.m_command = "editor --fmt=%s --line=%2 --col=%3 --trail=% %1";
+
+  QStringList result = prog.fetchCommandArgs("/notes/a.md", 8, 4);
+  QCOMPARE(result, (QStringList{QStringLiteral("editor"), QStringLiteral("--fmt=%s"),
+                                QStringLiteral("--line=8"), QStringLiteral("--col=4"),
+                                QStringLiteral("--trail=%"), QStringLiteral("/notes/a.md")}));
 }
 
 void TestSessionConfigExtProg::testIsSystemProgram() {
@@ -358,7 +415,7 @@ void TestSessionConfigExtProg::testSystemAlwaysLast() {
 void TestSessionConfigExtProg::testSystemCommandForcedEmpty() {
   SessionConfig::ExternalProgram sys;
   sys.m_name = "system";
-  sys.m_command = "notepad %1";  // Should be cleared during normalization
+  sys.m_command = "notepad %1"; // Should be cleared during normalization
   sys.m_suffixes = {"txt"};
 
   // Simulate the normalization that setExternalPrograms does
@@ -367,7 +424,7 @@ void TestSessionConfigExtProg::testSystemCommandForcedEmpty() {
   }
 
   QVERIFY(sys.m_command.isEmpty());
-  QCOMPARE(sys.m_suffixes, QStringList({"txt"}));  // Suffixes preserved
+  QCOMPARE(sys.m_suffixes, QStringList({"txt"})); // Suffixes preserved
 }
 
 void TestSessionConfigExtProg::testFindBySuffixPriority() {

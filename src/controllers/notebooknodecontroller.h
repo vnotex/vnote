@@ -164,6 +164,8 @@ public:
   void setSelectedNodesCallback(SelectedNodesCallback p_callback);
   using SelectNodeCallback = std::function<void(const NodeIdentifier &)>;
   void setSelectNodeCallback(SelectNodeCallback p_callback);
+  using CursorPositionCallback = std::function<QPair<int, int>(const NodeIdentifier &)>;
+  void setCursorPositionCallback(CursorPositionCallback p_callback);
 
   struct ClipboardItem {
     NodeIdentifier originalId;
@@ -508,6 +510,7 @@ private:
   NotebookNodeView *m_view = nullptr;
   SelectedNodesCallback m_selectedNodesCallback;
   SelectNodeCallback m_selectNodeCallback;
+  CursorPositionCallback m_cursorPositionCallback;
 
   // Clipboard state (shared between controllers via shared pointer)
   struct ClipboardState {

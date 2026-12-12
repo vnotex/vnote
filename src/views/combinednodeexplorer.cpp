@@ -386,3 +386,9 @@ void CombinedNodeExplorer::requestReorderNodes(const NodeIdentifier &p_parentId,
   }
   m_controller->reorderNodes(p_parentId, folderIds, fileIds);
 }
+
+void CombinedNodeExplorer::setCursorPositionCallback(CursorPositionCallback p_callback) {
+  if (m_controller) {
+    m_controller->setCursorPositionCallback(std::move(p_callback));
+  }
+}

@@ -716,3 +716,12 @@ void TwoColumnsNodeExplorer::requestReorderNodes(const NodeIdentifier &p_parentI
   }
   m_folderController->reorderNodes(p_parentId, folderIds, fileIds);
 }
+
+void TwoColumnsNodeExplorer::setCursorPositionCallback(CursorPositionCallback p_callback) {
+  if (m_folderController) {
+    m_folderController->setCursorPositionCallback(p_callback);
+  }
+  if (m_fileController) {
+    m_fileController->setCursorPositionCallback(std::move(p_callback));
+  }
+}

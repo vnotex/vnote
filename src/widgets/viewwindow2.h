@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QFrame>
 #include <QIcon>
+#include <QPair>
 #include <QPixmap>
 #include <QPointer>
 #include <QSharedPointer>
@@ -198,6 +199,11 @@ public:
   // Returns the cursor's block (line) number, or -1 if unavailable.
   // Subclasses override to provide actual position from their editor widget.
   virtual int getCursorPosition() const;
+
+  // Get 1-based <line, column> for the current cursor (where column is a
+  // 1-based UTF-16 character offset in the line), or <topLine + 1, 1> in
+  // Markdown Read mode, or {0, 0} if unavailable.
+  QPair<int, int> getCursorLineAndColumn() const;
 
   // Get scroll position for session persistence.
   // Returns the vertical scrollbar value, or -1 if unavailable.

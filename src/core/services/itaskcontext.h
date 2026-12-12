@@ -27,6 +27,14 @@ public:
   // Selected text in the current view, or "" if none.
   virtual QString selectedText() const = 0;
 
+  // 1-based line number of the cursor (or top visible line in read mode) in
+  // the current view, or 0 if unavailable.
+  virtual int currentLine() const = 0;
+
+  // 1-based UTF-16 column offset of the cursor in the current view, or 0 if
+  // unavailable.
+  virtual int currentColumn() const = 0;
+
   // Ask for explicit consent to trust a notebook. This only presents the
   // confirmation; TaskService validates and persists approval before launch.
   virtual bool confirmNotebookTrust(const QString &p_name, const QString &p_rootFolder) const = 0;

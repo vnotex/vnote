@@ -272,6 +272,7 @@ private:
   void applyCachedExplorerState(const QString &p_notebookId);
   // Apply view order to all node views
   void setNodeViewOrder(ViewOrder p_order);
+  void wireCursorPositionCallback();
 
   // File system watcher methods
   void setupFileWatcher();

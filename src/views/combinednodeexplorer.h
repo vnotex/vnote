@@ -65,6 +65,8 @@ public:
                            const QStringList &p_orderedFolderNames,
                            const QStringList &p_orderedFileNames) override;
 
+  void setCursorPositionCallback(CursorPositionCallback p_callback) override;
+
   // === External files visibility ===
   void setExternalNodesVisible(bool p_visible) override;
 

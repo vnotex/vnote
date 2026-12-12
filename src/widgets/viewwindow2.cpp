@@ -418,6 +418,19 @@ ViewWindowMode ViewWindow2::getMode() const { return m_mode; }
 
 int ViewWindow2::getCursorPosition() const { return -1; }
 
+QPair<int, int> ViewWindow2::getCursorLineAndColumn() const {
+  const auto state = capturePositionState();
+  if (state.m_cursorLine >= 0) {
+    const int line = state.m_cursorLine + 1;
+    const int col = state.m_cursorPositionInBlock >= 0 ? state.m_cursorPositionInBlock + 1 : 1;
+    return {line, col};
+  }
+  if (state.m_topLineNumber >= 0) {
+    return {state.m_topLineNumber + 1, 1};
+  }
+  return {0, 0};
+}
+
 int ViewWindow2::getScrollPosition() const { return -1; }
 
 ViewWindow2::ViewPositionState ViewWindow2::capturePositionState() const { return {}; }

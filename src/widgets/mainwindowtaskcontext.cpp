@@ -34,13 +34,20 @@ QString MainWindowTaskContext::currentBufferRelativePath() const {
 
 QString MainWindowTaskContext::selectedText() const { return call(m_providers.selectedText); }
 
+int MainWindowTaskContext::currentLine() const {
+  return m_providers.currentLine ? m_providers.currentLine() : 0;
+}
+
+int MainWindowTaskContext::currentColumn() const {
+  return m_providers.currentColumn ? m_providers.currentColumn() : 0;
+}
+
 QString MainWindowTaskContext::promptString(const QString &p_title, const QString &p_label,
                                             const QString &p_default, bool p_password,
                                             bool &p_cancelled) const {
   bool ok = false;
   const auto mode = p_password ? QLineEdit::Password : QLineEdit::Normal;
-  const auto result =
-      QInputDialog::getText(m_promptParent, p_title, p_label, mode, p_default, &ok);
+  const auto result = QInputDialog::getText(m_promptParent, p_title, p_label, mode, p_default, &ok);
   p_cancelled = !ok;
   return ok ? result : QString();
 }

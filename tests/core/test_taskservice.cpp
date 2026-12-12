@@ -40,6 +40,8 @@ public:
   QString currentBufferNotebookId() const override { return m_bufferNotebookId; }
   QString currentBufferRelativePath() const override { return m_bufferRelativePath; }
   QString selectedText() const override { return m_selectedText; }
+  int currentLine() const override { return m_currentLine; }
+  int currentColumn() const override { return m_currentColumn; }
   QString promptString(const QString &, const QString &, const QString &p_default, bool,
                        bool &p_cancelled) const override {
     ++m_promptCount;
@@ -64,6 +66,8 @@ public:
   QString m_bufferNotebookId;
   QString m_bufferRelativePath;
   QString m_selectedText;
+  int m_currentLine = 0;
+  int m_currentColumn = 0;
   QString m_promptResult;
   bool m_promptCancel = false;
   mutable int m_promptCount = 0;
@@ -88,6 +92,7 @@ private slots:
   void testBufferVariables();
   void testBufferNotebookAndRelativePath();
   void testSelectedTextVariable();
+  void testLineAndColumnVariables();
   void testNotebookVariables();
   void testNotebookFolderVariables();
   void testConfigVariable();
@@ -457,6 +462,38 @@ void TestTaskService::testSelectedTextVariable() {
   QVERIFY(task);
   QCOMPARE(task->getCommand(), QStringLiteral("hello world"));
   m_context2->m_selectedText.clear();
+}
+
+void TestTaskService::testLineAndColumnVariables() {
+  QTemporaryDir tmp;
+  QVERIFY(tmp.isValid());
+  const QString taskFile = writeTask(
+      tmp.path(), QStringLiteral("cursor.json"),
+      QStringLiteral("{\"version\":\"0.1.3\",\"command\":\"${lineNumber}:${columnNumber}\"}"));
+
+  // Valid 1-based line and column.
+  m_context2->m_currentLine = 42;
+  m_context2->m_currentColumn = 13;
+  auto task = Task::fromFile(taskFile, QStringLiteral("en_US"), m_taskService);
+  QVERIFY(task);
+  QCOMPARE(task->getCommand(), QStringLiteral("42:13"));
+
+  // Unavailable (0 or negative) resolves to empty string.
+  m_context2->m_currentLine = 0;
+  m_context2->m_currentColumn = -1;
+  task = Task::fromFile(taskFile, QStringLiteral("en_US"), m_taskService);
+  QVERIFY(task);
+  QCOMPARE(task->getCommand(), QStringLiteral(":"));
+
+  // Null context also resolves to empty string.
+  m_taskService->setTaskContext(nullptr);
+  task = Task::fromFile(taskFile, QStringLiteral("en_US"), m_taskService);
+  QVERIFY(task);
+  QCOMPARE(task->getCommand(), QStringLiteral(":"));
+
+  m_taskService->setTaskContext(m_context2);
+  m_context2->m_currentLine = 0;
+  m_context2->m_currentColumn = 0;
 }
 
 void TestTaskService::testNotebookVariables() {
