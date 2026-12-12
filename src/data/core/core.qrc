@@ -46,6 +46,7 @@
         <file>icons/file_markdown.svg</file>
         <file>icons/file_text.svg</file>
         <file>icons/file_todo.svg</file>
+        <file>icons/file_richtext.svg</file>
         <file>icons/file_typst.svg</file>
         <file>icons/file_image.svg</file>
         <file>icons/file_pdf.svg</file>
