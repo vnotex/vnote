@@ -128,3 +128,11 @@ body.vx-transparent-background {
     white-space: pre-wrap !important;
     word-break: break-all !important;
 }
+
+/* Virtual bottom space in read mode so the end of a document can be scrolled
+ * up into the viewport. Excluded from non-scrollable (PDF/print) rendering. */
+@media screen {
+    #vx-content:not(.vx-nonscrollable) {
+        padding-bottom: 50vh;
+    }
+}
