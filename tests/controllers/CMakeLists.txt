@@ -779,3 +779,22 @@ if(WIN32)
       $<TARGET_FILE_DIR:test_typstviewwindowcontroller>
   )
 endif()
+
+add_qt_test(test_richtextviewwindowcontroller
+  SOURCES
+    test_richtextviewwindowcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/richtextviewwindowcontroller.cpp
+  LINKS
+    core_services
+    core_configs
+    vxcore
+    VTextEdit
+  ARGS -nocrashhandler
+)
+if(WIN32)
+  add_custom_command(TARGET test_richtextviewwindowcontroller POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      $<TARGET_FILE:VTextEdit>
+      $<TARGET_FILE_DIR:test_richtextviewwindowcontroller>
+  )
+endif()

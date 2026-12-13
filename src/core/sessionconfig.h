@@ -167,6 +167,9 @@ public:
   int getTextEditorZoomDelta() const;
   void setTextEditorZoomDelta(int p_delta);
 
+  int getRichTextEditorZoomDelta() const;
+  void setRichTextEditorZoomDelta(int p_delta);
+
   qreal getMindMapZoomFactor() const;
   void setMindMapZoomFactor(qreal p_factor);
 
@@ -300,6 +303,7 @@ private:
   qreal m_markdownZoomFactorInReadMode = 1.0;
 
   int m_textEditorZoomDelta = 0;
+  int m_richTextEditorZoomDelta = 0;
 
   // Zero selects Fit Page, -1 selects Fit Width; positive values are manual factors.
   qreal m_mindMapZoomFactor = 1.0;

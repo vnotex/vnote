@@ -94,12 +94,14 @@ target_sources(vnote PRIVATE
     editors/statuswidget.cpp editors/statuswidget.h
     editors/statusoverlay.h
     editors/texteditor.cpp editors/texteditor.h
+    editors/richtexteditor.cpp editors/richtexteditor.h
     editors/todoeditor.cpp editors/todoeditor.h
     editors/todotaskview.cpp editors/todotaskview.h
     editors/webviewadapter.cpp editors/webviewadapter.h
     editreaddiscardaction.cpp editreaddiscardaction.h
     encodingbutton.cpp encodingbutton.h
     findandreplacewidget2.cpp findandreplacewidget2.h
+    richtextviewwindow.cpp richtextviewwindow.h
     floatingwidget.cpp floatingwidget.h
     fullscreentoggleaction.cpp fullscreentoggleaction.h
     lineedit.cpp lineedit.h

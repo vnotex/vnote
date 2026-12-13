@@ -9,6 +9,7 @@
 #include <widgets/imageviewwindow.h>
 #include <widgets/markdownviewwindow2.h>
 #include <widgets/mindmapviewwindow2.h>
+#include <widgets/richtextviewwindow.h>
 #include <widgets/textviewwindow2.h>
 #include <widgets/todoviewwindow.h>
 #include <widgets/typstviewwindow.h>
@@ -33,6 +34,11 @@ void ViewWindowFactory::registerBuiltInCreators() {
                   [](ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent,
                      ViewWindowMode) -> ViewWindow2 * {
                     return new TextViewWindow2(p_services, p_buffer, p_parent);
+                  });
+  registerCreator("RichText",
+                  [](ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent,
+                     ViewWindowMode) -> ViewWindow2 * {
+                    return new RichTextViewWindow(p_services, p_buffer, p_parent);
                   });
   registerCreator("TODO",
                   [](ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent,

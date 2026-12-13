@@ -9,7 +9,8 @@
 
 namespace vte {
 class VTextEditor;
-}
+class VRichTextEditor;
+} // namespace vte
 
 namespace vnotex {
 
@@ -46,6 +47,15 @@ public:
   // Connect the editor's signals to the bar and perform an initial sync.
   void attach(vte::VTextEditor *p_editor, StatusBar *p_bar);
 
+  // Build and attach a 5-column def for vte::VRichTextEditor (omits spellcheck):
+  //   0 Widget  Vi input-mode widget
+  //   1 Label   cursor (line/col)
+  //   2 Spacer  stretch
+  //   3 Label   "RICHTEXT"
+  //   4 Label   mode
+  StatusBarDef buildRichTextDef(vte::VRichTextEditor *p_editor = nullptr);
+  void attachRichText(vte::VRichTextEditor *p_editor, StatusBar *p_bar);
+
 private:
   void syncCursor();
   void syncSyntax();
@@ -62,6 +72,7 @@ private:
 
   vte::VTextEditor *m_editor = nullptr;
 
+  vte::VRichTextEditor *m_richEditor = nullptr;
   StatusBar *m_bar = nullptr;
 };
 

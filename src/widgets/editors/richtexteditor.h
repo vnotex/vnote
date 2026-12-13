@@ -1,0 +1,35 @@
+#ifndef RICHTEXTEDITOR_H
+#define RICHTEXTEDITOR_H
+
+#include <vtextedit/vrichtexteditor.h>
+
+class QContextMenuEvent;
+class QMenu;
+
+namespace vnotex {
+
+// Thin config-agnostic leaf widget over vte::VRichTextEditor.
+// Adds VNote context menu entries (table actions, Open/Copy Link, Insert Snippet)
+// without holding any services.
+class RichTextEditor : public vte::VRichTextEditor {
+  Q_OBJECT
+public:
+  explicit RichTextEditor(const QSharedPointer<vte::RichTextEditorConfig> &p_config = nullptr,
+                          QWidget *p_parent = nullptr);
+
+  void setApplySnippetShortcut(const QString &p_shortcut);
+
+signals:
+  void applySnippetRequested();
+
+private slots:
+  void handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_handled,
+                              QScopedPointer<QMenu> *p_menu);
+
+private:
+  QString m_applySnippetShortcut;
+};
+
+} // namespace vnotex
+
+#endif // RICHTEXTEDITOR_H

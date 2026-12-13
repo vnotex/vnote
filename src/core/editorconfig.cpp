@@ -409,6 +409,7 @@ void EditorConfig::initDefaults() {
   m_shortcuts[Shortcut::TypeHeadingNone] = QStringLiteral("Ctrl+7");
   m_shortcuts[Shortcut::TypeBold] = QStringLiteral("Ctrl+B");
   m_shortcuts[Shortcut::TypeItalic] = QStringLiteral("Ctrl+I");
+  m_shortcuts[Shortcut::TypeUnderline] = QStringLiteral("Ctrl+U");
   m_shortcuts[Shortcut::TypeStrikethrough] = QStringLiteral("");
   m_shortcuts[Shortcut::TypeUnorderedList] = QStringLiteral("");
   m_shortcuts[Shortcut::TypeOrderedList] = QStringLiteral("");
@@ -423,6 +424,7 @@ void EditorConfig::initDefaults() {
   m_shortcuts[Shortcut::TypeImage] = QStringLiteral("");
   m_shortcuts[Shortcut::TypeTable] = QStringLiteral("Ctrl+/");
   m_shortcuts[Shortcut::TypeMark] = QStringLiteral("Ctrl+G, M");
+  m_shortcuts[Shortcut::TypeHorizontalRule] = QStringLiteral("");
   m_shortcuts[Shortcut::Outline] = QStringLiteral("Ctrl+G, O");
   m_shortcuts[Shortcut::AltPaste] = QStringLiteral("Ctrl+Shift+V");
   m_shortcuts[Shortcut::FindAndReplace] = QStringLiteral("Ctrl+F");

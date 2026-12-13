@@ -1,0 +1,129 @@
+#ifndef RICHTEXTVIEWWINDOWCONTROLLER_H
+#define RICHTEXTVIEWWINDOWCONTROLLER_H
+
+#include <QColor>
+#include <QObject>
+#include <QSharedPointer>
+#include <QString>
+#include <QUrl>
+#include <QVariant>
+
+namespace vte {
+class RichTextEditorConfig;
+} // namespace vte
+
+namespace vnotex {
+
+class Buffer2;
+class EditorConfig;
+class ServiceLocator;
+class TextEditorConfig;
+
+// MVC Controller for RichTextViewWindow (QObject only, zero QWidget dependencies).
+// Owns:
+// - Config revision tracking and vte::RichTextEditorConfig translation.
+// - Buffer state preparation, UTF-8 encoding enforcement, and encrypted-note refusal.
+// - Session zoom delta persistence.
+// - Image asset import/rollback via Buffer2.
+// - Authoritative fail-closed image resource loading (containment + bounded decode).
+// - Link target classification (relative/internal vs external).
+class RichTextViewWindowController : public QObject {
+  Q_OBJECT
+public:
+  explicit RichTextViewWindowController(ServiceLocator &p_services, QObject *p_parent = nullptr);
+
+  struct BufferState {
+    QString html;
+    bool readOnly = false;
+    bool modified = false;
+    bool valid = false;
+    bool encrypted = false;
+    int revision = 0;
+  };
+
+  struct EditorConfigSnapshot {
+    int zoomDelta = 0;
+    QString shortcutLeaderKey;
+  };
+
+  enum class LinkAction {
+    Ignore,
+    OpenInternalFile,
+    OpenExternalUrl,
+  };
+
+  struct ResolvedLink {
+    LinkAction action = LinkAction::Ignore;
+    QString targetPath; // Absolute path for OpenInternalFile
+    QUrl externalUrl;   // Valid URL for OpenExternalUrl
+  };
+
+  // ============ Config Revision Tracking ============
+
+  bool checkAndUpdateConfigRevision();
+
+  // ============ Config Building ============
+
+  static QSharedPointer<vte::RichTextEditorConfig>
+  buildRichTextEditorConfigFromContent(const EditorConfig &p_editorConfig,
+                                       const TextEditorConfig &p_textConfig,
+                                       const QString &p_themeContent, int p_maxContentWidth = 0);
+
+  EditorConfigSnapshot currentEditorConfig() const;
+
+  // ============ Buffer State & UTF-8 Enforcement ============
+
+  // Prepare buffer state for the view. Normalizes non-UTF-8 encoding overrides back
+  // to UTF-8 so saved bytes always match <meta charset="utf-8">.
+  // Encrypted buffers are explicitly rejected (valid = false, encrypted = true).
+  static BufferState prepareBufferState(Buffer2 &p_buffer);
+
+  // ============ Zoom ============
+
+  int persistZoomDelta(int p_delta);
+
+  // ============ Image Assets & Resource Loading ============
+
+  // Copy local image file into buffer's assets folder. Returns relative asset path or empty on
+  // error.
+  static QString importImageFile(Buffer2 &p_buffer, const QString &p_sourcePath,
+                                 QString *p_error = nullptr);
+
+  // Store raw image bytes into buffer's assets folder. Returns relative asset path or empty on
+  // error.
+  static QString importImageData(Buffer2 &p_buffer, const QByteArray &p_data,
+                                 const QString &p_suggestedName, QString *p_error = nullptr);
+
+  // Roll back a previously imported asset by its original relative path.
+
+  // Build a validated passive raster data URI (base64) for embedded image insertion.
+  // Rejects SVG/SVGZ and oversized/invalid payloads.
+  static QString buildImageDataUri(const QByteArray &p_data, QString *p_error = nullptr);
+  static QString buildImageDataUriFromFile(const QString &p_sourcePath, QString *p_error = nullptr);
+  static bool rollbackImportedAsset(Buffer2 &p_buffer, const QString &p_relativePath);
+
+  // Authoritative fail-closed resource loader for VRichTextEditor::setResourceLoader().
+  // Accepts ONLY QTextDocument::ImageResource with scheme "vxnote://note/<relative-path>"
+  // strictly contained inside p_resourceBasePath, bounded to <= 32 MiB.
+  static QVariant loadImageResource(const QString &p_resourceBasePath, bool p_encrypted, int p_type,
+                                    const QUrl &p_url);
+
+  // Convenience overload bound to a Buffer2 snapshot.
+  static QVariant loadImageResource(const Buffer2 &p_buffer, int p_type, const QUrl &p_url);
+  // Open an internal file through BufferService (keeps service calls in Controller, not View).
+  bool openInternalFile(const QString &p_filePath) const;
+
+  // ============ Link Resolution ============
+
+  static ResolvedLink resolveLink(const QString &p_href, const QString &p_resourceBasePath);
+
+private:
+  ServiceLocator &m_services;
+  int m_editorConfigRevision = 0;
+  int m_textEditorConfigRevision = 0;
+  int m_richTextZoomDelta = 0;
+};
+
+} // namespace vnotex
+
+#endif // RICHTEXTVIEWWINDOWCONTROLLER_H

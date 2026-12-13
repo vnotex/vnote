@@ -2125,6 +2125,28 @@ if(WIN32)
   set_property(TEST test_notelinkextractors APPEND PROPERTY ENVIRONMENT "PATH=${_markdown_job_path}")
 endif()
 
+add_qt_test(test_richtextviewwindow
+  SOURCES test_richtextviewwindow.cpp ${_markdown_window_test_sources}
+  LINKS ${_markdown_window_links} Qt6::Pdf
+  ARGS -nocrashhandler
+)
+if(APPLE)
+  set_source_files_properties(test_richtextviewwindow.cpp PROPERTIES LANGUAGE OBJCXX)
+  target_link_libraries(test_richtextviewwindow PRIVATE
+    "-framework AppKit" "-framework CoreGraphics")
+elseif(WIN32)
+  target_link_libraries(test_richtextviewwindow PRIVATE dwmapi)
+endif()
+target_include_directories(test_richtextviewwindow PRIVATE
+  $<TARGET_PROPERTY:vnote,INCLUDE_DIRECTORIES>
+)
+target_compile_definitions(test_richtextviewwindow PRIVATE
+  $<TARGET_PROPERTY:vnote,COMPILE_DEFINITIONS>
+)
+if(WIN32)
+  set_property(TEST test_richtextviewwindow APPEND PROPERTY ENVIRONMENT "PATH=${_markdown_job_path}")
+endif()
+
 if(WIN32)
   # Every widget executable uses this directory. Serialize the two DLL copies,
   # and refresh them even when building one already-linked test target.

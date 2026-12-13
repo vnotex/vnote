@@ -120,6 +120,13 @@ QAction *ViewWindowToolBarHelper2::addFormattingAction(QToolBar *p_tb, Action p_
     addActionShortcut(act, editorConfig.getShortcut(Shortcut::TypeItalic), p_shortcutWidget);
     break;
 
+  case Action::TypeUnderline:
+    act = p_tb->addAction(generateIcon(p_services, QStringLiteral("type_underline_editor.svg")),
+                          QObject::tr("Underline"));
+    act->setProperty("iconName", QStringLiteral("type_underline_editor.svg"));
+    addActionShortcut(act, editorConfig.getShortcut(Shortcut::TypeUnderline), p_shortcutWidget);
+    break;
+
   case Action::TypeStrikethrough:
     act = p_tb->addAction(generateIcon(p_services, QStringLiteral("type_strikethrough_editor.svg")),
                           QObject::tr("Strikethrough"));
@@ -219,6 +226,15 @@ QAction *ViewWindowToolBarHelper2::addFormattingAction(QToolBar *p_tb, Action p_
                           QObject::tr("Table"));
     act->setProperty("iconName", QStringLiteral("type_table_editor.svg"));
     addActionShortcut(act, editorConfig.getShortcut(Shortcut::TypeTable), p_shortcutWidget);
+    break;
+
+  case Action::TypeHorizontalRule:
+    act =
+        p_tb->addAction(generateIcon(p_services, QStringLiteral("type_horizontal_rule_editor.svg")),
+                        QObject::tr("Horizontal Rule"));
+    act->setProperty("iconName", QStringLiteral("type_horizontal_rule_editor.svg"));
+    addActionShortcut(act, editorConfig.getShortcut(Shortcut::TypeHorizontalRule),
+                      p_shortcutWidget);
     break;
 
   default:

@@ -23,6 +23,7 @@ QString fileTypeIcon(const QString &p_typeName) {
       {QStringLiteral("Image"), QStringLiteral("file_image.svg")},
       {QStringLiteral("PDF"), QStringLiteral("file_pdf.svg")},
       {QStringLiteral("MindMap"), QStringLiteral("file_mindmap.svg")},
+      {QStringLiteral("RichText"), QStringLiteral("file_richtext.svg")},
   };
   for (const auto &entry : c_icons) {
     if (p_typeName.compare(entry.m_typeName, Qt::CaseInsensitive) == 0) {

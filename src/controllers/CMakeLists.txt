@@ -21,6 +21,7 @@ target_sources(vnote PRIVATE
     snippetcontroller.cpp snippetcontroller.h
     taskcontroller.cpp taskcontroller.h
     textviewwindowcontroller.cpp textviewwindowcontroller.h
+    richtextviewwindowcontroller.cpp richtextviewwindowcontroller.h
     todoviewwindowcontroller.cpp todoviewwindowcontroller.h
     todostickercontroller.cpp todostickercontroller.h
     typstviewwindowcontroller.cpp typstviewwindowcontroller.h

@@ -35,6 +35,7 @@ public:
     TypeHeading,
     TypeBold,
     TypeItalic,
+    TypeUnderline,
     TypeStrikethrough,
     TypeMark,
     TypeUnorderedList,
@@ -49,6 +50,7 @@ public:
     TypeLink,
     TypeImage,
     TypeTable,
+    TypeHorizontalRule,
 
     // Layout mode toggle.
     ToggleLayoutMode,

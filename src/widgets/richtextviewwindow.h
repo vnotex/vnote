@@ -1,0 +1,156 @@
+#ifndef RICHTEXTVIEWWINDOW_H
+#define RICHTEXTVIEWWINDOW_H
+
+#include "viewwindow2.h"
+
+#include <QColor>
+#include <QVector>
+
+class QAction;
+class QToolBar;
+
+namespace vnotex {
+
+class EditorStatusBarBinder;
+class PresentationToolBarEffect;
+class RichTextEditor;
+class RichTextViewWindowController;
+
+// Concrete ViewWindow2 subclass for RichText (.vhtml) files.
+// Pure MVC View hosting RichTextEditor (vte::VRichTextEditor) and delegating
+// config translation, UTF-8/resource policy, asset import, and link resolution
+// to RichTextViewWindowController.
+class RichTextViewWindow : public ViewWindow2 {
+  Q_OBJECT
+public:
+  friend class TextViewWindowHelper;
+
+  explicit RichTextViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer,
+                              QWidget *p_parent = nullptr);
+  ~RichTextViewWindow() override;
+
+  QString getLatestContent() const override;
+
+  bool isEncodingSupported() const override { return false; }
+
+  bool supportsBufferReplacement() const override { return true; }
+
+  void setMode(ViewWindowMode p_mode) override;
+
+  int getCursorPosition() const override;
+
+  int getScrollPosition() const override;
+
+  ViewPositionState capturePositionState() const override;
+
+  void restorePositionState(const ViewPositionState &p_state) override;
+
+  void handleNodeRetargeted(const NodeIdentifier &p_newNodeId) override;
+
+public slots:
+  void handleEditorConfigChange() override;
+
+  void handleThemeChanged() override;
+
+  void applySnippet(const QString &p_name) override;
+
+  void applySnippet() override;
+
+  void clearHighlights() override;
+
+  void applyFileOpenSettings(const FileOpenSettings &p_settings) override;
+
+protected slots:
+  void setModified(bool p_modified) override;
+
+  void handleFindTextChanged(const QString &p_text, FindOptions p_options) override;
+
+  void handleFindNext(const QStringList &p_texts, FindOptions p_options) override;
+
+  void handleReplace(const QString &p_text, FindOptions p_options,
+                     const QString &p_replaceText) override;
+
+  void handleReplaceAll(const QString &p_text, FindOptions p_options,
+                        const QString &p_replaceText) override;
+
+  void handleFindAndReplaceWidgetClosed() override;
+
+protected:
+  void addAdditionalViewToolBarActions(QToolBar *p_toolBar) override;
+
+  void paintEvent(QPaintEvent *p_event) override;
+
+  void syncEditorFromBuffer() override;
+
+  void applyReadableWidth() override;
+
+  void handlePrint() override;
+
+  void scrollUp() override;
+
+  void scrollDown() override;
+
+  void zoom(bool p_zoomIn) override;
+
+  void resetZoom() override;
+
+  QPoint getFloatingWidgetPosition() override;
+
+  QString selectedText() const override;
+
+  void
+  fetchWordCountInfo(const std::function<void(const WordCountInfo &)> &p_callback) const override;
+
+private:
+  void setupUI();
+  void setupToolBar();
+  void connectEditorSignals();
+  void updateEditorFromConfig();
+  void rebindResourceLoader();
+  void syncToolBarState();
+  void handleTypeLink();
+  void handleTypeImage();
+  void handleInsertTable(int p_bodyRows, int p_columns);
+  void handleInsertTableDialog();
+  void handleLinkActivated(const QString &p_href);
+  bool canMutateForEpoch(quint64 p_epoch) const;
+  int getEditorMaxContentWidth() const;
+
+  RichTextViewWindowController *m_controller = nullptr;
+  RichTextEditor *m_editor = nullptr;
+  EditorStatusBarBinder *m_statusBinder = nullptr;
+
+  QAction *m_headingAction = nullptr;
+  QVector<QAction *> m_headingLevelActions;
+  QAction *m_boldAction = nullptr;
+  QAction *m_italicAction = nullptr;
+  QAction *m_underlineAction = nullptr;
+  QAction *m_strikeAction = nullptr;
+  QAction *m_markAction = nullptr;
+  QAction *m_unorderedListAction = nullptr;
+  QAction *m_orderedListAction = nullptr;
+  QAction *m_taskListAction = nullptr;
+  QAction *m_checkedTaskListAction = nullptr;
+  QAction *m_codeAction = nullptr;
+  QAction *m_codeBlockAction = nullptr;
+  QAction *m_quoteAction = nullptr;
+  QAction *m_linkAction = nullptr;
+  QAction *m_imageAction = nullptr;
+  QAction *m_tableAction = nullptr;
+  QAction *m_horizontalRuleAction = nullptr;
+
+  QAction *m_presentationAction = nullptr;
+  PresentationToolBarEffect *m_presentationEffect = nullptr;
+  QColor m_presentationBackground;
+
+  bool m_propagateEditorToBuffer = false;
+  bool m_sourceAvailable = false;
+
+  // Monotonic epoch incremented on buffer load/replacement AND node retargeting
+  // so modal dialogs detect rename/move/reload before mutating or committing assets.
+  quint64 m_operationEpoch = 0;
+};
+
+} // namespace vnotex
+
+#endif // RICHTEXTVIEWWINDOW_H

@@ -46,6 +46,7 @@ The projected Image row participates normally; saved suffix choices remain autho
 | Image | `file_image.svg` |
 | PDF | `file_pdf.svg` |
 | MindMap | `file_mindmap.svg` |
+| RichText | `file_richtext.svg` |
 
 Unknown/unassigned suffixes and unsupported custom types retain `file_node.svg`.
 Encrypted files always retain `lock.svg`; folders still have no painted tree icon.

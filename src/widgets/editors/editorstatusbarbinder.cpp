@@ -3,6 +3,7 @@
 #include <QTextDocument>
 
 #include <vtextedit/global.h>
+#include <vtextedit/vrichtexteditor.h>
 #include <vtextedit/vtextedit.h>
 #include <vtextedit/vtexteditor.h>
 
@@ -38,6 +39,27 @@ QString EditorStatusBarBinder::formatCursorText(vte::VTextEditor *p_editor) {
 QString EditorStatusBarBinder::formatModeText(vte::VTextEditor *p_editor) {
   // Drop the " (Vi)" qualifier the vtextedit label carries (e.g. "Normal (Vi)"
   // -> "Normal"); the mode column already sits next to the Vi indicator widget.
+  QString text = vte::editorModeToString(p_editor->getEditorMode());
+  return text.remove(QStringLiteral(" (Vi)"));
+}
+
+QString formatRichCursorText(vte::VRichTextEditor *p_editor) {
+  const auto pos = p_editor->getCursorPosition();
+  auto *doc = p_editor->document();
+  int lineCount = doc ? doc->blockCount() : 1;
+  if (lineCount <= 0) {
+    lineCount = 1;
+  }
+  const int line = pos.first + 1;
+  const int column = pos.second;
+  return EditorStatusBarBinder::tr("Line: %1 - %2 (%3%)   Col: %4")
+      .arg(line)
+      .arg(lineCount)
+      .arg((int)(line * 1.0 / lineCount * 100), 2)
+      .arg(column, -3);
+}
+
+QString formatRichModeText(vte::VRichTextEditor *p_editor) {
   QString text = vte::editorModeToString(p_editor->getEditorMode());
   return text.remove(QStringLiteral(" (Vi)"));
 }
@@ -159,9 +181,61 @@ void EditorStatusBarBinder::attach(vte::VTextEditor *p_editor, StatusBar *p_bar)
   syncInputModeWidget(m_editor->inputModeStatusWidget());
 }
 
+StatusBarDef EditorStatusBarBinder::buildRichTextDef(vte::VRichTextEditor *p_editor) {
+  m_editor = nullptr;
+  m_richEditor = p_editor;
+
+  StatusBarDef def;
+
+  StatusBarColumn viWidget;
+  viWidget.type = StatusBarColumnType::Widget;
+
+  StatusBarColumn cursor;
+  cursor.type = StatusBarColumnType::Label;
+  cursor.text = p_editor ? formatRichCursorText(p_editor) : QString();
+
+  StatusBarColumn spacer;
+  spacer.type = StatusBarColumnType::Spacer;
+
+  StatusBarColumn syntax;
+  syntax.type = StatusBarColumnType::Label;
+  syntax.text = QStringLiteral("RICHTEXT");
+
+  StatusBarColumn mode;
+  mode.type = StatusBarColumnType::Label;
+  mode.text = p_editor ? formatRichModeText(p_editor) : QString();
+
+  def << viWidget << cursor << spacer << syntax << mode;
+  return def;
+}
+
+void EditorStatusBarBinder::attachRichText(vte::VRichTextEditor *p_editor, StatusBar *p_bar) {
+  m_editor = nullptr;
+  m_richEditor = p_editor;
+  m_bar = p_bar;
+  if (!m_richEditor || !m_bar) {
+    return;
+  }
+
+  connect(m_richEditor->getTextEdit(), &QTextEdit::cursorPositionChanged, this,
+          &EditorStatusBarBinder::syncCursor);
+  connect(m_richEditor, &vte::VRichTextEditor::modeChanged, this, &EditorStatusBarBinder::syncMode);
+  connect(m_richEditor, &vte::VRichTextEditor::inputModeStatusWidgetChanged, this,
+          &EditorStatusBarBinder::syncInputModeWidget);
+
+  syncCursor();
+  syncMode();
+  syncInputModeWidget(m_richEditor->inputModeStatusWidget());
+}
+
 void EditorStatusBarBinder::syncCursor() {
-  if (m_bar && m_editor) {
+  if (!m_bar) {
+    return;
+  }
+  if (m_editor) {
     m_bar->setColumnText(ColCursor, formatCursorText(m_editor));
+  } else if (m_richEditor) {
+    m_bar->setColumnText(1, formatRichCursorText(m_richEditor));
   }
 }
 
@@ -172,8 +246,13 @@ void EditorStatusBarBinder::syncSyntax() {
 }
 
 void EditorStatusBarBinder::syncMode() {
-  if (m_bar && m_editor) {
+  if (!m_bar) {
+    return;
+  }
+  if (m_editor) {
     m_bar->setColumnText(ColMode, formatModeText(m_editor));
+  } else if (m_richEditor) {
+    m_bar->setColumnText(4, formatRichModeText(m_richEditor));
   }
 }
 
