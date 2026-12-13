@@ -22,6 +22,7 @@ private slots:
   void testLineNumberRole();
   void testSegmentsRole();
   void testIsFileResultRole();
+  void testIsFolderRole();
   void testModelTester();
   void testReplacementParentSubsumesChildren();
   void testReplacementSingleLine();
@@ -227,6 +228,21 @@ void TestSearchResultModel::testIsFileResultRole() {
 
   const QModelIndex lineIndex = model.index(0, 0, fileIndex);
   QCOMPARE(model.data(lineIndex, vnotex::SearchResultModel::IsFileResultRole).toBool(), false);
+}
+
+void TestSearchResultModel::testIsFolderRole() {
+  vnotex::SearchResultModel model;
+  model.setSearchResult(makeFileResult());
+
+  QCOMPARE(model.data(model.index(0, 0), vnotex::SearchResultModel::IsFolderRole).toBool(), false);
+  QCOMPARE(model.data(model.index(1, 0), vnotex::SearchResultModel::IsFolderRole).toBool(), true);
+
+  model.setSearchResult(makeContentResult());
+  const QModelIndex fileIndex = model.index(0, 0);
+  QCOMPARE(model.data(fileIndex, vnotex::SearchResultModel::IsFolderRole).toBool(), false);
+  QCOMPARE(
+      model.data(model.index(0, 0, fileIndex), vnotex::SearchResultModel::IsFolderRole).toBool(),
+      false);
 }
 
 void TestSearchResultModel::testModelTester() {

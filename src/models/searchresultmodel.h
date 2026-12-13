@@ -20,6 +20,7 @@ public:
     IsFileResultRole,
     AbsolutePathRole,
     MatchCountRole,
+    IsFolderRole,
   };
 
   explicit SearchResultModel(QObject *p_parent = nullptr);

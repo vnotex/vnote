@@ -2,7 +2,6 @@
 
 #include <QCommandLineOption>
 #include <QDebug>
-#include <QFileInfo>
 #include <QLabel>
 #include <QScopeGuard>
 #include <QTimer>
@@ -253,14 +252,10 @@ void FindUnitedEntry::populateResultTree() {
     const QString relativePath = m_resultModel->data(fileIdx, Qt::ToolTipRole).toString();
     const NodeIdentifier nodeId =
         qvariant_cast<NodeIdentifier>(m_resultModel->data(fileIdx, SearchResultModel::NodeIdRole));
-    const QString absolutePath =
-        m_resultModel->data(fileIdx, SearchResultModel::AbsolutePathRole).toString();
-
-    UnitedEntryHelper::ItemType itemType = UnitedEntryHelper::File;
-    if ((!absolutePath.isEmpty() && QFileInfo(absolutePath).isDir()) ||
-        relativePath.endsWith(QLatin1Char('/'))) {
-      itemType = UnitedEntryHelper::Folder;
-    }
+    const bool isFolder = m_resultModel->data(fileIdx, SearchResultModel::IsFolderRole).toBool();
+    const UnitedEntryHelper::ItemType itemType =
+        (isFolder || relativePath.endsWith(QLatin1Char('/'))) ? UnitedEntryHelper::Folder
+                                                              : UnitedEntryHelper::File;
 
     auto *item = new QTreeWidgetItem(m_resultTree.data());
     item->setText(0, relativePath);

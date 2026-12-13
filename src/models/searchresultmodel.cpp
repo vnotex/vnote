@@ -123,6 +123,8 @@ QVariant SearchResultModel::data(const QModelIndex &p_index, int p_role) const {
       return fileResult.m_absolutePath;
     case MatchCountRole:
       return fileResult.m_matchCount;
+    case IsFolderRole:
+      return fileResult.m_type == SearchResultType::Folder;
     default:
       return QVariant();
     }
@@ -164,6 +166,8 @@ QVariant SearchResultModel::data(const QModelIndex &p_index, int p_role) const {
     return fileResult.m_absolutePath;
   case MatchCountRole:
     return 0;
+  case IsFolderRole:
+    return false;
   default:
     return QVariant();
   }
