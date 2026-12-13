@@ -21,7 +21,7 @@ QString IUnitedEntry::description() const { return m_description; }
 
 void IUnitedEntry::process(
     const QString &p_args,
-    const std::function<void(const QSharedPointer<QWidget> &)> &p_popupWidgetFunc) {
+    const std::function<void(const QSharedPointer<QWidget> &)> &p_popupWidgetFunc, bool p_listAll) {
   if (!m_initialized) {
     m_initialized = true;
 
@@ -29,6 +29,7 @@ void IUnitedEntry::process(
   }
 
   m_askedToStop.storeRelaxed(0);
+  m_listAll = p_listAll;
 
   return processInternal(p_args, p_popupWidgetFunc);
 }
@@ -36,6 +37,8 @@ void IUnitedEntry::process(
 void IUnitedEntry::stop() { m_askedToStop.storeRelaxed(1); }
 
 bool IUnitedEntry::isAskedToStop() const { return m_askedToStop.loadAcquire() == 1; }
+
+bool IUnitedEntry::isListAll() const { return m_listAll; }
 
 void IUnitedEntry::setOngoing(bool p_ongoing) { m_ongoing = p_ongoing; }
 

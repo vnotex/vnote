@@ -179,6 +179,13 @@ fields, ordering, removed aliases and empty lists are preserved. Source descript
 in saved JSON so changing the interface language after restart works. No version bump is
 included: profiles stamped `4.15.2` migrate on their next version change.
 
+The `4.18.1` migration fills only absent `list_all` flags on aliases whose case-sensitive name
+and command still match a bundled default (setting `list_all: true` on `f` and `false` on the
+remaining bundled defaults). Explicit `list_all` values (including `false` opt-outs), custom
+aliases and commands, extra fields, ordering, removed aliases and empty lists are preserved.
+No version bump is included: profiles stamped `4.18.0` wait for their next version change, and
+same-version launches skip migration.
+
 `SessionConfig::doVersionSpecificOverride(previousVersion)` seeds the shared Quick Note default
 when the loaded scheme list is empty and the previous version is below `4.14.2`. Missing legacy
 keys also load as empty; nonempty custom lists are unchanged. Legacy empty lists cannot be

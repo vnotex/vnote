@@ -31,7 +31,8 @@ public:
   virtual QString description() const;
 
   void process(const QString &p_args,
-               const std::function<void(const QSharedPointer<QWidget> &)> &p_popupWidgetFunc);
+               const std::function<void(const QSharedPointer<QWidget> &)> &p_popupWidgetFunc,
+               bool p_listAll = false);
 
   virtual bool isOngoing() const;
 
@@ -59,6 +60,8 @@ protected:
 
   bool isAskedToStop() const;
 
+  bool isListAll() const;
+
   virtual void setOngoing(bool p_ongoing);
 
   UnitedEntryMgr *m_mgr = nullptr;
@@ -73,6 +76,8 @@ private:
   QAtomicInt m_askedToStop = 0;
 
   bool m_ongoing = false;
+
+  bool m_listAll = false;
 };
 } // namespace vnotex
 

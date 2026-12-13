@@ -9,8 +9,9 @@
 using namespace vnotex;
 
 UnitedEntryAlias::UnitedEntryAlias(const QString &p_name, const QString &p_description,
-                                   const QString &p_value, UnitedEntryMgr *p_mgr, QObject *p_parent)
-    : IUnitedEntry(p_name, p_description, p_mgr, p_parent), m_value(p_value) {
+                                   const QString &p_value, UnitedEntryMgr *p_mgr, QObject *p_parent,
+                                   bool p_listAll)
+    : IUnitedEntry(p_name, p_description, p_mgr, p_parent), m_value(p_value), m_listAll(p_listAll) {
   m_alias = UnitedEntryHelper::parseUserEntry(QLatin1Char('>') + m_value);
 }
 
@@ -18,7 +19,8 @@ UnitedEntryAlias::UnitedEntryAlias(const QJsonObject &p_obj, UnitedEntryMgr *p_m
                                    QObject *p_parent)
     : UnitedEntryAlias(p_obj[QStringLiteral("name")].toString(),
                        p_obj[QStringLiteral("description")].toString(),
-                       p_obj[QStringLiteral("value")].toString(), p_mgr, p_parent) {}
+                       p_obj[QStringLiteral("value")].toString(), p_mgr, p_parent,
+                       p_obj.value(QStringLiteral("list_all")).toBool(false)) {}
 
 QString UnitedEntryAlias::description() const {
   const auto source = IUnitedEntry::description();
@@ -30,8 +32,11 @@ QJsonObject UnitedEntryAlias::toJson() const {
   obj[QStringLiteral("name")] = name();
   obj[QStringLiteral("description")] = IUnitedEntry::description();
   obj[QStringLiteral("value")] = m_value;
+  obj[QStringLiteral("list_all")] = m_listAll;
   return obj;
 }
+
+bool UnitedEntryAlias::listAll() const { return m_listAll; }
 
 void UnitedEntryAlias::initOnFirstProcess() {
   m_realEntry = m_mgr->findEntry(m_alias.m_name).data();
@@ -53,7 +58,7 @@ void UnitedEntryAlias::processInternal(
     return;
   }
 
-  m_realEntry->process(m_alias.m_args + " " + p_args, p_popupWidgetFunc);
+  m_realEntry->process(m_alias.m_args + " " + p_args, p_popupWidgetFunc, m_listAll || isListAll());
 }
 
 bool UnitedEntryAlias::isOngoing() const {

@@ -81,8 +81,9 @@ void TasksUnitedEntry::processInternal(
 
 // --- UnitedEntryAlias stub ---
 UnitedEntryAlias::UnitedEntryAlias(const QString &p_name, const QString &p_description,
-                                   const QString &p_value, UnitedEntryMgr *p_mgr, QObject *p_parent)
-    : IUnitedEntry(p_name, p_description, p_mgr, p_parent), m_value(p_value) {
+                                   const QString &p_value, UnitedEntryMgr *p_mgr, QObject *p_parent,
+                                   bool p_listAll)
+    : IUnitedEntry(p_name, p_description, p_mgr, p_parent), m_value(p_value), m_listAll(p_listAll) {
   Q_UNUSED(m_value);
 }
 
@@ -92,6 +93,8 @@ UnitedEntryAlias::UnitedEntryAlias(const QJsonObject &, UnitedEntryMgr *p_mgr, Q
 QString UnitedEntryAlias::description() const { return IUnitedEntry::description(); }
 
 QJsonObject UnitedEntryAlias::toJson() const { return QJsonObject(); }
+
+bool UnitedEntryAlias::listAll() const { return m_listAll; }
 
 void UnitedEntryAlias::initOnFirstProcess() {}
 

@@ -276,6 +276,31 @@ void MainConfig::doVersionSpecificOverride(const QString &p_previousVersion) {
     migrate(markdown.m_viewerResource);
     migrate(markdown.m_exportResource);
   }
+
+  // Supply list_all omitted by legacy defaults without replacing custom aliases
+  // or explicit list_all settings (including an explicit false opt-out).
+  static const QVersionNumber c_unitedEntryListAllVersion(4, 18, 1);
+  if (QVersionNumber::fromString(p_previousVersion) < c_unitedEntryListAllVersion) {
+    auto &coreConfig = getCoreConfig();
+    auto aliases = coreConfig.getUnitedEntryAlias();
+    const auto &defaults = CoreConfig::defaultUnitedEntryAliases();
+    for (qsizetype i = 0; i < aliases.size(); ++i) {
+      auto alias = aliases.at(i).toObject();
+      if (alias.contains(QStringLiteral("list_all"))) {
+        continue;
+      }
+      for (const auto &defaultValue : defaults) {
+        const auto defaultAlias = defaultValue.toObject();
+        if (alias.value(QStringLiteral("name")) == defaultAlias.value(QStringLiteral("name")) &&
+            alias.value(QStringLiteral("value")) == defaultAlias.value(QStringLiteral("value"))) {
+          alias.insert(QStringLiteral("list_all"), defaultAlias.value(QStringLiteral("list_all")));
+          aliases[i] = alias;
+          break;
+        }
+      }
+    }
+    coreConfig.setUnitedEntryAlias(aliases);
+  }
 }
 
 QString MainConfig::peekVersion(const QJsonObject &p_jboj) {

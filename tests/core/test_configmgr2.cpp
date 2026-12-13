@@ -90,6 +90,9 @@ private slots:
   void testUnitedEntryDescriptionMigration_data();
   void testUnitedEntryDescriptionMigration();
   void testUnitedEntryDescriptionMigration_persistsAndRestarts();
+  void testUnitedEntryListAllMigration_data();
+  void testUnitedEntryListAllMigration();
+  void testUnitedEntryListAllMigration_persistsAndRestarts();
   void testDefaultOpenModeMigration_data();
   void testDefaultOpenModeMigration();
   void testDefaultOpenModeMigration_persistsAndPreservesLaterChoice();
@@ -1325,6 +1328,7 @@ void TestConfigMgr2::testUnitedEntryDescriptionMigration_persistsAndRestarts() {
   auto describedAlias = legacyAlias;
   describedAlias.insert(QStringLiteral("description"),
                         QStringLiteral("Search for files by name in current notebook"));
+  describedAlias.insert(QStringLiteral("list_all"), false);
   const QJsonArray described{describedAlias};
   const QJsonObject onDisk{
       {QStringLiteral("metadata"),
@@ -1360,6 +1364,139 @@ void TestConfigMgr2::testUnitedEntryDescriptionMigration_persistsAndRestarts() {
     QVERIFY(!restarted.isVersionChanged());
     restarted.initAfterQtAppStarted();
     QCOMPARE(restarted.getCoreConfig().getUnitedEntryAlias(), QJsonArray{describedAlias});
+  }
+}
+
+void TestConfigMgr2::testUnitedEntryListAllMigration_data() {
+  QTest::addColumn<QString>("previousVersion");
+  QTest::addColumn<bool>("migrates");
+  QTest::newRow("current-release") << QStringLiteral("4.18.0") << true;
+  QTest::newRow("older-release") << QStringLiteral("4.15.3") << true;
+  QTest::newRow("missing-version") << QString() << true;
+  QTest::newRow("invalid-version") << QStringLiteral("unknown") << true;
+  QTest::newRow("boundary") << QStringLiteral("4.18.1") << false;
+  QTest::newRow("newer-version") << QStringLiteral("4.19.0") << false;
+}
+
+void TestConfigMgr2::testUnitedEntryListAllMigration() {
+  QFETCH(QString, previousVersion);
+  QFETCH(bool, migrates);
+  MainConfig config(m_configMgr);
+  auto &core = config.getCoreConfig();
+  const auto defaults = core.getUnitedEntryAlias();
+  QJsonArray aliases;
+  for (const auto &value : defaults) {
+    auto alias = value.toObject();
+    alias.remove(QStringLiteral("list_all"));
+    aliases.append(alias);
+  }
+  // Extra field on default 'n' (index 0) must be preserved.
+  auto lower = aliases.at(0).toObject();
+  lower.insert(QStringLiteral("extra"), QStringLiteral("keep"));
+  aliases[0] = lower;
+  // Explicit list_all=true on 'N' (index 1) must be preserved.
+  auto customTrue = aliases.at(1).toObject();
+  customTrue.insert(QStringLiteral("list_all"), true);
+  aliases[1] = customTrue;
+  // Custom command on 'g' (index 2) must not be touched.
+  auto customCommand = aliases.at(2).toObject();
+  customCommand.insert(QStringLiteral("value"), QStringLiteral("history"));
+  aliases[2] = customCommand;
+  // Explicit list_all=false opt-out on 'G' (index 3) must be preserved.
+  auto explicitFalse = aliases.at(3).toObject();
+  explicitFalse.insert(QStringLiteral("list_all"), false);
+  aliases[3] = explicitFalse;
+  // Case-mismatched custom alias 'F' must not match default 'f'.
+  aliases.append(
+      QJsonObject{{QStringLiteral("name"), QStringLiteral("F")},
+                  {QStringLiteral("value"), QStringLiteral("find --scope folder --object name")}});
+  auto expected = aliases;
+  if (migrates) {
+    for (const auto index : {0, 4, 5, 6, 7}) {
+      auto alias = expected.at(index).toObject();
+      alias.insert(QStringLiteral("list_all"),
+                   defaults.at(index).toObject().value(QStringLiteral("list_all")));
+      expected[index] = alias;
+    }
+    // Verify 'f' (index 5) receives list_all=true while others receive false.
+    QCOMPARE(expected.at(5).toObject().value(QStringLiteral("name")).toString(),
+             QStringLiteral("f"));
+    QCOMPARE(expected.at(5).toObject().value(QStringLiteral("list_all")).toBool(), true);
+    QCOMPARE(expected.at(0).toObject().value(QStringLiteral("list_all")).toBool(), false);
+  }
+  core.setUnitedEntryAlias(aliases);
+  config.doVersionSpecificOverride(previousVersion);
+  QCOMPARE(core.getUnitedEntryAlias(), expected);
+  // Idempotent on repeated call.
+  config.doVersionSpecificOverride(previousVersion);
+  QCOMPARE(core.getUnitedEntryAlias(), expected);
+  MainConfig reloaded(m_configMgr);
+  reloaded.fromJson(config.toJson());
+  QCOMPARE(reloaded.getCoreConfig().getUnitedEntryAlias(), expected);
+  // Explicit list_all=false opt-out on 'f' is preserved even when migrating.
+  auto optedOutAliases = defaults;
+  auto optedOutF = optedOutAliases.at(5).toObject();
+  optedOutF.insert(QStringLiteral("list_all"), false);
+  optedOutAliases[5] = optedOutF;
+  core.setUnitedEntryAlias(optedOutAliases);
+  config.doVersionSpecificOverride(previousVersion);
+  QCOMPARE(core.getUnitedEntryAlias(), optedOutAliases);
+  // Empty alias list opt-out is preserved.
+  core.setUnitedEntryAlias(QJsonArray());
+  config.doVersionSpecificOverride(previousVersion);
+  QVERIFY(core.getUnitedEntryAlias().isEmpty());
+}
+
+void TestConfigMgr2::testUnitedEntryListAllMigration_persistsAndRestarts() {
+  const auto originalMain = m_configService->getConfigByName(DataLocation::App, "vnotex");
+  const auto originalSession = m_configService->getConfigByName(DataLocation::Local, "session");
+  const auto restore = qScopeGuard([&]() {
+    m_configService->updateConfigByName(DataLocation::App, "vnotex", originalMain);
+    m_configService->updateConfigByName(DataLocation::Local, "session", originalSession);
+  });
+  const QJsonObject legacyFolderAlias{
+      {QStringLiteral("name"), QStringLiteral("f")},
+      {QStringLiteral("description"), QStringLiteral("Search for files by name in current folder")},
+      {QStringLiteral("value"), QStringLiteral("find --scope folder --object name")}};
+  const QJsonArray legacy{legacyFolderAlias};
+  auto migratedFolderAlias = legacyFolderAlias;
+  migratedFolderAlias.insert(QStringLiteral("list_all"), true);
+  const QJsonArray migrated{migratedFolderAlias};
+  const QJsonObject onDisk{
+      {QStringLiteral("metadata"),
+       QJsonObject{{QStringLiteral("version"), QStringLiteral("4.17.0")}}},
+      {QStringLiteral("core"), QJsonObject{{QStringLiteral("unitedEntry"),
+                                            QJsonObject{{QStringLiteral("alias"), legacy}}}}}};
+  QVERIFY(!m_configService->updateConfigByName(DataLocation::App, "vnotex", onDisk));
+  TempDirFixture tmp;
+  QVERIFY(tmp.isValid());
+  const auto fixture = buildExtraDataFixture(tmp);
+  {
+    ConfigMgr2 mgr(m_configService);
+    mgr.setExtraDataSourceRootOverrideForTesting(fixture);
+    mgr.init();
+    QCOMPARE(mgr.getCoreConfig().getUnitedEntryAlias(), legacy);
+    mgr.initAfterQtAppStarted();
+    QCOMPARE(mgr.getCoreConfig().getUnitedEntryAlias(), migrated);
+  }
+  {
+    ConfigMgr2 restarted(m_configService);
+    restarted.setExtraDataSourceRootOverrideForTesting(fixture);
+    restarted.init();
+    QVERIFY(!restarted.isVersionChanged());
+    restarted.initAfterQtAppStarted();
+    QCOMPARE(restarted.getCoreConfig().getUnitedEntryAlias(), migrated);
+    // User explicitly opts out after upgrading.
+    migratedFolderAlias.insert(QStringLiteral("list_all"), false);
+    restarted.getCoreConfig().setUnitedEntryAlias(QJsonArray{migratedFolderAlias});
+  }
+  {
+    ConfigMgr2 restarted(m_configService);
+    restarted.setExtraDataSourceRootOverrideForTesting(fixture);
+    restarted.init();
+    QVERIFY(!restarted.isVersionChanged());
+    restarted.initAfterQtAppStarted();
+    QCOMPARE(restarted.getCoreConfig().getUnitedEntryAlias(), QJsonArray{migratedFolderAlias});
   }
 }
 

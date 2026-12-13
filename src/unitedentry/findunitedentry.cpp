@@ -11,6 +11,8 @@
 #include "entrywidgetfactory.h"
 #include "unitedentryhelper.h"
 #include "unitedentrymgr.h"
+#include <core/configmgr2.h>
+#include <core/coreconfig.h>
 #include <core/fileopensettings.h>
 #include <core/global.h>
 #include <core/nodeidentifier.h>
@@ -69,9 +71,22 @@ void FindUnitedEntry::initOnFirstProcess() {
   connect(m_searchController, &SearchController::searchStarted, this,
           [this]() { m_searchActive = true; });
   connect(m_searchController, &SearchController::searchFinished, this,
-          [this](int, bool, int p_encryptedSkippedCount) {
+          [this](int p_totalMatches, bool p_truncated, int p_encryptedSkippedCount) {
             m_searchActive = false;
             populateResultTree();
+            auto *configMgr = m_services.get<ConfigMgr2>();
+            const int maxResults = configMgr ? configMgr->getCoreConfig().getSearchMaxResults() : 0;
+            // SearchService clears m_truncated for file/tag searches by policy, so reaching the
+            // configured cap also indicates that results may be truncated.
+            const bool truncated = p_truncated || (maxResults > 0 && p_totalMatches >= maxResults);
+            if (truncated) {
+              auto *item = new QTreeWidgetItem(m_resultTree.data());
+              const QString msg =
+                  maxResults > 0 ? tr("Results truncated at maximum limit (%1)").arg(maxResults)
+                                 : tr("Results truncated at maximum limit");
+              item->setText(0, msg);
+              item->setFlags(Qt::ItemIsEnabled);
+            }
             if (p_encryptedSkippedCount > 0) {
               auto *item = new QTreeWidgetItem(m_resultTree.data());
               item->setText(0, tr("%n protected note(s) excluded from content search", "",
@@ -161,7 +176,6 @@ void FindUnitedEntry::processInternal(
   auto args = ProcessUtils::parseCombinedArgString(p_args);
   args.prepend(name());
   const bool ret = m_parser.parse(args);
-  const auto positionalArgs = m_parser.positionalArguments();
   if (!ret) {
     auto label = EntryWidgetFactory::createLabel(m_parser.errorText());
     p_popupWidgetFunc(label);
@@ -169,15 +183,10 @@ void FindUnitedEntry::processInternal(
     return;
   }
 
-  if (positionalArgs.isEmpty()) {
-    auto label = EntryWidgetFactory::createLabel(getHelpText());
-    p_popupWidgetFunc(label);
-    finish();
-    return;
-  }
-
   const auto params = mapArgsToSearchParams(m_parser);
-  if (params.keyword.isEmpty()) {
+  const bool allowEmptyKeyword =
+      isListAll() && params.searchMode != SearchController::ContentSearch;
+  if (params.keyword.isEmpty() && !allowEmptyKeyword) {
     auto label = EntryWidgetFactory::createLabel(getHelpText());
     p_popupWidgetFunc(label);
     finish();
@@ -185,8 +194,8 @@ void FindUnitedEntry::processInternal(
   }
 
   const bool sameSearch =
-      m_hasLastSearchParams && m_lastSearchParams.keyword == params.keyword &&
-      m_lastSearchParams.scope == params.scope &&
+      !params.keyword.isEmpty() && m_hasLastSearchParams &&
+      m_lastSearchParams.keyword == params.keyword && m_lastSearchParams.scope == params.scope &&
       m_lastSearchParams.searchMode == params.searchMode &&
       m_lastSearchParams.caseSensitive == params.caseSensitive &&
       m_lastSearchParams.useRegex == params.useRegex &&

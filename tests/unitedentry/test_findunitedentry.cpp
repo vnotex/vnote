@@ -2,15 +2,26 @@
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QFile>
+#include <QMap>
 #include <QScopeGuard>
+#include <QSet>
+#include <QTemporaryDir>
 #include <QTranslator>
+#include <QTreeWidget>
 
 #include <controllers/searchcontroller.h>
 #include <core/configmgr2.h>
 #include <core/coreconfig.h>
+#include <core/mainconfig.h>
 #include <core/nodeidentifier.h>
 #include <core/servicelocator.h>
+#include <core/services/bufferservice.h>
 #include <core/services/configcoreservice.h>
+#include <core/services/hookmanager.h>
+#include <core/services/notebookcoreservice.h>
+#include <core/services/searchcoreservice.h>
+#include <core/services/searchservice.h>
 #include <unitedentry/findunitedentry.h>
 #include <unitedentry/unitedentryalias.h>
 #include <unitedentry/unitedentryhelper.h>
@@ -21,6 +32,47 @@
 using namespace vnotex;
 
 namespace tests {
+namespace {
+class ScopedIsolatedTempDir {
+public:
+  ScopedIsolatedTempDir() {
+    if (!m_dir.isValid()) {
+      return;
+    }
+    for (const auto &key : {QByteArray("TMP"), QByteArray("TEMP"), QByteArray("TMPDIR")}) {
+      if (qEnvironmentVariableIsSet(key.constData())) {
+        m_present.insert(key);
+      }
+      m_previous.insert(key, qgetenv(key.constData()));
+      qputenv(key.constData(), QFile::encodeName(m_dir.path()));
+    }
+    m_active = true;
+  }
+
+  ~ScopedIsolatedTempDir() {
+    if (!m_active) {
+      return;
+    }
+    for (const auto &key : {QByteArray("TMP"), QByteArray("TEMP"), QByteArray("TMPDIR")}) {
+      if (m_present.contains(key)) {
+        qputenv(key.constData(), m_previous.value(key));
+      } else {
+        qunsetenv(key.constData());
+      }
+    }
+  }
+
+  bool isValid() const { return m_active && m_dir.isValid(); }
+
+  QString filePath(const QString &p_name) const { return m_dir.filePath(p_name); }
+
+private:
+  QTemporaryDir m_dir;
+  QMap<QByteArray, QByteArray> m_previous;
+  QSet<QByteArray> m_present;
+  bool m_active = false;
+};
+} // namespace
 
 class TestFindUnitedEntry : public QObject {
   Q_OBJECT
@@ -63,6 +115,11 @@ private slots:
   void testAliasTranslation();
   void testAliasStopDelegatesToRealEntry();
   void testCancelledSearchNotReusedAsSameSearch();
+  void testAliasListAllJsonRoundTrip();
+  void testListAllEmptyInputBehavior();
+  void testListAllShowsTruncationNotice();
+  void testListAllFolderSwitchRefreshesCandidates();
+  void testListAllBufferMembershipChangeRefreshesCandidates();
 
 private:
   static void setupParser(QCommandLineParser &p_parser);
@@ -466,8 +523,8 @@ void TestFindUnitedEntry::testAliasTranslation() {
   for (qsizetype i = 0; i < sources.size(); ++i) {
     const QJsonObject json{{QStringLiteral("name"), QStringLiteral("n")},
                            {QStringLiteral("description"), sources.at(i)},
-                           {QStringLiteral("value"), QStringLiteral("find --scope notebook")}};
-    // The configuration and alias may already exist when translators are installed.
+                           {QStringLiteral("value"), QStringLiteral("find --scope notebook")},
+                           {QStringLiteral("list_all"), false}};
     UnitedEntryAlias alias(json, nullptr);
     QCOMPARE(alias.description(), QStringLiteral("[Alias] ") + sources.at(i));
     QVERIFY(QCoreApplication::installTranslator(&translator));
@@ -546,6 +603,343 @@ void TestFindUnitedEntry::testCancelledSearchNotReusedAsSameSearch() {
   findEntry->stop();
   QVERIFY(!findEntry->isOngoing());
   QCOMPARE(finishedSpy.count(), 2);
+}
+
+void TestFindUnitedEntry::testAliasListAllJsonRoundTrip() {
+  const QJsonObject absentJson{{QStringLiteral("name"), QStringLiteral("n")},
+                               {QStringLiteral("description"), QStringLiteral("desc")},
+                               {QStringLiteral("value"), QStringLiteral("find --scope notebook")}};
+  UnitedEntryAlias absent(absentJson, nullptr);
+  QVERIFY(!absent.listAll());
+  QCOMPARE(absent.toJson().value(QStringLiteral("list_all")).toBool(true), false);
+
+  const QJsonObject falseJson{{QStringLiteral("name"), QStringLiteral("n")},
+                              {QStringLiteral("description"), QStringLiteral("desc")},
+                              {QStringLiteral("value"), QStringLiteral("find --scope notebook")},
+                              {QStringLiteral("list_all"), false}};
+  UnitedEntryAlias explicitFalse(falseJson, nullptr);
+  QVERIFY(!explicitFalse.listAll());
+  QCOMPARE(explicitFalse.toJson(), falseJson);
+
+  const QJsonObject trueJson{
+      {QStringLiteral("name"), QStringLiteral("f")},
+      {QStringLiteral("description"), QStringLiteral("desc")},
+      {QStringLiteral("value"), QStringLiteral("find --scope folder --object name")},
+      {QStringLiteral("list_all"), true}};
+  UnitedEntryAlias explicitTrue(trueJson, nullptr);
+  QVERIFY(explicitTrue.listAll());
+  QCOMPARE(explicitTrue.toJson(), trueJson);
+
+  UnitedEntryAlias reloaded(explicitTrue.toJson(), nullptr);
+  QVERIFY(reloaded.listAll());
+  QCOMPARE(reloaded.toJson(), trueJson);
+}
+
+void TestFindUnitedEntry::testListAllEmptyInputBehavior() {
+  ScopedIsolatedTempDir isolatedTemp;
+  QVERIFY(isolatedTemp.isValid());
+
+  vxcore_set_test_mode(1);
+  VxCoreContextHandle ctx = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &ctx), VXCORE_OK);
+  const auto destroyCtx = qScopeGuard([ctx]() { vxcore_context_destroy(ctx); });
+
+  ConfigCoreService configCore(ctx);
+  ConfigMgr2 configMgr(&configCore);
+  configMgr.init();
+
+  auto aliases = configMgr.getCoreConfig().getUnitedEntryAlias();
+  aliases.append(
+      QJsonObject{{QStringLiteral("name"), QStringLiteral("bc")},
+                  {QStringLiteral("description"), QStringLiteral("Content list_all")},
+                  {QStringLiteral("value"), QStringLiteral("find --scope buffer --object content")},
+                  {QStringLiteral("list_all"), true}});
+  aliases.append(
+      QJsonObject{{QStringLiteral("name"), QStringLiteral("ta")},
+                  {QStringLiteral("description"), QStringLiteral("Tag list_all")},
+                  {QStringLiteral("value"), QStringLiteral("find --scope notebook --object tag")},
+                  {QStringLiteral("list_all"), true}});
+  configMgr.getCoreConfig().setUnitedEntryAlias(aliases);
+
+  ServiceLocator services;
+  services.registerService<ConfigMgr2>(&configMgr);
+
+  UnitedEntryMgr mgr(services);
+  mgr.init();
+
+  QSharedPointer<QWidget> popupWidget;
+  auto popupFn = [&popupWidget](const QSharedPointer<QWidget> &p_w) { popupWidget = p_w; };
+
+  // Default 'f' has list_all=true -> empty input starts search and shows result tree.
+  auto fAlias = mgr.findEntry(QStringLiteral("f"));
+  QVERIFY(fAlias != nullptr);
+  fAlias->process(QString(), popupFn);
+  QVERIFY(fAlias->isOngoing());
+  QVERIFY(qobject_cast<QTreeWidget *>(popupWidget.data()) != nullptr);
+  fAlias->stop();
+  QVERIFY(!fAlias->isOngoing());
+
+  // Direct 'find' immediately after 'f' must reset isListAll() to false and show help label.
+  auto findEntry = mgr.findEntry(QStringLiteral("find"));
+  QVERIFY(findEntry != nullptr);
+  popupWidget.clear();
+  findEntry->process(QStringLiteral("--scope folder --object name"), popupFn);
+  QVERIFY(!findEntry->isOngoing());
+  QVERIFY(qobject_cast<QLabel *>(popupWidget.data()) != nullptr);
+
+  // Default 'n' has list_all=false -> empty input shows help label.
+  auto nAlias = mgr.findEntry(QStringLiteral("n"));
+  QVERIFY(nAlias != nullptr);
+  popupWidget.clear();
+  nAlias->process(QString(), popupFn);
+  QVERIFY(!nAlias->isOngoing());
+  QVERIFY(qobject_cast<QLabel *>(popupWidget.data()) != nullptr);
+
+  // ContentSearch with list_all=true still shows help label because empty content cannot match.
+  auto bcAlias = mgr.findEntry(QStringLiteral("bc"));
+  QVERIFY(bcAlias != nullptr);
+  popupWidget.clear();
+  bcAlias->process(QString(), popupFn);
+  QVERIFY(!bcAlias->isOngoing());
+  QVERIFY(qobject_cast<QLabel *>(popupWidget.data()) != nullptr);
+
+  // TagSearch with list_all=true starts search and shows result tree.
+  auto taAlias = mgr.findEntry(QStringLiteral("ta"));
+  QVERIFY(taAlias != nullptr);
+  popupWidget.clear();
+  taAlias->process(QString(), popupFn);
+  QVERIFY(taAlias->isOngoing());
+  QVERIFY(qobject_cast<QTreeWidget *>(popupWidget.data()) != nullptr);
+  taAlias->stop();
+  QVERIFY(!taAlias->isOngoing());
+}
+
+void TestFindUnitedEntry::testListAllFolderSwitchRefreshesCandidates() {
+  ScopedIsolatedTempDir isolatedTemp;
+  QVERIFY(isolatedTemp.isValid());
+
+  vxcore_set_test_mode(1);
+  VxCoreContextHandle ctx = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &ctx), VXCORE_OK);
+  const auto destroyCtx = qScopeGuard([ctx]() { vxcore_context_destroy(ctx); });
+
+  ConfigCoreService configCore(ctx);
+  ConfigMgr2 configMgr(&configCore);
+  configMgr.init();
+  NotebookCoreService notebookSvc(ctx);
+  SearchCoreService searchCoreSvc(ctx);
+  SearchService searchSvc(&searchCoreSvc);
+
+  const QString notebookId =
+      notebookSvc.createNotebook(isolatedTemp.filePath(QStringLiteral("nb_folder_list_all")),
+                                 QStringLiteral("{\"name\":\"TestNb\"}"), NotebookType::Bundled);
+  QVERIFY(!notebookId.isEmpty());
+  QVERIFY(!notebookSvc.createFolder(notebookId, QString(), QStringLiteral("folderA")).isEmpty());
+  QVERIFY(!notebookSvc.createFolder(notebookId, QString(), QStringLiteral("folderB")).isEmpty());
+  QVERIFY(!notebookSvc.createFile(notebookId, QStringLiteral("folderA"), QStringLiteral("alpha.md"))
+               .isEmpty());
+  QVERIFY(!notebookSvc.createFile(notebookId, QStringLiteral("folderB"), QStringLiteral("beta.md"))
+               .isEmpty());
+
+  ServiceLocator services;
+  services.registerService<ConfigMgr2>(&configMgr);
+  services.registerService<NotebookCoreService>(&notebookSvc);
+  services.registerService<SearchService>(&searchSvc);
+
+  UnitedEntryMgr mgr(services);
+  mgr.init();
+  mgr.setCurrentNotebookId(notebookId);
+
+  auto fAlias = mgr.findEntry(QStringLiteral("f"));
+  QVERIFY(fAlias != nullptr);
+
+  auto collectNodeIds = [](const QSharedPointer<QWidget> &p_widget) {
+    QList<NodeIdentifier> ids;
+    auto *tree = qobject_cast<QTreeWidget *>(p_widget.data());
+    if (!tree) {
+      return ids;
+    }
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+      ids.append(tree->topLevelItem(i)->data(0, Qt::UserRole).value<NodeIdentifier>());
+    }
+    return ids;
+  };
+
+  QSharedPointer<QWidget> popupWidget;
+  auto popupFn = [&popupWidget](const QSharedPointer<QWidget> &p_w) { popupWidget = p_w; };
+
+  // First empty invocation in folderA must list folderA/alpha.md.
+  mgr.setCurrentFolderId(NodeIdentifier{notebookId, QStringLiteral("folderA")});
+  QSignalSpy finishedSpy(fAlias.data(), &IUnitedEntry::finished);
+  fAlias->process(QString(), popupFn);
+  QVERIFY(finishedSpy.wait(5000));
+  QVERIFY(!fAlias->isOngoing());
+  const auto folderAIds = collectNodeIds(popupWidget);
+  QCOMPARE(folderAIds.size(), 1);
+  QCOMPARE(folderAIds.at(0), NodeIdentifier({notebookId, QStringLiteral("folderA/alpha.md")}));
+
+  // Switch to folderB and repeat empty invocation: must refresh and list folderB/beta.md.
+  mgr.setCurrentFolderId(NodeIdentifier{notebookId, QStringLiteral("folderB")});
+  finishedSpy.clear();
+  fAlias->process(QString(), popupFn);
+  QVERIFY(finishedSpy.wait(5000));
+  QVERIFY(!fAlias->isOngoing());
+  const auto folderBIds = collectNodeIds(popupWidget);
+  QCOMPARE(folderBIds.size(), 1);
+  QCOMPARE(folderBIds.at(0), NodeIdentifier({notebookId, QStringLiteral("folderB/beta.md")}));
+}
+
+void TestFindUnitedEntry::testListAllBufferMembershipChangeRefreshesCandidates() {
+  ScopedIsolatedTempDir isolatedTemp;
+  QVERIFY(isolatedTemp.isValid());
+
+  vxcore_set_test_mode(1);
+  VxCoreContextHandle ctx = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &ctx), VXCORE_OK);
+  const auto destroyCtx = qScopeGuard([ctx]() { vxcore_context_destroy(ctx); });
+
+  ConfigCoreService configCore(ctx);
+  ConfigMgr2 configMgr(&configCore);
+  configMgr.init();
+
+  auto aliases = configMgr.getCoreConfig().getUnitedEntryAlias();
+  aliases.append(
+      QJsonObject{{QStringLiteral("name"), QStringLiteral("bf")},
+                  {QStringLiteral("description"), QStringLiteral("Open buffer names")},
+                  {QStringLiteral("value"), QStringLiteral("find --scope buffer --object name")},
+                  {QStringLiteral("list_all"), true}});
+  configMgr.getCoreConfig().setUnitedEntryAlias(aliases);
+
+  NotebookCoreService notebookSvc(ctx);
+  SearchCoreService searchCoreSvc(ctx);
+  SearchService searchSvc(&searchCoreSvc);
+  HookManager hookMgr;
+  BufferService bufferSvc(ctx, &hookMgr, AutoSavePolicy::None);
+
+  const QString notebookId =
+      notebookSvc.createNotebook(isolatedTemp.filePath(QStringLiteral("nb_buffer_list_all")),
+                                 QStringLiteral("{\"name\":\"TestNb\"}"), NotebookType::Bundled);
+  QVERIFY(!notebookId.isEmpty());
+  QVERIFY(!notebookSvc.createFile(notebookId, QString(), QStringLiteral("buf1.md")).isEmpty());
+  QVERIFY(!notebookSvc.createFile(notebookId, QString(), QStringLiteral("buf2.md")).isEmpty());
+
+  ServiceLocator services;
+  services.registerService<ConfigMgr2>(&configMgr);
+  services.registerService<NotebookCoreService>(&notebookSvc);
+  services.registerService<SearchService>(&searchSvc);
+  services.registerService<BufferService>(&bufferSvc);
+
+  UnitedEntryMgr mgr(services);
+  mgr.init();
+  mgr.setCurrentNotebookId(notebookId);
+
+  auto bfAlias = mgr.findEntry(QStringLiteral("bf"));
+  QVERIFY(bfAlias != nullptr);
+
+  auto collectNodeIds = [](const QSharedPointer<QWidget> &p_widget) {
+    QList<NodeIdentifier> ids;
+    auto *tree = qobject_cast<QTreeWidget *>(p_widget.data());
+    if (!tree) {
+      return ids;
+    }
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+      ids.append(tree->topLevelItem(i)->data(0, Qt::UserRole).value<NodeIdentifier>());
+    }
+    return ids;
+  };
+
+  QSharedPointer<QWidget> popupWidget;
+  auto popupFn = [&popupWidget](const QSharedPointer<QWidget> &p_w) { popupWidget = p_w; };
+
+  const NodeIdentifier buf1Node{notebookId, QStringLiteral("buf1.md")};
+  const NodeIdentifier buf2Node{notebookId, QStringLiteral("buf2.md")};
+
+  Buffer2 buf1 = bufferSvc.openBuffer(buf1Node);
+  QVERIFY(buf1.isValid());
+
+  QSignalSpy finishedSpy(bfAlias.data(), &IUnitedEntry::finished);
+  bfAlias->process(QString(), popupFn);
+  QVERIFY(finishedSpy.wait(5000));
+  QVERIFY(!bfAlias->isOngoing());
+  const auto firstIds = collectNodeIds(popupWidget);
+  QCOMPARE(firstIds.size(), 1);
+  QCOMPARE(firstIds.at(0), buf1Node);
+
+  // Change open-buffer membership: close buf1, open buf2, and repeat empty invocation.
+  QVERIFY(bufferSvc.closeBuffer(buf1.id()));
+  Buffer2 buf2 = bufferSvc.openBuffer(buf2Node);
+  QVERIFY(buf2.isValid());
+
+  finishedSpy.clear();
+  bfAlias->process(QString(), popupFn);
+  QVERIFY(finishedSpy.wait(5000));
+  QVERIFY(!bfAlias->isOngoing());
+  const auto secondIds = collectNodeIds(popupWidget);
+  QCOMPARE(secondIds.size(), 1);
+  QCOMPARE(secondIds.at(0), buf2Node);
+
+  bufferSvc.shutdown();
+}
+
+void TestFindUnitedEntry::testListAllShowsTruncationNotice() {
+  ScopedIsolatedTempDir isolatedTemp;
+  QVERIFY(isolatedTemp.isValid());
+
+  vxcore_set_test_mode(1);
+  VxCoreContextHandle ctx = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &ctx), VXCORE_OK);
+  const auto destroyCtx = qScopeGuard([ctx]() { vxcore_context_destroy(ctx); });
+
+  ConfigCoreService configCore(ctx);
+  ConfigMgr2 configMgr(&configCore);
+  configMgr.init();
+  configMgr.getCoreConfig().setSearchMaxResults(1);
+
+  NotebookCoreService notebookSvc(ctx);
+  SearchCoreService searchCoreSvc(ctx);
+  SearchService searchSvc(&searchCoreSvc);
+
+  const QString notebookId =
+      notebookSvc.createNotebook(isolatedTemp.filePath(QStringLiteral("nb_trunc_list_all")),
+                                 QStringLiteral("{\"name\":\"TestNb\"}"), NotebookType::Bundled);
+  QVERIFY(!notebookId.isEmpty());
+  QVERIFY(!notebookSvc.createFolder(notebookId, QString(), QStringLiteral("folderA")).isEmpty());
+  QVERIFY(!notebookSvc.createFile(notebookId, QStringLiteral("folderA"), QStringLiteral("a.md"))
+               .isEmpty());
+  QVERIFY(!notebookSvc.createFile(notebookId, QStringLiteral("folderA"), QStringLiteral("b.md"))
+               .isEmpty());
+
+  ServiceLocator services;
+  services.registerService<ConfigMgr2>(&configMgr);
+  services.registerService<NotebookCoreService>(&notebookSvc);
+  services.registerService<SearchService>(&searchSvc);
+
+  UnitedEntryMgr mgr(services);
+  mgr.init();
+  mgr.setCurrentNotebookId(notebookId);
+  mgr.setCurrentFolderId(NodeIdentifier{notebookId, QStringLiteral("folderA")});
+
+  auto fAlias = mgr.findEntry(QStringLiteral("f"));
+  QVERIFY(fAlias != nullptr);
+
+  QSharedPointer<QWidget> popupWidget;
+  auto popupFn = [&popupWidget](const QSharedPointer<QWidget> &p_w) { popupWidget = p_w; };
+
+  QSignalSpy finishedSpy(fAlias.data(), &IUnitedEntry::finished);
+  fAlias->process(QString(), popupFn);
+  QVERIFY(finishedSpy.wait(5000));
+  QVERIFY(!fAlias->isOngoing());
+
+  auto *tree = qobject_cast<QTreeWidget *>(popupWidget.data());
+  QVERIFY(tree != nullptr);
+  // 1 candidate row (capped by searchMaxResults=1) + 1 non-selectable truncation notice row.
+  QCOMPARE(tree->topLevelItemCount(), 2);
+  const auto candidateId = tree->topLevelItem(0)->data(0, Qt::UserRole).value<NodeIdentifier>();
+  QVERIFY(candidateId.isValid());
+  auto *noticeItem = tree->topLevelItem(1);
+  QVERIFY(!noticeItem->data(0, Qt::UserRole).value<NodeIdentifier>().isValid());
+  QVERIFY(noticeItem->text(0).contains(QStringLiteral("1")));
+  QCOMPARE(noticeItem->flags(), Qt::ItemFlags(Qt::ItemIsEnabled));
 }
 
 } // namespace tests

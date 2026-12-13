@@ -452,11 +452,13 @@ void CoreConfig::initDefaults() {
 const QJsonArray &CoreConfig::defaultUnitedEntryAliases() {
   // Config defaults are constructed before translators load. Translate at display time.
   static const QJsonArray c_aliases = []() {
-    auto makeAlias = [](const QString &p_name, const QString &p_desc, const QString &p_value) {
+    auto makeAlias = [](const QString &p_name, const QString &p_desc, const QString &p_value,
+                        bool p_listAll = false) {
       QJsonObject obj;
       obj[QStringLiteral("name")] = p_name;
       obj[QStringLiteral("description")] = p_desc;
       obj[QStringLiteral("value")] = p_value;
+      obj[QStringLiteral("list_all")] = p_listAll;
       return obj;
     };
     QJsonArray aliases;
@@ -489,7 +491,7 @@ const QJsonArray &CoreConfig::defaultUnitedEntryAliases() {
         makeAlias(QStringLiteral("f"),
                   QStringLiteral(QT_TRANSLATE_NOOP("vnotex::UnitedEntryAlias",
                                                    "Search for files by name in current folder")),
-                  QStringLiteral("find --scope folder --object name")));
+                  QStringLiteral("find --scope folder --object name"), true));
     aliases.append(
         makeAlias(QStringLiteral("t"),
                   QStringLiteral(QT_TRANSLATE_NOOP("vnotex::UnitedEntryAlias",

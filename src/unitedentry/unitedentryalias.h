@@ -15,11 +15,13 @@ class UnitedEntryAlias : public IUnitedEntry {
   Q_OBJECT
 public:
   UnitedEntryAlias(const QString &p_name, const QString &p_description, const QString &p_value,
-                   UnitedEntryMgr *p_mgr, QObject *p_parent = nullptr);
+                   UnitedEntryMgr *p_mgr, QObject *p_parent = nullptr, bool p_listAll = false);
 
   UnitedEntryAlias(const QJsonObject &p_obj, UnitedEntryMgr *p_mgr, QObject *p_parent = nullptr);
 
   QJsonObject toJson() const;
+
+  bool listAll() const;
 
   QString description() const Q_DECL_OVERRIDE;
 
@@ -48,6 +50,8 @@ private:
   UnitedEntryHelper::UserEntry m_alias;
 
   IUnitedEntry *m_realEntry = nullptr;
+
+  bool m_listAll = false;
 };
 } // namespace vnotex
 
