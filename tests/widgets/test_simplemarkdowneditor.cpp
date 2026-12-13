@@ -928,6 +928,28 @@ private slots:
     QVERIFY(!editor.isModified());
   }
 
+  void toolbarHasSeparatorAfterCheckedTodoList() {
+    ThemeService theme(m_themeConfig);
+    ServiceLocator services;
+    services.registerService(&theme);
+    services.registerService(m_config.get());
+    SimpleMarkdownEditor editor(services);
+    auto *toolBar = editor.findChild<QToolBar *>();
+    QVERIFY(toolBar != nullptr);
+    const QList<QAction *> actions = toolBar->actions();
+    int checkedTodoIdx = -1;
+    for (int i = 0; i < actions.size(); ++i) {
+      if (actions[i]->property("iconName").toString() ==
+          QStringLiteral("type_checked_todo_list_editor.svg")) {
+        checkedTodoIdx = i;
+        break;
+      }
+    }
+    QVERIFY(checkedTodoIdx >= 0);
+    QVERIFY(checkedTodoIdx + 1 < actions.size());
+    QVERIFY(actions[checkedTodoIdx + 1]->isSeparator());
+  }
+
 private:
   VxCoreContextHandle m_context = nullptr;
   std::unique_ptr<QTemporaryDir> m_directory;

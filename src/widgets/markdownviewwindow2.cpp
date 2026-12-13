@@ -825,10 +825,18 @@ void MarkdownViewWindow2::setupToolBar() {
   addAction(toolBar, ViewWindowToolBarHelper2::TypeItalic);
   addAction(toolBar, ViewWindowToolBarHelper2::TypeStrikethrough);
   addAction(toolBar, ViewWindowToolBarHelper2::TypeMark);
+  auto *markSeparator = toolBar->addSeparator();
+  markSeparator->setVisible(false);
+  connect(this, &ViewWindow2::modeChanged, this,
+          [markSeparator, this]() { markSeparator->setVisible(m_mode == ViewWindowMode::Edit); });
   addAction(toolBar, ViewWindowToolBarHelper2::TypeUnorderedList);
   addAction(toolBar, ViewWindowToolBarHelper2::TypeOrderedList);
   addAction(toolBar, ViewWindowToolBarHelper2::TypeTodoList);
   addAction(toolBar, ViewWindowToolBarHelper2::TypeCheckedTodoList);
+  auto *listSeparator = toolBar->addSeparator();
+  listSeparator->setVisible(false);
+  connect(this, &ViewWindow2::modeChanged, this,
+          [listSeparator, this]() { listSeparator->setVisible(m_mode == ViewWindowMode::Edit); });
   addAction(toolBar, ViewWindowToolBarHelper2::TypeCode);
   addAction(toolBar, ViewWindowToolBarHelper2::TypeCodeBlock);
   addAction(toolBar, ViewWindowToolBarHelper2::TypeMath);

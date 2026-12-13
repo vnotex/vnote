@@ -262,10 +262,12 @@ void SimpleMarkdownEditor::setupToolBar() {
   addTypeAction(Helper::TypeItalic, vte::TypeAction::TypeItalic);
   addTypeAction(Helper::TypeStrikethrough, vte::TypeAction::TypeStrikethrough);
   addTypeAction(Helper::TypeMark, vte::TypeAction::TypeMark);
+  m_toolBar->addSeparator();
   addTypeAction(Helper::TypeUnorderedList, vte::TypeAction::TypeUnorderedList);
   addTypeAction(Helper::TypeOrderedList, vte::TypeAction::TypeOrderedList);
   addTypeAction(Helper::TypeTodoList, vte::TypeAction::TypeTodoList, false);
   addTypeAction(Helper::TypeCheckedTodoList, vte::TypeAction::TypeTodoList, true);
+  m_toolBar->addSeparator();
   addTypeAction(Helper::TypeCode, vte::TypeAction::TypeCode);
   addTypeAction(Helper::TypeCodeBlock, vte::TypeAction::TypeCodeBlock);
   addTypeAction(Helper::TypeQuote, vte::TypeAction::TypeQuote);
