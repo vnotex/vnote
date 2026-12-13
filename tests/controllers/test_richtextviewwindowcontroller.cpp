@@ -76,9 +76,11 @@ void TestRichTextViewWindowController::testBuildConfigAndZoomPersistence() {
   editorConfig.setInputMode(EditorConfig::InputMode::ViMode);
   QVERIFY(controller.checkAndUpdateConfigRevision());
   const auto cfg = RichTextViewWindowController::buildRichTextEditorConfigFromContent(
-      editorConfig, editorConfig.getTextEditorConfig(), QString(), 720);
+      editorConfig, editorConfig.getTextEditorConfig(), QString(), QStringLiteral("Breeze Dark"),
+      720);
   QVERIFY(cfg != nullptr);
   QCOMPARE(cfg->m_inputMode, vte::InputMode::ViMode);
+  QCOMPARE(cfg->m_syntaxTheme, QStringLiteral("Breeze Dark"));
   QCOMPARE(cfg->m_maxContentWidth, 720);
   QCOMPARE(controller.persistZoomDelta(2), 2);
   QCOMPARE(configMgr.getSessionConfig().getRichTextEditorZoomDelta(), 2);

@@ -65,12 +65,12 @@ void RichTextViewWindow::setupUI() {
 
   auto *themeService = getServices().get<ThemeService>();
   const auto themeContent = themeService->fetchTextEditorStyle();
+  const auto syntaxTheme = themeService->getEditorHighlightTheme();
 
   m_editor = new RichTextEditor(
       RichTextViewWindowController::buildRichTextEditorConfigFromContent(
-          editorConfig, textEditorConfig, themeContent, getEditorMaxContentWidth()),
+          editorConfig, textEditorConfig, themeContent, syntaxTheme, getEditorMaxContentWidth()),
       this);
-  setCentralWidget(m_editor);
 
   m_editor->setApplySnippetShortcut(editorConfig.getShortcut(EditorConfig::Shortcut::ApplySnippet));
   updateEditorFromConfig();
@@ -583,11 +583,12 @@ void RichTextViewWindow::handleEditorConfigChange() {
     auto *configMgr = getServices().get<ConfigMgr2>();
     const auto &editorConfig = configMgr->getEditorConfig();
     const auto &textEditorConfig = editorConfig.getTextEditorConfig();
-    const auto themeContent = getServices().get<ThemeService>()->fetchTextEditorStyle();
+    auto *themeService = getServices().get<ThemeService>();
+    const auto themeContent = themeService->fetchTextEditorStyle();
+    const auto syntaxTheme = themeService->getEditorHighlightTheme();
 
     auto config = RichTextViewWindowController::buildRichTextEditorConfigFromContent(
-        editorConfig, textEditorConfig, themeContent, getEditorMaxContentWidth());
-
+        editorConfig, textEditorConfig, themeContent, syntaxTheme, getEditorMaxContentWidth());
     const bool old = m_propagateEditorToBuffer;
     m_propagateEditorToBuffer = false;
     m_editor->setConfig(config);
@@ -612,11 +613,12 @@ void RichTextViewWindow::handleThemeChanged() {
   auto *configMgr = getServices().get<ConfigMgr2>();
   const auto &editorConfig = configMgr->getEditorConfig();
   const auto &textEditorConfig = editorConfig.getTextEditorConfig();
-  const auto themeContent = getServices().get<ThemeService>()->fetchTextEditorStyle();
+  auto *themeService = getServices().get<ThemeService>();
+  const auto themeContent = themeService->fetchTextEditorStyle();
+  const auto syntaxTheme = themeService->getEditorHighlightTheme();
 
   auto config = RichTextViewWindowController::buildRichTextEditorConfigFromContent(
-      editorConfig, textEditorConfig, themeContent, getEditorMaxContentWidth());
-
+      editorConfig, textEditorConfig, themeContent, syntaxTheme, getEditorMaxContentWidth());
   const bool old = m_propagateEditorToBuffer;
   m_propagateEditorToBuffer = false;
   m_editor->setConfig(config);

@@ -64,11 +64,10 @@ public:
 
   // ============ Config Building ============
 
-  static QSharedPointer<vte::RichTextEditorConfig>
-  buildRichTextEditorConfigFromContent(const EditorConfig &p_editorConfig,
-                                       const TextEditorConfig &p_textConfig,
-                                       const QString &p_themeContent, int p_maxContentWidth = 0);
-
+  static QSharedPointer<vte::RichTextEditorConfig> buildRichTextEditorConfigFromContent(
+      const EditorConfig &p_editorConfig, const TextEditorConfig &p_textConfig,
+      const QString &p_themeContent, const QString &p_syntaxTheme = QString(),
+      int p_maxContentWidth = 0);
   EditorConfigSnapshot currentEditorConfig() const;
 
   // ============ Buffer State & UTF-8 Enforcement ============

@@ -165,14 +165,14 @@ bool RichTextViewWindowController::checkAndUpdateConfigRevision() {
 QSharedPointer<vte::RichTextEditorConfig>
 RichTextViewWindowController::buildRichTextEditorConfigFromContent(
     const EditorConfig &p_editorConfig, const TextEditorConfig &p_textConfig,
-    const QString &p_themeContent, int p_maxContentWidth) {
+    const QString &p_themeContent, const QString &p_syntaxTheme, int p_maxContentWidth) {
   auto config = QSharedPointer<vte::RichTextEditorConfig>::create();
 
   config->m_viConfig = p_editorConfig.getViConfig();
   if (!p_themeContent.isEmpty()) {
     config->m_theme = EditorThemeCache::themeFromContent(p_themeContent);
   }
-
+  config->m_syntaxTheme = p_syntaxTheme;
   switch (p_editorConfig.getInputMode()) {
   case EditorConfig::InputMode::ViMode:
     config->m_inputMode = vte::InputMode::ViMode;
