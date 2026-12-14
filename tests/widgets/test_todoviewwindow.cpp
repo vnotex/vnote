@@ -894,6 +894,7 @@ private slots:
   void taskMenuNavigationRejectsStaleOwner();
   void taskMenuGesturesRejectStaleOwner();
   void taskMenuDuplicate();
+  void taskMenuCopyTitle();
   void taskMenuAndListShortcuts();
   void taskShortcutsStayScoped();
   void nativeListActions();
@@ -3236,6 +3237,8 @@ void TestTodoViewWindow::taskMenuMoveOwnershipAndAdmission() {
     auto *action = control<QAction>(menu, name);
     QVERIFY(action && !action->isEnabled());
   }
+  auto *copyTitle = control<QAction>(menu, "todoCopyTaskTitleAction");
+  QVERIFY(copyTitle && copyTitle->isEnabled());
   QCOMPARE(window->getLatestContent().toUtf8(), source);
   menu->close();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
@@ -3332,7 +3335,8 @@ void TestTodoViewWindow::taskMenuGoToList() {
                                 QStringLiteral("Due Today"), QStringLiteral("Due Tomorrow"),
                                 QStringLiteral("Due Next Week"), QStringLiteral("Pick a Date"),
                                 QStringLiteral("Go to List"), QStringLiteral("Move Task to..."),
-                                QStringLiteral("Duplicate"), QStringLiteral("Delete Task")}));
+                                QStringLiteral("Duplicate"), QStringLiteral("Copy Task Title"),
+                                QStringLiteral("Delete Task")}));
   const auto actions = menu->actions();
   QCOMPARE(actions.at(actions.indexOf(goToList) + 1), control<QAction>(menu, "todoMoveTaskAction"));
   if (completed)
@@ -3567,6 +3571,60 @@ void TestTodoViewWindow::taskMenuDuplicate() {
 
   window->undo();
   QCOMPARE(window->getLatestContent().toUtf8(), source);
+}
+
+void TestTodoViewWindow::taskMenuCopyTitle() {
+  createArea();
+  const QByteArray source = "<!-- todo: {\"version\":1} -->\n\n"
+                            "## Work\n<!-- todo-list: {\"id\":\"work\"} -->\n\n"
+                            "- [ ] Ship [v1] & celebrate\n"
+                            "  <!-- todo-item: {\"id\":\"alpha\"} -->\n\n"
+                            "- [ ]\n"
+                            "  <!-- todo-item: {\"id\":\"empty\"} -->\n";
+  QVERIFY(openNote(QStringLiteral("task-menu-copy-title.todo"), source).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  auto *controller = window->getController();
+  QSignalSpy messages(window->getTodoEditor(), &TodoEditor::messageRequested);
+
+  QApplication::clipboard()->setText(QStringLiteral("sentinel"));
+  QVERIFY(chooseTaskMenu(window, QStringLiteral("id:alpha"), "todoCopyTaskTitleAction"));
+  QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("Ship [v1] & celebrate"));
+  QCOMPARE(messages.count(), 1);
+  QCOMPARE(messages.last().first().toString(), QStringLiteral("Copied task title"));
+  QCOMPARE(window->getLatestContent().toUtf8(), source);
+  QVERIFY(!window->isModified());
+  QVERIFY(!window->getSourceDocument()->isUndoAvailable());
+
+  // Empty-title task disables Copy Task Title.
+  QPointer<QMenu> menu = openTaskMenu(window, QStringLiteral("id:empty"));
+  QVERIFY(menu);
+  auto *copyAction = control<QAction>(menu, "todoCopyTaskTitleAction");
+  QVERIFY(copyAction && !copyAction->isEnabled());
+  menu->close();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  // Read-only mode keeps Copy Task Title enabled and functional.
+  window->setMode(ViewWindowMode::Read);
+  QApplication::clipboard()->setText(QStringLiteral("read-sentinel"));
+  QVERIFY(chooseTaskMenu(window, QStringLiteral("id:alpha"), "todoCopyTaskTitleAction"));
+  QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("Ship [v1] & celebrate"));
+  QCOMPARE(window->getLatestContent().toUtf8(), source);
+  QVERIFY(!window->isModified());
+
+  // Stale owner transition rejects Copy Task Title without touching clipboard.
+  QApplication::clipboard()->setText(QStringLiteral("stale-sentinel"));
+  menu = openTaskMenu(window, QStringLiteral("id:alpha"));
+  QVERIFY(menu);
+  QPointer<QAction> staleAction = control<QAction>(menu, "todoCopyTaskTitleAction");
+  QVERIFY(staleAction && staleAction->isEnabled());
+  controller->setSelectedItemKey(QStringLiteral("id:empty"));
+  if (staleAction)
+    staleAction->trigger();
+  QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("stale-sentinel"));
+  if (menu)
+    menu->close();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 void TestTodoViewWindow::taskMenuAndListShortcuts() {

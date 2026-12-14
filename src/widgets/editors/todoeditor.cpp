@@ -2863,6 +2863,18 @@ void TodoEditor::duplicateTask(const QString &p_key) {
   }
 }
 
+void TodoEditor::copyTaskTitle(const QString &p_key) {
+  if (!m_controller || !m_controller->getDocument().isValid()) {
+    return;
+  }
+  const auto *item = m_controller->getDocument().findItem(p_key);
+  if (!item || item->m_fields.m_title.isEmpty()) {
+    return;
+  }
+  ClipboardUtils::setTextToClipboard(item->m_fields.m_title);
+  emit messageRequested(tr("Copied task title"));
+}
+
 void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPosition) {
   const auto *list = m_controller ? m_controller->getDocument().findList(p_key) : nullptr;
   const auto *group = list ? m_controller->getDocument().groupForList(*list) : nullptr;
@@ -3138,6 +3150,7 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
   bool myDay = false;
   bool important = false;
   bool completed = false;
+  bool hasTitle = false;
   QString ownerKey;
   {
     const auto *item = selectedItem();
@@ -3148,6 +3161,7 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
     important = item->m_fields.m_important;
     completed = item->m_fields.m_checked;
     ownerKey = item->m_listKey;
+    hasTitle = !item->m_fields.m_title.isEmpty();
   }
   auto *menu = named(new QMenu(this), "todoTaskMenu", tr("Task actions"));
   menu->setAttribute(Qt::WA_DeleteOnClose);
@@ -3266,6 +3280,14 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
   destinations->menuAction()->setEnabled(canMutate() && !destinations->isEmpty());
   add(menu, icon(QStringLiteral("copy_path.svg")), tr("Duplicate"), "todoDuplicateTaskAction",
       [this, p_key]() { duplicateTask(p_key); });
+  auto *copyTitle = menu->addAction(icon(QStringLiteral("copy_path.svg")), tr("Copy Task Title"));
+  copyTitle->setObjectName(QStringLiteral("todoCopyTaskTitleAction"));
+  copyTitle->setEnabled(hasTitle);
+  connect(copyTitle, &QAction::triggered, this, [this, token, p_key]() {
+    if (acceptsNavigation(token)) {
+      copyTaskTitle(p_key);
+    }
+  });
   menu->addSeparator();
   const auto deleteIcon = IconUtils::fetchIcon(
       theme->getIconFile(QStringLiteral("delete.svg")),
