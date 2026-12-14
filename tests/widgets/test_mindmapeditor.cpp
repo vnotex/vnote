@@ -3748,7 +3748,7 @@ void TestMindMapEditor::nodeContextMenuCopyTreeAsMarkdown() {
     "orphanIds": ["o-root"],
     "nodes": [
       {"id": "root", "topic": "Root Topic", "children": ["n-branch", "n-other"]},
-      {"id": "n-branch", "topic": "Branch Topic", "tags": ["plan"], "note": "Branch note", "children": ["n-leaf"]},
+      {"id": "n-branch", "topic": "Branch & Topic", "tags": ["old-plan"], "note": "Branch note.", "children": ["n-leaf"]},
       {"id": "n-leaf", "topic": "Leaf Topic"},
       {"id": "n-other", "topic": "Other Sibling"},
       {"id": "o-root", "topic": "Orphan Root", "children": ["o-child"]},
@@ -3781,7 +3781,7 @@ void TestMindMapEditor::nodeContextMenuCopyTreeAsMarkdown() {
     QVERIFY(editor.focusNode(QStringLiteral("n-branch")));
     QCoreApplication::processEvents();
 
-    const QPoint pt = nodeLabelPoint(view, QStringLiteral("Branch Topic"));
+    const QPoint pt = nodeLabelPoint(view, QStringLiteral("Branch & Topic"));
     QVERIFY(view->viewport()->rect().contains(pt));
     QApplication::clipboard()->clear();
     bool foundAction = false;
@@ -3798,13 +3798,15 @@ void TestMindMapEditor::nodeContextMenuCopyTreeAsMarkdown() {
     QVERIFY(foundAction);
 
     const QString copied = QApplication::clipboard()->text();
-    QVERIFY2(copied.startsWith(QStringLiteral("# <a id=\"m3-node-")), qPrintable(copied));
-    QVERIFY2(copied.contains(QStringLiteral("Branch Topic")), qPrintable(copied));
-    QVERIFY2(copied.contains(QStringLiteral("## <a id=\"m3-node-")), qPrintable(copied));
-    QVERIFY2(copied.contains(QStringLiteral("Leaf Topic")), qPrintable(copied));
-    QVERIFY2(copied.contains(QStringLiteral("\\#plan")), qPrintable(copied));
-    QVERIFY2(copied.contains(QStringLiteral("Branch note")), qPrintable(copied));
-    QVERIFY2(copied.contains(QStringLiteral("Internal Link")), qPrintable(copied));
+    QVERIFY2(copied.startsWith(QStringLiteral("# Branch & Topic\n\n")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("## Leaf Topic\n")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("#old-plan\n\n")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("Branch note.\n\n")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("↗ Leaf Topic (Internal Link)\n\n")),
+             qPrintable(copied));
+    QVERIFY2(!copied.contains(QStringLiteral("<a id=")), qPrintable(copied));
+    QVERIFY2(!copied.contains(QStringLiteral("\\#")), qPrintable(copied));
+    QVERIFY2(!copied.contains(QStringLiteral("&amp;")), qPrintable(copied));
     QVERIFY2(!copied.contains(QStringLiteral("Root Topic")), qPrintable(copied));
     QVERIFY2(!copied.contains(QStringLiteral("Other Sibling")), qPrintable(copied));
     QVERIFY2(!copied.contains(QStringLiteral("External Link")), qPrintable(copied));
@@ -3813,11 +3815,10 @@ void TestMindMapEditor::nodeContextMenuCopyTreeAsMarkdown() {
   // Orphan subtree projection and pure static helper edge cases.
   const QString orphanMd =
       MindMapViewWindowController::subtreeToMarkdown(content, QStringLiteral("o-root"));
-  QVERIFY2(orphanMd.contains(QStringLiteral("Orphan Root")), qPrintable(orphanMd));
-  QVERIFY2(orphanMd.contains(QStringLiteral("## <a id=\"m3-node-")), qPrintable(orphanMd));
-  QVERIFY2(orphanMd.contains(QStringLiteral("Orphan Child")), qPrintable(orphanMd));
+  QVERIFY2(orphanMd.startsWith(QStringLiteral("# Orphan Root\n\n")), qPrintable(orphanMd));
+  QVERIFY2(orphanMd.contains(QStringLiteral("## Orphan Child\n")), qPrintable(orphanMd));
+  QVERIFY2(!orphanMd.contains(QStringLiteral("<a id=")), qPrintable(orphanMd));
   QVERIFY2(!orphanMd.contains(QStringLiteral("Root Topic")), qPrintable(orphanMd));
-
   QVERIFY(MindMapViewWindowController::subtreeToMarkdown(QByteArray(), QStringLiteral("root"))
               .isEmpty());
   QVERIFY(MindMapViewWindowController::subtreeToMarkdown(content, QString()).isEmpty());
