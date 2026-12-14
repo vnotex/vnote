@@ -137,6 +137,15 @@ public:
 
   bool isDetached() const { return m_detached; }
 
+  void setPinned(bool p_pinned) {
+    if (m_pinned != p_pinned) {
+      m_pinned = p_pinned;
+      emit pinnedChanged(p_pinned);
+    }
+  }
+
+  bool isPinned() const { return m_pinned; }
+
   // Get the display icon for the tab (e.g., file type icon).
   virtual QIcon getIcon() const;
 
@@ -371,6 +380,8 @@ signals:
 
   // The destination split's hosting policy is ready before the view is shown.
   void detachedChanged(bool p_detached);
+
+  void pinnedChanged(bool p_pinned);
 
   // Synchronous handoff: release the host binding before the panel or capability changes.
   // The old panel accessor remains valid while this signal is emitted.
@@ -867,6 +878,7 @@ private:
   FindInfo m_findInfo;
 
   bool m_detached = false;
+  bool m_pinned = false;
 
   // Per-window AutoReload flag — automatically reload on external change without dialog.
   bool m_autoReload = false;

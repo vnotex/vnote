@@ -217,6 +217,9 @@ public:
   // @p_mode: which tabs to close (All, Others, ToTheLeft, ToTheRight).
   void closeTabs(const QString &p_workspaceId, int p_referenceTabIndex, CloseTabMode p_mode);
 
+  // Pin or unpin a view window tab in p_workspaceId and persist its state.
+  void setViewWindowPinned(const QString &p_workspaceId, ID p_windowId, bool p_pinned);
+
   // Reopen the most recently closed file tab.
   // Pops the top entry from the closed-tab stack and opens it via BufferService.
   // Does nothing if the stack is empty.

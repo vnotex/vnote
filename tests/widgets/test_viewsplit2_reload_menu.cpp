@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QFile>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPointingDevice>
 #include <QProxyStyle>
@@ -114,6 +115,8 @@ private slots:
   void testTabWheelScrolling_data();
   void testTabWheelScrolling();
   void testTabWheelAccumulation();
+  void testPinTabContextMenuAndButton();
+  void testPinTabOrderingDragAndCloseProtection();
 
 private:
   vnotex::Buffer2 openBuffer(const QString &p_relativePath);
@@ -612,6 +615,268 @@ void TestViewSplit2ReloadMenu::testTabWheelAccumulation() {
   QCOMPARE(bar->tabRect(0), fitting);
   QCOMPARE(bar->currentIndex(), 0);
   QCOMPARE(selection.count(), 0);
+}
+
+void TestViewSplit2ReloadMenu::testPinTabContextMenuAndButton() {
+  class CloseSideProxyStyle : public QProxyStyle {
+  public:
+    explicit CloseSideProxyStyle(QTabBar::ButtonPosition p_side) : m_side(p_side) {}
+    int styleHint(StyleHint p_hint, const QStyleOption *p_opt, const QWidget *p_widget,
+                  QStyleHintReturn *p_ret) const override {
+      if (p_hint == SH_TabBar_CloseButtonPosition) {
+        return static_cast<int>(m_side);
+      }
+      return QProxyStyle::styleHint(p_hint, p_opt, p_widget, p_ret);
+    }
+
+  private:
+    QTabBar::ButtonPosition m_side;
+  };
+
+  for (const auto closeSide : {QTabBar::RightSide, QTabBar::LeftSide}) {
+    const auto pinSide = closeSide == QTabBar::RightSide ? QTabBar::LeftSide : QTabBar::RightSide;
+
+    ViewSplit2 split(m_services, QStringLiteral("pin-ui-test"));
+    CloseSideProxyStyle proxyStyle(closeSide);
+    split.setStyle(&proxyStyle);
+    split.tabBar()->setStyle(&proxyStyle);
+
+    const QString suffix =
+        closeSide == QTabBar::RightSide ? QStringLiteral("r") : QStringLiteral("l");
+    const QString fileA = QStringLiteral("pin_a_%1.md").arg(suffix);
+    const QString fileB = QStringLiteral("pin_b_%1.md").arg(suffix);
+    m_notebookService->createFile(m_notebookId, QString(), fileA);
+    m_notebookService->createFile(m_notebookId, QString(), fileB);
+    auto *w0 = new TestViewWindow2(m_services, openBuffer(fileA));
+    auto *w1 = new TestViewWindow2(m_services, openBuffer(fileB));
+    split.addViewWindow(w0);
+    split.addViewWindow(w1);
+    split.resize(640, 320);
+    split.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&split));
+
+    QSignalSpy pinSpy(&split, &ViewSplit2::viewWindowPinRequested);
+
+    // Trigger "Pin Tab" from the context menu on tab 1.
+    QTimer menuTimer;
+    menuTimer.setSingleShot(true);
+    bool sawPinAction = false;
+    bool closeTabEnabledWhenUnpinned = false;
+    connect(&menuTimer, &QTimer::timeout, &split, [&]() {
+      for (auto *widget : QApplication::topLevelWidgets()) {
+        auto *menu = qobject_cast<QMenu *>(widget);
+        if (!menu || !menu->isVisible()) {
+          continue;
+        }
+        for (auto *act : menu->actions()) {
+          const QString text = act->text().remove(QLatin1Char('&'));
+          if (text == QLatin1String("Pin Tab")) {
+            sawPinAction = true;
+            act->trigger();
+          } else if (text == QLatin1String("Close Tab") ||
+                     text.startsWith(QLatin1String("Close Tab\t"))) {
+            closeTabEnabledWhenUnpinned = act->isEnabled();
+          }
+        }
+        menu->close();
+        break;
+      }
+    });
+    menuTimer.start(20);
+    emit split.tabBar()->customContextMenuRequested(split.tabBar()->tabRect(1).center());
+    QVERIFY(sawPinAction);
+    QVERIFY(closeTabEnabledWhenUnpinned);
+    QCOMPARE(pinSpy.count(), 1);
+    QCOMPARE(pinSpy.at(0).at(1).value<ViewWindow2 *>(), w1);
+    QCOMPARE(pinSpy.at(0).at(2).toBool(), true);
+
+    // Apply pin: w1 moves to index 0, native close button hidden, pin button shown on opposite
+    // side.
+    split.setViewWindowPinned(w1, true);
+    QCOMPARE(split.indexOf(w1), 0);
+    QVERIFY(w1->isPinned());
+    auto *closeBtn = split.tabBar()->tabButton(0, closeSide);
+    QVERIFY(closeBtn);
+    QVERIFY(!closeBtn->isVisible());
+    QCOMPARE(closeBtn->width(), 0);
+    auto *pinBtn = qobject_cast<QToolButton *>(split.tabBar()->tabButton(0, pinSide));
+    QVERIFY(pinBtn);
+    QCOMPARE(pinBtn->toolTip(), QStringLiteral("Unpin Tab"));
+    const QPointer<QToolButton> firstPinBtn(pinBtn);
+
+    // Context menu on pinned tab 0 shows "Unpin Tab", disables "Close Tab" and "Close Tabs To The
+    // Left", and enables "Close Tabs To The Right" (because w0 at index 1 is unpinned).
+    bool sawUnpinAction = false;
+    bool closeTabEnabledWhenPinned = true;
+    bool closeLeftEnabled = true;
+    bool closeRightEnabled = false;
+    QTimer pinnedMenuTimer;
+    pinnedMenuTimer.setSingleShot(true);
+    connect(&pinnedMenuTimer, &QTimer::timeout, &split, [&]() {
+      for (auto *widget : QApplication::topLevelWidgets()) {
+        auto *menu = qobject_cast<QMenu *>(widget);
+        if (!menu || !menu->isVisible()) {
+          continue;
+        }
+        for (auto *act : menu->actions()) {
+          const QString text = act->text().remove(QLatin1Char('&'));
+          if (text == QLatin1String("Unpin Tab")) {
+            sawUnpinAction = true;
+          } else if (text.startsWith(QLatin1String("Close Tab\t")) ||
+                     text == QLatin1String("Close Tab")) {
+            closeTabEnabledWhenPinned = act->isEnabled();
+          } else if (text.startsWith(QLatin1String("Close Tabs To The Left"))) {
+            closeLeftEnabled = act->isEnabled();
+          } else if (text.startsWith(QLatin1String("Close Tabs To The Right"))) {
+            closeRightEnabled = act->isEnabled();
+          }
+        }
+        menu->close();
+        break;
+      }
+    });
+    pinnedMenuTimer.start(20);
+    emit split.tabBar()->customContextMenuRequested(split.tabBar()->tabRect(0).center());
+    QVERIFY(sawUnpinAction);
+    QVERIFY(!closeTabEnabledWhenPinned);
+    QVERIFY(!closeLeftEnabled);
+    QVERIFY(closeRightEnabled);
+
+    // Clicking the pin button requests unpin.
+    pinSpy.clear();
+    pinBtn->click();
+    QCOMPARE(pinSpy.count(), 1);
+    QCOMPARE(pinSpy.at(0).at(1).value<ViewWindow2 *>(), w1);
+    QCOMPARE(pinSpy.at(0).at(2).toBool(), false);
+
+    // Unpin destroys the custom pin button (no leak) and restores the native close button.
+    split.setViewWindowPinned(w1, false);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(firstPinBtn.isNull());
+    QVERIFY(!split.tabBar()->tabButton(split.indexOf(w1), pinSide));
+    QVERIFY(closeBtn->isVisible());
+    QVERIFY(closeBtn->width() > 0);
+
+    // Repeated pin/unpin cycle still works cleanly without leaking buttons.
+    split.setViewWindowPinned(w1, true);
+    QPointer<QToolButton> secondPinBtn(
+        qobject_cast<QToolButton *>(split.tabBar()->tabButton(split.indexOf(w1), pinSide)));
+    QVERIFY(secondPinBtn);
+    split.setViewWindowPinned(w1, false);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(secondPinBtn.isNull());
+  }
+}
+
+void TestViewSplit2ReloadMenu::testPinTabOrderingDragAndCloseProtection() {
+  ViewSplit2 split(m_services, QStringLiteral("pin-order-test"));
+  for (int i = 0; i < 4; ++i) {
+    m_notebookService->createFile(m_notebookId, QString(), QStringLiteral("ord_%1.md").arg(i));
+  }
+  auto *w0 = new TestViewWindow2(m_services, openBuffer(QStringLiteral("ord_0.md")));
+  auto *w1 = new TestViewWindow2(m_services, openBuffer(QStringLiteral("ord_1.md")));
+  auto *w2 = new TestViewWindow2(m_services, openBuffer(QStringLiteral("ord_2.md")));
+  auto *w3 = new TestViewWindow2(m_services, openBuffer(QStringLiteral("ord_3.md")));
+  split.addViewWindow(w0);
+  split.addViewWindow(w1);
+  split.addViewWindow(w2);
+  split.addViewWindow(w3);
+  split.resize(640, 320);
+  split.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&split));
+
+  // Pin w2 then w3 -> order becomes [w2, w3, w0, w1].
+  split.setViewWindowPinned(w2, true);
+  split.setViewWindowPinned(w3, true);
+  QCOMPARE(split.pinnedTabCount(), 2);
+  QCOMPARE(split.indexOf(w2), 0);
+  QCOMPARE(split.indexOf(w3), 1);
+  QCOMPARE(split.indexOf(w0), 2);
+  QCOMPARE(split.indexOf(w1), 3);
+
+  // Programmatic boundary-crossing moveTab normalizes immediately in both directions.
+  split.tabBar()->moveTab(0, 3); // Pinned w2 moved into unpinned region -> snaps to index 1.
+  QCOMPARE(split.indexOf(w3), 0);
+  QCOMPARE(split.indexOf(w2), 1);
+  QCOMPARE(split.indexOf(w0), 2);
+  QCOMPARE(split.indexOf(w1), 3);
+
+  split.tabBar()->moveTab(3, 0); // Unpinned w1 moved into pinned region -> snaps to index 2.
+  QCOMPARE(split.indexOf(w3), 0);
+  QCOMPARE(split.indexOf(w2), 1);
+  QCOMPARE(split.indexOf(w1), 2);
+  QCOMPARE(split.indexOf(w0), 3);
+
+  // Simulated mouse drag crossing boundary defers normalization until after release
+  // (including release outside the tab strip), preserves selection, and emits final order once.
+  split.setCurrentViewWindow(w2);
+  QSignalSpy orderSpy(&split, &ViewSplit2::bufferOrderChanged);
+  auto *bar = split.tabBar();
+  const QPoint pressPos = bar->tabRect(1).center();
+  QMouseEvent pressEvt(QEvent::MouseButtonPress, pressPos, bar->mapToGlobal(pressPos),
+                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(bar, &pressEvt);
+  bar->moveTab(1, 3);
+  QCOMPARE(orderSpy.count(), 0); // Deferred while drag is active.
+  const QPoint outsidePos(-50, -50);
+  QMouseEvent releaseEvt(QEvent::MouseButtonRelease, outsidePos, bar->mapToGlobal(outsidePos),
+                         Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(bar, &releaseEvt);
+  QTRY_COMPARE(orderSpy.count(), 1);
+  QCOMPARE(split.indexOf(w3), 0);
+  QCOMPARE(split.indexOf(w2), 1);
+  QCOMPARE(split.getCurrentViewWindow(), w2);
+
+  // Subsequent drag inside pinned group still works cleanly.
+  orderSpy.clear();
+  QMouseEvent pressEvt2(QEvent::MouseButtonPress, bar->tabRect(0).center(),
+                        bar->mapToGlobal(bar->tabRect(0).center()), Qt::LeftButton, Qt::LeftButton,
+                        Qt::NoModifier);
+  QCoreApplication::sendEvent(bar, &pressEvt2);
+  bar->moveTab(0, 1);
+  QMouseEvent releaseEvt2(QEvent::MouseButtonRelease, bar->tabRect(1).center(),
+                          bar->mapToGlobal(bar->tabRect(1).center()), Qt::LeftButton, Qt::NoButton,
+                          Qt::NoModifier);
+  QCoreApplication::sendEvent(bar, &releaseEvt2);
+  QTRY_COMPARE(orderSpy.count(), 1);
+  QCOMPARE(split.indexOf(w2), 0);
+  QCOMPARE(split.indexOf(w3), 1);
+
+  // Close protection: middle-click, double-click, and tabCloseRequested ignore pinned tabs.
+  QSignalSpy closeSpy(&split, &ViewSplit2::viewWindowCloseRequested);
+  const QPoint pinnedCenter = bar->tabRect(0).center();
+  QMouseEvent midEvt(QEvent::MouseButtonRelease, pinnedCenter, bar->mapToGlobal(pinnedCenter),
+                     Qt::MiddleButton, Qt::NoButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(bar, &midEvt);
+  QMouseEvent dblEvt(QEvent::MouseButtonDblClick, pinnedCenter, bar->mapToGlobal(pinnedCenter),
+                     Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(bar, &dblEvt);
+  emit split.tabCloseRequested(0);
+  QCOMPARE(closeSpy.count(), 0);
+
+  // Unpinned tab still emits viewWindowCloseRequested on middle-click.
+  const QPoint unpinnedCenter = bar->tabRect(2).center();
+  QMouseEvent midUnpinned(QEvent::MouseButtonRelease, unpinnedCenter,
+                          bar->mapToGlobal(unpinnedCenter), Qt::MiddleButton, Qt::NoButton,
+                          Qt::NoModifier);
+  QCoreApplication::sendEvent(bar, &midUnpinned);
+  QCOMPARE(closeSpy.count(), 1);
+  QCOMPARE(closeSpy.at(0).at(0).value<ViewWindow2 *>(), w1);
+
+  // Unpinning w2 moves it to index 1 (start of unpinned group).
+  split.setViewWindowPinned(w2, false);
+  QCOMPARE(split.pinnedTabCount(), 1);
+  QCOMPARE(split.indexOf(w3), 0);
+  QCOMPARE(split.indexOf(w2), 1);
+
+  // Detached split clears pinned state on addViewWindow.
+  ViewSplit2 detachedSplit(m_services, QStringLiteral("pin-detached-test"), nullptr, true);
+  split.takeViewWindow(w3);
+  QVERIFY(w3->isPinned());
+  detachedSplit.addViewWindow(w3);
+  QVERIFY(!w3->isPinned());
+  detachedSplit.setViewWindowPinned(w3, true);
+  QVERIFY(!w3->isPinned());
 }
 
 } // namespace tests

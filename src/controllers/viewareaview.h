@@ -98,6 +98,8 @@ public:
   // Close the view window. Returns true if closed, false if cancelled by user
   // (e.g., unsaved changes dialog). Callers must handle false for abort semantics.
   virtual bool closeViewWindow(ID p_windowId, bool p_force) = 0;
+  virtual bool isViewWindowPinned(ID p_windowId) const = 0;
+  virtual void setViewWindowPinned(ID p_windowId, bool p_pinned) = 0;
   // Apply forced mode through the normal guarded transition, then scroll/highlight.
   // The window may be destroyed by a mode transition; do not navigate it afterward.
   virtual void applyFileOpenSettings(ID p_windowId, const FileOpenSettings &p_settings) = 0;

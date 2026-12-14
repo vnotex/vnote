@@ -1766,7 +1766,7 @@ void MainWindow2::setupCloseFocusedShortcut() {
     }
     auto *controller = m_viewArea->getController();
     auto *win = m_viewArea->getCurrentViewWindow();
-    if (controller && win) {
+    if (controller && win && !win->isPinned()) {
       controller->closeViewWindow(win->getViewWindowId(), false);
     }
   });

@@ -2510,7 +2510,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
   // Settings and non-lone Home tabs are never replacement candidates. The view
   // alone owns its existing lone-Home retirement after successful creation.
   if (oldWindowId == InvalidViewWindowId || !oldBuffer.isValid() ||
-      oldBuffer.nodeId().isVirtual()) {
+      oldBuffer.nodeId().isVirtual() || m_view->isViewWindowPinned(oldWindowId)) {
     openNewWindow();
     return;
   }
@@ -3915,27 +3915,34 @@ void ViewAreaController::closeTabs(const QString &p_workspaceId, int p_reference
     }
   }
 
-  // Determine which windows to close.
+  // Determine which windows to close (pinned tabs are skipped by bulk close).
   QVector<ID> toClose;
+  auto appendIfUnpinned = [&](ID p_winId) {
+    if (!m_view->isViewWindowPinned(p_winId)) {
+      toClose.append(p_winId);
+    }
+  };
   switch (p_mode) {
   case CloseTabMode::All:
-    toClose = allWindowIds;
+    for (const ID id : allWindowIds) {
+      appendIfUnpinned(id);
+    }
     break;
   case CloseTabMode::Others:
     for (int i = 0; i < allWindowIds.size(); ++i) {
       if (i != p_referenceTabIndex) {
-        toClose.append(allWindowIds[i]);
+        appendIfUnpinned(allWindowIds[i]);
       }
     }
     break;
   case CloseTabMode::ToTheLeft:
     for (int i = 0; i < p_referenceTabIndex; ++i) {
-      toClose.append(allWindowIds[i]);
+      appendIfUnpinned(allWindowIds[i]);
     }
     break;
   case CloseTabMode::ToTheRight:
     for (int i = p_referenceTabIndex + 1; i < allWindowIds.size(); ++i) {
-      toClose.append(allWindowIds[i]);
+      appendIfUnpinned(allWindowIds[i]);
     }
     break;
   }
@@ -3952,6 +3959,49 @@ void ViewAreaController::closeTabs(const QString &p_workspaceId, int p_reference
     }
   }
   m_suppressAutoRemove = false;
+}
+
+void ViewAreaController::setViewWindowPinned(const QString &p_workspaceId, ID p_windowId,
+                                             bool p_pinned) {
+  if (!m_view || p_workspaceId.isEmpty() || p_windowId == InvalidViewWindowId ||
+      isPreviewWorkspace(p_workspaceId) || m_detachedWorkspaceIds.contains(p_workspaceId)) {
+    return;
+  }
+
+  m_view->setViewWindowPinned(p_windowId, p_pinned);
+
+  if (!m_shouldPropagateToCore) {
+    return;
+  }
+  auto *wsSvc = m_services.get<WorkspaceCoreService>();
+  if (!wsSvc) {
+    return;
+  }
+
+  const auto navInfos = m_view->getViewWindowNavInfos(p_workspaceId);
+  QString bufferId;
+  QStringList bufferIds;
+  bufferIds.reserve(navInfos.size());
+  for (const auto &info : navInfos) {
+    if (!info.bufferId.isEmpty()) {
+      bufferIds.append(info.bufferId);
+      if (info.windowId == p_windowId) {
+        bufferId = info.bufferId;
+      }
+    }
+  }
+
+  if (!bufferId.isEmpty()) {
+    auto *bufferSvc = m_services.get<BufferService>();
+    if (!bufferSvc || !bufferSvc->isVirtualBuffer(bufferId)) {
+      auto metadata = wsSvc->getBufferMetadata(p_workspaceId, bufferId);
+      metadata[QStringLiteral("pinned")] = m_view->isViewWindowPinned(p_windowId);
+      wsSvc->setBufferMetadata(p_workspaceId, bufferId, metadata);
+    }
+  }
+  if (!bufferIds.isEmpty()) {
+    wsSvc->setBufferOrder(p_workspaceId, bufferIds);
+  }
 }
 
 void ViewAreaController::openLastClosedFile() {
@@ -4219,6 +4269,27 @@ void ViewAreaController::moveViewWindowOneSplit(const QString &p_srcWorkspaceId,
 
   if (m_view) {
     m_view->moveViewWindowToSplit(p_windowId, p_srcWorkspaceId, p_dstWorkspaceId);
+  }
+  if (m_shouldPropagateToCore && wsSvc && !p_bufferId.isEmpty()) {
+    auto *bufferSvc = m_services.get<BufferService>();
+    if (!bufferSvc || !bufferSvc->isVirtualBuffer(p_bufferId)) {
+      auto metadata = wsSvc->getBufferMetadata(p_dstWorkspaceId, p_bufferId);
+      metadata[QStringLiteral("pinned")] = m_view && m_view->isViewWindowPinned(p_windowId);
+      wsSvc->setBufferMetadata(p_dstWorkspaceId, p_bufferId, metadata);
+    }
+    if (m_view) {
+      const auto navInfos = m_view->getViewWindowNavInfos(p_dstWorkspaceId);
+      QStringList dstIds;
+      dstIds.reserve(navInfos.size());
+      for (const auto &info : navInfos) {
+        if (!info.bufferId.isEmpty()) {
+          dstIds.append(info.bufferId);
+        }
+      }
+      if (!dstIds.isEmpty()) {
+        wsSvc->setBufferOrder(p_dstWorkspaceId, dstIds);
+      }
+    }
   }
   setCurrentViewSplit(p_dstWorkspaceId, true);
   if (wsSvc) {
@@ -5251,6 +5322,7 @@ bool ViewAreaController::openRestoredBuffer(BufferService *p_bufferSvc,
   auto *wsSvc = m_services.get<WorkspaceCoreService>();
   const auto metadata = wsSvc ? wsSvc->getBufferMetadata(p_workspaceId, p_bufferId) : QJsonObject();
   const bool readOnly = metadata.value(QLatin1String(vxcore::kJsonKeyReadOnly)).toBool();
+  const bool pinned = metadata.value(QStringLiteral("pinned")).toBool(false);
   Buffer2 buf = p_bufferSvc->getBufferHandle(p_bufferId, readOnly);
   if (!buf.isValid()) {
     qWarning() << "    Failed to get buffer handle:" << p_bufferId;
@@ -5272,8 +5344,15 @@ bool ViewAreaController::openRestoredBuffer(BufferService *p_bufferSvc,
     settings.m_focus = p_focus;
     settings.m_mode = p_mode;
     settings.m_lineNumber = p_lineNumber;
-    if (m_view)
+    if (m_view) {
       m_view->openBuffer(buf, QString(), p_workspaceId, settings);
+      if (pinned) {
+        const ID winId = m_view->findWindowIdByBufferId(p_workspaceId, p_bufferId);
+        if (winId != InvalidViewWindowId) {
+          m_view->setViewWindowPinned(winId, true);
+        }
+      }
+    }
     return m_view != nullptr;
   }
 
@@ -5323,6 +5402,12 @@ bool ViewAreaController::openRestoredBuffer(BufferService *p_bufferSvc,
 
   if (m_view) {
     m_view->openBuffer(buf, fileType, p_workspaceId, settings);
+    if (pinned) {
+      const ID winId = m_view->findWindowIdByBufferId(p_workspaceId, p_bufferId);
+      if (winId != InvalidViewWindowId) {
+        m_view->setViewWindowPinned(winId, true);
+      }
+    }
   }
   return true;
 }

@@ -1243,6 +1243,8 @@ private slots:
   void protectedResourcesAndLateWork();
   void pdfCommentDurability_data();
   void pdfCommentDurability();
+  void pinTabReuseBulkCloseAndCrossSplit();
+  void pinTabSessionRestoreHiddenAndLocked();
 
 private:
   std::unique_ptr<QTemporaryDir> directory;
@@ -12771,6 +12773,156 @@ void TestViewAreaTabReuse::typstHeadingAnchorNavigationAndCopyLink() {
   emptyEdit->setPlainText(QStringLiteral("No headings here.\n= Late Heading\n"));
   QTRY_VERIFY_WITH_TIMEOUT(!emptyTypst->getHeadings().isEmpty(), 60000);
   QCOMPARE(emptyEdit->textCursor().position(), 0);
+}
+
+void TestViewAreaTabReuse::pinTabReuseBulkCloseAndCrossSplit() {
+  f->reuse();
+  QVERIFY(f->create(QStringLiteral("p1.md"), "# P1\n"));
+  QVERIFY(f->create(QStringLiteral("p2.md"), "# P2\n"));
+  QVERIFY(f->create(QStringLiteral("p3.txt"), "plain text\n"));
+  QVERIFY(f->create(QStringLiteral("p4.md"), "# P4\n"));
+
+  const auto b1 = f->open(QStringLiteral("p1.md"), true);
+  const auto b2 = f->open(QStringLiteral("p2.md"), true);
+  QVERIFY(b1.isValid() && b2.isValid());
+  const auto ws1 = f->workspace();
+  auto *split1 = f->area->getCurrentViewSplit();
+  QVERIFY(split1);
+
+  // Pin b2 via controller (same path as context menu / pin button).
+  const ID b2WinId = f->area->findWindowIdByBufferId(ws1, b2.id());
+  QVERIFY(b2WinId != ViewAreaController::InvalidViewWindowId);
+  f->controller()->setViewWindowPinned(ws1, b2WinId, true);
+  QVERIFY(f->area->isViewWindowPinned(b2WinId));
+  QCOMPARE(split1->pinnedTabCount(), 1);
+  QCOMPARE(split1->getAllViewWindows().first()->getBuffer().id(), b2.id());
+
+  // Tab-reuse bypass (alwaysOpenNotesInNewTabs == false):
+  // Current tab is pinned b2 -> opening same-type (p4.md) and different-type (p3.txt)
+  // must open new tabs instead of replacing or closing pinned b2.
+  f->controller()->focusWindow(ws1, b2.id());
+  const auto b4 = f->open(QStringLiteral("p4.md"), false);
+  QVERIFY(b4.isValid());
+  QVERIFY(f->area->findWindowIdByBufferId(ws1, b2.id()) != ViewAreaController::InvalidViewWindowId);
+  QCOMPARE(split1->getViewWindowCount(), 3);
+
+  f->controller()->focusWindow(ws1, b2.id());
+  const auto b3 = f->open(QStringLiteral("p3.txt"), false);
+  QVERIFY(b3.isValid());
+  QVERIFY(f->area->findWindowIdByBufferId(ws1, b2.id()) != ViewAreaController::InvalidViewWindowId);
+  QCOMPARE(split1->getViewWindowCount(), 4);
+
+  // Bulk close (Others, ToTheLeft, ToTheRight, All) skips pinned b2.
+  f->controller()->closeTabs(ws1, 2, CloseTabMode::ToTheLeft);
+  QVERIFY(f->area->findWindowIdByBufferId(ws1, b2.id()) != ViewAreaController::InvalidViewWindowId);
+  QCOMPARE(split1->getViewWindowCount(), 3); // b1 removed, pinned b2 kept.
+
+  f->controller()->closeTabs(ws1, 0, CloseTabMode::All);
+  QCOMPARE(split1->getViewWindowCount(), 1);
+  QCOMPARE(split1->getAllViewWindows().first()->getBuffer().id(), b2.id());
+  QVERIFY(f->area->isViewWindowPinned(b2WinId));
+
+  // Same buffer in a second split has independent pin state, and moving a pinned tab
+  // between splits preserves its pin state and groups it at the destination's pinned prefix.
+  f->controller()->splitViewSplit(ws1, Direction::Right, false);
+  const auto splits = f->area->getAllViewSplits();
+  QCOMPARE(splits.size(), 2);
+  auto *split2 = (splits[0] == split1) ? splits[1] : splits[0];
+  const QString ws2 = split2->getWorkspaceId();
+  f->controller()->setCurrentViewSplit(ws2, true);
+  QVERIFY(f->open(QStringLiteral("p1.md"), true).isValid());
+  QVERIFY(f->open(QStringLiteral("p2.md"), true).isValid());
+  const ID b2InWs2 = f->area->findWindowIdByBufferId(ws2, b2.id());
+  QVERIFY(b2InWs2 != ViewAreaController::InvalidViewWindowId);
+  QVERIFY(!f->area->isViewWindowPinned(b2InWs2)); // Independent per-workspace pin state.
+  QVERIFY(f->area->isViewWindowPinned(b2WinId));
+
+  // Close duplicate b2 in ws2, then move pinned b2 from ws1 -> ws2.
+  QVERIFY(f->controller()->closeViewWindow(b2InWs2, true));
+  f->controller()->moveViewWindowOneSplit(ws1, b2WinId, Direction::Right, ws2, b2.id());
+  QVERIFY(f->area->isViewWindowPinned(b2WinId));
+  QCOMPARE(split2->pinnedTabCount(), 1);
+  QCOMPARE(split2->getAllViewWindows().first()->getBuffer().id(), b2.id());
+  QVERIFY(
+      f->workspaces->getBufferMetadata(ws2, b2.id()).value(QStringLiteral("pinned")).toBool(false));
+
+  // Theme switch while pinned refreshes icons without losing pin state.
+  emit f->theme->themeChanged(QStringLiteral("pure"));
+  QVERIFY(f->area->isViewWindowPinned(b2WinId));
+  QCOMPARE(split2->pinnedTabCount(), 1);
+
+  // Detach clears pin state.
+  QVERIFY(f->controller()->detachViewWindow(ws2, b2WinId, b2.id()));
+  QVERIFY(!f->area->isViewWindowPinned(b2WinId));
+}
+
+void TestViewAreaTabReuse::pinTabSessionRestoreHiddenAndLocked() {
+  f->reuse();
+  QVERIFY(f->create(QStringLiteral("r1.md"), "# R1\n"));
+  QVERIFY(f->create(QStringLiteral("r2.md"), "# R2\n"));
+  const auto protectedId =
+      f->createProtected(QStringLiteral("pinned_secret.md"), "# Secret\n", true);
+  QVERIFY(!protectedId.isEmpty());
+
+  const auto r1 = f->open(QStringLiteral("r1.md"), true);
+  const auto r2 = f->open(QStringLiteral("r2.md"), true);
+  const auto secret = f->openProtected(protectedId, true);
+  QVERIFY(r1.isValid() && r2.isValid() && secret.isValid());
+  const auto first = f->workspace();
+
+  // Pin r2 and secret in workspace 1 -> order becomes [r2, secret, r1].
+  f->controller()->setViewWindowPinned(first, f->area->findWindowIdByBufferId(first, r2.id()),
+                                       true);
+  f->controller()->setViewWindowPinned(first, f->area->findWindowIdByBufferId(first, secret.id()),
+                                       true);
+  QCOMPARE(f->order(first), QStringList({r2.id(), secret.id(), r1.id()}));
+
+  // Create second workspace (hiding first) and pin r1 there.
+  f->controller()->newWorkspace(first, QStringLiteral("SecondPinned"));
+  const auto second = f->workspace();
+  QVERIFY(f->open(QStringLiteral("r2.md"), true).isValid());
+  QVERIFY(f->open(QStringLiteral("r1.md"), true).isValid());
+  f->controller()->setViewWindowPinned(second, f->area->findWindowIdByBufferId(second, r1.id()),
+                                       true);
+  QCOMPARE(f->order(second), QStringList({r1.id(), r2.id()}));
+
+  // Save session and restore into a brand new isolated vxcore context.
+  const auto layout = f->area->saveLayout();
+  const auto notebook = f->notebook;
+  f->config->updateMainConfig(f->config->getConfig().toJson());
+  f->area->saveSession();
+  QCOMPARE(vxcore_prepare_shutdown(f->context), VXCORE_OK);
+  f.reset();
+
+  f = std::make_unique<Fixture>(directory->path());
+  QVERIFY2(f->initialize(notebook), qPrintable(f->error));
+  f->area->loadLayoutFromSession(layout);
+  f->area->restoreSession();
+  f->controller()->setShouldPropagateToCore(true);
+
+  // Visible workspace (second): r1 pinned at index 0, r2 unpinned at index 1.
+  QVERIFY(f->area->isViewWindowPinned(f->area->findWindowIdByBufferId(second, r1.id())));
+  QVERIFY(!f->area->isViewWindowPinned(f->area->findWindowIdByBufferId(second, r2.id())));
+  QCOMPARE(f->area->getCurrentViewSplit()->pinnedTabCount(), 1);
+
+  // Switch to hidden workspace (first): r2 and locked secret placeholder are both pinned.
+  f->controller()->switchWorkspace(second, first);
+  auto *firstSplit = f->area->getCurrentViewSplit();
+  QCOMPARE(firstSplit->pinnedTabCount(), 2);
+  const ID restoredR2 = f->area->findWindowIdByBufferId(first, r2.id());
+  const ID restoredSecret = f->area->findWindowIdByBufferId(first, secret.id());
+  const ID restoredR1 = f->area->findWindowIdByBufferId(first, r1.id());
+  QVERIFY(f->area->isViewWindowPinned(restoredR2));
+  QVERIFY(f->area->isViewWindowPinned(restoredSecret));
+  QVERIFY(!f->area->isViewWindowPinned(restoredR1));
+
+  // Unlock pinned secret note and verify pin state is preserved across recreateNoteViews.
+  QByteArray password("reuse-test-password");
+  QCOMPARE(f->controller()->unlockNoteEncryption(notebook, secret.nodeId().relativePath, password),
+           VXCORE_OK);
+  QVERIFY(f->openProtected(protectedId).isValid());
+  QVERIFY(f->area->isViewWindowPinned(restoredSecret));
+  QCOMPARE(firstSplit->pinnedTabCount(), 2);
 }
 } // namespace tests
 

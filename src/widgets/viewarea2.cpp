@@ -882,6 +882,7 @@ void ViewArea2::saveSession() {
         bufMeta[QStringLiteral("cursorPosition")] = win->getCursorPosition();
         bufMeta[QStringLiteral("scrollPosition")] = win->getScrollPosition();
         bufMeta[QLatin1String(vxcore::kJsonKeyReadOnly)] = win->getBuffer().isReadOnly();
+        bufMeta[QStringLiteral("pinned")] = win->isPinned();
         wsSvc->setBufferMetadata(it.key(), bufferId, bufMeta);
       }
       wsSvc->setBufferOrder(it.key(), bufferIds);
@@ -1570,6 +1571,15 @@ void ViewArea2::wireSplitSignals(ViewSplit2 *p_split) {
             m_controller->closeTabs(s->getWorkspaceId(), p_tabIndex, p_mode);
           });
 
+  // Tab context menu / pin button: pin or unpin a tab.
+  connect(p_split, &ViewSplit2::viewWindowPinRequested, this,
+          [this](ViewSplit2 *s, ViewWindow2 *w, bool p_pinned) {
+            if (s && w) {
+              m_controller->setViewWindowPinned(s->getWorkspaceId(), w->getViewWindowId(),
+                                                p_pinned);
+            }
+          });
+
   // Tab context menu: locate node in notebook explorer.
   connect(p_split, &ViewSplit2::locateNodeRequested, m_controller,
           &ViewAreaController::locateNodeRequested);
@@ -2031,6 +2041,7 @@ bool ViewArea2::recreateNoteViews(
     wireOutlineMindMapSignals(newWindow);
     newWindow->setNoteConversionFrozen(true);
     newWindow->setAutoReload(oldWindow->autoReload());
+    newWindow->setPinned(oldWindow->isPinned());
     replacements.append({id, oldWindow, newWindow, owner, oldWindow->capturePositionState()});
   }
 
@@ -2077,6 +2088,20 @@ void ViewArea2::navigateWidgetContent(ID p_windowId, const QStringList &p_pathSe
   if (content) {
     content->navigateTo(p_pathSegments, p_fragment);
   }
+}
+
+bool ViewArea2::isViewWindowPinned(ID p_windowId) const {
+  const auto *win = windowForId(p_windowId);
+  return win && win->isPinned();
+}
+
+void ViewArea2::setViewWindowPinned(ID p_windowId, bool p_pinned) {
+  auto *win = windowForId(p_windowId);
+  auto *split = owningSplitForWindow(p_windowId);
+  if (!win || !split) {
+    return;
+  }
+  split->setViewWindowPinned(win, p_pinned);
 }
 
 bool ViewArea2::closeViewWindow(ID p_windowId, bool p_force) {
@@ -2702,6 +2727,7 @@ QVector<QObject *> ViewArea2::takeViewWindowsFromSplit(const QString &p_workspac
           // existing view metadata while recording the shared buffer state.
           auto metadata = wsSvc->getBufferMetadata(p_workspaceId, bufferId);
           metadata[QLatin1String(vxcore::kJsonKeyReadOnly)] = win->getBuffer().isReadOnly();
+          metadata[QStringLiteral("pinned")] = win->isPinned();
           wsSvc->setBufferMetadata(p_workspaceId, bufferId, metadata);
         }
       }

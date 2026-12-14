@@ -5,6 +5,7 @@
 #include <QPoint>
 #include <QString>
 #include <QStringList>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QVector>
@@ -78,6 +79,13 @@ public:
   // Get the number of open tabs.
   int getViewWindowCount() const;
 
+  // Pin or unpin a view window tab in this split.
+  // No-op for detached splits, preview splits, or the vx://home placeholder.
+  void setViewWindowPinned(ViewWindow2 *p_win, bool p_pinned);
+
+  // Number of pinned tabs (always occupying indices [0, pinnedTabCount())).
+  int pinnedTabCount() const;
+
   // ============ Workspace ============
 
   // Get the vxcore workspace ID this split is mapped to.
@@ -119,6 +127,9 @@ public:
 signals:
   // Emitted when a tab close button is clicked.
   void viewWindowCloseRequested(ViewWindow2 *p_win);
+
+  // Emitted when the user requests pinning or unpinning a tab (context menu or pin button).
+  void viewWindowPinRequested(ViewSplit2 *p_split, ViewWindow2 *p_win, bool p_pinned);
 
   // Emitted when this split gains focus (tab bar click, mouse press, child focus).
   void focused(ViewSplit2 *p_split);
@@ -233,6 +244,12 @@ private:
   // Build and show the tab context menu at the given position.
   void createTabContextMenu(int p_tabIndex, const QPoint &p_globalPos);
 
+  QTabBar::ButtonPosition closeButtonSide() const;
+  QTabBar::ButtonPosition pinButtonSide() const;
+  void updateTabPinState(int p_idx);
+  void normalizePinnedTabOrder();
+  QStringList collectBufferIds() const;
+
   ServiceLocator &m_services;
 
   QString m_workspaceId;
@@ -254,6 +271,10 @@ private:
   // Sub-step wheel input is local to this strip, never the active document.
   int m_tabWheelRemainder = 0;
   bool m_tabWheelUsesPixels = false;
+  bool m_adjustingTabOrder = false;
+  bool m_tabDragActive = false;
+  bool m_pendingOrderNormalize = false;
+  bool m_normalizeTimerScheduled = false;
 
   // Corner widget buttons.
   QToolButton *m_windowListButton = nullptr;
@@ -283,6 +304,7 @@ private:
   // Pen-off badge shown on the left of the tab title when the tab's buffer
   // belongs to a read-only notebook (see effectiveTabIcon()).
   QIcon m_readOnlyTabIcon;
+  QIcon m_pinTabIcon;
 
   static const QString c_actionButtonForegroundName;
   static const QString c_activeActionButtonForegroundName;

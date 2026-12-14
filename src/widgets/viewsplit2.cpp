@@ -13,7 +13,9 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QResizeEvent>
+#include <QScopedValueRollback>
 #include <QShortcut>
+#include <QStyle>
 #include <QTabBar>
 #include <QToolButton>
 #include <QUrl>
@@ -38,6 +40,8 @@
 using namespace vnotex;
 
 namespace {
+constexpr int c_closeButtonHorizontalPadding = 8;
+
 ViewSplit2 *nearestViewSplit(QWidget *p_widget) {
   for (auto *widget = p_widget; widget; widget = widget->parentWidget()) {
     if (auto *split = qobject_cast<ViewSplit2 *>(widget)) {
@@ -107,10 +111,14 @@ void ViewSplit2::refreshIcons() {
     m_attachToMainWindowButton->defaultAction()->setIcon(m_active ? m_attachToMainWindowActiveIcon
                                                                   : m_attachToMainWindowIcon);
   }
+  const auto pinSide = pinButtonSide();
   for (int i = 0; i < count(); ++i) {
     auto *win = getViewWindow(i);
     if (win) {
       setTabIcon(i, effectiveTabIcon(win));
+      if (auto *pinBtn = qobject_cast<QToolButton *>(tabBar()->tabButton(i, pinSide))) {
+        pinBtn->setIcon(m_pinTabIcon);
+      }
     }
   }
 }
@@ -160,13 +168,15 @@ void ViewSplit2::setupUI() {
   });
 
   connect(tabBar(), &QTabBar::tabMoved, this, [this](int p_from, int p_to) {
-    QStringList ids;
-    for (int i = 0; i < count(); ++i) {
-      auto *win = getViewWindow(i);
-      if (win) {
-        ids.append(win->getBuffer().id());
-      }
+    if (m_adjustingTabOrder) {
+      return;
     }
+    if (m_tabDragActive) {
+      m_pendingOrderNormalize = true;
+      return;
+    }
+    normalizePinnedTabOrder();
+    const QStringList ids = collectBufferIds();
     qInfo() << "ViewSplit2::tabMoved: from:" << p_from << "to:" << p_to << "new order:" << ids;
     emit bufferOrderChanged(this, ids);
   });
@@ -274,6 +284,8 @@ void ViewSplit2::initIcons() {
   // re-themes on theme change.
   m_readOnlyTabIcon =
       IconUtils::fetchIcon(themeService->getIconFile(QStringLiteral("read_only.svg")), fg);
+  m_pinTabIcon =
+      IconUtils::fetchIcon(themeService->getIconFile(QStringLiteral("stay_on_top.svg")), fg);
 }
 
 void ViewSplit2::setupCornerWidget() {
@@ -563,7 +575,7 @@ void ViewSplit2::updateMenu(QMenu *p_menu) {
 
 void ViewSplit2::closeTab(int p_idx) {
   auto win = getViewWindow(p_idx);
-  if (win) {
+  if (win && !win->isPinned()) {
     emit viewWindowCloseRequested(win);
   }
 }
@@ -575,19 +587,28 @@ void ViewSplit2::addViewWindow(ViewWindow2 *p_win) {
   if (!guard || !window) {
     return;
   }
+  if (m_detached || m_isPreview) {
+    p_win->setPinned(false);
+  }
 
   const QString title = p_win->getTitle();
   int idx = addTab(p_win, effectiveTabIcon(p_win), title);
 
-  // Keep the native close icon centered with 8 logical pixels of space on each side.
-  constexpr int c_closeButtonHorizontalPadding = 8;
-  for (auto side : {QTabBar::LeftSide, QTabBar::RightSide}) {
-    if (auto *button = tabBar()->tabButton(idx, side)) {
-      button->setFixedWidth(button->sizeHint().width() + 2 * c_closeButtonHorizontalPadding);
+  updateTabPinState(idx);
+  if (p_win->isPinned()) {
+    int targetIdx = 0;
+    for (int i = 0; i < idx; ++i) {
+      auto *other = getViewWindow(i);
+      if (other && other->isPinned()) {
+        ++targetIdx;
+      }
+    }
+    if (idx != targetIdx) {
+      const QScopedValueRollback<bool> guardOrder(m_adjustingTabOrder, true);
+      tabBar()->moveTab(idx, targetIdx);
+      idx = targetIdx;
     }
   }
-  // QTabBar has no public layout invalidation; refresh using the resized button widths.
-  setTabText(idx, title);
 
   QString tooltip = p_win->getBuffer().resolvedPath();
   setTabToolTip(idx, tooltip.isEmpty() ? p_win->getTitle() : tooltip);
@@ -648,6 +669,122 @@ void ViewSplit2::takeViewWindow(ViewWindow2 *p_win) {
   p_win->setParent(nullptr);
 
   updateTabBarVisibility();
+}
+
+void ViewSplit2::setViewWindowPinned(ViewWindow2 *p_win, bool p_pinned) {
+  if (m_detached || m_isPreview || !p_win) {
+    return;
+  }
+  if (p_win->getBuffer().nodeId().relativePath == QLatin1String("vx://home")) {
+    return;
+  }
+  const int idx = indexOf(p_win);
+  if (idx == -1) {
+    return;
+  }
+  if (p_win->isPinned() == p_pinned) {
+    updateTabPinState(idx);
+    return;
+  }
+
+  const int pinnedCount = pinnedTabCount();
+  const int targetIdx = p_pinned ? pinnedCount : qMax(0, pinnedCount - 1);
+  p_win->setPinned(p_pinned);
+  updateTabPinState(idx);
+  if (idx != targetIdx) {
+    const QScopedValueRollback<bool> guardOrder(m_adjustingTabOrder, true);
+    tabBar()->moveTab(idx, targetIdx);
+    emit bufferOrderChanged(this, collectBufferIds());
+  }
+}
+
+int ViewSplit2::pinnedTabCount() const {
+  int cnt = 0;
+  for (int i = 0; i < count(); ++i) {
+    auto *win = getViewWindow(i);
+    if (win && win->isPinned()) {
+      ++cnt;
+    }
+  }
+  return cnt;
+}
+
+QTabBar::ButtonPosition ViewSplit2::closeButtonSide() const {
+  return static_cast<QTabBar::ButtonPosition>(
+      style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition, nullptr, tabBar()));
+}
+
+QTabBar::ButtonPosition ViewSplit2::pinButtonSide() const {
+  return closeButtonSide() == QTabBar::RightSide ? QTabBar::LeftSide : QTabBar::RightSide;
+}
+
+void ViewSplit2::updateTabPinState(int p_idx) {
+  auto *win = getViewWindow(p_idx);
+  if (!win) {
+    return;
+  }
+
+  const auto closeSide = closeButtonSide();
+  const auto pinSide = pinButtonSide();
+  if (win->isPinned()) {
+    if (auto *closeBtn = tabBar()->tabButton(p_idx, closeSide)) {
+      closeBtn->setFixedWidth(0);
+      closeBtn->hide();
+    }
+    if (auto *existingPin = qobject_cast<QToolButton *>(tabBar()->tabButton(p_idx, pinSide))) {
+      existingPin->setIcon(m_pinTabIcon);
+    } else {
+      auto *pinBtn = new QToolButton(tabBar());
+      pinBtn->setAutoRaise(true);
+      pinBtn->setFocusPolicy(Qt::NoFocus);
+      pinBtn->setIcon(m_pinTabIcon);
+      pinBtn->setToolTip(tr("Unpin Tab"));
+      connect(pinBtn, &QToolButton::clicked, this,
+              [this, win]() { emit viewWindowPinRequested(this, win, false); });
+      tabBar()->setTabButton(p_idx, pinSide, pinBtn);
+    }
+  } else {
+    if (auto *oldPinBtn = tabBar()->tabButton(p_idx, pinSide)) {
+      tabBar()->setTabButton(p_idx, pinSide, nullptr);
+      oldPinBtn->deleteLater();
+    }
+    if (auto *closeBtn = tabBar()->tabButton(p_idx, closeSide)) {
+      closeBtn->setFixedWidth(closeBtn->sizeHint().width() + 2 * c_closeButtonHorizontalPadding);
+      closeBtn->show();
+    }
+  }
+  // QTabBar has no public layout invalidation; refresh using the resized button widths.
+  setTabText(p_idx, win->getTitle());
+}
+
+void ViewSplit2::normalizePinnedTabOrder() {
+  auto *currentWin = getCurrentViewWindow();
+  const QScopedValueRollback<bool> guardOrder(m_adjustingTabOrder, true);
+  int nextPinnedSlot = 0;
+  for (int i = 0; i < count(); ++i) {
+    auto *win = getViewWindow(i);
+    if (win && win->isPinned()) {
+      if (i != nextPinnedSlot) {
+        tabBar()->moveTab(i, nextPinnedSlot);
+      }
+      ++nextPinnedSlot;
+    }
+  }
+  if (currentWin && indexOf(currentWin) != -1 && getCurrentViewWindow() != currentWin) {
+    setCurrentViewWindow(currentWin);
+  }
+}
+
+QStringList ViewSplit2::collectBufferIds() const {
+  QStringList ids;
+  ids.reserve(count());
+  for (int i = 0; i < count(); ++i) {
+    auto *win = getViewWindow(i);
+    if (win) {
+      ids.append(win->getBuffer().id());
+    }
+  }
+  return ids;
 }
 
 ViewWindow2 *ViewSplit2::getCurrentViewWindow() const {
@@ -823,9 +960,27 @@ bool ViewSplit2::eventFilter(QObject *p_object, QEvent *p_event) {
       // Also installed on qApp: stop here to avoid handling this wheel twice.
       return true;
     }
-    if (p_event->type() == QEvent::MouseButtonRelease) {
+    if (p_event->type() == QEvent::MouseButtonPress) {
       auto mouseEve = static_cast<QMouseEvent *>(p_event);
-      if (mouseEve->button() == Qt::MiddleButton) {
+      if (mouseEve->button() == Qt::LeftButton && tabBar()->tabAt(mouseEve->pos()) != -1) {
+        m_tabDragActive = true;
+      }
+    } else if (p_event->type() == QEvent::MouseButtonRelease) {
+      auto mouseEve = static_cast<QMouseEvent *>(p_event);
+      if (mouseEve->button() == Qt::LeftButton && m_tabDragActive) {
+        m_tabDragActive = false;
+        if (m_pendingOrderNormalize) {
+          m_pendingOrderNormalize = false;
+          if (!m_normalizeTimerScheduled) {
+            m_normalizeTimerScheduled = true;
+            QTimer::singleShot(0, this, [this]() {
+              m_normalizeTimerScheduled = false;
+              normalizePinnedTabOrder();
+              emit bufferOrderChanged(this, collectBufferIds());
+            });
+          }
+        }
+      } else if (mouseEve->button() == Qt::MiddleButton) {
         int idx = tabBar()->tabAt(mouseEve->pos());
         if (idx != -1) {
           closeTab(idx);
@@ -961,27 +1116,49 @@ void ViewSplit2::createTabContextMenu(int p_tabIndex, const QPoint &p_globalPos)
     auto *saveAllAct = menu.addAction(tr("Save All"), this, &ViewSplit2::saveAllRequested);
     saveAllAct->setToolTip(tr("Save all modified tabs in all workspaces"));
 
+    const bool isHomeTab = (nodeId.relativePath == QLatin1String("vx://home"));
+    if (!m_isPreview && !isHomeTab) {
+      const bool pinned = win->isPinned();
+      menu.addAction(pinned ? tr("Unpin Tab") : tr("Pin Tab"),
+                     [this, win, pinned]() { emit viewWindowPinRequested(this, win, !pinned); });
+    }
+
+    auto hasUnpinnedInRange = [this](int p_start, int p_end, int p_skipIndex) {
+      for (int i = p_start; i < p_end; ++i) {
+        if (i == p_skipIndex) {
+          continue;
+        }
+        auto *tabWin = getViewWindow(i);
+        if (tabWin && !tabWin->isPinned()) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     auto *closeTabAct =
         menu.addAction(tr("Close Tab"), [this, p_tabIndex]() { closeTab(p_tabIndex); });
+    closeTabAct->setEnabled(!win->isPinned());
 
     auto *closeAllAct = menu.addAction(tr("Close All Tabs"), [this, p_tabIndex]() {
       emit closeTabsRequested(this, p_tabIndex, CloseTabMode::All);
     });
+    closeAllAct->setEnabled(hasUnpinnedInRange(0, count(), -1));
 
     auto *closeOtherAct = menu.addAction(tr("Close Other Tabs"), [this, p_tabIndex]() {
       emit closeTabsRequested(this, p_tabIndex, CloseTabMode::Others);
     });
+    closeOtherAct->setEnabled(hasUnpinnedInRange(0, count(), p_tabIndex));
 
     auto *closeLeftAct = menu.addAction(tr("Close Tabs To The Left"), [this, p_tabIndex]() {
       emit closeTabsRequested(this, p_tabIndex, CloseTabMode::ToTheLeft);
     });
-    closeLeftAct->setEnabled(p_tabIndex > 0);
+    closeLeftAct->setEnabled(hasUnpinnedInRange(0, p_tabIndex, -1));
 
     auto *closeRightAct = menu.addAction(tr("Close Tabs To The Right"), [this, p_tabIndex]() {
       emit closeTabsRequested(this, p_tabIndex, CloseTabMode::ToTheRight);
     });
-    closeRightAct->setEnabled(p_tabIndex < count() - 1);
-
+    closeRightAct->setEnabled(hasUnpinnedInRange(p_tabIndex + 1, count(), -1));
     if (coreConfig) {
       WidgetUtils::addActionShortcutText(closeTabAct,
                                          coreConfig->getShortcut(CoreConfig::Shortcut::CloseFocus));
