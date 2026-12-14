@@ -42,6 +42,7 @@ private slots:
   void testStatusBarViModeTransitionsAndDestruction();
   void testResourceDenialAndBufferReplacementIsolation();
   void testToolBarOrderAndCheckedTaskList();
+  void testKeystrokesAndFormattingMarkWindowModified();
 };
 
 struct TestEnv {
@@ -364,6 +365,44 @@ void TestRichTextViewWindow::testToolBarOrderAndCheckedTaskList() {
   QVERIFY(tableBtn != nullptr);
   QCOMPARE(tableBtn->popupMode(), QToolButton::InstantPopup);
   QVERIFY(tableBtn->property(PropertyDefs::c_toolButtonWithoutMenuIndicator).toBool());
+}
+
+void TestRichTextViewWindow::testKeystrokesAndFormattingMarkWindowModified() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString notePath = QStringLiteral("dirty.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), notePath).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, notePath});
+  QVERIFY(buf.isValid());
+  QVERIFY(buf.setContentRaw(QByteArray("<p>hello</p>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  QVERIFY(!win.isModified());
+
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  editor->getTextEdit()->setFocus();
+
+  QSignalSpy statusSpy(&win, &ViewWindow2::statusChanged);
+  QTest::keyClicks(editor->getTextEdit(), QStringLiteral("abc"));
+  QVERIFY(win.isModified());
+  QVERIFY(statusSpy.count() >= 3);
+  QVERIFY(win.getLatestContent().contains(QStringLiteral("abc")));
+
+  // Save resets modified state; subsequent edit flips it dirty again.
+  QVERIFY(win.save());
+  QVERIFY(!win.isModified());
+  QVERIFY(QString::fromUtf8(buf.getContentRaw()).contains(QStringLiteral("abc")));
+
+  statusSpy.clear();
+  QTest::keyClicks(editor->getTextEdit(), QStringLiteral("z"));
+  QVERIFY(win.isModified());
+  QVERIFY(statusSpy.count() >= 1);
 }
 
 } // namespace tests
