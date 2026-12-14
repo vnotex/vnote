@@ -418,6 +418,33 @@
                     this.attribute(p_session, element, 'data-ignore', '');
                 }
             }
+            for (const ol of slides.querySelectorAll('.vx-presentation-body ol')) {
+                const items = Array.from(ol.children).filter(child => child.tagName === 'LI');
+                const reversed = ol.hasAttribute('reversed');
+                const step = reversed ? -1 : 1;
+                let current = ol.hasAttribute('start')
+                    ? parseInt(ol.getAttribute('start'), 10)
+                    : (reversed ? items.length : 1);
+                if (!Number.isFinite(current)) {
+                    current = reversed ? items.length : 1;
+                }
+                let maxDigits = 0;
+                for (const item of items) {
+                    if (item.hasAttribute('value')) {
+                        const explicit = parseInt(item.getAttribute('value'), 10);
+                        if (Number.isFinite(explicit)) {
+                            current = explicit;
+                        }
+                    }
+                    maxDigits = Math.max(maxDigits, String(current).length);
+                    current += step;
+                }
+                if (maxDigits >= 4) {
+                    const existing = ol.getAttribute('style');
+                    const rule = `padding-left: max(2.5em, ${maxDigits + 2}ch)`;
+                    this.attribute(p_session, ol, 'style', existing ? `${existing}; ${rule}` : rule);
+                }
+            }
             // Reveal treats EVERY descendant section as a slide, not just direct children.
             // Keep original section objects off-DOM; moving children preserves math/SVG IDs,
             // per-node listeners, worker caches and protected-link WeakMap entries.

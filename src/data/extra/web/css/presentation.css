@@ -131,6 +131,16 @@ body.vx-presentation-active {
     text-indent: 0;
 }
 
+#vx-presentation ol {
+    margin-left: 0;
+    padding-left: 2.5em;
+}
+
+#vx-presentation ul {
+    margin-left: 0;
+    padding-left: 1.6em;
+}
+
 #vx-presentation .vx-heading-fold-toggle,
 #vx-presentation .vx-header-anchor {
     display: none !important;

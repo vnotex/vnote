@@ -404,6 +404,7 @@ private slots:
   void testPresentation_pinnedHeaderScrolling();
   void testPresentation_cancellationRenderAndExport();
   void testPresentation_lazyLoadAndCancellationDuringLoad();
+  void testPresentation_orderedListMarkersNotClipped();
   void testMarkJs_lazyLoadCoalescingAndClear();
   void testWarmShell_setBaseUrlAndScriptFolderFallback();
   void testNavigation_visibleRectangles_data();
@@ -1410,6 +1411,86 @@ return {count: slides.length,
   QVERIFY(result.value(QStringLiteral("noTitle")).toBool());
   QVERIFY(result.value(QStringLiteral("noH1Split")).toBool());
   setPresentationActive(page, false);
+}
+
+void TestMarkdownViewerJs::testPresentation_orderedListMarkersNotClipped() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupPresentationPage(page);
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const items = Array.from({length: 12}, (_, i) => `<li>Item ${i + 1}</li>`).join('');
+const nestedItems = Array.from({length: 12}, (_, i) => `<li>Nested ${i + 1}</li>`).join('');
+vxcore.contentContainer.innerHTML =
+  '<h2>Lists</h2>' +
+  `<ol id="ol-two-digit">${items}</ol>` +
+  `<ul><li>Parent<ol id="ol-nested">${nestedItems}</ol></li></ul>` +
+  '<ol id="ol-high-start" start="100000000"><li>Huge start</li></ol>';
+return {prepared: true};
+)JS"),
+                     result);
+
+  setPresentationActive(page, true);
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const body = document.querySelector('#vx-presentation .vx-presentation-body');
+const scale = body.getBoundingClientRect().width / body.clientWidth;
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d');
+const measureMarker = (li, label) => {
+  const cs = getComputedStyle(li);
+  ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  return ctx.measureText(label).width;
+};
+const twoDigitLi = document.querySelector('#ol-two-digit > li:nth-child(10)');
+const nestedOl = document.getElementById('ol-nested');
+const nestedLi = document.querySelector('#ol-nested > li:nth-child(10)');
+const highStartLi = document.querySelector('#ol-high-start > li:first-child');
+const bodyLeft = body.getBoundingClientRect().left;
+return {
+  scale,
+  twoDigitGutter: (twoDigitLi.getBoundingClientRect().left - bodyLeft) / scale,
+  twoDigitMarker: measureMarker(twoDigitLi, '10. '),
+  nestedGutter: (nestedLi.getBoundingClientRect().left - nestedOl.getBoundingClientRect().left) / scale,
+  nestedMarker: measureMarker(nestedLi, '10. '),
+  highStartGutter: (highStartLi.getBoundingClientRect().left - bodyLeft) / scale,
+  highStartMarker: measureMarker(highStartLi, '100000000. ')
+};
+)JS"),
+                     result);
+  QVERIFY(result.value(QStringLiteral("scale")).toDouble() > 0.0);
+  const double twoDigitGutter = result.value(QStringLiteral("twoDigitGutter")).toDouble();
+  const double twoDigitMarker = result.value(QStringLiteral("twoDigitMarker")).toDouble();
+  QVERIFY2(twoDigitGutter > twoDigitMarker,
+           qPrintable(QStringLiteral("two-digit gutter %1 <= marker %2")
+                          .arg(twoDigitGutter)
+                          .arg(twoDigitMarker)));
+  const double nestedGutter = result.value(QStringLiteral("nestedGutter")).toDouble();
+  const double nestedMarker = result.value(QStringLiteral("nestedMarker")).toDouble();
+  QVERIFY2(
+      nestedGutter > nestedMarker,
+      qPrintable(
+          QStringLiteral("nested gutter %1 <= marker %2").arg(nestedGutter).arg(nestedMarker)));
+  const double highStartGutter = result.value(QStringLiteral("highStartGutter")).toDouble();
+  const double highStartMarker = result.value(QStringLiteral("highStartMarker")).toDouble();
+  QVERIFY2(highStartGutter > highStartMarker,
+           qPrintable(QStringLiteral("high-start gutter %1 <= marker %2")
+                          .arg(highStartGutter)
+                          .arg(highStartMarker)));
+
+  setPresentationActive(page, false);
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const highStartOl = document.getElementById('ol-high-start');
+return {
+  hasStyle: highStartOl.hasAttribute('style'),
+  style: highStartOl.getAttribute('style') || '',
+  outerHTML: highStartOl.outerHTML
+};
+)JS"),
+                     result);
+  QVERIFY2(!result.value(QStringLiteral("hasStyle")).toBool(),
+           qPrintable(QStringLiteral("unexpected style: '%1', html: %2")
+                          .arg(result.value(QStringLiteral("style")).toString(),
+                               result.value(QStringLiteral("outerHTML")).toString())));
 }
 
 void TestMarkdownViewerJs::testPresentation_pinnedHeaderScrolling() {
