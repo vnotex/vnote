@@ -906,6 +906,22 @@ QVariant RichTextViewWindowController::loadImageResource(const Buffer2 &p_buffer
   return loadImageResource(p_buffer.getResourceBasePath(), p_buffer.isEncrypted(), p_type, p_url);
 }
 
+QString RichTextViewWindowController::assetUrlForBuffer(const Buffer2 &p_buffer,
+                                                        const QString &p_assetRelPath) {
+  if (p_assetRelPath.isEmpty() || !p_buffer.isValid()) {
+    return p_assetRelPath;
+  }
+  const QString assetsFolder = p_buffer.getAssetsFolder();
+  const QString resourceBase = p_buffer.getResourceBasePath();
+  if (assetsFolder.isEmpty() || resourceBase.isEmpty()) {
+    return p_assetRelPath;
+  }
+  const QString absPath = QDir::isAbsolutePath(p_assetRelPath)
+                              ? p_assetRelPath
+                              : QDir(assetsFolder).filePath(QFileInfo(p_assetRelPath).fileName());
+  const QString relUrl = getRelativeLink(resourceBase, absPath);
+  return relUrl.isEmpty() ? p_assetRelPath : relUrl;
+}
 bool RichTextViewWindowController::openInternalFile(const QString &p_filePath,
                                                     const QString &p_anchor,
                                                     const FileOpenSettings &p_settings) const {

@@ -1258,6 +1258,52 @@ void TestRichTextViewWindow::testMimePasteImagesUrlsAttachmentsAndGeneralHtmlPre
     QVERIFY(!editor->toHtml().contains(QStringLiteral("data:image/")));
   }
 
+  // 3b. Clipboard QImage paste into a note inside a subfolder of a bundled notebook:
+  //     Buffer2::insertAssetRaw() returns a notebook-root-relative path ("sub/vx_assets/..."),
+  //     which assetUrlForBuffer() must convert to note-relative ("vx_assets/...") so the
+  //     resource loader resolves and renders the image instead of a 24x24 placeholder square.
+  {
+    QVERIFY(
+        !env.notebookSvc->createFolder(env.notebookId, QString(), QStringLiteral("sub")).isEmpty());
+    QVERIFY(!env.notebookSvc
+                 ->createFile(env.notebookId, QStringLiteral("sub"), QStringLiteral("nested.vhtml"))
+                 .isEmpty());
+    Buffer2 subBuf = env.bufferSvc->openBuffer(
+        NodeIdentifier{env.notebookId, QStringLiteral("sub/nested.vhtml")});
+    QVERIFY(subBuf.isValid());
+    RichTextViewWindow subWin(env.services, subBuf);
+    subWin.resize(800, 600);
+    auto *subEditor = subWin.findChild<RichTextEditor *>();
+    QVERIFY(subEditor != nullptr);
+
+    QImage clipImg(16, 12, QImage::Format_ARGB32);
+    clipImg.fill(Qt::darkGreen);
+    QMimeData mime;
+    mime.setImageData(clipImg);
+    QTimer::singleShot(0, &subWin, [&]() {
+      auto *dlg = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+      QVERIFY(dlg != nullptr);
+      dlg->setInsertAsBase64(false);
+      dlg->accept();
+    });
+    bool handled = false;
+    emit subEditor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+
+    const QString html = subEditor->toHtml();
+    const QRegularExpression srcRe(QStringLiteral("<img[^>]*src=\"([^\"]+)\""));
+    const auto m = srcRe.match(html);
+    QVERIFY2(m.hasMatch(), qPrintable(html));
+    const QString src = m.captured(1);
+    QVERIFY2(!src.startsWith(QStringLiteral("sub/")), qPrintable(src));
+    QVERIFY2(src.startsWith(QStringLiteral("vx_assets/")), qPrintable(src));
+    const QVariant loaded =
+        subEditor->document()->resource(QTextDocument::ImageResource, QUrl(src));
+    QVERIFY2(loaded.isValid(),
+             qPrintable(QStringLiteral("Failed to load image resource: %1").arg(src)));
+    QCOMPARE(qvariant_cast<QImage>(loaded).size(), QSize(16, 12));
+  }
+
   // 4. Single local text file URL: Attach And Insert Link, then cancel LinkInsertDialog ->
   //    attachment must be rolled back.
   {

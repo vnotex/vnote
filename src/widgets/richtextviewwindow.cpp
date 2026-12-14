@@ -761,7 +761,10 @@ bool RichTextViewWindow::insertImageFromDialog(
   } else {
     importedAssetRelPath = RichTextViewWindowController::importImageData(
         targetBuffer, imageData, p_dialog.getImageTitle(), &error);
-    imageUrl = importedAssetRelPath;
+    if (!importedAssetRelPath.isEmpty()) {
+      imageUrl =
+          RichTextViewWindowController::assetUrlForBuffer(targetBuffer, importedAssetRelPath);
+    }
   }
 
   if (imageUrl.isEmpty()) {
@@ -919,7 +922,10 @@ bool RichTextViewWindow::insertImageFromUrl(
                                : QFileInfo(QUrl::fromUserInput(p_url).path()).baseName();
       importedAssetRelPath =
           RichTextViewWindowController::importImageData(targetBuffer, bytes, hint, &error);
-      imageUrl = importedAssetRelPath;
+      if (!importedAssetRelPath.isEmpty()) {
+        imageUrl =
+            RichTextViewWindowController::assetUrlForBuffer(targetBuffer, importedAssetRelPath);
+      }
     }
     if (imageUrl.isEmpty()) {
       if (!error.isEmpty() && guard) {

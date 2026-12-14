@@ -217,7 +217,11 @@ public:
 
   // Convenience overload bound to a Buffer2 snapshot.
   static QVariant loadImageResource(const Buffer2 &p_buffer, int p_type, const QUrl &p_url);
-  // Open an internal file through BufferService (keeps service calls in Controller, not View).
+
+  // Convert a raw Buffer2::insertAsset/insertAssetRaw return value into the note-relative image
+  // URL to store in <img src="..."> (handles subfolder notes whose insertAssetRaw returns a
+  // notebook-root-relative path such as "sub/vx_assets/<uuid>/file.png").
+  static QString assetUrlForBuffer(const Buffer2 &p_buffer, const QString &p_assetRelPath);
   bool openInternalFile(const QString &p_filePath, const QString &p_anchor = QString(),
                         const FileOpenSettings &p_settings = {}) const;
 
