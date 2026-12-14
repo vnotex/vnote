@@ -141,7 +141,8 @@ public:
   // Convenience overload bound to a Buffer2 snapshot.
   static QVariant loadImageResource(const Buffer2 &p_buffer, int p_type, const QUrl &p_url);
   // Open an internal file through BufferService (keeps service calls in Controller, not View).
-  bool openInternalFile(const QString &p_filePath, const QString &p_anchor = QString()) const;
+  bool openInternalFile(const QString &p_filePath, const QString &p_anchor = QString(),
+                        const FileOpenSettings &p_settings = {}) const;
 
   // Attempt to open a registered note link by durable target UUID before path fallback.
   // Returns true if the URL is registered (opened or reported statusMessage); false if

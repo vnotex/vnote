@@ -26,9 +26,12 @@
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
 #include <core/services/bufferservice.h>
+#include <core/services/notebookcoreservice.h>
 #include <core/sessionconfig.h>
 #include <notelinkextractors.h>
 #include <utils/editorthemecache.h>
+#include <vxcore/notebook_json_keys.h>
+
 using namespace vnotex;
 
 namespace {
@@ -468,7 +471,8 @@ QVariant RichTextViewWindowController::loadImageResource(const Buffer2 &p_buffer
 }
 
 bool RichTextViewWindowController::openInternalFile(const QString &p_filePath,
-                                                    const QString &p_anchor) const {
+                                                    const QString &p_anchor,
+                                                    const FileOpenSettings &p_settings) const {
   if (p_filePath.isEmpty()) {
     return false;
   }
@@ -476,10 +480,19 @@ bool RichTextViewWindowController::openInternalFile(const QString &p_filePath,
   if (!bufferSvc) {
     return false;
   }
-  FileOpenSettings settings;
+  FileOpenSettings settings = p_settings;
   settings.m_anchor = p_anchor;
   NodeIdentifier nodeId;
-  nodeId.relativePath = p_filePath;
+  if (auto *nbSvc = m_services.get<NotebookCoreService>()) {
+    const QJsonObject resolved = nbSvc->resolvePathToNotebook(p_filePath);
+    if (!resolved.isEmpty()) {
+      nodeId.notebookId = resolved.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString();
+      nodeId.relativePath = resolved.value(QStringLiteral("relativePath")).toString();
+    }
+  }
+  if (!nodeId.isValid()) {
+    nodeId.relativePath = p_filePath;
+  }
   return bufferSvc->openBuffer(nodeId, settings).isValid();
 }
 

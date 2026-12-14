@@ -146,7 +146,7 @@ private:
   void handleTypeImage();
   void handleInsertTable(int p_bodyRows, int p_columns);
   void handleInsertTableDialog();
-  void handleLinkActivated(const QString &p_href);
+  void handleLinkActivated(const QString &p_href, bool p_fromContextMenu = false);
   bool canMutateForEpoch(quint64 p_epoch) const;
   int getEditorMaxContentWidth() const;
 

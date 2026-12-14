@@ -315,7 +315,10 @@ void RichTextViewWindow::connectEditorSignals() {
   connect(m_editor, &vte::VRichTextEditor::formatStateChanged, this,
           &RichTextViewWindow::syncToolBarState);
   connect(m_editor, &vte::VRichTextEditor::linkActivated, this,
-          &RichTextViewWindow::handleLinkActivated);
+          [this](const QString &p_href) { handleLinkActivated(p_href, false); });
+  connect(m_editor, &RichTextEditor::openLinkFromContextMenuRequested, this,
+          [this](const QString &p_href) { handleLinkActivated(p_href, true); });
+  connect(m_editor, &RichTextEditor::editLinkRequested, this, &RichTextViewWindow::handleTypeLink);
   connect(m_editor, &RichTextEditor::applySnippetRequested, this,
           QOverload<>::of(&RichTextViewWindow::applySnippet));
 }
@@ -431,9 +434,61 @@ void RichTextViewWindow::handleTypeLink() {
     return;
   }
 
-  const QString initialText = selectedText();
-  const QString initialUrl = m_editor->formatState().m_linkHref;
-  LinkInsertDialog dialog(tr("Insert Link"), initialText, initialUrl, false, this);
+  QString initialText = selectedText();
+  QString initialUrl = m_editor->linkAtCursor();
+  if (initialText.isEmpty() && !initialUrl.isEmpty()) {
+    // Cursor is inside an existing link without an explicit selection: pre-fill the link's text.
+    const QTextCursor cur = m_editor->getTextEdit()->textCursor();
+    const QTextBlock blk = cur.block();
+    const int pos = cur.position();
+    for (auto it = blk.begin(); !it.atEnd(); ++it) {
+      const QTextFragment frag = it.fragment();
+      if (!frag.isValid()) {
+        continue;
+      }
+      const int fStart = frag.position();
+      const int fEnd = fStart + frag.length();
+      if (pos < fStart || pos > fEnd) {
+        continue;
+      }
+      const QTextCharFormat fmt = frag.charFormat();
+      if (!fmt.isAnchor() || fmt.anchorHref() != initialUrl) {
+        continue;
+      }
+      int rStart = fStart;
+      int rEnd = fEnd;
+      auto prevIt = it;
+      while (prevIt != blk.begin()) {
+        --prevIt;
+        const QTextFragment pf = prevIt.fragment();
+        if (pf.isValid() && pf.charFormat().isAnchor() &&
+            pf.charFormat().anchorHref() == initialUrl && pf.position() + pf.length() == rStart) {
+          rStart = pf.position();
+        } else {
+          break;
+        }
+      }
+      auto nextIt = it;
+      ++nextIt;
+      while (!nextIt.atEnd()) {
+        const QTextFragment nf = nextIt.fragment();
+        if (nf.isValid() && nf.charFormat().isAnchor() &&
+            nf.charFormat().anchorHref() == initialUrl && nf.position() == rEnd) {
+          rEnd = nf.position() + nf.length();
+          ++nextIt;
+        } else {
+          break;
+        }
+      }
+      QTextCursor spanCur(m_editor->document());
+      spanCur.setPosition(rStart);
+      spanCur.setPosition(rEnd, QTextCursor::KeepAnchor);
+      initialText = spanCur.selectedText();
+      break;
+    }
+  }
+  const QString title = initialUrl.isEmpty() ? tr("Insert Link") : tr("Edit Link");
+  LinkInsertDialog dialog(title, initialText, initialUrl, false, this);
   const auto &nodeId = getBuffer().nodeId();
   dialog.setLocationSearchContext(&getServices(), nodeId.notebookId,
                                   getBuffer().getResourceBasePath(), false, getBuffer().id());
@@ -443,7 +498,14 @@ void RichTextViewWindow::handleTypeLink() {
     return;
   }
 
-  m_editor->insertOrUpdateLink(dialog.getLinkUrl(), dialog.getLinkText());
+  const QString newUrl = dialog.getLinkUrl();
+  const QString newText = dialog.getLinkText();
+  // When editing an existing link and the displayed text is unchanged, pass an empty text string
+  // so RichTextFormatOps::insertOrUpdateLink() takes its mergeCharFormat() path and preserves
+  // mixed inline formatting (e.g. bold + regular text) inside the link.
+  const QString replacementText =
+      (!initialUrl.isEmpty() && newText == initialText) ? QString() : newText;
+  m_editor->insertOrUpdateLink(newUrl, replacementText);
 }
 
 void RichTextViewWindow::handleTypeImage() {
@@ -530,9 +592,11 @@ void RichTextViewWindow::handleInsertTableDialog() {
   m_editor->insertTable(dialog.getRowCount() + 1, dialog.getColumnCount());
 }
 
-void RichTextViewWindow::handleLinkActivated(const QString &p_href) {
+void RichTextViewWindow::handleLinkActivated(const QString &p_href, bool p_fromContextMenu) {
   const quint64 epoch = m_operationEpoch;
-  if (!getBuffer().isEncrypted() && m_controller->openRegisteredLink(getBuffer(), p_href)) {
+  const FileOpenSettings openSettings = getLinkOpenSettings(p_fromContextMenu);
+  if (!getBuffer().isEncrypted() &&
+      m_controller->openRegisteredLink(getBuffer(), p_href, openSettings)) {
     return;
   }
   const QString basePath = getBuffer().isValid() ? getBuffer().getResourceBasePath() : QString();
@@ -544,10 +608,9 @@ void RichTextViewWindow::handleLinkActivated(const QString &p_href) {
   }
 
   if (resolved.action == RichTextViewWindowController::LinkAction::OpenInternalFile) {
-    m_controller->openInternalFile(resolved.targetPath, resolved.fragment);
+    m_controller->openInternalFile(resolved.targetPath, resolved.fragment, openSettings);
     return;
   }
-
   if (resolved.action == RichTextViewWindowController::LinkAction::OpenExternalUrl) {
     auto *configMgr = getServices().get<ConfigMgr2>();
     const QPointer<RichTextViewWindow> guard(this);

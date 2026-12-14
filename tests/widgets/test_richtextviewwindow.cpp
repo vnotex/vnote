@@ -1,7 +1,10 @@
 #include <QAction>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QLineEdit>
+#include <QMenu>
 #include <QPdfWriter>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -16,6 +19,8 @@
 #include <controllers/richtextviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/hookevents.h>
+#include <core/hooknames.h>
 #include <core/richtexteditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
@@ -31,6 +36,7 @@
 #include <gui/services/viewwindowfactory.h>
 #include <notelinkextractors.h>
 #include <vxcore/vxcore.h>
+#include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/editors/richtexteditor.h>
 #include <widgets/editors/statusbar.h>
 #include <widgets/outlinepopup.h>
@@ -55,6 +61,7 @@ private slots:
   void testOutlineSourceSnapshotEditAndPairedUndoRedo();
   void testOutlineProviderNavigationDebounceAndReset();
   void testLinksGraphActionRegisteredLinkAndBacklinkAnchor();
+  void testContextMenuEditLinkOpensDialogAndUpdatesLink();
 };
 
 struct TestEnv {
@@ -842,6 +849,221 @@ void TestRichTextViewWindow::testLinksGraphActionRegisteredLinkAndBacklinkAnchor
   }
   QVERIFY(openedMoved);
   QVERIFY(!openedImposter);
+}
+void TestRichTextViewWindow::testContextMenuEditLinkOpensDialogAndUpdatesLink() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString notePath = QStringLiteral("edit_link.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), notePath).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, notePath});
+  QVERIFY(buf.isValid());
+  QVERIFY(buf.setContentRaw(
+      QByteArray("<p>Before <a href=\"https://old.example\">Old Text</a> after</p>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+
+  // Position cursor inside the link ("Old Text") and request a keyboard context menu.
+  QTextCursor cur(editor->document());
+  cur.setPosition(10); // Inside "Old Text"
+  editor->getTextEdit()->setTextCursor(cur);
+
+  QContextMenuEvent ctxEvent(QContextMenuEvent::Keyboard, QPoint(5, 5));
+  bool handled = false;
+  QScopedPointer<QMenu> menu;
+  emit editor->getTextEdit()->contextMenuEventRequested(&ctxEvent, &handled, &menu);
+  QVERIFY(handled);
+  QVERIFY(menu != nullptr);
+
+  QAction *editAct = nullptr;
+  int copyIdx = -1;
+  int editIdx = -1;
+  const auto acts = menu->actions();
+  for (int i = 0; i < acts.size(); ++i) {
+    if (acts[i]->objectName() == QLatin1String("CopyLink")) {
+      copyIdx = i;
+    } else if (acts[i]->objectName() == QLatin1String("EditLink")) {
+      editAct = acts[i];
+      editIdx = i;
+    }
+  }
+  QVERIFY(editAct != nullptr);
+  QCOMPARE(editIdx, copyIdx + 1);
+
+  // Intercept the modal LinkInsertDialog, verify pre-filled text/URL, edit both, and accept.
+  QString observedText;
+  QString observedUrl;
+  QTimer::singleShot(0, &win, [&]() {
+    auto *dlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+    if (!dlg) {
+      return;
+    }
+    observedText = dlg->getLinkText();
+    observedUrl = dlg->getLinkUrl();
+    const auto edits = dlg->findChildren<QLineEdit *>();
+    if (edits.size() >= 2) {
+      edits[0]->setText(QStringLiteral("https://new.example"));
+      edits[1]->setText(QStringLiteral("New Text"));
+    }
+    dlg->accept();
+  });
+  editAct->trigger();
+
+  QCOMPARE(observedText, QStringLiteral("Old Text"));
+  QCOMPARE(observedUrl, QStringLiteral("https://old.example"));
+  QVERIFY(editor->document()->toPlainText().contains(QStringLiteral("New Text")));
+  QVERIFY(!editor->document()->toPlainText().contains(QStringLiteral("Old Text")));
+  QVERIFY(editor->toHtml().contains(QStringLiteral("https://new.example")));
+  QVERIFY(!editor->toHtml().contains(QStringLiteral("https://old.example")));
+
+  // Mixed-formatting link: URL-only edit must preserve bold + regular fragments inside the link.
+  editor->setHtml(QStringLiteral("<p><a href=\"https://a.example\"><b>Bold</b>Plain</a>"
+                                 "<a href=\"https://b.example\">Second</a></p>"));
+  QTextCursor mixCur(editor->document());
+  mixCur.setPosition(2); // Inside "Bold" of first link
+  editor->getTextEdit()->setTextCursor(mixCur);
+  QScopedPointer<QMenu> mixMenu;
+  handled = false;
+  emit editor->getTextEdit()->contextMenuEventRequested(&ctxEvent, &handled, &mixMenu);
+  QVERIFY(handled && mixMenu != nullptr);
+  QAction *mixEditAct = nullptr;
+  for (QAction *a : mixMenu->actions()) {
+    if (a->objectName() == QLatin1String("EditLink")) {
+      mixEditAct = a;
+      break;
+    }
+  }
+  QVERIFY(mixEditAct != nullptr);
+  QTimer::singleShot(0, &win, [&]() {
+    auto *dlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+    if (!dlg) {
+      return;
+    }
+    const auto edits = dlg->findChildren<QLineEdit *>();
+    if (edits.size() >= 1) {
+      edits[0]->setText(QStringLiteral("https://a-updated.example"));
+    }
+    dlg->accept();
+  });
+  mixEditAct->trigger();
+  QVERIFY(editor->toHtml().contains(QStringLiteral("https://a-updated.example")));
+  // Verify "Bold" is still bold and "Plain" is still non-bold.
+  QTextCursor checkBold(editor->document());
+  checkBold.setPosition(2);
+  QVERIFY(checkBold.charFormat().fontWeight() >= QFont::Bold);
+  QTextCursor checkPlain(editor->document());
+  checkPlain.setPosition(6);
+  QVERIFY(checkPlain.charFormat().fontWeight() < QFont::Bold);
+
+  // Mouse context menu on the second of two adjacent links while caret is elsewhere must edit
+  // the clicked second link ("https://b.example"), never the first link.
+  QTextCursor caretElsewhere(editor->document());
+  caretElsewhere.setPosition(0);
+  editor->getTextEdit()->setTextCursor(caretElsewhere);
+  QTextCursor secondLinkCur(editor->document());
+  secondLinkCur.setPosition(10); // Inside "Second"
+  const QPoint secondLinkPos = editor->getTextEdit()->cursorRect(secondLinkCur).center();
+  QContextMenuEvent mouseCtx(QContextMenuEvent::Mouse, secondLinkPos);
+  QScopedPointer<QMenu> adjMenu;
+  handled = false;
+  emit editor->getTextEdit()->contextMenuEventRequested(&mouseCtx, &handled, &adjMenu);
+  QVERIFY(handled && adjMenu != nullptr);
+  QAction *adjEditAct = nullptr;
+  for (QAction *a : adjMenu->actions()) {
+    if (a->objectName() == QLatin1String("EditLink")) {
+      adjEditAct = a;
+      break;
+    }
+  }
+  QVERIFY(adjEditAct != nullptr);
+  QString observedSecondUrl;
+  QString observedSecondText;
+  QTimer::singleShot(0, &win, [&]() {
+    auto *dlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+    if (!dlg) {
+      return;
+    }
+    observedSecondUrl = dlg->getLinkUrl();
+    observedSecondText = dlg->getLinkText();
+    const auto edits = dlg->findChildren<QLineEdit *>();
+    if (edits.size() >= 1) {
+      edits[0]->setText(QStringLiteral("https://b-updated.example"));
+    }
+    dlg->accept();
+  });
+  adjEditAct->trigger();
+  QCOMPARE(observedSecondUrl, QStringLiteral("https://b.example"));
+  QCOMPARE(observedSecondText, QStringLiteral("Second"));
+  QVERIFY(editor->toHtml().contains(QStringLiteral("https://b-updated.example")));
+  QVERIFY(editor->toHtml().contains(QStringLiteral("https://a-updated.example")));
+
+  // In read-only mode, Edit Link must NOT appear in the context menu.
+  editor->setReadOnly(true);
+  QScopedPointer<QMenu> roMenu;
+  handled = false;
+  emit editor->getTextEdit()->contextMenuEventRequested(&ctxEvent, &handled, &roMenu);
+  QVERIFY(handled && roMenu != nullptr);
+  for (QAction *a : roMenu->actions()) {
+    QVERIFY(a->objectName() != QLatin1String("EditLink"));
+  }
+
+  // Ctrl+Click (linkActivated) opens internal link with preview settings
+  // (m_previewSourceWindowId), while context-menu "Open Link" opens in a normal tab
+  // (m_alwaysNewWindow, no preview source).
+  editor->setReadOnly(false);
+  const QString targetPath = QStringLiteral("preview_target.md");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), targetPath).isEmpty());
+  editor->setHtml(QStringLiteral("<p><a href=\"preview_target.md\">Preview Target</a></p>"));
+  win.setViewWindowId(42);
+  env.configMgr->getEditorConfig().setLinkPreviewEnabled(true);
+
+  FileOpenSettings capturedCtrlClick;
+  FileOpenSettings capturedContextMenu;
+  int hookCalls = 0;
+  const int hookId = env.hookMgr->addAction<FileOpenEvent>(
+      HookNames::FileBeforeOpen, [&](HookContext &, const FileOpenEvent &p_event) {
+        ++hookCalls;
+        if (hookCalls == 1) {
+          capturedCtrlClick.m_previewSourceWindowId = p_event.previewSourceWindowId;
+          capturedCtrlClick.m_alwaysNewWindow = p_event.alwaysNewWindow;
+        } else {
+          capturedContextMenu.m_previewSourceWindowId = p_event.previewSourceWindowId;
+          capturedContextMenu.m_alwaysNewWindow = p_event.alwaysNewWindow;
+        }
+      });
+  const auto removeHook = qScopeGuard([&]() { env.hookMgr->removeAction(hookId); });
+
+  emit editor->linkActivated(QStringLiteral("preview_target.md"));
+  QCOMPARE(hookCalls, 1);
+  QCOMPARE(capturedCtrlClick.m_previewSourceWindowId, quint64(42));
+  QVERIFY(!capturedCtrlClick.m_alwaysNewWindow);
+
+  QTextCursor linkCur(editor->document());
+  linkCur.setPosition(2);
+  editor->getTextEdit()->setTextCursor(linkCur);
+  QScopedPointer<QMenu> openMenu;
+  handled = false;
+  emit editor->getTextEdit()->contextMenuEventRequested(&ctxEvent, &handled, &openMenu);
+  QVERIFY(handled && openMenu != nullptr);
+  QAction *openAct = nullptr;
+  for (QAction *a : openMenu->actions()) {
+    if (a->objectName() == QLatin1String("OpenLink")) {
+      openAct = a;
+      break;
+    }
+  }
+  QVERIFY(openAct != nullptr);
+  openAct->trigger();
+  QCOMPARE(hookCalls, 2);
+  QCOMPARE(capturedContextMenu.m_previewSourceWindowId, quint64(0));
+  QVERIFY(capturedContextMenu.m_alwaysNewWindow);
 }
 
 } // namespace tests
