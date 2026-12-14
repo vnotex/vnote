@@ -50,6 +50,11 @@ void RichTextEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_
           connect(acts[i], &QAction::triggered, this,
                   [this, href]() { emit openLinkFromContextMenuRequested(href); });
         } else if (acts[i]->objectName() == QLatin1String("CopyLink")) {
+          // Route context-menu "Copy Link" through copyLinkRequested so RichTextViewWindow can
+          // resolve relative local links to full file:// URLs (matching MarkdownEditor).
+          acts[i]->disconnect(this);
+          connect(acts[i], &QAction::triggered, this,
+                  [this, href]() { emit copyLinkRequested(href); });
           insertBefore = (i + 1 < acts.size()) ? acts[i + 1] : nullptr;
         }
       }

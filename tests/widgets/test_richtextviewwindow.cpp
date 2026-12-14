@@ -42,6 +42,7 @@
 #include <gui/services/themeservice.h>
 #include <gui/services/viewwindowfactory.h>
 #include <notelinkextractors.h>
+#include <utils/clipboardutils.h>
 #include <vxcore/vxcore.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
@@ -1096,6 +1097,25 @@ void TestRichTextViewWindow::testContextMenuEditLinkOpensDialogAndUpdatesLink() 
   QVERIFY2(foundHoverLabel, qPrintable(expectedHover));
   emit editor->linkHovered(QString());
   QVERIFY(!statusBar->isMessageVisible());
+
+  // Context-menu "Copy Link" resolves relative note links to a full file:// URL on clipboard.
+  QAction *copyAct = nullptr;
+  for (QAction *a : openMenu->actions()) {
+    if (a->objectName() == QLatin1String("CopyLink")) {
+      copyAct = a;
+      break;
+    }
+  }
+  QVERIFY(copyAct != nullptr);
+  copyAct->trigger();
+  const auto *clipMime = QApplication::clipboard()->mimeData();
+  QVERIFY(clipMime != nullptr);
+  QVERIFY(clipMime->hasUrls());
+  QCOMPARE(clipMime->urls().size(), 1);
+  QVERIFY(clipMime->urls().first().isLocalFile());
+  QCOMPARE(QFileInfo(clipMime->urls().first().toLocalFile()).canonicalFilePath(),
+           QFileInfo(QDir(buf.getResourceBasePath()).filePath(targetPath)).canonicalFilePath());
+  QVERIFY(clipMime->text().startsWith(QStringLiteral("file://")));
 }
 
 static void chooseSelectDialogItem(SelectDialog *p_dlg, const QString &p_label) {
@@ -1163,7 +1183,11 @@ void TestRichTextViewWindow::testLinkAndImageInsertDialogsPrefillAndBase64Size()
     QTextCursor c(editor->document());
     c.movePosition(QTextCursor::End);
     editor->getTextEdit()->setTextCursor(c);
-    QApplication::clipboard()->setText(QStringLiteral("https://clip.example/path"));
+    {
+      auto *clipMime = new QMimeData();
+      clipMime->setText(QStringLiteral("https://clip.example/path"));
+      ClipboardUtils::setMimeDataToClipboard(QApplication::clipboard(), clipMime);
+    }
 
     QString observedUrl;
     QTimer::singleShot(0, &win, [&]() {
@@ -1181,7 +1205,7 @@ void TestRichTextViewWindow::testLinkAndImageInsertDialogsPrefillAndBase64Size()
   {
     QImage clipImg(12, 8, QImage::Format_ARGB32);
     clipImg.fill(Qt::magenta);
-    QApplication::clipboard()->setImage(clipImg);
+    ClipboardUtils::setImageToClipboard(QApplication::clipboard(), clipImg);
 
     bool widthEnabledWithBase64 = false;
     QTimer::singleShot(0, &win, [&]() {

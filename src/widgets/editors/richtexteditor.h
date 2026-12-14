@@ -23,6 +23,7 @@ signals:
   void applySnippetRequested();
   void editLinkRequested();
   void openLinkFromContextMenuRequested(const QString &p_href);
+  void copyLinkRequested(const QString &p_href);
 private slots:
   void handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_handled,
                               QScopedPointer<QMenu> *p_menu);

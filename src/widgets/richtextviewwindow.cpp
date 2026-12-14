@@ -437,6 +437,25 @@ void RichTextViewWindow::connectEditorSignals() {
   });
   connect(m_editor, &RichTextEditor::openLinkFromContextMenuRequested, this,
           [this](const QString &p_href) { handleLinkActivated(p_href, true); });
+  connect(m_editor, &RichTextEditor::copyLinkRequested, this, [this](const QString &p_href) {
+    if (p_href.isEmpty()) {
+      return;
+    }
+    const QString basePath = getBuffer().isValid() ? getBuffer().getResourceBasePath() : QString();
+    const auto resolved = RichTextViewWindowController::resolveLink(p_href, basePath);
+    if (resolved.action == RichTextViewWindowController::LinkAction::OpenInternalFile) {
+      QUrl fileUrl = QUrl::fromLocalFile(resolved.targetPath);
+      if (!resolved.fragment.isEmpty()) {
+        fileUrl.setFragment(resolved.fragment);
+      }
+      ClipboardUtils::setLinkToClipboard(fileUrl.toString(QUrl::FullyEncoded));
+    } else if (resolved.action == RichTextViewWindowController::LinkAction::OpenExternalUrl) {
+      ClipboardUtils::setLinkToClipboard(resolved.externalUrl.toString(QUrl::FullyEncoded));
+    } else {
+      ClipboardUtils::setTextToClipboard(
+          RichTextViewWindowController::formatLinkHoverText(p_href, basePath));
+    }
+  });
   connect(m_editor, &RichTextEditor::editLinkRequested, this, &RichTextViewWindow::handleTypeLink);
   connect(m_editor, &RichTextEditor::applySnippetRequested, this,
           QOverload<>::of(&RichTextViewWindow::applySnippet));
