@@ -135,9 +135,11 @@ MarkdownViewer::MarkdownViewer(MarkdownViewerAdapter *p_adapter, const ViewWindo
   });
 
   settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, !m_protectedView);
+  settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
+  settings()->setAttribute(QWebEngineSettings::HyperlinkAuditingEnabled, false);
+  settings()->setAttribute(QWebEngineSettings::AllowRunningInsecureContent, false);
   if (m_protectedView) {
     settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, false);
-    settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
     settings()->setAttribute(QWebEngineSettings::JavascriptCanAccessClipboard, false);
   }
 }

@@ -61,6 +61,8 @@ class FlowchartJs extends GraphRenderer {
             graph.drawSVG(graphDiv.id);
             if (window.vxOptions.protectedView) {
                 DocumentRenderer.sanitizeProtectedSvg(graphDiv.firstElementChild);
+            } else if (window.vxOptions.protectFromXss) {
+                DocumentRenderer.sanitizeDiagramSvg(graphDiv.firstElementChild);
             }
             window.vxImageViewer.setupSVGToView(graphDiv.children[0], true);
         } catch (p_err) {
@@ -110,6 +112,8 @@ class FlowchartJs extends GraphRenderer {
         this.fixStandAloneGraph(graphDiv.firstElementChild);
         if (window.vxOptions.protectedView) {
             DocumentRenderer.sanitizeProtectedSvg(graphDiv.firstElementChild);
+        } else if (window.vxOptions.protectFromXss) {
+            DocumentRenderer.sanitizeDiagramSvg(graphDiv.firstElementChild);
         }
 
         p_callback(graphDiv);

@@ -119,6 +119,8 @@ WebViewService::Bootstrap MarkdownWebJobHost::createSharedRuntime(ServiceLocator
     p_page->settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, true);
     p_page->settings()->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
     p_page->settings()->setAttribute(QWebEngineSettings::JavascriptCanAccessClipboard, false);
+    p_page->settings()->setAttribute(QWebEngineSettings::HyperlinkAuditingEnabled, false);
+    p_page->settings()->setAttribute(QWebEngineSettings::AllowRunningInsecureContent, false);
     // All scripts come from the existing template. No note URL or document source enters here.
     p_page->setHtml(templates->getMarkdownViewerTemplate(), QUrl::fromLocalFile(QDir::rootPath()));
   };

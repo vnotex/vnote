@@ -323,6 +323,93 @@ class DocumentRenderer extends VxWorker {
     }
 
     static sanitizeProtectedSvg(p_root, p_preserveComputedStyle = true) {
+        DocumentRenderer._sanitizeSvg(p_root, p_preserveComputedStyle, false);
+    }
+
+    static sanitizeDiagramSvg(p_root, p_preserveComputedStyle = true) {
+        DocumentRenderer._sanitizeSvg(p_root, p_preserveComputedStyle, true);
+    }
+
+    static _isSafeDiagramHref(p_value) {
+        if (typeof p_value !== 'string') {
+            return false;
+        }
+        const trimmed = p_value.trim();
+        if (!trimmed || /[\u0000-\u001f\u007f\\<>]/.test(trimmed)) {
+            return false;
+        }
+        if (/^#[\w:.-]+$/.test(trimmed)) {
+            return true;
+        }
+        try {
+            const parsed = new URL(trimmed);
+            return parsed.protocol === 'http:'
+                || parsed.protocol === 'https:'
+                || parsed.protocol === 'mailto:';
+        } catch (_) {
+            return false;
+        }
+    }
+
+    static _normalizeSafeSvgPropValue(p_value, p_allowSameDocUrl = false) {
+        if (typeof p_value !== 'string') {
+            return null;
+        }
+        const trimmed = p_value.trim();
+        if (!trimmed || /[\\<>]/.test(trimmed)) {
+            return null;
+        }
+        if (!/url\s*\(/i.test(trimmed)) {
+            return trimmed;
+        }
+        const fragMatch = /^url\(\s*['"]?(#[\w:.-]+)['"]?\s*\)$/i.exec(trimmed);
+        if (fragMatch) {
+            return 'url(' + fragMatch[1] + ')';
+        }
+        if (p_allowSameDocUrl && typeof window !== 'undefined' && window.location) {
+            const urlMatch = /^url\(\s*['"]?([^'")]+)['"]?\s*\)$/i.exec(trimmed);
+            if (urlMatch) {
+                try {
+                    const resolved = new URL(urlMatch[1], window.location.href);
+                    if (resolved.hash && /^#[\w:.-]+$/.test(resolved.hash)
+                        && resolved.origin === window.location.origin
+                        && resolved.pathname === window.location.pathname) {
+                        return 'url(' + resolved.hash + ')';
+                    }
+                } catch (_) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    static _copySafeInlineStyle(p_node, p_props) {
+        const styleAttr = p_node.getAttribute('style');
+        if (!styleAttr) {
+            return;
+        }
+        for (const decl of styleAttr.split(';')) {
+            const colon = decl.indexOf(':');
+            if (colon <= 0) {
+                continue;
+            }
+            const prop = decl.slice(0, colon).trim().toLowerCase();
+            if (!p_props.has(prop) || p_node.hasAttribute(prop)) {
+                continue;
+            }
+            const rawVal = decl.slice(colon + 1).replace(/!important\s*$/i, '').trim();
+            const safeVal = DocumentRenderer._normalizeSafeSvgPropValue(rawVal, false);
+            if (safeVal !== null) {
+                p_node.setAttribute(prop, safeVal);
+            }
+        }
+    }
+
+    static _sanitizeSvg(p_root, p_preserveComputedStyle = true, p_ordinaryMode = false) {
+        if (!p_root) {
+            return;
+        }
         const tags = new Set(['svg', 'g', 'defs', 'path', 'rect', 'circle', 'ellipse',
             'line', 'polyline', 'polygon', 'text', 'tspan', 'textPath', 'title', 'desc',
             'marker', 'pattern', 'clipPath', 'mask', 'linearGradient', 'radialGradient',
@@ -339,29 +426,89 @@ class DocumentRenderer extends VxWorker {
             'stop-color', 'stop-opacity', 'patternUnits', 'patternContentUnits',
             'patternTransform', 'textLength', 'lengthAdjust', 'href', 'xlink:href',
             'xmlns', 'xmlns:xlink']);
-        for (const node of [p_root, ...Array.from(p_root.querySelectorAll('*'))]) {
-            if (node.namespaceURI !== 'http://www.w3.org/2000/svg' || !tags.has(node.localName)) {
+        if (p_ordinaryMode) {
+            attrs.add('text-decoration');
+            attrs.add('baseline-shift');
+            attrs.add('xml:space');
+        }
+        const preservedProps = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity',
+            'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'marker-start',
+            'marker-mid', 'marker-end', 'font-size', 'font-family', 'font-weight', 'font-style',
+            'text-anchor', 'dominant-baseline'];
+        const preservedPropSet = new Set(preservedProps);
+        if (p_ordinaryMode) {
+            preservedPropSet.add('text-decoration');
+            preservedPropSet.add('baseline-shift');
+        }
+
+        const nodes = [p_root, ...Array.from(p_root.querySelectorAll('*'))];
+
+        // Pass 1: preserve presentation attributes BEFORE removing <style> or inline style.
+        for (const node of nodes) {
+            if (node.namespaceURI !== 'http://www.w3.org/2000/svg') {
+                continue;
+            }
+            const isOrdinaryAnchor = p_ordinaryMode && node.localName === 'a';
+            if (!tags.has(node.localName) && !isOrdinaryAnchor) {
+                continue;
+            }
+            if (p_preserveComputedStyle) {
+                const style = window.getComputedStyle(node);
+                for (const property of preservedProps) {
+                    const value = style.getPropertyValue(property);
+                    const safeVal = DocumentRenderer._normalizeSafeSvgPropValue(value, true);
+                    if (safeVal !== null) {
+                        node.setAttribute(property, safeVal);
+                    }
+                }
+            } else if (p_ordinaryMode) {
+                DocumentRenderer._copySafeInlineStyle(node, preservedPropSet);
+            }
+        }
+
+        // Pass 2: remove disallowed elements, unwrap unsafe anchors, and strip disallowed attrs.
+        for (const node of nodes) {
+            if (node !== p_root && !p_root.contains(node)) {
+                continue;
+            }
+            if (node.namespaceURI !== 'http://www.w3.org/2000/svg') {
                 node.remove();
                 continue;
             }
-            // Detached native SVG already carries presentation attributes. Only
-            // live protected diagrams need computed style copied before stripping CSS.
-            if (p_preserveComputedStyle) {
-                const style = window.getComputedStyle(node);
-                for (const property of ['fill', 'stroke', 'font-size', 'font-family',
-                    'font-weight', 'font-style', 'text-anchor', 'stroke-width']) {
-                    const value = style.getPropertyValue(property);
-                    if (value && !/[\\<>]/.test(value)
-                        && (!/url\s*\(/i.test(value) || /^url\(#[\w:.-]+\)$/.test(value))) {
-                        node.setAttribute(property, value);
+            const isOrdinaryAnchor = p_ordinaryMode && node.localName === 'a';
+            if (!tags.has(node.localName) && !isOrdinaryAnchor) {
+                node.remove();
+                continue;
+            }
+            if (isOrdinaryAnchor) {
+                const hrefAttr = node.getAttribute('href');
+                const xlinkHrefAttr = node.getAttribute('xlink:href');
+                const hasHref = hrefAttr !== null || xlinkHrefAttr !== null;
+                const hrefSafe = (hrefAttr === null || DocumentRenderer._isSafeDiagramHref(hrefAttr))
+                    && (xlinkHrefAttr === null || DocumentRenderer._isSafeDiagramHref(xlinkHrefAttr));
+                if (!hasHref || !hrefSafe) {
+                    if (node.parentNode) {
+                        while (node.firstChild) {
+                            node.parentNode.insertBefore(node.firstChild, node);
+                        }
                     }
+                    node.remove();
+                    continue;
                 }
             }
             for (const attr of Array.from(node.attributes)) {
                 const value = attr.value;
-                if (!attrs.has(attr.name) || /[\\<>]/.test(value)
-                    || ((attr.name === 'href' || attr.name === 'xlink:href')
-                        && !/^#[\w:.-]+$/.test(value))
+                if (isOrdinaryAnchor && attr.name === 'target') {
+                    if (value !== '_blank' && value !== '_self') {
+                        node.removeAttribute(attr.name);
+                    }
+                    continue;
+                }
+                const isHref = attr.name === 'href' || attr.name === 'xlink:href';
+                const invalidHref = isHref && (isOrdinaryAnchor
+                    ? !DocumentRenderer._isSafeDiagramHref(value)
+                    : !/^#[\w:.-]+$/.test(value));
+                if (!attrs.has(attr.name) || /[\\<>]/.test(value) || invalidHref
                     || (/url\s*\(/i.test(value) && !/^url\(#[\w:.-]+\)$/.test(value))) {
                     node.removeAttribute(attr.name);
                 }

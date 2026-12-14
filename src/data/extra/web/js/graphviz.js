@@ -131,8 +131,12 @@ class Graphviz extends GraphRenderer {
                     || !graphviz.pendingNodes.has(p_idx)) {
                     return;
                 }
-                if (window.vxOptions.protectedView) {
-                    DocumentRenderer.sanitizeProtectedSvg(p_element);
+                if (p_element && p_element.namespaceURI === 'http://www.w3.org/2000/svg') {
+                    if (window.vxOptions.protectedView) {
+                        DocumentRenderer.sanitizeProtectedSvg(p_element);
+                    } else if (window.vxOptions.protectFromXss) {
+                        DocumentRenderer.sanitizeDiagramSvg(p_element);
+                    }
                 }
                 if (node) {
                     let wrapperDiv = document.createElement('div');
@@ -183,7 +187,24 @@ class Graphviz extends GraphRenderer {
                     if (format == 'svg') {
                         obj = document.createElement('div');
                         obj.classList.add(graphviz.graphDivClass);
-                        obj.innerHTML = data;
+                        if (window.vxOptions.protectedView || window.vxOptions.protectFromXss) {
+                            const parsed = new DOMParser().parseFromString(data, 'image/svg+xml');
+                            const svg = parsed.documentElement;
+                            if (!svg || svg.localName !== 'svg'
+                                || svg.namespaceURI !== 'http://www.w3.org/2000/svg'
+                                || parsed.getElementsByTagName('parsererror').length) {
+                                graphviz.finishRenderingOne(generation, p_idx);
+                                return;
+                            }
+                            if (window.vxOptions.protectedView) {
+                                DocumentRenderer.sanitizeProtectedSvg(svg, false);
+                            } else {
+                                DocumentRenderer.sanitizeDiagramSvg(svg, false);
+                            }
+                            obj.appendChild(document.importNode(svg, true));
+                        } else {
+                            obj.innerHTML = data;
+                        }
                         window.vxImageViewer.setupSVGToView(obj.children[0], false);
                     } else {
                         obj = document.createElement('div');
@@ -233,8 +254,12 @@ class Graphviz extends GraphRenderer {
             }
             this.renderWithViz(p_text, p_engine, 'svg')
                 .then((node) => {
-                    if (window.vxOptions.protectedView) {
-                        DocumentRenderer.sanitizeProtectedSvg(node);
+                    if (node && node.namespaceURI === 'http://www.w3.org/2000/svg') {
+                        if (window.vxOptions.protectedView) {
+                            DocumentRenderer.sanitizeProtectedSvg(node);
+                        } else if (window.vxOptions.protectFromXss) {
+                            DocumentRenderer.sanitizeDiagramSvg(node);
+                        }
                     }
                     p_callback(node);
                 })

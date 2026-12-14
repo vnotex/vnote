@@ -454,6 +454,10 @@ private slots:
   void testSectionNumber_policyParity();
   void testSectionNumber_reapplicationPreservesDom();
   void testSectionNumber_renderLifecycleAndFolding();
+  void testWaveDrom_json5ParserAndSanitizer();
+  void testWaveDrom_serializationXssNeutralized();
+  void testDiagramSanitization_ordinaryAnchorsAndNativeGraphviz();
+  void testMermaid_strictSecurityLockedUnderProtectFromXss();
 
 private:
   void runCrossCopyScript(const QString &p_script, const QUrl &p_baseUrl, QJsonObject &p_result);
@@ -4748,6 +4752,424 @@ return {finished: __sectionFinishes[6], completions: __sectionFinishes.length,
                .toBool());
   QCOMPARE(result.value(QStringLiteral("completions")).toInt(), 7);
   QVERIFY(result.value(QStringLiteral("empty")).toBool());
+}
+
+void TestMarkdownViewerJs::testWaveDrom_json5ParserAndSanitizer() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page, false);
+
+  QString error;
+  QString script =
+      QStringLiteral("window.vxOptions.protectFromXss = true;\n"
+                     "const DocumentRenderer = vxcore.getWorker('document').constructor;\n");
+  for (const auto *name : {"vxworker.js", "graphrenderer.js", "wavedrom/theme-default.js",
+                           "wavedrom/wavedrom.min.js", "wavedrom.js"}) {
+    script += readFile(webDir() + QStringLiteral("/js/") + QLatin1String(name), &error) +
+              QLatin1Char('\n');
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+  }
+  script += QStringLiteral("window.WaveSkin = WaveSkin;\n");
+  script += QStringLiteral(R"JS(
+window.__pwned = 0;
+const worker = vxcore.getWorker('wavedrom');
+const WaveDromCls = worker.constructor;
+
+// 1. JSON5 features: unquoted keys, single quotes, comments, trailing commas, hex, floats, strict JSON.
+const json5Input = `
+{
+  // line comment
+  signal: [
+    { name: 'clk', wave: 'p....', period: +1, phase: -0.5, },
+    /* block comment */
+    { name: 'data', wave: '0<10>1', data: ['a', 'b',], },
+  ],
+  head: { text: '<b>Title</b> <sub>0</sub> <ins>u</ins>', tick: 0x0, },
+  foot: { text: ['tspan', { class: 'h1', 'font-weight': 'bold' }, 'Footer'], tock: 1., },
+  config: { hscale: .5, },
+}
+`;
+const parsed = WaveDromCls.parseAndSanitize(json5Input);
+const strictParsed = WaveDromCls.parseAndSanitize('{"signal":[{"name":"clk","wave":"p."}]}');
+
+// 2. Assign operators (&, ~&) preserved verbatim; wave < > preserved verbatim.
+const assignParsed = WaveDromCls.parseAndSanitize("{assign:[['out',['&','a',['~&','b','c']]]]}");
+const assignOp1 = assignParsed.assign[0][1][0];
+const assignOp2 = assignParsed.assign[0][1][2][0];
+
+// Render valid JSON5 waveform + edge arrow + assign + numeric reg + hbounds/marks.
+const container = document.createElement('div');
+document.body.appendChild(container);
+const renderedWave = worker.renderTextInternal(container, json5Input, 1);
+const renderedAssign = worker.renderTextInternal(container, "{assign:[['out',['&','a',['~&','b','c']]]]}", 2);
+const renderedEdge = worker.renderTextInternal(container,
+  "{signal:[{name:'a',wave:'01.',node:'.a.'},{name:'b',wave:'0.1',node:'..b'}],edge:['a->b']}", 3);
+const renderedReg = worker.renderTextInternal(container,
+  "{reg:[{bits:8, name:165}], config:{bits:8}}", 4);
+const renderedBounds = worker.renderTextInternal(container,
+  "{signal:[{name:'clk',wave:'p.....'}], config:{hbounds:[1,3], marks:false}}", 5);
+const waveSvg = renderedWave ? renderedWave.querySelector('svg') : null;
+const assignSvg = renderedAssign ? renderedAssign.querySelector('svg') : null;
+const edgeSvg = renderedEdge ? renderedEdge.querySelector('svg') : null;
+const regSvg = renderedReg ? renderedReg.querySelector('svg') : null;
+const boundsSvg = renderedBounds ? renderedBounds.querySelector('svg') : null;
+const hasSubBaseline = waveSvg ? Boolean(waveSvg.querySelector('tspan[baseline-shift="sub"]')) : false;
+const hasUnderline = waveSvg ? Boolean(waveSvg.querySelector('tspan[text-decoration="underline"]')) : false;
+const s1Path = waveSvg ? waveSvg.querySelector('path.s1') : null;
+const waveStrokePreserved = Boolean(s1Path) && s1Path.getAttribute('fill') === 'none'
+    && Boolean(s1Path.getAttribute('stroke')) && s1Path.getAttribute('stroke') !== 'none';
+const hasArrowMarker = edgeSvg ? Array.from(edgeSvg.querySelectorAll('path')).some(
+    (p) => (p.getAttribute('marker-end') || '').indexOf('url(#') === 0) : false;
+const regText = regSvg ? regSvg.textContent : '';
+const regRenderedBits = regText.indexOf('165') === -1
+    && regText.indexOf('1') >= 0 && regText.indexOf('0') >= 0;
+const boundsParsed = WaveDromCls.parseAndSanitize("{signal:[{name:'clk',wave:'p.....'}], config:{hbounds:[1,3], marks:false}}");
+const boundsPreserved = Boolean(boundsSvg)
+    && Array.isArray(boundsParsed.config.hbounds)
+    && boundsParsed.config.hbounds[0] === 1 && boundsParsed.config.hbounds[1] === 3
+    && boundsParsed.config.marks === false;
+
+// Multi-diagram read-mode renderOne() at indices 0 and 1: diagram 1 must retain skin styles.
+const readDiagSrc = "{head:{text:['tspan',{class:'h1'},'Heading']},signal:[{name:'clk',wave:'p.'}]}";
+for (let idx = 0; idx < 2; ++idx) {
+  const pre = document.createElement('pre');
+  const code = document.createElement('code');
+  code.textContent = readDiagSrc;
+  pre.appendChild(code);
+  vxcore.contentContainer.appendChild(pre);
+  worker.passActive = true;
+  worker.pendingNodes = new Set([idx]);
+  worker.renderOne(code, idx);
+}
+const readSvgs = vxcore.contentContainer.querySelectorAll('.vx-wavedrom-graph svg');
+const secondSvg = readSvgs.length >= 2 ? readSvgs[1] : null;
+const secondH1 = secondSvg ? secondSvg.querySelector('tspan.h1') : null;
+const secondS1 = secondSvg ? secondSvg.querySelector('path.s1') : null;
+const secondReadSkinPreserved = Boolean(secondH1) && Boolean(secondS1)
+    && parseFloat(secondH1.getAttribute('font-size') || '0') >= 20
+    && Boolean(secondH1.getAttribute('fill'))
+    && secondS1.getAttribute('fill') === 'none'
+    && Boolean(secondS1.getAttribute('stroke')) && secondS1.getAttribute('stroke') !== 'none';
+// 3. Exploit & DoS rejections.
+const mustReject = [
+  // Exact GHSA-7c6h-3qw2-4m6w PoC shape.
+  "({signal:[{name:'clk',wave:'p....'}], _:(function(){ window.__pwned = 1; })()})",
+  "(function(){ window.__pwned = 2; })()",
+  "{signal: new Function('window.__pwned = 3')()}",
+  "[1, 2, 3]",
+  "'just a string'",
+  "{signal:[{wave:'p', period: Infinity}]}",
+  "{signal:[{wave:'" + 'p'.repeat(2000) + "', period: 16}], config:{hscale: 16}}",
+  "{reg:[{bits:1, name:'x'}], config:{bits:32, lanes:64}}",
+  "{reg:[{bits:64}], config:{lanes:64}}",
+  '['.repeat(200) + ']'.repeat(200),
+];
+const rejected = mustReject.map((src) => {
+  try {
+    WaveDromCls.parseAndSanitize(src);
+    return false;
+  } catch (_) {
+    return true;
+  }
+});
+
+// 4. Prototype pollution guard.
+WaveDromCls.parseWaveJson('{"__proto__": {"vxPolluted": 1}, "signal": []}');
+const polluted = ({}).vxPolluted !== undefined;
+
+return {
+  wavePreserved: parsed.signal[1].wave,
+  strictOk: strictParsed.signal[0].name === 'clk',
+  assignOp1: assignOp1,
+  assignOp2: assignOp2,
+  waveRendered: Boolean(waveSvg),
+  assignRendered: Boolean(assignSvg),
+  hasSubBaseline: hasSubBaseline,
+  hasUnderline: hasUnderline,
+  waveStrokePreserved: waveStrokePreserved,
+  hasArrowMarker: hasArrowMarker,
+  regRenderedBits: regRenderedBits,
+  boundsPreserved: boundsPreserved,
+  secondReadSkinPreserved: secondReadSkinPreserved,
+  allRejected: rejected.every(Boolean),
+  pwned: window.__pwned,
+  polluted: polluted
+};
+)JS");
+
+  QJsonObject result;
+  evaluateNavigation(page, script, result);
+  QCOMPARE(result.value(QStringLiteral("wavePreserved")).toString(), QStringLiteral("0<10>1"));
+  QVERIFY(result.value(QStringLiteral("strictOk")).toBool());
+  QCOMPARE(result.value(QStringLiteral("assignOp1")).toString(), QStringLiteral("&"));
+  QCOMPARE(result.value(QStringLiteral("assignOp2")).toString(), QStringLiteral("~&"));
+  QVERIFY(result.value(QStringLiteral("waveRendered")).toBool());
+  QVERIFY(result.value(QStringLiteral("assignRendered")).toBool());
+  QVERIFY(result.value(QStringLiteral("hasSubBaseline")).toBool());
+  QVERIFY(result.value(QStringLiteral("hasUnderline")).toBool());
+  QVERIFY(result.value(QStringLiteral("waveStrokePreserved")).toBool());
+  QVERIFY(result.value(QStringLiteral("hasArrowMarker")).toBool());
+  QVERIFY(result.value(QStringLiteral("regRenderedBits")).toBool());
+  QVERIFY(result.value(QStringLiteral("boundsPreserved")).toBool());
+  QVERIFY(result.value(QStringLiteral("secondReadSkinPreserved")).toBool());
+  QVERIFY(result.value(QStringLiteral("allRejected")).toBool());
+  QCOMPARE(result.value(QStringLiteral("pwned")).toInt(), 0);
+  QVERIFY(!result.value(QStringLiteral("polluted")).toBool());
+}
+
+void TestMarkdownViewerJs::testWaveDrom_serializationXssNeutralized() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page, false);
+
+  QString error;
+  QString script =
+      QStringLiteral("window.vxOptions.protectFromXss = true;\n"
+                     "const DocumentRenderer = vxcore.getWorker('document').constructor;\n");
+  for (const auto *name : {"vxworker.js", "graphrenderer.js", "wavedrom/theme-default.js",
+                           "wavedrom/wavedrom.min.js", "wavedrom.js"}) {
+    script += readFile(webDir() + QStringLiteral("/js/") + QLatin1String(name), &error) +
+              QLatin1Char('\n');
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+  }
+  script += QStringLiteral("window.WaveSkin = WaveSkin;\n");
+  script += QStringLiteral(R"JS(
+window.__xss = 0;
+const worker = vxcore.getWorker('wavedrom');
+const container = document.createElement('div');
+document.body.appendChild(container);
+
+const payloads = [
+  // Literal markup in head.text, foot.text, signal.name, config.fontfamily, head.tick.
+  `{
+    head: { text: '<img src=x onerror="window.__xss=1">', tick: '<img src=x onerror="window.__xss=2">' },
+    foot: { text: '<svg onload="window.__xss=3">' },
+    config: { fontfamily: 'sans" onload="window.__xss=4' },
+    signal: [{ name: '<img src=x onerror="window.__xss=5">', wave: 'p.' }]
+  }`,
+  // Attribute quote breakout in allowed tspan JsonML.
+  `{
+    head: { text: ['tspan', { class: 'h1" onload="window.__xss=6' }, 'safe'] },
+    signal: [{ name: 'clk', wave: 'p.' }]
+  }`,
+  // Non-tspan JsonML array injection.
+  `{
+    head: { text: ['img', { src: 'x', onerror: 'window.__xss=7' }] },
+    signal: [{ name: ['script', 'window.__xss=8'], wave: 'p.' }]
+  }`,
+  // Malformed assign operator array (module 21 ["title", name] sink).
+  `{
+    assign: [['out', [['img', { src: 'x', onerror: 'window.__xss=9' }], 'in']]]
+  }`
+];
+
+let renderedCount = 0;
+for (let i = 0; i < payloads.length; ++i) {
+  // Exercise renderTextInternal (Edit mode preview path).
+  const preview = worker.renderTextInternal(container, payloads[i], i + 10);
+  if (preview) { renderedCount++; }
+  // Exercise renderOne (Read mode path).
+  const pre = document.createElement('pre');
+  const code = document.createElement('code');
+  code.textContent = payloads[i];
+  pre.appendChild(code);
+  vxcore.contentContainer.appendChild(pre);
+  worker.passActive = true;
+  worker.pendingNodes = new Set([i]);
+  worker.renderOne(code, i);
+}
+
+const badTags = document.querySelectorAll('img, script').length;
+return {
+  xss: window.__xss,
+  badTags: badTags,
+  renderedCount: renderedCount
+};
+)JS");
+
+  QJsonObject result;
+  evaluateNavigation(page, script, result);
+  QCOMPARE(result.value(QStringLiteral("xss")).toInt(), 0);
+  QCOMPARE(result.value(QStringLiteral("badTags")).toInt(), 0);
+  // First 3 payloads sanitize and render; 4th (malformed assign operator) is rejected.
+  QCOMPARE(result.value(QStringLiteral("renderedCount")).toInt(), 3);
+}
+
+void TestMarkdownViewerJs::testDiagramSanitization_ordinaryAnchorsAndNativeGraphviz() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page, false);
+
+  QString error;
+  QString script =
+      QStringLiteral("window.vxOptions.protectFromXss = true;\n"
+                     "const DocumentRenderer = vxcore.getWorker('document').constructor;\n");
+  for (const auto *name : {"vxworker.js", "graphrenderer.js", "flowchart.js/raphael.min.js",
+                           "flowchart.js/flowchart.min.js", "flowchartjs.js", "graphviz.js"}) {
+    script += readFile(webDir() + QStringLiteral("/js/") + QLatin1String(name), &error) +
+              QLatin1Char('\n');
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+  }
+  script += QStringLiteral(R"JS(
+window.__xss = 0;
+
+// 1. Flowchart.js linked diagram (shipped markdown_guide.md example + javascript: link).
+const flowSrc = [
+  'st=>start: Start:>http://www.google.com[blank]',
+  'e=>end:>http://www.google.com',
+  'op1=>operation: My Operation',
+  'bad=>operation: Evil:>javascript:window.__xss=1',
+  'cond=>condition: Yes',
+  'or No?:>http://www.google.com',
+  'st->op1->bad->cond',
+  'cond(yes)->e',
+  'cond(no)->op1'
+].join('\n');
+const flowPre = document.createElement('pre');
+const flowCode = document.createElement('code');
+flowCode.textContent = flowSrc;
+flowPre.appendChild(flowCode);
+vxcore.contentContainer.appendChild(flowPre);
+const flowWorker = vxcore.getWorker('flowchartjs');
+flowWorker.passActive = true;
+flowWorker.pendingNodes = new Set([0]);
+flowWorker.renderOne(flowCode, 0);
+const flowSvg = vxcore.contentContainer.querySelector('.vx-flowchartjs-graph svg');
+const flowText = flowSvg ? flowSvg.textContent : '';
+const flowAnchors = flowSvg ? Array.from(flowSvg.querySelectorAll('a')) : [];
+const flowHrefs = flowAnchors.map(a => a.getAttribute('href') || a.getAttribute('xlink:href') || '');
+const hasJsHref = flowHrefs.some(h => /^javascript:/i.test(h));
+const hasGoogleHref = flowHrefs.some(h => h.indexOf('http://www.google.com') === 0);
+
+// 2. Relative href under file:// base URL must be unwrapped (cannot resolve to file:).
+const svgNs = 'http://www.w3.org/2000/svg';
+const testSvg = document.createElementNS(svgNs, 'svg');
+const relAnchor = document.createElementNS(svgNs, 'a');
+relAnchor.setAttribute('href', 'relative.svg');
+const relRect = document.createElementNS(svgNs, 'rect');
+relRect.setAttribute('id', 'kept-rect');
+relAnchor.appendChild(relRect);
+const okAnchor = document.createElementNS(svgNs, 'a');
+okAnchor.setAttribute('href', 'https://example.com/ok');
+const okText = document.createElementNS(svgNs, 'text');
+okText.textContent = 'ok';
+okAnchor.appendChild(okText);
+testSvg.appendChild(relAnchor);
+testSvg.appendChild(okAnchor);
+DocumentRenderer.sanitizeDiagramSvg(testSvg, false);
+const relUnwrapped = testSvg.querySelectorAll('a').length === 1
+    && Boolean(testSvg.querySelector('#kept-rect'))
+    && testSvg.querySelector('a').getAttribute('href') === 'https://example.com/ok';
+
+// 3. Graphviz native (renderLocal) SVG sanitization + PNG preservation.
+const gvWorker = vxcore.getWorker('graphviz');
+let capturedCallback = null;
+vxcore.renderGraph = function(id, idx, fmt, eng, text, cb) { capturedCallback = cb; };
+const gvPre = document.createElement('pre');
+const gvCode = document.createElement('code');
+gvCode.classList.add('lang-dot');
+gvCode.textContent = 'digraph { a -> b }';
+gvPre.appendChild(gvCode);
+vxcore.contentContainer.appendChild(gvPre);
+gvWorker.passActive = true;
+gvWorker.pendingNodes = new Set([0]);
+gvWorker.format = 'svg';
+gvWorker.renderLocal(gvCode, 0);
+capturedCallback(gvWorker.id, 1, 'svg',
+  '<svg xmlns="http://www.w3.org/2000/svg"><script>window.__xss=2</script>'
+  + '<rect id="gv-rect" onload="window.__xss=3" style="stroke:#123456;fill:none;stroke-dasharray:2,2" width="10" height="10"/></svg>');
+const gvSvg = vxcore.contentContainer.querySelector('.vx-graphviz-graph svg');
+const gvRect = gvSvg ? gvSvg.querySelector('#gv-rect') : null;
+const gvClean = Boolean(gvSvg)
+    && gvSvg.querySelectorAll('script').length === 0
+    && Boolean(gvRect)
+    && !gvRect.hasAttribute('onload')
+    && !gvRect.hasAttribute('style')
+    && gvRect.getAttribute('stroke') === '#123456'
+    && gvRect.getAttribute('fill') === 'none'
+    && gvRect.getAttribute('stroke-dasharray') === '2,2';
+
+const gvPrePng = document.createElement('pre');
+const gvCodePng = document.createElement('code');
+gvCodePng.classList.add('lang-dot');
+gvCodePng.textContent = 'digraph { c -> d }';
+gvPrePng.appendChild(gvCodePng);
+vxcore.contentContainer.appendChild(gvPrePng);
+gvWorker.passActive = true;
+gvWorker.pendingNodes = new Set([1]);
+gvWorker.format = 'png';
+gvWorker.renderLocal(gvCodePng, 1);
+capturedCallback(gvWorker.id, 2, 'png', 'iVBORw0KGgo=');
+const gvPngOk = Boolean(vxcore.contentContainer.querySelector('.vx-graphviz-graph img'));
+
+return {
+  xss: window.__xss,
+  flowHasStart: flowText.indexOf('Start') >= 0,
+  flowHasCond: flowText.indexOf('Yes') >= 0 && flowText.indexOf('or No?') >= 0,
+  flowHasEvilLabel: flowText.indexOf('Evil') >= 0,
+  hasJsHref: hasJsHref,
+  hasGoogleHref: hasGoogleHref,
+  relUnwrapped: relUnwrapped,
+  gvClean: gvClean,
+  gvPngOk: gvPngOk
+};
+)JS");
+
+  QJsonObject result;
+  evaluateNavigation(page, script, result);
+  QCOMPARE(result.value(QStringLiteral("xss")).toInt(), 0);
+  QVERIFY(result.value(QStringLiteral("flowHasStart")).toBool());
+  QVERIFY(result.value(QStringLiteral("flowHasCond")).toBool());
+  QVERIFY(result.value(QStringLiteral("flowHasEvilLabel")).toBool());
+  QVERIFY(!result.value(QStringLiteral("hasJsHref")).toBool());
+  QVERIFY(result.value(QStringLiteral("hasGoogleHref")).toBool());
+  QVERIFY(result.value(QStringLiteral("relUnwrapped")).toBool());
+  QVERIFY(result.value(QStringLiteral("gvClean")).toBool());
+  QVERIFY(result.value(QStringLiteral("gvPngOk")).toBool());
+}
+
+void TestMarkdownViewerJs::testMermaid_strictSecurityLockedUnderProtectFromXss() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page, false);
+
+  QString error;
+  QString script =
+      QStringLiteral("window.vxOptions.protectFromXss = true;\n"
+                     "const DocumentRenderer = vxcore.getWorker('document').constructor;\n");
+  for (const auto *name :
+       {"vxworker.js", "lrucache.js", "graphcache.js", "graphrenderer.js", "mermaid.js"}) {
+    script += readFile(webDir() + QStringLiteral("/js/") + QLatin1String(name), &error) +
+              QLatin1Char('\n');
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+  }
+  script += QStringLiteral(R"JS(
+let ordinaryOpts = null;
+let protectedOpts = null;
+window.mermaid = { initialize: function(opts) { ordinaryOpts = opts; } };
+const worker = vxcore.getWorker('mermaid');
+worker.initializeRenderer();
+
+window.vxOptions.protectedView = true;
+window.mermaid = { initialize: function(opts) { protectedOpts = opts; } };
+worker.initializeRenderer();
+
+return {
+  ordinaryStrict: ordinaryOpts && ordinaryOpts.securityLevel === 'strict',
+  ordinarySecure: ordinaryOpts && Array.isArray(ordinaryOpts.secure)
+      && ordinaryOpts.secure.includes('securityLevel')
+      && ordinaryOpts.secure.includes('startOnLoad'),
+  ordinaryKeepsHtmlLabels: ordinaryOpts && ordinaryOpts.htmlLabels === undefined,
+  protectedDisablesHtmlLabels: protectedOpts && protectedOpts.htmlLabels === false
+};
+)JS");
+
+  QJsonObject result;
+  evaluateNavigation(page, script, result);
+  QVERIFY(result.value(QStringLiteral("ordinaryStrict")).toBool());
+  QVERIFY(result.value(QStringLiteral("ordinarySecure")).toBool());
+  QVERIFY(result.value(QStringLiteral("ordinaryKeepsHtmlLabels")).toBool());
+  QVERIFY(result.value(QStringLiteral("protectedDisablesHtmlLabels")).toBool());
 }
 
 } // namespace tests

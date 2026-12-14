@@ -31,6 +31,9 @@ class Mermaid extends GraphRenderer {
             options.htmlLabels = false;
             options.flowchart = { htmlLabels: false };
             options.secure = ['securityLevel', 'startOnLoad', 'htmlLabels', 'flowchart'];
+        } else if (window.vxOptions.protectFromXss) {
+            options.securityLevel = 'strict';
+            options.secure = ['securityLevel', 'startOnLoad'];
         }
         mermaid.initialize(options);
         // The theme is baked into the rendered SVG but is fixed for the lifetime

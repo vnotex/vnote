@@ -153,6 +153,11 @@ class PlantUml extends GraphRenderer {
                 || parsed.getElementsByTagName('parsererror').length) {
                 fail('PlantUML returned invalid SVG');
             }
+            if (window.vxOptions.protectedView) {
+                DocumentRenderer.sanitizeProtectedSvg(svg, false);
+            } else if (window.vxOptions.protectFromXss) {
+                DocumentRenderer.sanitizeDiagramSvg(svg, false);
+            }
             return svg;
         };
         // A custom server/command may ignore the index and return images forever.
