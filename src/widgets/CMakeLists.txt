@@ -50,6 +50,7 @@ target_sources(vnote PRIVATE
     dialogs/settings/newquickaccessitemdialog.cpp dialogs/settings/newquickaccessitemdialog.h
     dialogs/settings/notemanagementpage.cpp dialogs/settings/notemanagementpage.h
     dialogs/settings/quickaccesspage.cpp dialogs/settings/quickaccesspage.h
+    dialogs/settings/richtexteditorpage.cpp dialogs/settings/richtexteditorpage.h
     dialogs/settings/settingspage.cpp dialogs/settings/settingspage.h
     dialogs/settings/settingspagehelper.cpp dialogs/settings/settingspagehelper.h
     dialogs/settings/syncpage.cpp dialogs/settings/syncpage.h

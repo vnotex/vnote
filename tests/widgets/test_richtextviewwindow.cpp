@@ -15,6 +15,7 @@
 #include <controllers/richtextviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/richtexteditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
 #include <core/services/buffercoreservice.h>
@@ -43,6 +44,7 @@ private slots:
   void testResourceDenialAndBufferReplacementIsolation();
   void testToolBarOrderAndCheckedTaskList();
   void testKeystrokesAndFormattingMarkWindowModified();
+  void testRichTextConfigAppliesOnLoadRefreshAndThemeChange();
 };
 
 struct TestEnv {
@@ -403,6 +405,60 @@ void TestRichTextViewWindow::testKeystrokesAndFormattingMarkWindowModified() {
   QTest::keyClicks(editor->getTextEdit(), QStringLiteral("z"));
   QVERIFY(win.isModified());
   QVERIFY(statusSpy.count() >= 1);
+}
+
+void TestRichTextViewWindow::testRichTextConfigAppliesOnLoadRefreshAndThemeChange() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  auto &richConfig = env.configMgr->getEditorConfig().getRichTextEditorConfig();
+  richConfig.setWrapMode(RichTextEditorConfig::WrapMode::NoWrap);
+  richConfig.setTabStopWidth(8);
+  richConfig.setLineSpacing(1.5);
+  richConfig.setHighlightCursorLine(true);
+
+  const QString notePath = QStringLiteral("cfg.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), notePath).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, notePath});
+  QVERIFY(buf.isValid());
+  QVERIFY(buf.setContentRaw(QByteArray("<p>hello world</p>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  QCOMPARE(editor->getTextEdit()->wordWrapMode(), QTextOption::NoWrap);
+  QCOMPARE(editor->getTextEdit()->getTabStopWidthInSpaces(), 8);
+  QVERIFY(!win.isModified());
+
+  // Live rich-only config change passes revision gate without marking buffer modified.
+  richConfig.setWrapMode(RichTextEditorConfig::WrapMode::WrapAnywhere);
+  richConfig.setTabStopWidth(6);
+  win.handleEditorConfigChange();
+  QCOMPARE(editor->getTextEdit()->wordWrapMode(), QTextOption::WrapAnywhere);
+  QCOMPARE(editor->getTextEdit()->getTabStopWidthInSpaces(), 6);
+  QVERIFY(!win.isModified());
+
+  // Theme change preserves rich-text preferences without marking buffer modified.
+  win.handleThemeChanged();
+  QCOMPARE(editor->getTextEdit()->wordWrapMode(), QTextOption::WrapAnywhere);
+  QCOMPARE(editor->getTextEdit()->getTabStopWidthInSpaces(), 6);
+  QVERIFY(!win.isModified());
+
+  // Editing creates undo history; changing lineSpacing afterward must preserve undo stack.
+  editor->getTextEdit()->setFocus();
+  QTest::keyClicks(editor->getTextEdit(), QStringLiteral("x"));
+  QVERIFY(win.isModified());
+  QVERIFY(editor->document()->isUndoAvailable());
+
+  richConfig.setLineSpacing(2.0);
+  win.handleEditorConfigChange();
+  QVERIFY(editor->document()->isUndoAvailable());
+  QCOMPARE(editor->getTextEdit()->wordWrapMode(), QTextOption::WrapAnywhere);
 }
 
 } // namespace tests

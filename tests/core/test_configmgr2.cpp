@@ -18,6 +18,7 @@
 #include <core/markdowneditorconfig.h>
 #include <core/mindmapeditorconfig.h>
 #include <core/pdfviewerconfig.h>
+#include <core/richtexteditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/commenttypes.h>
 #include <core/services/configcoreservice.h>
@@ -152,6 +153,7 @@ private slots:
   void testUpdateTimestamp_usesOnlySession_data();
   void testUpdateTimestamp_usesOnlySession();
   void testUpdateTimestamp_unreadableSessionIsPreserved();
+  void testRichTextEditor_persistenceAndInvalidNormalization();
 
 private:
   // Build an on-disk stand-in for the bundled vnote_extra.rcc tree.
@@ -4242,6 +4244,75 @@ void TestConfigMgr2::testUpdateTimestamp_unreadableSessionIsPreserved() {
   ConfigMgr2 reloaded(m_configService);
   reloaded.init();
   QCOMPARE(reloaded.getSessionConfig().getLastUpdateCheckTime(), stamp + 3);
+}
+
+void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
+  const auto original =
+      m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
+  const auto restore = qScopeGuard([&] {
+    m_configService->updateConfigByName(DataLocation::App, QStringLiteral("vnotex"), original);
+  });
+
+  const QStringList sectionPath{QStringLiteral("editor"), QStringLiteral("richTextEditor")};
+  const auto defaults = loadThroughMergePath(QJsonObject());
+  const auto defaultObj = valueAt(defaults, sectionPath).toObject();
+  QCOMPARE(defaultObj.value(QStringLiteral("centerCursor")).toString(), QStringLiteral("never"));
+  QCOMPARE(defaultObj.value(QStringLiteral("wrapMode")).toString(), QStringLiteral("word"));
+  QCOMPARE(defaultObj.value(QStringLiteral("tabStopWidth")).toInt(), 4);
+  QCOMPARE(defaultObj.value(QStringLiteral("lineSpacing")).toDouble(), 1.0);
+  QCOMPARE(defaultObj.value(QStringLiteral("constrainImageWidthToViewport")).toBool(), true);
+  QCOMPARE(defaultObj.value(QStringLiteral("maxImageWidth")).toInt(), 0);
+  QCOMPARE(defaultObj.value(QStringLiteral("codeBlockLanguageSelectorEnabled")).toBool(), true);
+  QCOMPARE(defaultObj.value(QStringLiteral("highlightCursorLine")).toBool(), false);
+
+  {
+    ConfigMgr2 settings(m_configService);
+    settings.init();
+    auto &richConfig = settings.getEditorConfig().getRichTextEditorConfig();
+    richConfig.setCenterCursor(RichTextEditorConfig::CenterCursor::CenterOnBottom);
+    richConfig.setWrapMode(RichTextEditorConfig::WrapMode::WordWrapOrAnywhere);
+    richConfig.setTabStopWidth(8);
+    richConfig.setLineSpacing(1.25);
+    richConfig.setConstrainImageWidthToViewport(false);
+    richConfig.setMaxImageWidth(12000);
+    richConfig.setCodeBlockLanguageSelectorEnabled(false);
+    richConfig.setHighlightCursorLine(true);
+  }
+
+  {
+    ConfigMgr2 restarted(m_configService);
+    restarted.init();
+    const auto &richConfig = restarted.getEditorConfig().getRichTextEditorConfig();
+    QCOMPARE(richConfig.getCenterCursor(), RichTextEditorConfig::CenterCursor::CenterOnBottom);
+    QCOMPARE(richConfig.getWrapMode(), RichTextEditorConfig::WrapMode::WordWrapOrAnywhere);
+    QCOMPARE(richConfig.getTabStopWidth(), 8);
+    QCOMPARE(richConfig.getLineSpacing(), 1.25);
+    QCOMPARE(richConfig.getConstrainImageWidthToViewport(), false);
+    QCOMPARE(richConfig.getMaxImageWidth(), 12000);
+    QCOMPARE(richConfig.getCodeBlockLanguageSelectorEnabled(), false);
+    QCOMPARE(richConfig.getHighlightCursorLine(), true);
+  }
+
+  const QJsonObject invalidObj{
+      {QStringLiteral("centerCursor"), QStringLiteral("unknown")},
+      {QStringLiteral("wrapMode"), 123},
+      {QStringLiteral("tabStopWidth"), 999},
+      {QStringLiteral("lineSpacing"), 0.2},
+      {QStringLiteral("constrainImageWidthToViewport"), QStringLiteral("false")},
+      {QStringLiteral("maxImageWidth"), -50},
+      {QStringLiteral("codeBlockLanguageSelectorEnabled"), 0},
+      {QStringLiteral("highlightCursorLine"), QStringLiteral("true")}};
+  const auto normalized = loadThroughMergePath(QJsonObject{
+      {QStringLiteral("editor"), QJsonObject{{QStringLiteral("richTextEditor"), invalidObj}}}});
+  const auto normalizedObj = valueAt(normalized, sectionPath).toObject();
+  QCOMPARE(normalizedObj.value(QStringLiteral("centerCursor")).toString(), QStringLiteral("never"));
+  QCOMPARE(normalizedObj.value(QStringLiteral("wrapMode")).toString(), QStringLiteral("word"));
+  QCOMPARE(normalizedObj.value(QStringLiteral("tabStopWidth")).toInt(), 32);
+  QCOMPARE(normalizedObj.value(QStringLiteral("lineSpacing")).toDouble(), 1.0);
+  QCOMPARE(normalizedObj.value(QStringLiteral("constrainImageWidthToViewport")).toBool(), true);
+  QCOMPARE(normalizedObj.value(QStringLiteral("maxImageWidth")).toInt(), 0);
+  QCOMPARE(normalizedObj.value(QStringLiteral("codeBlockLanguageSelectorEnabled")).toBool(), true);
+  QCOMPARE(normalizedObj.value(QStringLiteral("highlightCursorLine")).toBool(), false);
 }
 
 } // namespace tests

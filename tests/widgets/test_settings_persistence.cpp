@@ -9,6 +9,8 @@
 #include <QCheckBox>
 #include <QtTest>
 
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QJsonArray>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -20,6 +22,7 @@
 #include <core/editorconfig.h>
 #include <core/mainconfig.h>
 #include <core/mindmapeditorconfig.h>
+#include <core/richtexteditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/configcoreservice.h>
 #include <core/services/filetypecoreservice.h>
@@ -32,6 +35,7 @@
 #include <widgets/dialogs/settings/mindmapeditorpage.h>
 #include <widgets/dialogs/settings/notemanagementpage.h>
 #include <widgets/dialogs/settings/quickaccesspage.h>
+#include <widgets/dialogs/settings/richtexteditorpage.h>
 
 #include <vxcore/vxcore.h>
 
@@ -58,6 +62,7 @@ private slots:
   void test_noteManagementLoadsRecycleBinCleanupSettings();
   void test_noteManagementPersistsRecycleBinCleanupSettings();
   void test_mindMapPreferencesPersistAndReset();
+  void test_richTextEditorPreferencesPersistAndPreservePrecision();
   void test_linkPreviewPreferenceRequiresApplyAndPersists();
 
 private:
@@ -512,6 +517,101 @@ void TestSettingsPersistence::test_mindMapPreferencesPersistAndReset() {
   separate->setChecked(false);
   page.load();
   QVERIFY(separate->isChecked());
+}
+
+void TestSettingsPersistence::test_richTextEditorPreferencesPersistAndPreservePrecision() {
+  auto &config = m_configMgr->getEditorConfig().getRichTextEditorConfig();
+  // Seed high-precision line spacing and large maxImageWidth to verify saving an unrelated
+  // checkbox does not silently truncate or clamp untouched preferences.
+  config.setLineSpacing(1.25);
+  config.setMaxImageWidth(12000);
+
+  RichTextEditorPage page(*m_services);
+  page.load();
+  auto *centerCursor = page.findChild<QComboBox *>(QStringLiteral("richTextCenterCursor"));
+  auto *wrapMode = page.findChild<QComboBox *>(QStringLiteral("richTextWrapMode"));
+  auto *tabStop = page.findChild<QSpinBox *>(QStringLiteral("richTextTabStopWidth"));
+  auto *lineSpacing = page.findChild<QDoubleSpinBox *>(QStringLiteral("richTextLineSpacing"));
+  auto *highlightLine = page.findChild<QCheckBox *>(QStringLiteral("richTextHighlightCursorLine"));
+  auto *constrainImg = page.findChild<QCheckBox *>(QStringLiteral("richTextConstrainImageWidth"));
+  auto *maxImgWidth = page.findChild<QSpinBox *>(QStringLiteral("richTextMaxImageWidth"));
+  auto *codeLang = page.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLanguageSelector"));
+  QVERIFY(centerCursor && wrapMode && tabStop && lineSpacing && highlightLine && constrainImg &&
+          maxImgWidth && codeLang);
+
+  QCOMPARE(lineSpacing->value(), 1.25);
+  QCOMPARE(maxImgWidth->value(), 12000);
+  QVERIFY(!highlightLine->isChecked());
+
+  // Toggle only one checkbox and save; untouched values must stay intact.
+  highlightLine->setChecked(true);
+  QVERIFY(!page.isRestartNeeded());
+  QVERIFY(page.save());
+  QCOMPARE(config.getLineSpacing(), 1.25);
+  QCOMPARE(config.getMaxImageWidth(), 12000);
+  QVERIFY(config.getHighlightCursorLine());
+
+  // Edit all remaining controls and verify persistence across a fresh ConfigMgr2.
+  centerCursor->setCurrentIndex(
+      centerCursor->findData(static_cast<int>(RichTextEditorConfig::CenterCursor::CenterOnBottom)));
+  wrapMode->setCurrentIndex(
+      wrapMode->findData(static_cast<int>(RichTextEditorConfig::WrapMode::WordWrapOrAnywhere)));
+  tabStop->setValue(8);
+  lineSpacing->setValue(1.75);
+  constrainImg->setChecked(false);
+  maxImgWidth->setValue(1400);
+  codeLang->setChecked(false);
+  QVERIFY(page.save());
+
+  const auto persisted = [&] {
+    return m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"))
+        .value(QStringLiteral("editor"))
+        .toObject()
+        .value(QStringLiteral("richTextEditor"))
+        .toObject();
+  };
+  QTRY_COMPARE(persisted(), config.toJson());
+
+  {
+    ConfigMgr2 freshManager(m_configService);
+    freshManager.init();
+    QCOMPARE(freshManager.getEditorConfig().getRichTextEditorConfig().toJson(), config.toJson());
+    m_services->registerService<ConfigMgr2>(&freshManager);
+    RichTextEditorPage freshPage(*m_services);
+    freshPage.load();
+    QCOMPARE(freshPage.findChild<QComboBox *>(QStringLiteral("richTextCenterCursor"))
+                 ->currentData()
+                 .toInt(),
+             static_cast<int>(RichTextEditorConfig::CenterCursor::CenterOnBottom));
+    QCOMPARE(
+        freshPage.findChild<QComboBox *>(QStringLiteral("richTextWrapMode"))->currentData().toInt(),
+        static_cast<int>(RichTextEditorConfig::WrapMode::WordWrapOrAnywhere));
+    QCOMPARE(freshPage.findChild<QSpinBox *>(QStringLiteral("richTextTabStopWidth"))->value(), 8);
+    QCOMPARE(freshPage.findChild<QDoubleSpinBox *>(QStringLiteral("richTextLineSpacing"))->value(),
+             1.75);
+    QVERIFY(freshPage.findChild<QCheckBox *>(QStringLiteral("richTextHighlightCursorLine"))
+                ->isChecked());
+    QVERIFY(!freshPage.findChild<QCheckBox *>(QStringLiteral("richTextConstrainImageWidth"))
+                 ->isChecked());
+    QCOMPARE(freshPage.findChild<QSpinBox *>(QStringLiteral("richTextMaxImageWidth"))->value(),
+             1400);
+    QVERIFY(!freshPage.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLanguageSelector"))
+                 ->isChecked());
+    m_services->registerService<ConfigMgr2>(m_configMgr);
+  }
+
+  for (const auto &query :
+       {QStringLiteral("wrap"), QStringLiteral("spacing"), QStringLiteral("cursor"),
+        QStringLiteral("image"), QStringLiteral("code block")}) {
+    QVERIFY(page.search(query));
+  }
+
+  // Unsaved edits revert on reset().
+  tabStop->setValue(2);
+  highlightLine->setChecked(false);
+  page.reset();
+  QCOMPARE(tabStop->value(), 8);
+  QVERIFY(highlightLine->isChecked());
 }
 
 } // namespace tests

@@ -17,11 +17,11 @@
 #include <core/coreconfig.h>
 #include <core/editorconfig.h>
 #include <core/fileopensettings.h>
+#include <core/richtexteditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
 #include <core/services/bufferservice.h>
 #include <core/sessionconfig.h>
-#include <core/texteditorconfig.h>
 #include <utils/editorthemecache.h>
 
 using namespace vnotex;
@@ -148,9 +148,9 @@ bool RichTextViewWindowController::checkAndUpdateConfigRevision() {
     m_editorConfigRevision = editorConfig.revision();
   }
 
-  if (m_textEditorConfigRevision != editorConfig.getTextEditorConfig().revision()) {
+  if (m_richTextEditorConfigRevision != editorConfig.getRichTextEditorConfig().revision()) {
     changed = true;
-    m_textEditorConfigRevision = editorConfig.getTextEditorConfig().revision();
+    m_richTextEditorConfigRevision = editorConfig.getRichTextEditorConfig().revision();
   }
 
   const auto &sessionConfig = configMgr->getSessionConfig();
@@ -164,7 +164,7 @@ bool RichTextViewWindowController::checkAndUpdateConfigRevision() {
 
 QSharedPointer<vte::RichTextEditorConfig>
 RichTextViewWindowController::buildRichTextEditorConfigFromContent(
-    const EditorConfig &p_editorConfig, const TextEditorConfig &p_textConfig,
+    const EditorConfig &p_editorConfig, const RichTextEditorConfig &p_richTextConfig,
     const QString &p_themeContent, const QString &p_syntaxTheme, int p_maxContentWidth) {
   auto config = QSharedPointer<vte::RichTextEditorConfig>::create();
 
@@ -185,35 +185,41 @@ RichTextViewWindowController::buildRichTextEditorConfigFromContent(
     break;
   }
 
-  switch (p_textConfig.getCenterCursor()) {
-  case TextEditorConfig::CenterCursor::NeverCenter:
+  switch (p_richTextConfig.getCenterCursor()) {
+  case RichTextEditorConfig::CenterCursor::NeverCenter:
     config->m_centerCursor = vte::CenterCursor::NeverCenter;
     break;
-  case TextEditorConfig::CenterCursor::AlwaysCenter:
+  case RichTextEditorConfig::CenterCursor::AlwaysCenter:
     config->m_centerCursor = vte::CenterCursor::AlwaysCenter;
     break;
-  case TextEditorConfig::CenterCursor::CenterOnBottom:
+  case RichTextEditorConfig::CenterCursor::CenterOnBottom:
     config->m_centerCursor = vte::CenterCursor::CenterOnBottom;
     break;
   }
 
-  switch (p_textConfig.getWrapMode()) {
-  case TextEditorConfig::WrapMode::NoWrap:
+  switch (p_richTextConfig.getWrapMode()) {
+  case RichTextEditorConfig::WrapMode::NoWrap:
     config->m_wrapMode = vte::WrapMode::NoWrap;
     break;
-  case TextEditorConfig::WrapMode::WordWrap:
+  case RichTextEditorConfig::WrapMode::WordWrap:
     config->m_wrapMode = vte::WrapMode::WordWrap;
     break;
-  case TextEditorConfig::WrapMode::WrapAnywhere:
+  case RichTextEditorConfig::WrapMode::WrapAnywhere:
     config->m_wrapMode = vte::WrapMode::WrapAnywhere;
     break;
-  case TextEditorConfig::WrapMode::WordWrapOrAnywhere:
+  case RichTextEditorConfig::WrapMode::WordWrapOrAnywhere:
     config->m_wrapMode = vte::WrapMode::WordWrapOrAnywhere;
     break;
   }
 
-  config->m_tabStopWidth = p_textConfig.getTabStopWidth();
+  config->m_tabStopWidth = p_richTextConfig.getTabStopWidth();
+  config->m_lineSpacing = p_richTextConfig.getLineSpacing();
   config->m_maxContentWidth = p_maxContentWidth;
+  config->m_constrainImageWidthToViewport = p_richTextConfig.getConstrainImageWidthToViewport();
+  config->m_maxImageWidth = p_richTextConfig.getMaxImageWidth();
+  config->m_codeBlockLanguageSelectorEnabled =
+      p_richTextConfig.getCodeBlockLanguageSelectorEnabled();
+  config->m_highlightCursorLine = p_richTextConfig.getHighlightCursorLine();
   return config;
 }
 

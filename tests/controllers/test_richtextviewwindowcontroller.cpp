@@ -12,6 +12,7 @@
 #include <controllers/richtextviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
+#include <core/richtexteditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
 #include <core/services/buffercoreservice.h>
@@ -75,13 +76,39 @@ void TestRichTextViewWindowController::testBuildConfigAndZoomPersistence() {
   auto &editorConfig = configMgr.getEditorConfig();
   editorConfig.setInputMode(EditorConfig::InputMode::ViMode);
   QVERIFY(controller.checkAndUpdateConfigRevision());
+  QVERIFY(!controller.checkAndUpdateConfigRevision());
+
+  // Changing TextEditorConfig must not trigger RichTextViewWindowController's revision gate.
+  editorConfig.getTextEditorConfig().setTabStopWidth(2);
+  QVERIFY(!controller.checkAndUpdateConfigRevision());
+
+  // Changing RichTextEditorConfig must trigger the revision gate and map all 8 fields.
+  auto &richConfig = editorConfig.getRichTextEditorConfig();
+  richConfig.setCenterCursor(RichTextEditorConfig::CenterCursor::AlwaysCenter);
+  richConfig.setWrapMode(RichTextEditorConfig::WrapMode::NoWrap);
+  richConfig.setTabStopWidth(6);
+  richConfig.setLineSpacing(1.5);
+  richConfig.setConstrainImageWidthToViewport(false);
+  richConfig.setMaxImageWidth(800);
+  richConfig.setCodeBlockLanguageSelectorEnabled(false);
+  richConfig.setHighlightCursorLine(true);
+  QVERIFY(controller.checkAndUpdateConfigRevision());
+  QVERIFY(!controller.checkAndUpdateConfigRevision());
+
   const auto cfg = RichTextViewWindowController::buildRichTextEditorConfigFromContent(
-      editorConfig, editorConfig.getTextEditorConfig(), QString(), QStringLiteral("Breeze Dark"),
-      720);
+      editorConfig, richConfig, QString(), QStringLiteral("Breeze Dark"), 720);
   QVERIFY(cfg != nullptr);
   QCOMPARE(cfg->m_inputMode, vte::InputMode::ViMode);
   QCOMPARE(cfg->m_syntaxTheme, QStringLiteral("Breeze Dark"));
   QCOMPARE(cfg->m_maxContentWidth, 720);
+  QCOMPARE(cfg->m_centerCursor, vte::CenterCursor::AlwaysCenter);
+  QCOMPARE(cfg->m_wrapMode, vte::WrapMode::NoWrap);
+  QCOMPARE(cfg->m_tabStopWidth, 6);
+  QCOMPARE(cfg->m_lineSpacing, 1.5);
+  QCOMPARE(cfg->m_constrainImageWidthToViewport, false);
+  QCOMPARE(cfg->m_maxImageWidth, 800);
+  QCOMPARE(cfg->m_codeBlockLanguageSelectorEnabled, false);
+  QCOMPARE(cfg->m_highlightCursorLine, true);
   QCOMPARE(controller.persistZoomDelta(2), 2);
   QCOMPARE(configMgr.getSessionConfig().getRichTextEditorZoomDelta(), 2);
   QCOMPARE(controller.currentEditorConfig().zoomDelta, 2);

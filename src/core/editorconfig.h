@@ -19,6 +19,7 @@ class ViConfig;
 namespace vnotex {
 class TextEditorConfig;
 class MarkdownEditorConfig;
+class RichTextEditorConfig;
 class MindMapEditorConfig;
 class TodoEditorConfig;
 class PdfViewerConfig;
@@ -107,6 +108,9 @@ public:
 
   MarkdownEditorConfig &getMarkdownEditorConfig();
   const MarkdownEditorConfig &getMarkdownEditorConfig() const;
+
+  RichTextEditorConfig &getRichTextEditorConfig();
+  const RichTextEditorConfig &getRichTextEditorConfig() const;
 
   MindMapEditorConfig &getMindMapEditorConfig();
   const MindMapEditorConfig &getMindMapEditorConfig() const;
@@ -212,6 +216,8 @@ private:
   QSharedPointer<TextEditorConfig> m_textEditorConfig;
 
   QScopedPointer<MarkdownEditorConfig> m_markdownEditorConfig;
+
+  QScopedPointer<RichTextEditorConfig> m_richTextEditorConfig;
 
   QScopedPointer<MindMapEditorConfig> m_mindMapEditorConfig;
 

@@ -402,6 +402,7 @@ add_qt_test(test_settings_persistence
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/settings/generalpage.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/settings/notemanagementpage.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/settings/mindmapeditorpage.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/settings/richtexteditorpage.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/settings/editorpage.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/settings/settingspage.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/settings/settingspagehelper.cpp

@@ -6,6 +6,7 @@
 #include "markdowneditorconfig.h"
 #include "mindmapeditorconfig.h"
 #include "pdfviewerconfig.h"
+#include "richtexteditorconfig.h"
 #include "texteditorconfig.h"
 #include "todoeditorconfig.h"
 
@@ -57,6 +58,7 @@ EditorConfig::EditorConfig(IConfigMgr *p_mgr, IConfig *p_topConfig)
     : IConfig(p_mgr, p_topConfig),
       m_textEditorConfig(new TextEditorConfig(p_mgr, p_topConfig, *this)),
       m_markdownEditorConfig(new MarkdownEditorConfig(p_mgr, p_topConfig, m_textEditorConfig)),
+      m_richTextEditorConfig(new RichTextEditorConfig(p_mgr, p_topConfig)),
       m_mindMapEditorConfig(new MindMapEditorConfig(p_mgr, p_topConfig)),
       m_pdfViewerConfig(new PdfViewerConfig(p_mgr, p_topConfig)),
       m_todoEditorConfig(new TodoEditorConfig(p_mgr, p_topConfig)) {
@@ -77,6 +79,8 @@ void EditorConfig::fromJson(const QJsonObject &p_jobj) {
   m_textEditorConfig->fromJson(p_jobj.value(m_textEditorConfig->getSectionName()).toObject());
   m_markdownEditorConfig->fromJson(
       p_jobj.value(m_markdownEditorConfig->getSectionName()).toObject());
+  m_richTextEditorConfig->fromJson(
+      p_jobj.value(m_richTextEditorConfig->getSectionName()).toObject());
   m_mindMapEditorConfig->fromJson(p_jobj.value(m_mindMapEditorConfig->getSectionName()).toObject());
   m_pdfViewerConfig->fromJson(p_jobj.value(m_pdfViewerConfig->getSectionName()).toObject());
   m_todoEditorConfig->fromJson(p_jobj.value(m_todoEditorConfig->getSectionName()).toObject());
@@ -169,6 +173,7 @@ QJsonObject EditorConfig::toJson() const {
   QJsonObject obj;
   obj[m_textEditorConfig->getSectionName()] = m_textEditorConfig->toJson();
   obj[m_markdownEditorConfig->getSectionName()] = m_markdownEditorConfig->toJson();
+  obj[m_richTextEditorConfig->getSectionName()] = m_richTextEditorConfig->toJson();
   obj[m_mindMapEditorConfig->getSectionName()] = m_mindMapEditorConfig->toJson();
   obj[m_pdfViewerConfig->getSectionName()] = m_pdfViewerConfig->toJson();
   obj[m_todoEditorConfig->getSectionName()] = m_todoEditorConfig->toJson();
@@ -190,6 +195,12 @@ MarkdownEditorConfig &EditorConfig::getMarkdownEditorConfig() { return *m_markdo
 
 const MarkdownEditorConfig &EditorConfig::getMarkdownEditorConfig() const {
   return *m_markdownEditorConfig;
+}
+
+RichTextEditorConfig &EditorConfig::getRichTextEditorConfig() { return *m_richTextEditorConfig; }
+
+const RichTextEditorConfig &EditorConfig::getRichTextEditorConfig() const {
+  return *m_richTextEditorConfig;
 }
 
 TodoEditorConfig &EditorConfig::getTodoEditorConfig() { return *m_todoEditorConfig; }

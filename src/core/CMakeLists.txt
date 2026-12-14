@@ -28,6 +28,7 @@ target_sources(vnote PRIVATE
     noncopyable.h
     vxcorelogbridge.cpp vxcorelogbridge.h
     pdfviewerconfig.cpp pdfviewerconfig.h
+    richtexteditorconfig.cpp richtexteditorconfig.h
     searchresulttypes.h
     sessionconfig.cpp sessionconfig.h
     singleinstanceguard.cpp singleinstanceguard.h

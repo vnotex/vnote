@@ -9,6 +9,7 @@ set(CONFIGS_SOURCES
   ${CMAKE_SOURCE_DIR}/src/core/httpapiconfig.cpp
   ${CMAKE_SOURCE_DIR}/src/core/texteditorconfig.cpp
   ${CMAKE_SOURCE_DIR}/src/core/markdowneditorconfig.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/richtexteditorconfig.cpp
   ${CMAKE_SOURCE_DIR}/src/core/mindmapeditorconfig.cpp
   ${CMAKE_SOURCE_DIR}/src/core/pdfviewerconfig.cpp
   ${CMAKE_SOURCE_DIR}/src/core/todoeditorconfig.cpp

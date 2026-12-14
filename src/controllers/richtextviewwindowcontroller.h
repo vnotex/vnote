@@ -16,8 +16,8 @@ namespace vnotex {
 
 class Buffer2;
 class EditorConfig;
+class RichTextEditorConfig;
 class ServiceLocator;
-class TextEditorConfig;
 
 // MVC Controller for RichTextViewWindow (QObject only, zero QWidget dependencies).
 // Owns:
@@ -65,7 +65,7 @@ public:
   // ============ Config Building ============
 
   static QSharedPointer<vte::RichTextEditorConfig> buildRichTextEditorConfigFromContent(
-      const EditorConfig &p_editorConfig, const TextEditorConfig &p_textConfig,
+      const EditorConfig &p_editorConfig, const RichTextEditorConfig &p_richTextConfig,
       const QString &p_themeContent, const QString &p_syntaxTheme = QString(),
       int p_maxContentWidth = 0);
   EditorConfigSnapshot currentEditorConfig() const;
@@ -119,7 +119,7 @@ public:
 private:
   ServiceLocator &m_services;
   int m_editorConfigRevision = 0;
-  int m_textEditorConfigRevision = 0;
+  int m_richTextEditorConfigRevision = 0;
   int m_richTextZoomDelta = 0;
 };
 

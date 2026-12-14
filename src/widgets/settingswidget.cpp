@@ -39,6 +39,7 @@
 #include "dialogs/settings/mindmapeditorpage.h"
 #include "dialogs/settings/notemanagementpage.h"
 #include "dialogs/settings/quickaccesspage.h"
+#include "dialogs/settings/richtexteditorpage.h"
 #include "dialogs/settings/syncpage.h"
 #include "dialogs/settings/texteditorpage.h"
 #include "dialogs/settings/themepage.h"
@@ -295,6 +296,11 @@ void SettingsWidget::setupPages() {
 
     {
       auto *subPage = new MarkdownEditorPage(m_services, this);
+      addSubPage(subPage, item);
+    }
+
+    {
+      auto *subPage = new RichTextEditorPage(m_services, this);
       addSubPage(subPage, item);
     }
 
