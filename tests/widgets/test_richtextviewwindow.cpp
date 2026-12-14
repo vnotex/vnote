@@ -1,10 +1,16 @@
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QImage>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
+#include <QMimeData>
 #include <QPdfWriter>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -36,7 +42,9 @@
 #include <gui/services/viewwindowfactory.h>
 #include <notelinkextractors.h>
 #include <vxcore/vxcore.h>
+#include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
+#include <widgets/dialogs/selectdialog.h>
 #include <widgets/editors/richtexteditor.h>
 #include <widgets/editors/statusbar.h>
 #include <widgets/outlinepopup.h>
@@ -62,6 +70,11 @@ private slots:
   void testOutlineProviderNavigationDebounceAndReset();
   void testLinksGraphActionRegisteredLinkAndBacklinkAnchor();
   void testContextMenuEditLinkOpensDialogAndUpdatesLink();
+  void testLinkAndImageInsertDialogsPrefillAndBase64Size();
+  void testMimePasteImagesUrlsAttachmentsAndGeneralHtmlPreservation();
+  void testDragAndDropExternalInternalAndReadOnly();
+  void testViewDestructionDuringModalLinkAndImageDialogs();
+  void testWideImagePreviewParityLinkThemeOwnershipAndHookInvalidation();
 };
 
 struct TestEnv {
@@ -1064,6 +1077,520 @@ void TestRichTextViewWindow::testContextMenuEditLinkOpensDialogAndUpdatesLink() 
   QCOMPARE(hookCalls, 2);
   QCOMPARE(capturedContextMenu.m_previewSourceWindowId, quint64(0));
   QVERIFY(capturedContextMenu.m_alwaysNewWindow);
+}
+
+static void chooseSelectDialogItem(SelectDialog *p_dlg, const QString &p_label) {
+  QVERIFY(p_dlg != nullptr);
+  auto *list = p_dlg->findChild<QListWidget *>();
+  QVERIFY(list != nullptr);
+  for (int i = 0; i < list->count(); ++i) {
+    if (list->item(i)->text() == p_label) {
+      list->setCurrentRow(i);
+      emit list->itemActivated(list->item(i));
+      return;
+    }
+  }
+  QFAIL(qPrintable(QStringLiteral("SelectDialog option not found: %1").arg(p_label)));
+}
+
+void TestRichTextViewWindow::testLinkAndImageInsertDialogsPrefillAndBase64Size() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("dlg.vhtml"))
+               .isEmpty());
+  Buffer2 buf =
+      env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, QStringLiteral("dlg.vhtml")});
+  QVERIFY(buf.isValid());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(800, 600);
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  editor->setHtml(QStringLiteral("<p>https://selected.example plainword</p>"));
+
+  QAction *linkAct = nullptr;
+  QAction *imageAct = nullptr;
+  for (QAction *a : win.findChildren<QAction *>()) {
+    if (a->text().contains(QStringLiteral("Link")) && a->isCheckable()) {
+      linkAct = a;
+    } else if (a->text().contains(QStringLiteral("Image")) && !a->isCheckable()) {
+      imageAct = a;
+    }
+  }
+  QVERIFY(linkAct != nullptr);
+  QVERIFY(imageAct != nullptr);
+
+  // 1. Selection looking like a URL prefills URL field.
+  {
+    QTextCursor c(editor->document());
+    c.setPosition(0);
+    c.setPosition(24, QTextCursor::KeepAnchor); // "https://selected.example"
+    editor->getTextEdit()->setTextCursor(c);
+
+    QString observedUrl;
+    QTimer::singleShot(0, &win, [&]() {
+      auto *dlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+      QVERIFY(dlg != nullptr);
+      observedUrl = dlg->getLinkUrl();
+      dlg->reject();
+    });
+    linkAct->trigger();
+    QCOMPARE(observedUrl, QStringLiteral("https://selected.example"));
+  }
+
+  // 2. No selection falls back to clipboard URL prefill.
+  {
+    QTextCursor c(editor->document());
+    c.movePosition(QTextCursor::End);
+    editor->getTextEdit()->setTextCursor(c);
+    QApplication::clipboard()->setText(QStringLiteral("https://clip.example/path"));
+
+    QString observedUrl;
+    QTimer::singleShot(0, &win, [&]() {
+      auto *dlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+      QVERIFY(dlg != nullptr);
+      observedUrl = dlg->getLinkUrl();
+      dlg->accept();
+    });
+    linkAct->trigger();
+    QCOMPARE(observedUrl, QStringLiteral("https://clip.example/path"));
+    QVERIFY(editor->toHtml().contains(QStringLiteral("https://clip.example/path")));
+  }
+
+  // 3. Image dialog prefills clipboard QImage, supports Base64 + explicit width/height.
+  {
+    QImage clipImg(12, 8, QImage::Format_ARGB32);
+    clipImg.fill(Qt::magenta);
+    QApplication::clipboard()->setImage(clipImg);
+
+    bool widthEnabledWithBase64 = false;
+    QTimer::singleShot(0, &win, [&]() {
+      auto *dlg = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+      QVERIFY(dlg != nullptr);
+      QCOMPARE(dlg->getImage().size(), QSize(12, 8));
+      dlg->setInsertAsBase64(true);
+      auto *wEdit = dlg->findChild<QLineEdit *>(QStringLiteral("imageWidthEdit"));
+      auto *hEdit = dlg->findChild<QLineEdit *>(QStringLiteral("imageHeightEdit"));
+      QVERIFY(wEdit != nullptr && hEdit != nullptr);
+      widthEnabledWithBase64 = wEdit->isEnabled() && hEdit->isEnabled();
+      wEdit->setText(QStringLiteral("24"));
+      hEdit->setText(QStringLiteral("16"));
+      dlg->accept();
+    });
+    imageAct->trigger();
+    QVERIFY(widthEnabledWithBase64);
+    const QString html = editor->toHtml();
+    QVERIFY(html.contains(QStringLiteral("data:image/png;base64,")));
+    QVERIFY(html.contains(QStringLiteral("width=\"24\"")));
+    QVERIFY(html.contains(QStringLiteral("height=\"16\"")));
+  }
+}
+
+void TestRichTextViewWindow::testMimePasteImagesUrlsAttachmentsAndGeneralHtmlPreservation() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("paste.vhtml"))
+               .isEmpty());
+  Buffer2 buf =
+      env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, QStringLiteral("paste.vhtml")});
+  QVERIFY(buf.isValid());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(800, 600);
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+
+  // Prepare test files on disk.
+  const QString img1Path = env.tempDir.filePath(QStringLiteral("img1.png"));
+  const QString img2Path = env.tempDir.filePath(QStringLiteral("img2.png"));
+  QImage im(10, 10, QImage::Format_ARGB32);
+  im.fill(Qt::red);
+  QVERIFY(im.save(img1Path, "PNG"));
+  im.fill(Qt::blue);
+  QVERIFY(im.save(img2Path, "PNG"));
+
+  const QString txtPath = env.tempDir.filePath(QStringLiteral("note.txt"));
+  {
+    QFile f(txtPath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("file-body-content");
+  }
+
+  // 1. General HTML with surrounding text + image pixels MUST NOT be hijacked (handled == false).
+  {
+    QMimeData mime;
+    mime.setHtml(QStringLiteral("<p>before<img src=\"x.png\">after</p>"));
+    mime.setImageData(im);
+    mime.setText(QStringLiteral("https://example.com"));
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(!handled);
+  }
+
+  // 2. Formatted hyperlink HTML whose plain text is a URL MUST pass through (handled == false).
+  {
+    QMimeData mime;
+    mime.setHtml(QStringLiteral("<a href=\"https://example.com\"><b>BoldLink</b></a>"));
+    mime.setText(QStringLiteral("https://example.com"));
+    mime.setUrls({QUrl(QStringLiteral("https://example.com"))});
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(!handled);
+  }
+
+  // 3. Raw QImage paste opens ImageInsertDialog and imports asset.
+  {
+    editor->setHtml(QStringLiteral("<p></p>"));
+    QMimeData mime;
+    mime.setImageData(im);
+    QTimer::singleShot(0, &win, [&]() {
+      auto *dlg = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+      QVERIFY(dlg != nullptr);
+      dlg->setInsertAsBase64(false);
+      dlg->accept();
+    });
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+    QVERIFY(editor->toHtml().contains(QStringLiteral("<img")));
+    QVERIFY(!editor->toHtml().contains(QStringLiteral("data:image/")));
+  }
+
+  // 4. Single local text file URL: Attach And Insert Link, then cancel LinkInsertDialog ->
+  //    attachment must be rolled back.
+  {
+    const QString attDir = buf.getAttachmentsFolder();
+    const int beforeCount = attDir.isEmpty() ? 0 : QDir(attDir).entryList(QDir::Files).size();
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(txtPath)});
+    QTimer::singleShot(0, &win, [&]() {
+      auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+      chooseSelectDialogItem(selDlg, QStringLiteral("Attach And Insert Link"));
+      QTimer::singleShot(0, &win, [&]() {
+        auto *linkDlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+        QVERIFY(linkDlg != nullptr);
+        linkDlg->reject();
+      });
+    });
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+    const int afterCount = buf.getAttachmentsFolder().isEmpty()
+                               ? 0
+                               : QDir(buf.getAttachmentsFolder()).entryList(QDir::Files).size();
+    QCOMPARE(afterCount, beforeCount);
+  }
+
+  // 5. Single local text file URL: Insert File Content.
+  {
+    editor->setHtml(QStringLiteral("<p></p>"));
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(txtPath)});
+    QTimer::singleShot(0, &win, [&]() {
+      auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+      chooseSelectDialogItem(selDlg, QStringLiteral("Insert File Content"));
+    });
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+    QVERIFY(editor->document()->toPlainText().contains(QStringLiteral("file-body-content")));
+  }
+
+  // 6. Pasting a URL as a link while cursor is inside an existing link inserts without
+  //    overwriting the surrounding link's href.
+  {
+    editor->setHtml(QStringLiteral("<p><a href=\"https://orig.example\">OriginalLink</a></p>"));
+    QTextCursor c(editor->document());
+    c.setPosition(4); // Inside "OriginalLink"
+    editor->getTextEdit()->setTextCursor(c);
+
+    QMimeData mime;
+    mime.setText(QStringLiteral("https://pasted.example"));
+    QTimer::singleShot(0, &win, [&]() {
+      auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+      chooseSelectDialogItem(selDlg, QStringLiteral("Insert As Link"));
+      QTimer::singleShot(0, &win, [&]() {
+        auto *linkDlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+        QVERIFY(linkDlg != nullptr);
+        linkDlg->accept();
+      });
+    });
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+    const QString html = editor->toHtml();
+    QVERIFY(html.contains(QStringLiteral("https://orig.example")));
+    QVERIFY(html.contains(QStringLiteral("https://pasted.example")));
+  }
+
+  // 7. Multiple image URLs batch paste as Base64.
+  {
+    editor->setHtml(QStringLiteral("<p></p>"));
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(img1Path), QUrl::fromLocalFile(img2Path)});
+    QTimer::singleShot(0, &win, [&]() {
+      auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+      chooseSelectDialogItem(selDlg, QStringLiteral("Insert as Base64"));
+    });
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+    QCOMPARE(editor->toHtml().count(QStringLiteral("data:image/png;base64,")), 2);
+  }
+}
+
+void TestRichTextViewWindow::testDragAndDropExternalInternalAndReadOnly() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("drop.vhtml"))
+               .isEmpty());
+  Buffer2 buf =
+      env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, QStringLiteral("drop.vhtml")});
+  QVERIFY(buf.isValid());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(800, 600);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  QWidget *vp = editor->getTextEdit()->viewport();
+  const QPoint center = vp->rect().center();
+
+  const QString imgPath = env.tempDir.filePath(QStringLiteral("dropped.png"));
+  QImage im(8, 8, QImage::Format_ARGB32);
+  im.fill(Qt::yellow);
+  QVERIFY(im.save(imgPath, "PNG"));
+
+  // 1. External image file DragEnter accepted with CopyAction.
+  {
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(imgPath)});
+    QDragEnterEvent enter(center, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton,
+                          Qt::NoModifier);
+    QApplication::sendEvent(vp, &enter);
+    QVERIFY(enter.isAccepted());
+    QCOMPARE(enter.dropAction(), Qt::CopyAction);
+  }
+
+  // 2. External image file Drop opens SelectDialog -> Insert as Base64 -> inserts image.
+  {
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(imgPath)});
+    QTimer::singleShot(0, &win, [&]() {
+      auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+      chooseSelectDialogItem(selDlg, QStringLiteral("Insert as Base64"));
+      QTimer::singleShot(0, &win, [&]() {
+        auto *imgDlg = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+        QVERIFY(imgDlg != nullptr);
+        // Wait briefly for the debounced imageSourceRequested timer to populate preview.
+        QTRY_VERIFY_WITH_TIMEOUT(!imgDlg->getImage().isNull(), 3000);
+        imgDlg->accept();
+      });
+    });
+    QDropEvent drop(center, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(vp, &drop);
+    QVERIFY(drop.isAccepted());
+    QVERIFY(editor->toHtml().contains(QStringLiteral("data:image/png;base64,")));
+  }
+
+  // 3. Read-only editor rejects external image drop.
+  {
+    editor->setReadOnly(true);
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(imgPath)});
+    QDragEnterEvent enter(center, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(vp, &enter);
+    QVERIFY(!enter.isAccepted());
+    editor->setReadOnly(false);
+  }
+
+  // 4. General HTML drop (whose plain text looks like a URL) passes through without triggering
+  //    SelectDialog.
+  {
+    QMimeData htmlMime;
+    htmlMime.setHtml(QStringLiteral("<p><b>kept</b></p>"));
+    htmlMime.setText(QStringLiteral("https://should-not-hijack.example"));
+    QDragEnterEvent htmlEnter(center, Qt::CopyAction, &htmlMime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(vp, &htmlEnter);
+    QVERIFY(QApplication::activeModalWidget() == nullptr);
+  }
+}
+
+void TestRichTextViewWindow::testViewDestructionDuringModalLinkAndImageDialogs() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("destroy.vhtml"))
+               .isEmpty());
+  Buffer2 buf =
+      env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, QStringLiteral("destroy.vhtml")});
+  QVERIFY(buf.isValid());
+
+  // Destroy view while LinkInsertDialog is open: must not crash or double-delete.
+  {
+    auto *win = new RichTextViewWindow(env.services, buf);
+    QPointer<RichTextViewWindow> guard(win);
+    QAction *linkAct = nullptr;
+    for (QAction *a : win->findChildren<QAction *>()) {
+      if (a->text().contains(QStringLiteral("Link")) && a->isCheckable()) {
+        linkAct = a;
+        break;
+      }
+    }
+    QVERIFY(linkAct != nullptr);
+    QTimer::singleShot(0, [win]() { delete win; });
+    linkAct->trigger();
+    QVERIFY(guard.isNull());
+  }
+
+  // Destroy view while ImageInsertDialog is open: must not crash or double-delete.
+  {
+    auto *win = new RichTextViewWindow(env.services, buf);
+    QPointer<RichTextViewWindow> guard(win);
+    QAction *imageAct = nullptr;
+    for (QAction *a : win->findChildren<QAction *>()) {
+      if (a->text().contains(QStringLiteral("Image")) && !a->isCheckable()) {
+        imageAct = a;
+        break;
+      }
+    }
+    QVERIFY(imageAct != nullptr);
+    QTimer::singleShot(0, [win]() { delete win; });
+    imageAct->trigger();
+    QVERIFY(guard.isNull());
+  }
+}
+
+void TestRichTextViewWindow::testWideImagePreviewParityLinkThemeOwnershipAndHookInvalidation() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("wide.vhtml"))
+               .isEmpty());
+  Buffer2 buf =
+      env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, QStringLiteral("wide.vhtml")});
+  QVERIFY(buf.isValid());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(800, 600);
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+
+  // 1. Narrow wide image (> 8192px wide, <= 16384px, small file) must preview and insert cleanly
+  //    in interactive RichText mode (matching quiet batch policy).
+  const QString widePath = env.tempDir.filePath(QStringLiteral("wide_9000x10.png"));
+  {
+    QImage wideImg(9000, 10, QImage::Format_ARGB32);
+    wideImg.fill(Qt::darkCyan);
+    QVERIFY(wideImg.save(widePath, "PNG"));
+  }
+  {
+    editor->setHtml(QStringLiteral("<p></p>"));
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(widePath)});
+    bool previewLoaded = false;
+    QTimer::singleShot(0, &win, [&]() {
+      auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+      chooseSelectDialogItem(selDlg, QStringLiteral("Insert As Image"));
+      QTimer::singleShot(0, &win, [&]() {
+        auto *imgDlg = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+        QVERIFY(imgDlg != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(!imgDlg->getImage().isNull(), 3000);
+        previewLoaded = (imgDlg->getImage().width() == 9000);
+        imgDlg->accept();
+      });
+    });
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+    QVERIFY(previewLoaded);
+    QVERIFY(editor->toHtml().contains(QStringLiteral("<img")));
+  }
+
+  // 2. Link inserted via MIME path must NOT bake theme foreground color into exported HTML
+  //    (theme-owned color properties must be preserved so it stays portable across themes).
+  {
+    editor->setHtml(QStringLiteral("<p>hello </p>"));
+    QTextCursor c(editor->document());
+    c.movePosition(QTextCursor::End);
+    editor->getTextEdit()->setTextCursor(c);
+
+    QMimeData mime;
+    mime.setText(QStringLiteral("https://portable.example"));
+    QTimer::singleShot(0, &win, [&]() {
+      auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+      chooseSelectDialogItem(selDlg, QStringLiteral("Insert As Link"));
+      QTimer::singleShot(0, &win, [&]() {
+        auto *linkDlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+        QVERIFY(linkDlg != nullptr);
+        linkDlg->accept();
+      });
+    });
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+    const QString exported = editor->toHtml();
+    QVERIFY(exported.contains(QStringLiteral("https://portable.example")));
+    // Inspect the entire <a ...>...</a> subtree: neither the anchor nor any child <span> may
+    // bake theme foreground/background colors into exported HTML.
+    const int aIdx = exported.indexOf(QStringLiteral("<a "));
+    QVERIFY(aIdx >= 0);
+    const int aClose = exported.indexOf(QStringLiteral("</a>"), aIdx);
+    QVERIFY(aClose > aIdx);
+    const QString anchorSubtree = exported.mid(aIdx, aClose - aIdx + 4);
+    QVERIFY2(!anchorSubtree.contains(QStringLiteral("color:")), qPrintable(anchorSubtree));
+    QVERIFY2(!anchorSubtree.contains(QStringLiteral("background-color:")),
+             qPrintable(anchorSubtree));
+  }
+
+  // 3. Batch attachment hook that retargets/invalidates the view mid-batch must stop cleanly
+  //    and roll back already-created uncommitted attachments when identity still matches, or
+  //    refuse rollback when retargeted.
+  {
+    const QString a1 = env.tempDir.filePath(QStringLiteral("b1.txt"));
+    const QString a2 = env.tempDir.filePath(QStringLiteral("b2.txt"));
+    for (const QString &p : {a1, a2}) {
+      QFile f(p);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("data");
+    }
+    const int beforeCount = buf.getAttachmentsFolder().isEmpty()
+                                ? 0
+                                : QDir(buf.getAttachmentsFolder()).entryList(QDir::Files).size();
+    QVERIFY(buf.setContentRaw(win.getLatestContent().toUtf8()));
+    QVERIFY(buf.save());
+    editor->setModified(false);
+    int hookCalls = 0;
+    const int hookId = env.hookMgr->addAction<AttachmentAddEvent>(
+        HookNames::AttachmentAfterAdd, [&](HookContext &, const AttachmentAddEvent &) {
+          ++hookCalls;
+          if (hookCalls == 1) {
+            // Invalidate operation epoch (e.g. buffer reload) while buffer identity still matches
+            // so rollbackAttachmentIfCurrent cleans up the uncommitted attachment.
+            win.reload();
+          }
+        });
+    const auto removeHook = qScopeGuard([&]() { env.hookMgr->removeAction(hookId); });
+
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(a1), QUrl::fromLocalFile(a2)});
+    QTimer::singleShot(0, &win, [&]() {
+      auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+      chooseSelectDialogItem(selDlg, QStringLiteral("Attach And Insert Link"));
+    });
+    bool handled = false;
+    emit editor->insertFromMimeDataRequested(&mime, &handled);
+    QVERIFY(handled);
+    QCOMPARE(hookCalls, 1); // Second attachment never attempted after invalidation.
+    const int afterCount = buf.getAttachmentsFolder().isEmpty()
+                               ? 0
+                               : QDir(buf.getAttachmentsFolder()).entryList(QDir::Files).size();
+    QCOMPARE(afterCount, beforeCount); // First uncommitted attachment rolled back.
+  }
 }
 
 } // namespace tests

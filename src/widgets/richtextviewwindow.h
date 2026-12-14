@@ -9,6 +9,7 @@
 
 #include <controllers/richtextviewwindowcontroller.h>
 
+class QMimeData;
 class QAction;
 class QTimer;
 class QToolBar;
@@ -16,6 +17,7 @@ class QToolBar;
 namespace vnotex {
 
 class EditorStatusBarBinder;
+class ImageInsertDialog;
 class PresentationToolBarEffect;
 class RichTextEditor;
 class RichTextViewWindowController;
@@ -98,6 +100,7 @@ protected:
   void addAdditionalViewToolBarActions(QToolBar *p_toolBar) override;
 
   void paintEvent(QPaintEvent *p_event) override;
+  bool eventFilter(QObject *p_watched, QEvent *p_event) override;
 
   void syncEditorFromBuffer() override;
   void releaseBufferResources() override;
@@ -144,6 +147,37 @@ private:
   void syncToolBarState();
   void handleTypeLink();
   void handleTypeImage();
+  enum class MimeOrigin { Clipboard, Drop };
+  enum class MimeInsertionResult { NotHandled, Inserted, Cancelled };
+
+  RichTextViewWindowController::InsertionIdentity captureInsertionIdentity() const;
+  bool isOperationCurrent(const RichTextViewWindowController::InsertionIdentity &p_op) const;
+  void insertLinkAtCursor(const QString &p_url, const QString &p_text);
+  bool openLinkInsertDialog(const QString &p_title, const QString &p_initialText,
+                            const QString &p_initialUrl, bool p_allowRelativeBaseDir,
+                            bool p_editExistingLink,
+                            const RichTextViewWindowController::InsertionIdentity &p_op);
+  bool insertImageFromDialog(const ImageInsertDialog &p_dialog,
+                             const RichTextViewWindowController::InsertionIdentity &p_op);
+  bool insertImageFromPixels(const QImage &p_image, bool p_base64,
+                             const RichTextViewWindowController::InsertionIdentity &p_op);
+  bool insertImageFromUrl(const QString &p_url, bool p_quiet, bool p_base64,
+                          const RichTextViewWindowController::InsertionIdentity &p_op);
+  void handleCanInsertFromMimeData(const QMimeData *p_source, bool *p_handled, bool *p_allowed);
+  void handleInsertFromMimeData(const QMimeData *p_source, bool *p_handled);
+  MimeInsertionResult handleMimeInsertion(const RichTextViewWindowController::MimeSnapshot &p_snap,
+                                          MimeOrigin p_origin);
+  bool handleHtmlImageMime(const RichTextViewWindowController::MimeSnapshot &p_snap,
+                           const QString &p_imgSrc, bool p_hasPixels, MimeOrigin p_origin,
+                           const RichTextViewWindowController::InsertionIdentity &p_op);
+  bool handleImagePixelsMime(const RichTextViewWindowController::MimeSnapshot &p_snap,
+                             MimeOrigin p_origin,
+                             const RichTextViewWindowController::InsertionIdentity &p_op);
+  bool handleSingleUrlMime(const RichTextViewWindowController::MimeSnapshot &p_snap,
+                           const QUrl &p_url, MimeOrigin p_origin,
+                           const RichTextViewWindowController::InsertionIdentity &p_op);
+  bool handleMultipleUrlsMime(const QList<QUrl> &p_urls, MimeOrigin p_origin,
+                              const RichTextViewWindowController::InsertionIdentity &p_op);
   void handleInsertTable(int p_bodyRows, int p_columns);
   void handleInsertTableDialog();
   void handleLinkActivated(const QString &p_href, bool p_fromContextMenu = false);
@@ -193,6 +227,8 @@ private:
 
   // Monotonic epoch incremented on buffer load/replacement AND node retargeting
   // so modal dialogs detect rename/move/reload before mutating or committing assets.
+  bool m_mimeInsertionActive = false;
+  bool m_nativeInternalDrop = false;
   quint64 m_operationEpoch = 0;
 };
 

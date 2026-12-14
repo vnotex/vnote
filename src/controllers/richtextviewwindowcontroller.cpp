@@ -7,11 +7,13 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
 #include <QTextFrame>
 
+#include <net/networkutils.h>
 #include <vtextedit/richtexteditorconfig.h>
 #include <vtextedit/textblockdata.h>
 #include <vtextedit/theme.h>
@@ -30,6 +32,8 @@
 #include <core/sessionconfig.h>
 #include <notelinkextractors.h>
 #include <utils/editorthemecache.h>
+#include <utils/fileutils2.h>
+#include <utils/pathutils.h>
 #include <vxcore/notebook_json_keys.h>
 
 using namespace vnotex;
@@ -105,6 +109,86 @@ QString mimeTypeForRasterFormat(const QByteArray &p_format) {
     return QStringLiteral("image/bmp");
   }
   return QStringLiteral("image/png");
+}
+
+QString suffixForRasterFormat(const QByteArray &p_format) {
+  const QByteArray fmt = p_format.toLower();
+  if (fmt == "jpg" || fmt == "jpeg") {
+    return QStringLiteral("jpg");
+  }
+  if (fmt == "png" || fmt == "gif" || fmt == "webp" || fmt == "bmp" || fmt == "ico" ||
+      fmt == "cur" || fmt == "pbm" || fmt == "pgm" || fmt == "ppm" || fmt == "xbm" ||
+      fmt == "xpm") {
+    return QString::fromLatin1(fmt);
+  }
+  return QStringLiteral("png");
+}
+
+bool decodeDataImageUriBytes(const QString &p_uri, QByteArray &p_outBytes) {
+  p_outBytes.clear();
+  if (p_uri.contains(QChar::Null)) {
+    return false;
+  }
+  const int commaIdx = p_uri.indexOf(QLatin1Char(','));
+  if (commaIdx < 0 || commaIdx > 256) {
+    return false;
+  }
+  QString header = p_uri.left(commaIdx).toLower();
+  const bool base64 = header.endsWith(QLatin1String(";base64"));
+  if (base64) {
+    header.chop(7);
+  }
+  if (!header.startsWith(QLatin1String("data:image/")) || header.contains(QLatin1Char(';')) ||
+      header.size() <= 11) {
+    return false;
+  }
+  // Bound encoded input before allocating the percent-decoded/base64 payload.
+  const qint64 payloadLimit = base64 ? ((c_maxImageFileBytes + 2) / 3) * 4 : c_maxImageFileBytes;
+  if (p_uri.size() - commaIdx - 1 > payloadLimit * 3) {
+    return false;
+  }
+  const QByteArray encoded = p_uri.mid(commaIdx + 1).toUtf8();
+  const QByteArray payload = QByteArray::fromPercentEncoding(encoded);
+  if (payload.size() > payloadLimit) {
+    return false;
+  }
+  if (base64) {
+    auto decoded = QByteArray::fromBase64Encoding(payload, QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded || decoded.decoded.isEmpty() || decoded.decoded.size() > c_maxImageFileBytes) {
+      return false;
+    }
+    p_outBytes = std::move(decoded.decoded);
+  } else {
+    if (payload.isEmpty() || payload.size() > c_maxImageFileBytes) {
+      return false;
+    }
+    p_outBytes = payload;
+  }
+  return true;
+}
+
+bool isHttpOrHttpsUrl(const QUrl &p_url) {
+  if (!p_url.isValid() || p_url.host().isEmpty()) {
+    return false;
+  }
+  const QString scheme = p_url.scheme().toLower();
+  return scheme == QLatin1String("http") || scheme == QLatin1String("https");
+}
+
+QUrl parsePlainTextResourceUrl(const QString &p_text) {
+  const QString trimmed = p_text.trimmed();
+  if (trimmed.isEmpty() || trimmed.contains(QLatin1Char('\n')) ||
+      trimmed.contains(QLatin1Char('\r')) || trimmed.contains(QChar(0x2029))) {
+    return QUrl();
+  }
+  if (QFileInfo::exists(trimmed)) {
+    return QUrl::fromLocalFile(trimmed);
+  }
+  const QUrl url(trimmed);
+  if (isHttpOrHttpsUrl(url)) {
+    return url;
+  }
+  return QUrl();
 }
 
 QImage decodeBoundedImage(const QByteArray &p_bytes, QByteArray *p_detectedFormat = nullptr) {
@@ -317,6 +401,21 @@ QString RichTextViewWindowController::importImageFile(Buffer2 &p_buffer,
     }
     return QString();
   }
+  QFile file(p_sourcePath);
+  if (!file.open(QIODevice::ReadOnly)) {
+    if (p_error) {
+      *p_error = tr("Failed to read image file: %1").arg(p_sourcePath);
+    }
+    return QString();
+  }
+  const QByteArray bytes = file.read(c_maxImageFileBytes + 1);
+  if (bytes.size() > c_maxImageFileBytes || decodeBoundedImage(bytes).isNull()) {
+    if (p_error) {
+      *p_error = tr("Unsupported or invalid image file (only passive raster images up to 32 MiB "
+                    "are supported).");
+    }
+    return QString();
+  }
 
   const QString relPath = p_buffer.insertAsset(p_sourcePath);
   if (relPath.isEmpty() && p_error) {
@@ -335,18 +434,18 @@ QString RichTextViewWindowController::importImageData(Buffer2 &p_buffer, const Q
     return QString();
   }
 
-  if (p_data.isEmpty() || p_data.size() > c_maxImageFileBytes) {
+  QByteArray fmt;
+  if (decodeBoundedImage(p_data, &fmt).isNull()) {
     if (p_error) {
-      *p_error = tr("Image data is empty or exceeds the 32 MiB limit.");
+      *p_error = tr("Unsupported or invalid image data (only passive raster images up to 32 MiB "
+                    "are supported).");
     }
     return QString();
   }
 
-  QString name = p_suggestedName.trimmed();
-  if (name.isEmpty()) {
-    name = QStringLiteral("image_%1.png")
-               .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMddHHmmsszzz")));
-  }
+  const QString suffix = suffixForRasterFormat(fmt);
+  const QString hint = p_suggestedName.trimmed();
+  const QString name = FileUtils2::generateRandomFileName(hint, suffix);
   const QString relPath = p_buffer.insertAssetRaw(name, p_data);
   if (relPath.isEmpty() && p_error) {
     *p_error = tr("Failed to import image asset.");
@@ -360,6 +459,343 @@ bool RichTextViewWindowController::rollbackImportedAsset(Buffer2 &p_buffer,
     return false;
   }
   return p_buffer.deleteAsset(p_relativePath);
+}
+
+bool RichTextViewWindowController::readImageData(const QString &p_source, QByteArray &p_outBytes,
+                                                 QByteArray *p_outFormat, QString *p_error) {
+  p_outBytes.clear();
+  if (p_outFormat) {
+    p_outFormat->clear();
+  }
+  if (p_error) {
+    p_error->clear();
+  }
+
+  const QString trimmed = p_source.trimmed();
+  if (trimmed.isEmpty() || trimmed.contains(QChar::Null)) {
+    if (p_error) {
+      *p_error = tr("Image source is empty or invalid.");
+    }
+    return false;
+  }
+
+  QByteArray raw;
+  if (trimmed.startsWith(QLatin1String("data:image/"), Qt::CaseInsensitive)) {
+    if (!decodeDataImageUriBytes(trimmed, raw)) {
+      if (p_error) {
+        *p_error = tr("Unsupported or invalid image data URL.");
+      }
+      return false;
+    }
+  } else {
+    QUrl url;
+    if (QFileInfo::exists(trimmed)) {
+      url = QUrl::fromLocalFile(trimmed);
+    } else {
+      url = QUrl::fromUserInput(trimmed);
+    }
+    if (!url.isValid()) {
+      if (p_error) {
+        *p_error = tr("Invalid image URL: %1").arg(trimmed);
+      }
+      return false;
+    }
+    if (url.isLocalFile()) {
+      const QString localPath = url.toLocalFile();
+      const QFileInfo fi(localPath);
+      if (!fi.exists() || !fi.isFile() || fi.size() <= 0 || fi.size() > c_maxImageFileBytes) {
+        if (p_error) {
+          *p_error = tr("Image file is missing, empty, or exceeds the 32 MiB limit.");
+        }
+        return false;
+      }
+      QFile file(localPath);
+      if (!file.open(QIODevice::ReadOnly)) {
+        if (p_error) {
+          *p_error = tr("Failed to read image file: %1").arg(localPath);
+        }
+        return false;
+      }
+      raw = file.read(c_maxImageFileBytes + 1);
+      if (file.error() != QFileDevice::NoError || raw.size() > c_maxImageFileBytes) {
+        if (p_error) {
+          *p_error = tr("Image file exceeds the 32 MiB limit.");
+        }
+        return false;
+      }
+    } else if (isHttpOrHttpsUrl(url)) {
+      // Synchronous request pumps events; NetworkAccess buffers the full response before we
+      // enforce the 32 MiB passive-raster limit below.
+      auto reply = NetworkAccess::request(url);
+      if (reply.m_error != QNetworkReply::NoError || reply.m_data.isEmpty()) {
+        if (p_error) {
+          *p_error = tr("Failed to download image: %1").arg(trimmed);
+        }
+        return false;
+      }
+      raw = std::move(reply.m_data);
+    } else {
+      if (p_error) {
+        *p_error = tr("Unsupported image URL scheme: %1").arg(url.scheme());
+      }
+      return false;
+    }
+  }
+
+  QByteArray fmt;
+  if (decodeBoundedImage(raw, &fmt).isNull()) {
+    if (p_error) {
+      *p_error = tr("Unsupported or invalid image data (only passive raster images up to 32 MiB "
+                    "are supported).");
+    }
+    return false;
+  }
+
+  p_outBytes = std::move(raw);
+  if (p_outFormat) {
+    *p_outFormat = fmt;
+  }
+  return true;
+}
+
+bool RichTextViewWindowController::rollbackAssetIfCurrent(ServiceLocator *p_services,
+                                                          const InsertionIdentity &p_id,
+                                                          const QString &p_relativePath) {
+  if (!p_services || p_id.bufferId.isEmpty() || p_relativePath.isEmpty()) {
+    return false;
+  }
+  auto *bufSvc = p_services->get<BufferService>();
+  if (!bufSvc) {
+    return false;
+  }
+  const Buffer2 current = bufSvc->getBufferHandle(p_id.bufferId);
+  if (!current.isValid() || current.isReadOnly() || current.isEncrypted() ||
+      current.nodeId() != p_id.nodeId || current.resolvedPath() != p_id.resolvedPath ||
+      current.getResourceBasePath() != p_id.resourceBasePath) {
+    return false;
+  }
+  Buffer2 target = p_id.bufferSnapshot;
+  return target.isValid() && target.deleteAsset(p_relativePath);
+}
+
+QString RichTextViewWindowController::importAttachment(Buffer2 &p_buffer,
+                                                       const QString &p_sourcePath,
+                                                       QString *p_outAbsPath, QString *p_error) {
+  if (p_outAbsPath) {
+    p_outAbsPath->clear();
+  }
+  if (p_error) {
+    p_error->clear();
+  }
+  if (!p_buffer.isValid() || p_buffer.isEncrypted() || p_buffer.isReadOnly() ||
+      !p_buffer.isAttachmentSupported()) {
+    if (p_error) {
+      *p_error = tr("Attachments are not supported for this note.");
+    }
+    return QString();
+  }
+  const QFileInfo fi(p_sourcePath);
+  if (!fi.exists() || !fi.isFile()) {
+    if (p_error) {
+      *p_error = tr("Attachment source file does not exist: %1").arg(p_sourcePath);
+    }
+    return QString();
+  }
+  const QString attachmentsFolder = p_buffer.getAttachmentsFolder();
+  if (!attachmentsFolder.isEmpty() && PathUtils::pathContains(attachmentsFolder, p_sourcePath)) {
+    if (p_error) {
+      *p_error = tr("File is already inside the note's attachments folder.");
+    }
+    return QString();
+  }
+  const QString filename = p_buffer.insertAttachment(p_sourcePath);
+  if (filename.isEmpty()) {
+    if (p_error) {
+      *p_error = tr("Failed to attach file: %1").arg(fi.fileName());
+    }
+    return QString();
+  }
+  if (p_outAbsPath) {
+    const QString folder = p_buffer.getAttachmentsFolder();
+    if (!folder.isEmpty()) {
+      *p_outAbsPath = QDir(folder).filePath(filename);
+    }
+  }
+  return filename;
+}
+
+bool RichTextViewWindowController::rollbackAttachmentIfCurrent(ServiceLocator *p_services,
+                                                               const InsertionIdentity &p_id,
+                                                               const QString &p_filename) {
+  if (!p_services || p_id.bufferId.isEmpty() || p_filename.isEmpty()) {
+    return false;
+  }
+  auto *bufSvc = p_services->get<BufferService>();
+  if (!bufSvc) {
+    return false;
+  }
+  const Buffer2 current = bufSvc->getBufferHandle(p_id.bufferId);
+  if (!current.isValid() || current.isReadOnly() || current.isEncrypted() ||
+      current.nodeId() != p_id.nodeId || current.resolvedPath() != p_id.resolvedPath ||
+      (!p_id.attachmentsFolder.isEmpty() &&
+       current.getAttachmentsFolder() != p_id.attachmentsFolder)) {
+    return false;
+  }
+  Buffer2 target = p_id.bufferSnapshot;
+  return target.isValid() && target.deleteAttachment(p_filename);
+}
+
+QString RichTextViewWindowController::getRelativeLink(const QString &p_resourceBasePath,
+                                                      const QString &p_targetPath) {
+  if (p_resourceBasePath.isEmpty() || p_targetPath.isEmpty()) {
+    return QString();
+  }
+  if (!PathUtils::isLocalFile(p_targetPath)) {
+    return p_targetPath;
+  }
+  const QString rel =
+      QDir::fromNativeSeparators(PathUtils::relativePath(p_resourceBasePath, p_targetPath));
+  if (QDir::isAbsolutePath(rel) || rel.startsWith(QLatin1String("//"))) {
+    return QUrl::fromLocalFile(p_targetPath).toString(QUrl::FullyEncoded);
+  }
+  QUrl link;
+  link.setPath(rel, QUrl::DecodedMode);
+  return link.toString(QUrl::FullyEncoded);
+}
+
+bool RichTextViewWindowController::isCurrentFile(const Buffer2 &p_buffer,
+                                                 const QString &p_filePath) {
+  if (p_filePath.isEmpty() || !p_buffer.isValid()) {
+    return false;
+  }
+  const QString currentPath = p_buffer.resolvedPath();
+  return !currentPath.isEmpty() && PathUtils::areSamePaths(currentPath, p_filePath);
+}
+
+QString RichTextViewWindowController::extractSingleImageFromHtml(const QString &p_html) {
+  QString s = p_html;
+  if (s.trimmed().isEmpty()) {
+    return QString();
+  }
+  // Strip HTML comments (e.g. Windows CF_HTML <!--StartFragment--> / <!--EndFragment-->),
+  // DOCTYPE, and <head>...</head>.
+  static const QRegularExpression commentRe(QStringLiteral("<!--.*?-->"),
+                                            QRegularExpression::DotMatchesEverythingOption);
+  s.remove(commentRe);
+  static const QRegularExpression doctypeRe(QStringLiteral("<!DOCTYPE[^>]*>"),
+                                            QRegularExpression::CaseInsensitiveOption);
+  s.remove(doctypeRe);
+  static const QRegularExpression headRe(QStringLiteral("<head\\b[^>]*>.*?</head>"),
+                                         QRegularExpression::CaseInsensitiveOption |
+                                             QRegularExpression::DotMatchesEverythingOption);
+  s.remove(headRe);
+  // Strip harmless document/metadata wrapper tags (html, body, meta).
+  static const QRegularExpression wrapperRe(QStringLiteral("</?(?:html|body|meta)\\b[^>]*>"),
+                                            QRegularExpression::CaseInsensitiveOption);
+  s.remove(wrapperRe);
+
+  s = s.trimmed();
+  if (s.isEmpty()) {
+    return QString();
+  }
+
+  // The remaining content must be EXCLUSIVELY one <img ...> tag (no surrounding text, no other
+  // tags, no second <img>).
+  static const QRegularExpression singleImgRe(QStringLiteral("^<img\\b([^>]*)/?>$"),
+                                              QRegularExpression::CaseInsensitiveOption |
+                                                  QRegularExpression::DotMatchesEverythingOption);
+  const QRegularExpressionMatch imgMatch = singleImgRe.match(s);
+  if (!imgMatch.hasMatch()) {
+    return QString();
+  }
+
+  const QString attrs = imgMatch.captured(1);
+  static const QRegularExpression srcRe(
+      QStringLiteral("(?:^|\\s)src\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s\"'=<>`]+))"),
+      QRegularExpression::CaseInsensitiveOption);
+  const QRegularExpressionMatch srcMatch = srcRe.match(attrs);
+  if (!srcMatch.hasMatch()) {
+    return QString();
+  }
+
+  QString src = srcMatch.captured(1);
+  if (src.isEmpty()) {
+    src = srcMatch.captured(2);
+  }
+  if (src.isEmpty()) {
+    src = srcMatch.captured(3);
+  }
+  // Decode common HTML entities in src attribute (&amp;, &quot;, etc.).
+  src.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+  src.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+  src.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
+  src.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+  src.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+  return src.trimmed();
+}
+
+RichTextViewWindowController::MimeClassification
+RichTextViewWindowController::classifyMimeData(const MimeSnapshot &p_snapshot) {
+  MimeClassification out;
+
+  const QString singleImgSrc =
+      p_snapshot.hasHtml ? extractSingleImageFromHtml(p_snapshot.html) : QString();
+  const bool hasGeneralHtml =
+      p_snapshot.hasHtml && !p_snapshot.html.trimmed().isEmpty() && singleImgSrc.isEmpty();
+
+  // 1. Explicit URL list (e.g. file-manager drag/copy) takes precedence over thumbnails or
+  //    single-image HTML, EXCEPT when general formatted HTML is present alongside non-local URLs
+  //    (e.g. dragging/copying a formatted hyperlink from a browser).
+  if (!p_snapshot.urls.isEmpty()) {
+    bool allLocal = true;
+    for (const QUrl &u : p_snapshot.urls) {
+      if (!u.isValid() || !u.isLocalFile()) {
+        allLocal = false;
+        break;
+      }
+    }
+    if (!hasGeneralHtml || allLocal) {
+      out.urls = p_snapshot.urls;
+      out.kind = (p_snapshot.urls.size() > 1) ? MimeKind::MultipleUrls : MimeKind::SingleUrl;
+      return out;
+    }
+    // General HTML + non-local URL (formatted browser hyperlink): preserve native HTML paste/drop.
+    return out;
+  }
+
+  // 2. General HTML (mixed text+image, multiple images, formatted rich text, hyperlinks):
+  //    MUST pass through to native QTextEdit rich-text paste/drop even if the clipboard also
+  //    carries image pixels or a URL-shaped plain-text representation.
+  if (hasGeneralHtml) {
+    return out;
+  }
+
+  // 3. Single-<img> HTML (e.g. "Copy Image" from a browser).
+  if (!singleImgSrc.isEmpty()) {
+    out.kind = MimeKind::HtmlImage;
+    out.htmlImageSrc = singleImgSrc;
+    out.hasImagePixels = p_snapshot.hasImage && !p_snapshot.image.isNull();
+    return out;
+  }
+
+  // 4. Raw image pixels (e.g. screenshot).
+  if (p_snapshot.hasImage && !p_snapshot.image.isNull()) {
+    out.kind = MimeKind::ImagePixels;
+    out.hasImagePixels = true;
+    return out;
+  }
+
+  // 5. Plain-text URL or existing local file path (only when no general HTML is present).
+  if (p_snapshot.hasText) {
+    const QUrl textUrl = parsePlainTextResourceUrl(p_snapshot.text);
+    if (textUrl.isValid()) {
+      out.kind = MimeKind::SingleUrl;
+      out.urls.append(textUrl);
+      return out;
+    }
+  }
+
+  return out;
 }
 
 QString RichTextViewWindowController::buildImageDataUri(const QByteArray &p_data,

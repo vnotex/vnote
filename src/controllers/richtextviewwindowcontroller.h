@@ -2,6 +2,8 @@
 #define RICHTEXTVIEWWINDOWCONTROLLER_H
 
 #include <QColor>
+#include <QImage>
+#include <QList>
 #include <QObject>
 #include <QSharedPointer>
 #include <QString>
@@ -11,6 +13,8 @@
 #include <QVector>
 
 #include <core/fileopensettings.h>
+#include <core/nodeidentifier.h>
+#include <core/services/buffer2.h>
 
 class QTextDocument;
 
@@ -20,7 +24,6 @@ class RichTextEditorConfig;
 
 namespace vnotex {
 
-class Buffer2;
 class EditorConfig;
 class NoteLinkController;
 class RichTextEditorConfig;
@@ -89,6 +92,43 @@ public:
     QVector<int> headingPositions;
   };
 
+  // Snapshot of QMimeData captured synchronously before any modal dialog or event-pumping call.
+  struct MimeSnapshot {
+    QList<QUrl> urls;
+    QImage image;
+    bool hasImage = false;
+    QString html;
+    bool hasHtml = false;
+    QString text;
+    bool hasText = false;
+  };
+
+  enum class MimeKind {
+    NotHandled,
+    HtmlImage,
+    ImagePixels,
+    SingleUrl,
+    MultipleUrls,
+  };
+
+  struct MimeClassification {
+    MimeKind kind = MimeKind::NotHandled;
+    QString htmlImageSrc;
+    bool hasImagePixels = false;
+    QList<QUrl> urls;
+  };
+
+  // Original buffer/note identity captured before entering nested event loops or batch work.
+  struct InsertionIdentity {
+    quint64 epoch = 0;
+    QString bufferId;
+    NodeIdentifier nodeId;
+    QString resolvedPath;
+    QString resourceBasePath;
+    QString attachmentsFolder;
+    Buffer2 bufferSnapshot;
+  };
+
   // ============ Config Revision Tracking ============
 
   bool checkAndUpdateConfigRevision();
@@ -131,6 +171,43 @@ public:
   static QString buildImageDataUri(const QByteArray &p_data, QString *p_error = nullptr);
   static QString buildImageDataUriFromFile(const QString &p_sourcePath, QString *p_error = nullptr);
   static bool rollbackImportedAsset(Buffer2 &p_buffer, const QString &p_relativePath);
+
+  // Read and validate passive raster image bytes from a local file, data:image/ URL, or
+  // http(s) URL (bounded to <= 32 MiB and <= 16384x16384; SVG/SVGZ rejected).
+  // Note: http(s) downloads use NetworkAccess::request(), which pumps events and buffers the
+  // transport response before this function enforces the 32 MiB passive-raster limit.
+  static bool readImageData(const QString &p_source, QByteArray &p_outBytes,
+                            QByteArray *p_outFormat = nullptr, QString *p_error = nullptr);
+
+  // Identity-checked rollback: deletes an asset only when the live buffer handle still matches
+  // p_id's original node/path/resourceBasePath and is writable.
+  static bool rollbackAssetIfCurrent(ServiceLocator *p_services, const InsertionIdentity &p_id,
+                                     const QString &p_relativePath);
+
+  // Import a local file as a note attachment; returns the attachment filename (and optional
+  // absolute path in p_outAbsPath) or empty on error.
+  static QString importAttachment(Buffer2 &p_buffer, const QString &p_sourcePath,
+                                  QString *p_outAbsPath = nullptr, QString *p_error = nullptr);
+
+  // Identity-checked attachment rollback: deletes only when the live buffer handle still matches
+  // p_id's original node/path/attachmentsFolder and is writable.
+  static bool rollbackAttachmentIfCurrent(ServiceLocator *p_services, const InsertionIdentity &p_id,
+                                          const QString &p_filename);
+
+  // Compute an encoded forward-slash relative link from p_resourceBasePath to p_targetPath.
+  static QString getRelativeLink(const QString &p_resourceBasePath, const QString &p_targetPath);
+
+  // Whether p_filePath refers to the same on-disk file as p_buffer.
+  static bool isCurrentFile(const Buffer2 &p_buffer, const QString &p_filePath);
+
+  // Return the single <img src="..."> URL if p_html contains exclusively one <img> element with
+  // no surrounding text or other content elements; otherwise empty string.
+  static QString extractSingleImageFromHtml(const QString &p_html);
+
+  // Shared MIME classification for both drag/drop acceptance and paste/drop dispatch.
+  // Preserves general HTML (formatted hyperlinks, mixed text+images, multiple images) as
+  // MimeKind::NotHandled so native QTextEdit rich paste/drop stays intact.
+  static MimeClassification classifyMimeData(const MimeSnapshot &p_snapshot);
 
   // Authoritative fail-closed resource loader for VRichTextEditor::setResourceLoader().
   // Accepts ONLY QTextDocument::ImageResource with scheme "vxnote://note/<relative-path>"

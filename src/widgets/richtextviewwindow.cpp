@@ -1,13 +1,20 @@
 #include "richtextviewwindow.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QDir>
+#include <QDropEvent>
 #include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
+#include <QMimeDatabase>
 #include <QPainter>
 #include <QPointer>
 #include <QPrinter>
+#include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSet>
@@ -22,10 +29,12 @@
 #include <stdexcept>
 
 #include <vtextedit/textblockdata.h>
+#include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <controllers/locationinputsearchcontroller.h>
 #include <controllers/richtextviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
@@ -41,11 +50,15 @@
 #include <gui/utils/printutils.h>
 #include <gui/utils/widgetutils.h>
 #include <utils/clipboardutils.h>
+#include <utils/fileutils2.h>
+#include <utils/pathutils.h>
 
 #include "dialogs/imageinsertdialog.h"
 #include "dialogs/linkinsertdialog.h"
+#include "dialogs/selectdialog.h"
 #include "dialogs/tableinsertdialog.h"
 #include "editors/editorstatusbarbinder.h"
+#include "editors/linkinsertutils.h"
 #include "editors/richtexteditor.h"
 #include "outlinepopup.h"
 #include "outlineprovider.h"
@@ -56,6 +69,101 @@
 #include "viewwindowtoolbarhelper2.h"
 
 using namespace vnotex;
+
+namespace {
+QPair<QString, QString> getSelectDialogShortcutColors(ServiceLocator &p_services) {
+  auto *themeService = p_services.get<ThemeService>();
+  if (!themeService) {
+    return {};
+  }
+  return qMakePair(
+      themeService->paletteColor(QStringLiteral("widgets#quickselector#item_icon#fg")),
+      themeService->paletteColor(QStringLiteral("widgets#quickselector#item_icon#border")));
+}
+
+RichTextViewWindowController::MimeSnapshot snapshotMimeData(const QMimeData *p_source) {
+  RichTextViewWindowController::MimeSnapshot snap;
+  if (!p_source) {
+    return snap;
+  }
+  snap.urls = p_source->urls();
+  snap.hasHtml = p_source->hasHtml();
+  if (snap.hasHtml) {
+    snap.html = p_source->html();
+  }
+  snap.hasText = p_source->hasText();
+  if (snap.hasText) {
+    snap.text = p_source->text();
+  }
+  snap.hasImage = p_source->hasImage();
+  if (snap.hasImage) {
+    snap.image = qvariant_cast<QImage>(p_source->imageData());
+  }
+  return snap;
+}
+
+bool isSingleLine(const QString &p_text) {
+  return !p_text.isEmpty() && !p_text.contains(QLatin1Char('\n')) &&
+         !p_text.contains(QLatin1Char('\r')) && !p_text.contains(QChar(0x2029));
+}
+
+bool looksLikeLinkUrl(const QString &p_text) {
+  static const QRegularExpression urlReg(QStringLiteral("[\\.\\\\/]"));
+  return p_text.contains(urlReg) && QUrl::fromUserInput(p_text).isValid();
+}
+
+bool rollbackLocationResources(ServiceLocator *p_services,
+                               const RichTextViewWindowController::InsertionIdentity &p_op,
+                               const QVector<LocationCreatedResource> &p_resources) {
+  bool allOk = true;
+  for (const auto &resource : p_resources) {
+    bool ok = false;
+    if (resource.kind == LocationCreatedResource::Kind::Attachment) {
+      ok = RichTextViewWindowController::rollbackAttachmentIfCurrent(p_services, p_op,
+                                                                     resource.relativePath);
+    } else {
+      ok = LocationInputSearchController::rollbackCreatedResource(p_services, resource,
+                                                                  p_op.bufferSnapshot);
+    }
+    if (!ok) {
+      allOk = false;
+    }
+  }
+  return allOk;
+}
+
+// Wire RichTextViewWindowController::readImageData() to ImageInsertDialog::imageSourceRequested().
+void wireRichTextImageAcquisition(const QPointer<RichTextViewWindow> &p_viewGuard,
+                                  const QPointer<ImageInsertDialog> &p_dialog,
+                                  const RichTextViewWindowController::InsertionIdentity &p_op,
+                                  const std::function<bool()> &p_isCurrent,
+                                  const std::function<void(const QString &)> &p_reportError) {
+  QObject::connect(
+      p_dialog, &ImageInsertDialog::imageSourceRequested, p_dialog,
+      [p_viewGuard, p_dialog, p_op, p_isCurrent, p_reportError](const QString &p_source) {
+        if (!p_viewGuard || !p_dialog || !p_isCurrent()) {
+          return;
+        }
+        const quint64 revision = p_dialog->getImageSourceRevision();
+        const QString source(p_source);
+        QByteArray bytes;
+        QString error;
+        const bool ok = RichTextViewWindowController::readImageData(source, bytes, nullptr, &error);
+        if (!p_viewGuard || !p_dialog || !p_isCurrent() ||
+            revision != p_dialog->getImageSourceRevision() || p_dialog->getImagePath() != source) {
+          return;
+        }
+        if (ok) {
+          p_dialog->setSourceImageData(bytes);
+        } else {
+          p_dialog->setImage(QImage());
+          if (!error.isEmpty() && p_reportError) {
+            p_reportError(error);
+          }
+        }
+      });
+}
+} // namespace
 
 RichTextViewWindow::RichTextViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                        QWidget *p_parent)
@@ -85,6 +193,9 @@ void RichTextViewWindow::setupUI() {
                                     getEditorMaxContentWidth()),
                                 this);
   setCentralWidget(m_editor);
+  if (m_editor->getTextEdit() && m_editor->getTextEdit()->viewport()) {
+    m_editor->getTextEdit()->viewport()->installEventFilter(this);
+  }
 
   m_editor->setApplySnippetShortcut(editorConfig.getShortcut(EditorConfig::Shortcut::ApplySnippet));
   updateEditorFromConfig();
@@ -321,6 +432,10 @@ void RichTextViewWindow::connectEditorSignals() {
   connect(m_editor, &RichTextEditor::editLinkRequested, this, &RichTextViewWindow::handleTypeLink);
   connect(m_editor, &RichTextEditor::applySnippetRequested, this,
           QOverload<>::of(&RichTextViewWindow::applySnippet));
+  connect(m_editor, &vte::VRichTextEditor::canInsertFromMimeDataRequested, this,
+          &RichTextViewWindow::handleCanInsertFromMimeData);
+  connect(m_editor, &vte::VRichTextEditor::insertFromMimeDataRequested, this,
+          &RichTextViewWindow::handleInsertFromMimeData);
 }
 
 void RichTextViewWindow::rebindResourceLoader() {
@@ -428,15 +543,124 @@ bool RichTextViewWindow::canMutateForEpoch(quint64 p_epoch) const {
          getBuffer().isValid() && !getBuffer().isReadOnly() && !getBuffer().isEncrypted();
 }
 
+RichTextViewWindowController::InsertionIdentity
+RichTextViewWindow::captureInsertionIdentity() const {
+  RichTextViewWindowController::InsertionIdentity id;
+  id.epoch = m_operationEpoch;
+  id.bufferSnapshot = getBuffer();
+  if (id.bufferSnapshot.isValid()) {
+    id.bufferId = id.bufferSnapshot.id();
+    id.nodeId = id.bufferSnapshot.nodeId();
+    id.resolvedPath = id.bufferSnapshot.resolvedPath();
+    id.resourceBasePath = id.bufferSnapshot.getResourceBasePath();
+    id.attachmentsFolder = id.bufferSnapshot.getAttachmentsFolder();
+  }
+  return id;
+}
+
+bool RichTextViewWindow::isOperationCurrent(
+    const RichTextViewWindowController::InsertionIdentity &p_op) const {
+  if (!canMutateForEpoch(p_op.epoch)) {
+    return false;
+  }
+  const Buffer2 &buf = getBuffer();
+  return buf.id() == p_op.bufferId && buf.nodeId() == p_op.nodeId &&
+         buf.resolvedPath() == p_op.resolvedPath;
+}
+
+void RichTextViewWindow::insertLinkAtCursor(const QString &p_url, const QString &p_text) {
+  if (!m_editor || m_editor->isReadOnly() || p_url.isEmpty()) {
+    return;
+  }
+  m_editor->enterInsertModeIfApplicable();
+  auto *textEdit = m_editor->getTextEdit();
+  QTextCursor cursor = textEdit->textCursor();
+  const QString display = p_text.isEmpty() ? p_url : p_text;
+
+  // Delegate to VRichTextEditor::insertOrUpdateLink() so link formatting and theme-owned color
+  // properties (c_richTextThemeOwnedFgProperty / BgProperty) match RichTextFormatOps exactly.
+  // When the cursor has no selection and sits inside or at the boundary of an existing link,
+  // insert and select the new display text in one atomic edit block first so insertOrUpdateLink()
+  // takes its explicit-selection branch instead of expanding to the surrounding link.
+  cursor.beginEditBlock();
+  if (!cursor.hasSelection() && !m_editor->linkAtCursor().isEmpty()) {
+    const int startPos = cursor.position();
+    QTextCharFormat neutralFmt = cursor.charFormat();
+    neutralFmt.setAnchor(false);
+    neutralFmt.clearProperty(QTextFormat::AnchorHref);
+    cursor.insertText(display, neutralFmt);
+    cursor.setPosition(startPos);
+    cursor.setPosition(startPos + display.size(), QTextCursor::KeepAnchor);
+    textEdit->setTextCursor(cursor);
+    m_editor->insertOrUpdateLink(p_url, QString());
+    QTextCursor endCur = textEdit->textCursor();
+    endCur.setPosition(startPos + display.size());
+    textEdit->setTextCursor(endCur);
+  } else {
+    m_editor->insertOrUpdateLink(p_url, display);
+  }
+  cursor.endEditBlock();
+}
+
+bool RichTextViewWindow::openLinkInsertDialog(
+    const QString &p_title, const QString &p_initialText, const QString &p_initialUrl,
+    bool p_allowRelativeBaseDir, bool p_editExistingLink,
+    const RichTextViewWindowController::InsertionIdentity &p_op) {
+  if (!isOperationCurrent(p_op)) {
+    return false;
+  }
+
+  const QPointer<RichTextViewWindow> guard(this);
+  ServiceLocator *services = &getServices();
+  QPointer<LinkInsertDialog> dialog(
+      new LinkInsertDialog(p_title, p_initialText, p_initialUrl, false, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+  dialog->setLocationSearchContext(services, p_op.nodeId.notebookId,
+                                   p_allowRelativeBaseDir ? p_op.resourceBasePath : QString(),
+                                   false, p_op.bufferId);
+  QVector<LocationCreatedResource> createdResources;
+  dialog->setResourceCreatedCallback(
+      [&createdResources](const LocationCreatedResource &p_resource) {
+        createdResources.append(p_resource);
+      });
+
+  const int result = dialog->exec();
+  if (result != QDialog::Accepted || !guard || !dialog || !guard->isOperationCurrent(p_op)) {
+    if (!createdResources.isEmpty()) {
+      const bool rolledBack = rollbackLocationResources(services, p_op, createdResources);
+      if (!rolledBack && guard) {
+        guard->showMessage(tr("Unable to clean up uncommitted resource."));
+      }
+    }
+    return false;
+  }
+
+  const QString newUrl = dialog->getLinkUrl();
+  const QString newText = dialog->getLinkText();
+  m_editor->enterInsertModeIfApplicable();
+  if (p_editExistingLink) {
+    // When editing an existing link and the displayed text is unchanged, pass an empty text string
+    // so RichTextFormatOps::insertOrUpdateLink() takes its mergeCharFormat() path and preserves
+    // mixed inline formatting (e.g. bold + regular text) inside the link.
+    const QString replacementText =
+        (!p_initialUrl.isEmpty() && newText == p_initialText) ? QString() : newText;
+    m_editor->insertOrUpdateLink(newUrl, replacementText);
+  } else {
+    insertLinkAtCursor(newUrl, newText);
+  }
+  return true;
+}
+
 void RichTextViewWindow::handleTypeLink() {
-  const quint64 epoch = m_operationEpoch;
-  if (!canMutateForEpoch(epoch)) {
+  const auto op = captureInsertionIdentity();
+  if (!isOperationCurrent(op)) {
     return;
   }
 
   QString initialText = selectedText();
   QString initialUrl = m_editor->linkAtCursor();
-  if (initialText.isEmpty() && !initialUrl.isEmpty()) {
+  const bool editingExisting = !initialUrl.isEmpty();
+  if (initialText.isEmpty() && editingExisting) {
     // Cursor is inside an existing link without an explicit selection: pre-fill the link's text.
     const QTextCursor cur = m_editor->getTextEdit()->textCursor();
     const QTextBlock blk = cur.block();
@@ -486,88 +710,762 @@ void RichTextViewWindow::handleTypeLink() {
       initialText = spanCur.selectedText();
       break;
     }
+  } else if (!editingExisting) {
+    // New link insertion: mirror MarkdownEditor::typeLink() selection and clipboard prefill.
+    const QString sel = initialText.trimmed();
+    initialText.clear();
+    if (isSingleLine(sel)) {
+      if (looksLikeLinkUrl(sel)) {
+        initialUrl = sel;
+      } else {
+        initialText = sel;
+      }
+    }
+    if (initialUrl.isEmpty() && initialText.isEmpty()) {
+      if (const auto *clipboard = QApplication::clipboard()) {
+        if (const auto *mimeData = clipboard->mimeData()) {
+          const QString clipText = mimeData->text().trimmed();
+          if (isSingleLine(clipText)) {
+            if (looksLikeLinkUrl(clipText)) {
+              initialUrl = clipText;
+            } else {
+              initialText = clipText;
+            }
+          }
+        }
+      }
+    }
   }
-  const QString title = initialUrl.isEmpty() ? tr("Insert Link") : tr("Edit Link");
-  LinkInsertDialog dialog(title, initialText, initialUrl, false, this);
-  const auto &nodeId = getBuffer().nodeId();
-  dialog.setLocationSearchContext(&getServices(), nodeId.notebookId,
-                                  getBuffer().getResourceBasePath(), false, getBuffer().id());
 
-  const QPointer<RichTextViewWindow> guard(this);
-  if (dialog.exec() != QDialog::Accepted || !guard || !canMutateForEpoch(epoch)) {
-    return;
-  }
-
-  const QString newUrl = dialog.getLinkUrl();
-  const QString newText = dialog.getLinkText();
-  // When editing an existing link and the displayed text is unchanged, pass an empty text string
-  // so RichTextFormatOps::insertOrUpdateLink() takes its mergeCharFormat() path and preserves
-  // mixed inline formatting (e.g. bold + regular text) inside the link.
-  const QString replacementText =
-      (!initialUrl.isEmpty() && newText == initialText) ? QString() : newText;
-  m_editor->insertOrUpdateLink(newUrl, replacementText);
+  const QString title = editingExisting ? tr("Edit Link") : tr("Insert Link");
+  openLinkInsertDialog(title, initialText, initialUrl, true, editingExisting, op);
 }
 
-void RichTextViewWindow::handleTypeImage() {
-  const quint64 epoch = m_operationEpoch;
-  if (!canMutateForEpoch(epoch)) {
-    return;
+bool RichTextViewWindow::insertImageFromDialog(
+    const ImageInsertDialog &p_dialog,
+    const RichTextViewWindowController::InsertionIdentity &p_op) {
+  if (!isOperationCurrent(p_op)) {
+    return false;
   }
-
-  auto *configMgr = getServices().get<ConfigMgr2>();
-  ImageInsertDialog dialog(tr("Insert Image"), QString(), QString(), QString(), configMgr, true,
-                           this);
 
   const QPointer<RichTextViewWindow> guard(this);
-  const Buffer2 originalBuffer = getBuffer();
-  if (dialog.exec() != QDialog::Accepted || !guard) {
-    return;
-  }
-
-  if (!canMutateForEpoch(epoch)) {
-    return;
-  }
-
+  ServiceLocator *services = &getServices();
   QString error;
   QString imageUrl;
   QString importedAssetRelPath;
-  Buffer2 targetBuffer = originalBuffer;
+  Buffer2 targetBuffer = p_op.bufferSnapshot;
 
-  if (dialog.insertAsBase64()) {
-    if (dialog.getImageSource() == ImageInsertDialog::Source::LocalFile) {
-      imageUrl =
-          RichTextViewWindowController::buildImageDataUriFromFile(dialog.getImagePath(), &error);
-    } else {
-      imageUrl = RichTextViewWindowController::buildImageDataUri(dialog.getImageData(), &error);
-    }
+  const QByteArray imageData = p_dialog.getImageData();
+  if (p_dialog.insertAsBase64()) {
+    imageUrl = RichTextViewWindowController::buildImageDataUri(imageData, &error);
   } else {
-    if (dialog.getImageSource() == ImageInsertDialog::Source::LocalFile) {
-      importedAssetRelPath = RichTextViewWindowController::importImageFile(
-          targetBuffer, dialog.getImagePath(), &error);
-    } else {
-      importedAssetRelPath = RichTextViewWindowController::importImageData(
-          targetBuffer, dialog.getImageData(), dialog.getImageTitle(), &error);
-    }
+    importedAssetRelPath = RichTextViewWindowController::importImageData(
+        targetBuffer, imageData, p_dialog.getImageTitle(), &error);
     imageUrl = importedAssetRelPath;
   }
 
   if (imageUrl.isEmpty()) {
-    if (!error.isEmpty()) {
-      showMessage(error);
+    if (!error.isEmpty() && guard) {
+      guard->showMessage(error);
     }
-    return;
+    return false;
   }
 
-  // Revalidate epoch before mutating document; roll back imported asset if invalidated.
-  if (!guard || !canMutateForEpoch(epoch)) {
+  // Revalidate identity before mutating document; roll back imported asset if invalidated.
+  if (!guard || !guard->isOperationCurrent(p_op)) {
     if (!importedAssetRelPath.isEmpty()) {
-      RichTextViewWindowController::rollbackImportedAsset(targetBuffer, importedAssetRelPath);
+      const bool rolledBack = RichTextViewWindowController::rollbackAssetIfCurrent(
+          services, p_op, importedAssetRelPath);
+      if (!rolledBack && guard) {
+        guard->showMessage(tr("Unable to clean up uncommitted image asset."));
+      }
     }
+    return false;
+  }
+
+  m_editor->enterInsertModeIfApplicable();
+  m_editor->insertImage(imageUrl, p_dialog.getImageAltText(), p_dialog.getImageWidth(),
+                        p_dialog.getImageHeight());
+  return true;
+}
+
+void RichTextViewWindow::handleTypeImage() {
+  const auto op = captureInsertionIdentity();
+  if (!isOperationCurrent(op)) {
     return;
   }
 
-  m_editor->insertImage(imageUrl, dialog.getImageAltText(), dialog.getImageWidth(),
-                        dialog.getImageHeight());
+  const QString sel = selectedText().trimmed();
+  const QString initialTitle = isSingleLine(sel) ? sel : QString();
+
+  const QPointer<RichTextViewWindow> guard(this);
+  auto *configMgr = getServices().get<ConfigMgr2>();
+  QPointer<ImageInsertDialog> dialog(new ImageInsertDialog(
+      tr("Insert Image"), initialTitle, QString(), QString(), configMgr, true, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+  dialog->setRichTextMode();
+  wireRichTextImageAcquisition(
+      guard, dialog, op, [guard, op]() { return guard && guard->isOperationCurrent(op); },
+      [guard](const QString &p_msg) {
+        if (guard) {
+          guard->showMessage(p_msg);
+        }
+      });
+
+  // Prefill from clipboard (mirrors MarkdownEditor::showImageInsertDialog()).
+  if (const auto *clipboard = QApplication::clipboard()) {
+    if (const auto *mimeData = clipboard->mimeData()) {
+      QUrl url;
+      if (mimeData->hasImage()) {
+        const QImage im = qvariant_cast<QImage>(mimeData->imageData());
+        if (!im.isNull()) {
+          dialog->setImage(im);
+          dialog->setImageSource(ImageInsertDialog::Source::ImageData);
+        }
+      } else if (mimeData->hasUrls()) {
+        const QList<QUrl> urls = mimeData->urls();
+        if (urls.size() == 1) {
+          url = urls.first();
+        }
+      } else if (mimeData->hasText()) {
+        const QString clipText = mimeData->text().trimmed();
+        if (isSingleLine(clipText)) {
+          if (QFileInfo::exists(clipText)) {
+            url = QUrl::fromLocalFile(clipText);
+          } else {
+            const QUrl parsed(clipText);
+            const QString scheme = parsed.scheme().toLower();
+            if (parsed.isValid() && !parsed.host().isEmpty() &&
+                (scheme == QLatin1String("http") || scheme == QLatin1String("https"))) {
+              url = parsed;
+            }
+          }
+        }
+      }
+
+      if (url.isValid()) {
+        if (url.isLocalFile()) {
+          dialog->setImagePath(url.toLocalFile());
+        } else {
+          dialog->setImagePath(url.toString());
+        }
+      }
+    }
+  }
+
+  if (!guard || !dialog || !guard->isOperationCurrent(op)) {
+    return;
+  }
+  const int result = dialog->exec();
+  if (result != QDialog::Accepted || !guard || !dialog || !guard->isOperationCurrent(op)) {
+    return;
+  }
+  insertImageFromDialog(*dialog, op);
+}
+
+bool RichTextViewWindow::insertImageFromPixels(
+    const QImage &p_image, bool p_base64,
+    const RichTextViewWindowController::InsertionIdentity &p_op) {
+  if (p_image.isNull() || !isOperationCurrent(p_op)) {
+    return false;
+  }
+  const QPointer<RichTextViewWindow> guard(this);
+  auto *configMgr = getServices().get<ConfigMgr2>();
+  QPointer<ImageInsertDialog> dialog(new ImageInsertDialog(
+      tr("Insert Image From Clipboard"), QString(), QString(), QString(), configMgr, false, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+  dialog->setRichTextMode();
+  dialog->setImage(p_image);
+  dialog->setImageSource(ImageInsertDialog::Source::ImageData);
+  dialog->setInsertAsBase64(p_base64);
+
+  const int result = dialog->exec();
+  if (result != QDialog::Accepted || !guard || !dialog || !guard->isOperationCurrent(p_op)) {
+    return false;
+  }
+  return insertImageFromDialog(*dialog, p_op);
+}
+
+bool RichTextViewWindow::insertImageFromUrl(
+    const QString &p_url, bool p_quiet, bool p_base64,
+    const RichTextViewWindowController::InsertionIdentity &p_op) {
+  if (p_url.isEmpty() || !isOperationCurrent(p_op)) {
+    return false;
+  }
+  const QPointer<RichTextViewWindow> guard(this);
+  ServiceLocator *services = &getServices();
+  if (p_quiet) {
+    QByteArray bytes;
+    QString error;
+    const bool ok = RichTextViewWindowController::readImageData(p_url, bytes, nullptr, &error);
+    if (!guard || !guard->isOperationCurrent(p_op)) {
+      return false;
+    }
+    if (!ok) {
+      if (!error.isEmpty()) {
+        guard->showMessage(error);
+      }
+      return false;
+    }
+
+    QString imageUrl;
+    QString importedAssetRelPath;
+    Buffer2 targetBuffer = p_op.bufferSnapshot;
+    if (p_base64) {
+      imageUrl = RichTextViewWindowController::buildImageDataUri(bytes, &error);
+    } else {
+      const QString hint = p_url.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)
+                               ? QString()
+                               : QFileInfo(QUrl::fromUserInput(p_url).path()).baseName();
+      importedAssetRelPath =
+          RichTextViewWindowController::importImageData(targetBuffer, bytes, hint, &error);
+      imageUrl = importedAssetRelPath;
+    }
+    if (imageUrl.isEmpty()) {
+      if (!error.isEmpty() && guard) {
+        guard->showMessage(error);
+      }
+      return false;
+    }
+    if (!guard || !guard->isOperationCurrent(p_op)) {
+      if (!importedAssetRelPath.isEmpty()) {
+        const bool rolledBack = RichTextViewWindowController::rollbackAssetIfCurrent(
+            services, p_op, importedAssetRelPath);
+        if (!rolledBack && guard) {
+          guard->showMessage(tr("Unable to clean up uncommitted image asset."));
+        }
+      }
+      return false;
+    }
+    m_editor->enterInsertModeIfApplicable();
+    m_editor->insertImage(imageUrl);
+    return true;
+  }
+
+  auto *configMgr = services->get<ConfigMgr2>();
+  QPointer<ImageInsertDialog> dialog(new ImageInsertDialog(
+      tr("Insert Image From URL"), QString(), QString(), QString(), configMgr, false, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+  dialog->setRichTextMode();
+  dialog->setInsertAsBase64(p_base64);
+  wireRichTextImageAcquisition(
+      guard, dialog, p_op, [guard, p_op]() { return guard && guard->isOperationCurrent(p_op); },
+      [guard](const QString &p_msg) {
+        if (guard) {
+          guard->showMessage(p_msg);
+        }
+      });
+  dialog->setImagePath(p_url);
+  if (!guard || !dialog || !guard->isOperationCurrent(p_op)) {
+    return false;
+  }
+
+  const int result = dialog->exec();
+  if (result != QDialog::Accepted || !guard || !dialog || !guard->isOperationCurrent(p_op)) {
+    return false;
+  }
+  return insertImageFromDialog(*dialog, p_op);
+}
+
+void RichTextViewWindow::handleCanInsertFromMimeData(const QMimeData *p_source, bool *p_handled,
+                                                     bool *p_allowed) {
+  if (!p_source) {
+    return;
+  }
+  if (p_source->hasImage() || p_source->hasUrls()) {
+    *p_handled = true;
+    *p_allowed = canMutateForEpoch(m_operationEpoch);
+  }
+}
+
+void RichTextViewWindow::handleInsertFromMimeData(const QMimeData *p_source, bool *p_handled) {
+  if (m_nativeInternalDrop || !p_source) {
+    return;
+  }
+  if (m_mimeInsertionActive) {
+    *p_handled = true;
+    return;
+  }
+  if (!canMutateForEpoch(m_operationEpoch)) {
+    *p_handled = true;
+    return;
+  }
+  const auto snap = snapshotMimeData(p_source);
+  const auto result = handleMimeInsertion(snap, MimeOrigin::Clipboard);
+  if (result != MimeInsertionResult::NotHandled) {
+    *p_handled = true;
+  }
+}
+
+bool RichTextViewWindow::eventFilter(QObject *p_watched, QEvent *p_event) {
+  if (!m_editor || !m_editor->getTextEdit() || p_watched != m_editor->getTextEdit()->viewport() ||
+      (p_event->type() != QEvent::DragEnter && p_event->type() != QEvent::DragMove &&
+       p_event->type() != QEvent::Drop)) {
+    return ViewWindow2::eventFilter(p_watched, p_event);
+  }
+
+  auto *drop = static_cast<QDropEvent *>(p_event);
+  for (QObject *source = drop->source(); source; source = source->parent()) {
+    if (source == m_editor || source == m_editor->getTextEdit()) {
+      if (p_event->type() == QEvent::Drop) {
+        m_nativeInternalDrop = true;
+        QTimer::singleShot(0, this, [this]() { m_nativeInternalDrop = false; });
+      }
+      return ViewWindow2::eventFilter(p_watched, p_event);
+    }
+  }
+
+  const auto snap = snapshotMimeData(drop->mimeData());
+  const auto classification = RichTextViewWindowController::classifyMimeData(snap);
+  if (classification.kind == RichTextViewWindowController::MimeKind::NotHandled) {
+    return ViewWindow2::eventFilter(p_watched, p_event);
+  }
+
+  if (!canMutateForEpoch(m_operationEpoch) || m_mimeInsertionActive ||
+      !(drop->possibleActions() & Qt::CopyAction) ||
+      !m_editor->getTextEdit()->viewport()->rect().contains(drop->position().toPoint())) {
+    drop->ignore();
+    return true;
+  }
+
+  if (p_event->type() != QEvent::Drop) {
+    drop->setDropAction(Qt::CopyAction);
+    drop->accept();
+    return true;
+  }
+
+  QTextCursor target = m_editor->getTextEdit()->cursorForPosition(drop->position().toPoint());
+  target.clearSelection();
+  m_editor->getTextEdit()->setTextCursor(target);
+
+  const auto result = handleMimeInsertion(snap, MimeOrigin::Drop);
+  if (result == MimeInsertionResult::Inserted) {
+    drop->setDropAction(Qt::CopyAction);
+    drop->accept();
+  } else {
+    drop->ignore();
+  }
+  return true;
+}
+
+RichTextViewWindow::MimeInsertionResult
+RichTextViewWindow::handleMimeInsertion(const RichTextViewWindowController::MimeSnapshot &p_snap,
+                                        MimeOrigin p_origin) {
+  const auto classification = RichTextViewWindowController::classifyMimeData(p_snap);
+  if (classification.kind == RichTextViewWindowController::MimeKind::NotHandled) {
+    return MimeInsertionResult::NotHandled;
+  }
+
+  const auto op = captureInsertionIdentity();
+  if (!isOperationCurrent(op)) {
+    return MimeInsertionResult::Cancelled;
+  }
+
+  const QPointer<RichTextViewWindow> guard(this);
+  m_mimeInsertionActive = true;
+  const auto resetActive = qScopeGuard([guard]() {
+    if (guard) {
+      guard->m_mimeInsertionActive = false;
+    }
+  });
+  bool inserted = false;
+  switch (classification.kind) {
+  case RichTextViewWindowController::MimeKind::HtmlImage:
+    inserted = handleHtmlImageMime(p_snap, classification.htmlImageSrc,
+                                   classification.hasImagePixels, p_origin, op);
+    break;
+  case RichTextViewWindowController::MimeKind::ImagePixels:
+    inserted = handleImagePixelsMime(p_snap, p_origin, op);
+    break;
+  case RichTextViewWindowController::MimeKind::SingleUrl:
+    inserted = handleSingleUrlMime(p_snap, classification.urls.first(), p_origin, op);
+    break;
+  case RichTextViewWindowController::MimeKind::MultipleUrls:
+    inserted = handleMultipleUrlsMime(classification.urls, p_origin, op);
+    break;
+  case RichTextViewWindowController::MimeKind::NotHandled:
+    return MimeInsertionResult::NotHandled;
+  }
+  return inserted ? MimeInsertionResult::Inserted : MimeInsertionResult::Cancelled;
+}
+
+bool RichTextViewWindow::handleHtmlImageMime(
+    const RichTextViewWindowController::MimeSnapshot &p_snap, const QString &p_imgSrc,
+    bool p_hasPixels, MimeOrigin p_origin,
+    const RichTextViewWindowController::InsertionIdentity &p_op) {
+  if (!p_hasPixels) {
+    return insertImageFromUrl(p_imgSrc, false, false, p_op);
+  }
+
+  const QPointer<RichTextViewWindow> guard(this);
+  const auto colors = getSelectDialogShortcutColors(getServices());
+  QPointer<SelectDialog> dialog(new SelectDialog(
+      p_origin == MimeOrigin::Drop ? tr("Insert From Drop") : tr("Insert From Clipboard"),
+      colors.first, colors.second, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+  dialog->addSelection(tr("Insert From URL"), 0);
+  dialog->addSelection(tr("Insert From Image Data"), 1);
+  dialog->addSelection(tr("Insert as Base64"), 2);
+
+  const int res = dialog->exec();
+  if (res != QDialog::Accepted || !guard || !dialog || !guard->isOperationCurrent(p_op)) {
+    return false;
+  }
+  const int choice = dialog->getSelection();
+  if (choice == 1 || choice == 2) {
+    return insertImageFromPixels(p_snap.image, choice == 2, p_op);
+  }
+  return insertImageFromUrl(p_imgSrc, false, false, p_op);
+}
+
+bool RichTextViewWindow::handleImagePixelsMime(
+    const RichTextViewWindowController::MimeSnapshot &p_snap, MimeOrigin p_origin,
+    const RichTextViewWindowController::InsertionIdentity &p_op) {
+  if (!p_snap.hasText || p_snap.text.isEmpty()) {
+    return insertImageFromPixels(p_snap.image, false, p_op);
+  }
+
+  const QPointer<RichTextViewWindow> guard(this);
+  const auto colors = getSelectDialogShortcutColors(getServices());
+  QPointer<SelectDialog> dialog(new SelectDialog(
+      p_origin == MimeOrigin::Drop ? tr("Insert From Drop") : tr("Insert From Clipboard"),
+      colors.first, colors.second, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+  dialog->addSelection(tr("Insert As Image"), 0);
+  dialog->addSelection(tr("Insert As Text"), 1);
+  dialog->addSelection(tr("Insert as Base64"), 2);
+
+  const int res = dialog->exec();
+  if (res != QDialog::Accepted || !guard || !dialog || !guard->isOperationCurrent(p_op)) {
+    return false;
+  }
+  const int choice = dialog->getSelection();
+  if (choice == 1) {
+    m_editor->enterInsertModeIfApplicable();
+    m_editor->insertText(p_snap.text);
+    return true;
+  }
+  return insertImageFromPixels(p_snap.image, choice == 2, p_op);
+}
+
+bool RichTextViewWindow::handleSingleUrlMime(
+    const RichTextViewWindowController::MimeSnapshot &p_snap, const QUrl &p_url,
+    MimeOrigin p_origin, const RichTextViewWindowController::InsertionIdentity &p_op) {
+  if (!p_url.isValid()) {
+    return false;
+  }
+
+  const bool isImage = PathUtils::isImageUrl(PathUtils::urlToPath(p_url));
+  const QString urlFragment = p_url.fragment(QUrl::FullyEncoded);
+  QString localFile = p_url.isLocalFile() ? p_url.toLocalFile() : QString();
+  if (!localFile.isEmpty() && !QFileInfo::exists(localFile)) {
+    localFile.clear();
+  }
+
+  bool isTextFile = false;
+  if (!isImage && !localFile.isEmpty() && QFileInfo(localFile).isFile()) {
+    const auto mimeType = QMimeDatabase().mimeTypeForFile(localFile);
+    if (mimeType.isValid() && mimeType.inherits(QStringLiteral("text/plain"))) {
+      isTextFile = true;
+    }
+  }
+
+  const bool canAttach = !localFile.isEmpty() && p_op.bufferSnapshot.isAttachmentSupported() &&
+                         !PathUtils::isDir(localFile) &&
+                         (p_op.attachmentsFolder.isEmpty() ||
+                          !PathUtils::pathContains(p_op.attachmentsFolder, localFile));
+
+  const QPointer<RichTextViewWindow> guard(this);
+  ServiceLocator *services = &getServices();
+  int selection = -1;
+  {
+    const auto colors = getSelectDialogShortcutColors(*services);
+    QPointer<SelectDialog> dialog(new SelectDialog(
+        p_origin == MimeOrigin::Drop ? tr("Insert From Drop") : tr("Insert From Clipboard"),
+        colors.first, colors.second, this));
+    const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+    if (isImage) {
+      dialog->addSelection(tr("Insert As Image"), 0);
+      dialog->addSelection(tr("Insert as Base64"), 8);
+    }
+    dialog->addSelection(tr("Insert As Link"), 2);
+    if (!localFile.isEmpty()) {
+      dialog->addSelection(tr("Insert As Relative Link"), 3);
+      if (canAttach) {
+        dialog->addSelection(tr("Attach And Insert Link"), 6);
+      }
+    }
+    dialog->addSelection(tr("Insert As Text"), 4);
+    if (!localFile.isEmpty() && isTextFile) {
+      dialog->addSelection(tr("Insert File Content"), 5);
+    }
+
+    if (dialog->exec() == QDialog::Accepted && guard && dialog && guard->isOperationCurrent(p_op)) {
+      selection = dialog->getSelection();
+    }
+  }
+
+  if (!guard || !guard->isOperationCurrent(p_op) || selection == -1) {
+    return false;
+  }
+
+  bool relativeLink = false;
+  QString createdAttachmentName;
+  switch (selection) {
+  case 8:
+  case 0:
+    return insertImageFromUrl(PathUtils::urlToPath(p_url), false, selection == 8, p_op);
+
+  case 6: {
+    QString attachError;
+    QString attachedAbsPath;
+    Buffer2 targetBuffer = p_op.bufferSnapshot;
+    createdAttachmentName = RichTextViewWindowController::importAttachment(
+        targetBuffer, localFile, &attachedAbsPath, &attachError);
+    if (!guard || !guard->isOperationCurrent(p_op)) {
+      if (!createdAttachmentName.isEmpty()) {
+        const bool rolledBack = RichTextViewWindowController::rollbackAttachmentIfCurrent(
+            services, p_op, createdAttachmentName);
+        if (!rolledBack && guard) {
+          guard->showMessage(tr("Unable to clean up uncommitted attachment."));
+        }
+      }
+      return false;
+    }
+    if (createdAttachmentName.isEmpty() || attachedAbsPath.isEmpty()) {
+      if (!attachError.isEmpty()) {
+        guard->showMessage(attachError);
+      }
+      return false;
+    }
+    localFile = attachedAbsPath;
+    relativeLink = true;
+    Q_FALLTHROUGH();
+  }
+
+  case 3:
+    relativeLink = true;
+    Q_FALLTHROUGH();
+
+  case 2: {
+    QString linkText;
+    if (!localFile.isEmpty()) {
+      linkText = QFileInfo(localFile).fileName();
+    }
+    QString linkUrl;
+    if (relativeLink) {
+      linkUrl = RichTextViewWindowController::getRelativeLink(p_op.resourceBasePath, localFile);
+      if (selection == 3) {
+        linkUrl = LinkInsertUtils::composeRelativeLink(
+            linkUrl, urlFragment,
+            RichTextViewWindowController::isCurrentFile(p_op.bufferSnapshot, localFile));
+      }
+    } else {
+      linkUrl = p_url.toString(QUrl::EncodeSpaces);
+    }
+
+    const bool inserted =
+        openLinkInsertDialog(tr("Insert Link"), linkText, linkUrl, relativeLink, false, p_op);
+    if (!inserted && !createdAttachmentName.isEmpty()) {
+      const bool rolledBack = RichTextViewWindowController::rollbackAttachmentIfCurrent(
+          services, p_op, createdAttachmentName);
+      if (!rolledBack && guard) {
+        guard->showMessage(tr("Unable to clean up uncommitted attachment."));
+      }
+    }
+    return inserted;
+  }
+
+  case 4:
+    m_editor->enterInsertModeIfApplicable();
+    m_editor->insertText((p_snap.hasText && !p_snap.text.isEmpty()) ? p_snap.text
+                                                                    : p_url.toString());
+    return true;
+
+  case 5: {
+    QString fileContent;
+    const Error err = FileUtils2::readTextFile(localFile, &fileContent);
+    if (err) {
+      showMessage(tr("Failed to read file: %1").arg(err.what()));
+      return false;
+    }
+    m_editor->enterInsertModeIfApplicable();
+    m_editor->insertText(fileContent);
+    return true;
+  }
+
+  default:
+    return false;
+  }
+}
+
+bool RichTextViewWindow::handleMultipleUrlsMime(
+    const QList<QUrl> &p_urls, MimeOrigin p_origin,
+    const RichTextViewWindowController::InsertionIdentity &p_op) {
+  if (p_urls.size() <= 1) {
+    return false;
+  }
+
+  bool isAllImage = true;
+  bool allLocalExisting = true;
+  bool allAttachable = p_op.bufferSnapshot.isAttachmentSupported();
+  for (const QUrl &u : p_urls) {
+    if (!PathUtils::isImageUrl(PathUtils::urlToPath(u))) {
+      isAllImage = false;
+    }
+    const QString local = u.isLocalFile() ? u.toLocalFile() : QString();
+    const bool exists = !local.isEmpty() && QFileInfo::exists(local);
+    if (!exists) {
+      allLocalExisting = false;
+      allAttachable = false;
+    } else if (allAttachable) {
+      if (PathUtils::isDir(local) || (!p_op.attachmentsFolder.isEmpty() &&
+                                      PathUtils::pathContains(p_op.attachmentsFolder, local))) {
+        allAttachable = false;
+      }
+    }
+  }
+
+  const QPointer<RichTextViewWindow> guard(this);
+  ServiceLocator *services = &getServices();
+  int selection = -1;
+  {
+    const auto colors = getSelectDialogShortcutColors(*services);
+    const QString title = p_origin == MimeOrigin::Drop
+                              ? tr("Insert From Drop (%n items)", "", p_urls.size())
+                              : tr("Insert From Clipboard (%n items)", "", p_urls.size());
+    QPointer<SelectDialog> dialog(new SelectDialog(title, colors.first, colors.second, this));
+    const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+    if (isAllImage) {
+      dialog->addSelection(tr("Insert As Image"), 0);
+      dialog->addSelection(tr("Insert as Base64"), 2);
+    }
+    if (allAttachable) {
+      dialog->addSelection(tr("Attach And Insert Link"), 1);
+    }
+    dialog->addSelection(tr("Insert As Link"), 3);
+    if (allLocalExisting) {
+      dialog->addSelection(tr("Insert As Relative Link"), 4);
+    }
+    dialog->setMinimumWidth(400);
+
+    if (dialog->exec() == QDialog::Accepted && guard && dialog && guard->isOperationCurrent(p_op)) {
+      selection = dialog->getSelection();
+    }
+  }
+
+  if (!guard || !guard->isOperationCurrent(p_op) || selection == -1) {
+    return false;
+  }
+
+  bool anyInserted = false;
+  switch (selection) {
+  case 0:
+  case 2: {
+    const bool asBase64 = (selection == 2);
+    for (int i = 0; i < p_urls.size(); ++i) {
+      if (!guard || !guard->isOperationCurrent(p_op)) {
+        break;
+      }
+      const bool ok = insertImageFromUrl(PathUtils::urlToPath(p_urls.at(i)), true, asBase64, p_op);
+      if (!guard || !guard->isOperationCurrent(p_op)) {
+        break;
+      }
+      if (ok) {
+        anyInserted = true;
+        if (i + 1 < p_urls.size()) {
+          m_editor->getTextEdit()->textCursor().insertBlock();
+        }
+      }
+    }
+    return anyInserted;
+  }
+
+  case 1: {
+    Buffer2 targetBuffer = p_op.bufferSnapshot;
+    QStringList attachedNames;
+    QStringList attachedPaths;
+    for (const QUrl &u : p_urls) {
+      if (!guard || !guard->isOperationCurrent(p_op)) {
+        break;
+      }
+      QString absPath;
+      QString error;
+      const QString name = RichTextViewWindowController::importAttachment(
+          targetBuffer, u.toLocalFile(), &absPath, &error);
+      if (!name.isEmpty()) {
+        attachedNames.append(name);
+      }
+      if (!guard || !guard->isOperationCurrent(p_op)) {
+        break;
+      }
+      if (!name.isEmpty() && !absPath.isEmpty()) {
+        attachedPaths.append(absPath);
+      } else if (!error.isEmpty()) {
+        guard->showMessage(error);
+      }
+    }
+    if (!guard || !guard->isOperationCurrent(p_op)) {
+      bool allRolledBack = true;
+      for (const QString &name : attachedNames) {
+        if (!RichTextViewWindowController::rollbackAttachmentIfCurrent(services, p_op, name)) {
+          allRolledBack = false;
+        }
+      }
+      if (!allRolledBack && guard) {
+        guard->showMessage(tr("Unable to clean up uncommitted attachment."));
+      }
+      return false;
+    }
+    for (int i = 0; i < attachedPaths.size(); ++i) {
+      if (!guard || !guard->isOperationCurrent(p_op)) {
+        break;
+      }
+      const QString &path = attachedPaths.at(i);
+      const QString rel =
+          RichTextViewWindowController::getRelativeLink(p_op.resourceBasePath, path);
+      insertLinkAtCursor(rel, QFileInfo(path).fileName());
+      anyInserted = true;
+      if (i + 1 < attachedPaths.size()) {
+        m_editor->getTextEdit()->textCursor().insertBlock();
+      }
+    }
+    return anyInserted;
+  }
+
+  case 3:
+  case 4: {
+    const bool relative = (selection == 4);
+    for (int i = 0; i < p_urls.size(); ++i) {
+      if (!guard || !guard->isOperationCurrent(p_op)) {
+        break;
+      }
+      const QUrl &u = p_urls.at(i);
+      QString linkUrl;
+      QString linkText;
+      if (relative && u.isLocalFile()) {
+        const QString local = u.toLocalFile();
+        linkText = QFileInfo(local).fileName();
+        linkUrl = LinkInsertUtils::composeRelativeLink(
+            RichTextViewWindowController::getRelativeLink(p_op.resourceBasePath, local),
+            u.fragment(QUrl::FullyEncoded),
+            RichTextViewWindowController::isCurrentFile(p_op.bufferSnapshot, local));
+      } else {
+        linkUrl = u.toString(QUrl::EncodeSpaces);
+        linkText = u.isLocalFile() ? QFileInfo(u.toLocalFile()).fileName() : linkUrl;
+      }
+      insertLinkAtCursor(linkUrl, linkText);
+      anyInserted = true;
+      if (i + 1 < p_urls.size()) {
+        m_editor->getTextEdit()->textCursor().insertBlock();
+      }
+    }
+    return anyInserted;
+  }
+
+  default:
+    return false;
+  }
 }
 
 void RichTextViewWindow::handleInsertTable(int p_bodyRows, int p_columns) {

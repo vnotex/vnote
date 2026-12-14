@@ -71,6 +71,11 @@ public:
   // and delegates every path to the host without interpreting project-relative input.
   void setTypstMode();
 
+  // Call before supplying a source. Keeps title/alt/size/storage choices (width/height remain
+  // enabled for Base64 HTML images) and delegates every path/URL to the host via
+  // imageSourceRequested() so passive-raster validation happens before preview decoding.
+  void setRichTextMode();
+
 signals:
   // Synchronous mind-map-only acquisition. Capture getImageSourceRevision() and the URL,
   // then recheck both and the host operation before replying with setSourceImageData().
@@ -103,6 +108,7 @@ private:
   bool m_encryptedNote = false;
   bool m_mindMapMode = false;
   bool m_typstMode = false;
+  bool m_richTextMode = false;
   bool m_typstSourceRequestActive = false;
   bool m_typstSourceRequestPending = false;
   bool m_typstSourceRequestsFinished = false;

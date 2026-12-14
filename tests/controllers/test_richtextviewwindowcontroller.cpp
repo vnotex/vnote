@@ -42,6 +42,8 @@ private slots:
   void testOutlineSourceEditRenameInsertMoveAndGuards();
   void testExtractOutlineHeadingsAndCurrentHeading();
   void testResolveLinkClassification();
+  void testMimeClassificationAndSingleImageHtml();
+  void testReadImageDataAndAttachmentRollbackIdentity();
 };
 
 void TestRichTextViewWindowController::testBuildConfigAndZoomPersistence() {
@@ -581,6 +583,281 @@ void TestRichTextViewWindowController::testOutlineSourceEditRenameInsertMoveAndG
     QCOMPARE(tbl->cellAt(0, 0).firstCursorPosition().block().text(), QStringLiteral("cellA"));
     QCOMPARE(tbl->cellAt(0, 1).firstCursorPosition().block().text(), QStringLiteral("cellB"));
   }
+}
+
+void TestRichTextViewWindowController::testMimeClassificationAndSingleImageHtml() {
+  // Exact single-<img> HTML with CF_HTML wrappers/comments.
+  QCOMPARE(RichTextViewWindowController::extractSingleImageFromHtml(QStringLiteral(
+               "<html><body><!--StartFragment--><img src=\"https://example.com/a.png?x=1&amp;y=2\" "
+               "alt=\"a\"><!--EndFragment--></body></html>")),
+           QStringLiteral("https://example.com/a.png?x=1&y=2"));
+
+  // Surrounding text must NOT match single-image HTML.
+  QCOMPARE(RichTextViewWindowController::extractSingleImageFromHtml(
+               QStringLiteral("<p>before<img src=\"x.png\">after</p>")),
+           QString());
+  QCOMPARE(RichTextViewWindowController::extractSingleImageFromHtml(
+               QStringLiteral("<html><body>hello <img src=\"x.png\"></body></html>")),
+           QString());
+
+  // Multiple <img> tags must NOT match single-image HTML.
+  QCOMPARE(RichTextViewWindowController::extractSingleImageFromHtml(
+               QStringLiteral("<img src=\"a.png\"><img src=\"b.png\">")),
+           QString());
+
+  // General HTML with surrounding text AND image pixels must stay NotHandled.
+  {
+    QImage px(4, 4, QImage::Format_ARGB32);
+    px.fill(Qt::red);
+    RichTextViewWindowController::MimeSnapshot snap;
+    snap.hasHtml = true;
+    snap.html = QStringLiteral("<p>before<img src=\"x.png\">after</p>");
+    snap.hasImage = true;
+    snap.image = px;
+    snap.hasText = true;
+    snap.text = QStringLiteral("https://example.com/should-not-hijack");
+    const auto c = RichTextViewWindowController::classifyMimeData(snap);
+    QCOMPARE(c.kind, RichTextViewWindowController::MimeKind::NotHandled);
+  }
+
+  // Formatted hyperlink HTML whose plain text is a URL (and even with non-local URL in urls)
+  // must stay NotHandled so native rich paste preserves formatting.
+  {
+    RichTextViewWindowController::MimeSnapshot snap;
+    snap.hasHtml = true;
+    snap.html = QStringLiteral("<a href=\"https://example.com\"><b>Example</b></a>");
+    snap.hasText = true;
+    snap.text = QStringLiteral("https://example.com");
+    snap.urls = {QUrl(QStringLiteral("https://example.com"))};
+    const auto c = RichTextViewWindowController::classifyMimeData(snap);
+    QCOMPARE(c.kind, RichTextViewWindowController::MimeKind::NotHandled);
+  }
+
+  // Single-<img> HTML + pixels -> HtmlImage with hasImagePixels == true.
+  {
+    QImage px(4, 4, QImage::Format_ARGB32);
+    px.fill(Qt::blue);
+    RichTextViewWindowController::MimeSnapshot snap;
+    snap.hasHtml = true;
+    snap.html = QStringLiteral("<img src=\"https://example.com/pic.png\">");
+    snap.hasImage = true;
+    snap.image = px;
+    const auto c = RichTextViewWindowController::classifyMimeData(snap);
+    QCOMPARE(c.kind, RichTextViewWindowController::MimeKind::HtmlImage);
+    QCOMPARE(c.htmlImageSrc, QStringLiteral("https://example.com/pic.png"));
+    QVERIFY(c.hasImagePixels);
+  }
+
+  // Raw image pixels without general HTML -> ImagePixels.
+  {
+    QImage px(4, 4, QImage::Format_ARGB32);
+    px.fill(Qt::green);
+    RichTextViewWindowController::MimeSnapshot snap;
+    snap.hasImage = true;
+    snap.image = px;
+    const auto c = RichTextViewWindowController::classifyMimeData(snap);
+    QCOMPARE(c.kind, RichTextViewWindowController::MimeKind::ImagePixels);
+    QVERIFY(c.hasImagePixels);
+  }
+
+  // Plain-text http(s) URL without HTML -> SingleUrl.
+  {
+    RichTextViewWindowController::MimeSnapshot snap;
+    snap.hasText = true;
+    snap.text = QStringLiteral("https://example.com/page");
+    const auto c = RichTextViewWindowController::classifyMimeData(snap);
+    QCOMPARE(c.kind, RichTextViewWindowController::MimeKind::SingleUrl);
+    QCOMPARE(c.urls.size(), 1);
+    QCOMPARE(c.urls.first(), QUrl(QStringLiteral("https://example.com/page")));
+  }
+
+  // Local file URLs take precedence even when clipboard also has HTML.
+  {
+    RichTextViewWindowController::MimeSnapshot snap;
+    snap.hasHtml = true;
+    snap.html = QStringLiteral("<p>file</p>");
+    snap.urls = {QUrl::fromLocalFile(QStringLiteral("/tmp/a.png")),
+                 QUrl::fromLocalFile(QStringLiteral("/tmp/b.png"))};
+    const auto c = RichTextViewWindowController::classifyMimeData(snap);
+    QCOMPARE(c.kind, RichTextViewWindowController::MimeKind::MultipleUrls);
+    QCOMPARE(c.urls.size(), 2);
+  }
+}
+
+void TestRichTextViewWindowController::testReadImageDataAndAttachmentRollbackIdentity() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  const QByteArray oldTmp = qgetenv("TMP");
+  const QByteArray oldTemp = qgetenv("TEMP");
+  qputenv("TMP", tempDir.path().toUtf8());
+  qputenv("TEMP", tempDir.path().toUtf8());
+  auto restoreEnv = qScopeGuard([&]() {
+    if (oldTmp.isNull()) {
+      qunsetenv("TMP");
+    } else {
+      qputenv("TMP", oldTmp);
+    }
+    if (oldTemp.isNull()) {
+      qunsetenv("TEMP");
+    } else {
+      qputenv("TEMP", oldTemp);
+    }
+  });
+  vxcore_set_test_mode(1);
+
+  VxCoreContextHandle ctx = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &ctx), VXCORE_OK);
+  auto cleanup = qScopeGuard([&]() { vxcore_context_destroy(ctx); });
+
+  ServiceLocator services;
+  HookManager hookMgr;
+  NotebookCoreService notebookSvc(ctx);
+  BufferService bufferSvc(ctx, &hookMgr, AutoSavePolicy::None);
+  services.registerService<BufferService>(&bufferSvc);
+  services.registerService<NotebookCoreService>(&notebookSvc);
+
+  const QString nbRoot = tempDir.filePath(QStringLiteral("nb"));
+  QVERIFY(QDir().mkpath(nbRoot));
+  const QString nbId =
+      notebookSvc.createNotebook(nbRoot, QStringLiteral("{}"), NotebookType::Bundled);
+  QVERIFY(!nbId.isEmpty());
+  QVERIFY(!notebookSvc.createFile(nbId, QString(), QStringLiteral("doc.vhtml")).isEmpty());
+  Buffer2 buf = bufferSvc.openBuffer(NodeIdentifier{nbId, QStringLiteral("doc.vhtml")});
+  QVERIFY(buf.isValid());
+
+  // Valid PNG local file and data: URI.
+  const QString pngPath = tempDir.filePath(QStringLiteral("ok.png"));
+  QImage img(6, 6, QImage::Format_ARGB32);
+  img.fill(Qt::cyan);
+  QVERIFY(img.save(pngPath, "PNG"));
+
+  QByteArray outBytes;
+  QByteArray fmt;
+  QString error;
+  QVERIFY(RichTextViewWindowController::readImageData(pngPath, outBytes, &fmt, &error));
+  QVERIFY(!outBytes.isEmpty());
+  QCOMPARE(fmt.toLower(), QByteArrayLiteral("png"));
+
+  const QString dataUri =
+      QStringLiteral("data:image/png;base64,%1").arg(QString::fromLatin1(outBytes.toBase64()));
+  QByteArray dataUriBytes;
+  QVERIFY(RichTextViewWindowController::readImageData(dataUri, dataUriBytes, nullptr, &error));
+  QCOMPARE(dataUriBytes, outBytes);
+
+  // Percent-escaped Base64 data URI (%2B, %2F, %3D) must decode identically.
+  QString escapedPayload = QString::fromLatin1(outBytes.toBase64());
+  escapedPayload.replace(QLatin1Char('+'), QStringLiteral("%2B"));
+  escapedPayload.replace(QLatin1Char('/'), QStringLiteral("%2F"));
+  escapedPayload.replace(QLatin1Char('='), QStringLiteral("%3D"));
+  const QString escapedDataUri = QStringLiteral("data:image/png;base64,%1").arg(escapedPayload);
+  QByteArray escapedUriBytes;
+  QVERIFY(RichTextViewWindowController::readImageData(escapedDataUri, escapedUriBytes, nullptr,
+                                                      &error));
+  QCOMPARE(escapedUriBytes, outBytes);
+
+  // SVG local file must be rejected by both readImageData and importImageFile.
+  const QString svgPath = tempDir.filePath(QStringLiteral("bad.svg"));
+  {
+    QFile f(svgPath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"></svg>");
+  }
+  QByteArray svgBytes;
+  QVERIFY(!RichTextViewWindowController::readImageData(svgPath, svgBytes, nullptr, &error));
+  QVERIFY(RichTextViewWindowController::importImageFile(buf, svgPath, &error).isEmpty());
+  QVERIFY(RichTextViewWindowController::importImageData(buf, QByteArrayLiteral("<svg></svg>"),
+                                                        QStringLiteral("bad"), &error)
+              .isEmpty());
+
+  // Relative link & isCurrentFile helpers.
+  QVERIFY(RichTextViewWindowController::isCurrentFile(buf, buf.resolvedPath()));
+  QVERIFY(!RichTextViewWindowController::isCurrentFile(buf, pngPath));
+  const QString subFile =
+      QDir(buf.getResourceBasePath()).filePath(QStringLiteral("sub dir/a#b%20c.txt"));
+  QCOMPARE(RichTextViewWindowController::getRelativeLink(buf.getResourceBasePath(), subFile),
+           QStringLiteral("sub%20dir/a%23b%2520c.txt"));
+  // Cross-drive / UNC paths that cannot be made relative must fall back to file:// URLs, never
+  // empty strings.
+#ifdef Q_OS_WIN
+  QCOMPARE(RichTextViewWindowController::getRelativeLink(QStringLiteral("C:/notes"),
+                                                         QStringLiteral("D:/files/a#b.txt")),
+           QStringLiteral("file:///D:/files/a%23b.txt"));
+  QCOMPARE(RichTextViewWindowController::getRelativeLink(QStringLiteral("C:/notes"),
+                                                         QStringLiteral("//server/share/a b.txt")),
+           QStringLiteral("file://server/share/a%20b.txt"));
+#endif
+
+  // Attachment import + identity-checked rollback.
+  const QString attSrc = tempDir.filePath(QStringLiteral("attach.txt"));
+  {
+    QFile f(attSrc);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("hello");
+  }
+  QString attAbsPath;
+  const QString attName =
+      RichTextViewWindowController::importAttachment(buf, attSrc, &attAbsPath, &error);
+  QVERIFY2(!attName.isEmpty(), qPrintable(error));
+  QVERIFY(QFileInfo::exists(attAbsPath));
+
+  RichTextViewWindowController::InsertionIdentity id;
+  id.bufferId = buf.id();
+  id.nodeId = buf.nodeId();
+  id.resolvedPath = buf.resolvedPath();
+  id.resourceBasePath = buf.getResourceBasePath();
+  id.attachmentsFolder = buf.getAttachmentsFolder();
+  id.bufferSnapshot = buf;
+
+  // Mismatched identity (simulated retarget) must refuse rollback and preserve the attachment.
+  auto wrongId = id;
+  wrongId.resolvedPath = id.resolvedPath + QStringLiteral(".other");
+  QVERIFY(!RichTextViewWindowController::rollbackAttachmentIfCurrent(&services, wrongId, attName));
+  QVERIFY(QFileInfo::exists(attAbsPath));
+
+  // Matching identity succeeds and removes the attachment.
+  QVERIFY(RichTextViewWindowController::rollbackAttachmentIfCurrent(&services, id, attName));
+  QVERIFY(!QFileInfo::exists(attAbsPath));
+
+  // Asset identity-checked rollback refuses when path mismatches and succeeds when matching.
+  const QString assetRel =
+      RichTextViewWindowController::importImageData(buf, outBytes, QStringLiteral("pic"), &error);
+  QVERIFY2(!assetRel.isEmpty(), qPrintable(error));
+  QVERIFY(assetRel.endsWith(QStringLiteral(".png")));
+  QVERIFY(!RichTextViewWindowController::rollbackAssetIfCurrent(&services, wrongId, assetRel));
+  QVERIFY(RichTextViewWindowController::rollbackAssetIfCurrent(&services, id, assetRel));
+
+  // Non-PNG passive raster format (XPM) must retain its actual .xpm suffix, not a false .png.
+  QByteArray xpmBytes;
+  {
+    QBuffer xpmBuf(&xpmBytes);
+    QVERIFY(xpmBuf.open(QIODevice::WriteOnly));
+    QVERIFY(img.save(&xpmBuf, "XPM"));
+  }
+  const QString xpmRel =
+      RichTextViewWindowController::importImageData(buf, xpmBytes, QStringLiteral("icon"), &error);
+  QVERIFY2(!xpmRel.isEmpty(), qPrintable(error));
+  QVERIFY2(xpmRel.endsWith(QStringLiteral(".xpm")), qPrintable(xpmRel));
+  QVERIFY(RichTextViewWindowController::rollbackAssetIfCurrent(&services, id, xpmRel));
+
+  // Read-only buffer must refuse rollback and leave the asset intact.
+  const QString roAssetRel =
+      RichTextViewWindowController::importImageData(buf, outBytes, QStringLiteral("ro"), &error);
+  QVERIFY(!roAssetRel.isEmpty());
+  QVERIFY(!notebookSvc.createFile(nbId, QString(), QStringLiteral("ro_doc.vhtml")).isEmpty());
+  FileOpenSettings roSettings;
+  roSettings.m_readOnly = true;
+  Buffer2 roBuf =
+      bufferSvc.openBuffer(NodeIdentifier{nbId, QStringLiteral("ro_doc.vhtml")}, roSettings);
+  QVERIFY(roBuf.isValid() && roBuf.isReadOnly());
+  RichTextViewWindowController::InsertionIdentity roId;
+  roId.bufferId = roBuf.id();
+  roId.nodeId = roBuf.nodeId();
+  roId.resolvedPath = roBuf.resolvedPath();
+  roId.resourceBasePath = roBuf.getResourceBasePath();
+  roId.attachmentsFolder = roBuf.getAttachmentsFolder();
+  roId.bufferSnapshot = roBuf;
+  QVERIFY(!RichTextViewWindowController::rollbackAssetIfCurrent(&services, roId, roAssetRel));
+  QVERIFY(RichTextViewWindowController::rollbackAssetIfCurrent(&services, id, roAssetRel));
 }
 
 } // namespace tests

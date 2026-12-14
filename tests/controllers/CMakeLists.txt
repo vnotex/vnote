@@ -785,11 +785,13 @@ add_qt_test(test_richtextviewwindowcontroller
     test_richtextviewwindowcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/notelinkcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/richtextviewwindowcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/net/networkutils.cpp
   LINKS
     core_services
     core_configs
     vxcore
     VTextEdit
+    Qt6::Network
   ARGS -nocrashhandler
 )
 if(WIN32)
