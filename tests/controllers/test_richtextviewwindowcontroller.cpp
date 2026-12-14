@@ -1,3 +1,4 @@
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -285,11 +286,49 @@ void TestRichTextViewWindowController::testResolveLinkClassification() {
   f.write("<p>target</p>");
   f.close();
 
+  const QString spacedFile = tempDir.filePath(QStringLiteral("my note.vhtml"));
+  QFile sf(spacedFile);
+  QVERIFY(sf.open(QIODevice::WriteOnly));
+  sf.write("<p>spaced</p>");
+  sf.close();
+
   const auto internal =
       RichTextViewWindowController::resolveLink(QStringLiteral("target.vhtml"), tempDir.path());
   QCOMPARE(internal.action, RichTextViewWindowController::LinkAction::OpenInternalFile);
   QCOMPARE(QFileInfo(internal.targetPath).canonicalFilePath(),
            QFileInfo(noteFile).canonicalFilePath());
+  QVERIFY(internal.fragment.isEmpty());
+
+  // Percent-encoded filename with fragment decodes both path and fragment.
+  const auto encoded = RichTextViewWindowController::resolveLink(
+      QStringLiteral("my%20note.vhtml#Section%20One"), tempDir.path());
+  QCOMPARE(encoded.action, RichTextViewWindowController::LinkAction::OpenInternalFile);
+  QCOMPARE(QFileInfo(encoded.targetPath).canonicalFilePath(),
+           QFileInfo(spacedFile).canonicalFilePath());
+  QCOMPARE(encoded.fragment, QStringLiteral("Section One"));
+
+  // Pure same-document fragment resolves to ScrollToAnchor.
+  const auto sameDoc =
+      RichTextViewWindowController::resolveLink(QStringLiteral("#Intro%20Heading"), tempDir.path());
+  QCOMPARE(sameDoc.action, RichTextViewWindowController::LinkAction::ScrollToAnchor);
+  QCOMPARE(sameDoc.fragment, QStringLiteral("Intro Heading"));
+
+  // UNC path must NEVER strip //server and collide with a local file under tempDir.
+  const auto unc = RichTextViewWindowController::resolveLink(
+      QStringLiteral("//nonexistent-server/share/target.vhtml"), tempDir.path());
+  QVERIFY(unc.action != RichTextViewWindowController::LinkAction::OpenInternalFile);
+#ifdef Q_OS_WIN
+  // Drive-qualified path must preserve its drive letter (never strip it to collide with baseDir).
+  const QString driveUrl = QDir::fromNativeSeparators(spacedFile) + QStringLiteral("#Top");
+  const auto driveResolved = RichTextViewWindowController::resolveLink(driveUrl, tempDir.path());
+  QCOMPARE(driveResolved.action, RichTextViewWindowController::LinkAction::OpenInternalFile);
+  QCOMPARE(QFileInfo(driveResolved.targetPath).canonicalFilePath(),
+           QFileInfo(spacedFile).canonicalFilePath());
+  QCOMPARE(driveResolved.fragment, QStringLiteral("Top"));
+  const auto missingDrive = RichTextViewWindowController::resolveLink(
+      QStringLiteral("Z:/nonexistent_drive_path/target.vhtml"), tempDir.path());
+  QVERIFY(missingDrive.action != RichTextViewWindowController::LinkAction::OpenInternalFile);
+#endif
 
   const auto external = RichTextViewWindowController::resolveLink(
       QStringLiteral("https://example.com/page"), tempDir.path());
@@ -298,6 +337,26 @@ void TestRichTextViewWindowController::testResolveLinkClassification() {
 
   const auto empty = RichTextViewWindowController::resolveLink(QString(), tempDir.path());
   QCOMPARE(empty.action, RichTextViewWindowController::LinkAction::Ignore);
+
+  // navigateToLinkAnchor matches exact run range and rejects stale digest.
+  vte::VRichTextEditor editor;
+  editor.setHtml(
+      QStringLiteral("<p><a href=\"target.vhtml\">One</a><a href=\"target.vhtml\"><b>Two</b></a>"
+                     " <a href=\"target.vhtml\">Three</a></p>"));
+  int start = -1;
+  int end = -1;
+  const QString expectedFirst =
+      QStringLiteral("vhtml-link:0:%1")
+          .arg(QString::fromLatin1(
+              QCryptographicHash::hash(QByteArrayLiteral("target.vhtml\nOneTwo"),
+                                       QCryptographicHash::Sha256)
+                  .toHex()
+                  .left(16)));
+  QVERIFY(RichTextViewWindowController::navigateToLinkAnchor(editor.document(), expectedFirst,
+                                                             &start, &end));
+  QCOMPARE(editor.document()->toPlainText().mid(start, end - start), QStringLiteral("OneTwo"));
+  QVERIFY(!RichTextViewWindowController::navigateToLinkAnchor(
+      editor.document(), QStringLiteral("vhtml-link:0:0000000000000000"), &start, &end));
 }
 
 void TestRichTextViewWindowController::testExtractOutlineHeadingsAndCurrentHeading() {

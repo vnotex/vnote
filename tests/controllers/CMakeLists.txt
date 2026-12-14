@@ -783,6 +783,7 @@ endif()
 add_qt_test(test_richtextviewwindowcontroller
   SOURCES
     test_richtextviewwindowcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/notelinkcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/richtextviewwindowcontroller.cpp
   LINKS
     core_services

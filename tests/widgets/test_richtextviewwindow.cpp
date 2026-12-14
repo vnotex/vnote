@@ -22,10 +22,14 @@
 #include <core/services/buffercoreservice.h>
 #include <core/services/bufferservice.h>
 #include <core/services/configcoreservice.h>
+#include <core/services/filetypecoreservice.h>
 #include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notebookiogate.h>
+#include <core/services/notelinkservice.h>
 #include <gui/services/themeservice.h>
 #include <gui/services/viewwindowfactory.h>
+#include <notelinkextractors.h>
 #include <vxcore/vxcore.h>
 #include <widgets/editors/richtexteditor.h>
 #include <widgets/editors/statusbar.h>
@@ -50,6 +54,7 @@ private slots:
   void testRichTextConfigAppliesOnLoadRefreshAndThemeChange();
   void testOutlineSourceSnapshotEditAndPairedUndoRedo();
   void testOutlineProviderNavigationDebounceAndReset();
+  void testLinksGraphActionRegisteredLinkAndBacklinkAnchor();
 };
 
 struct TestEnv {
@@ -731,6 +736,112 @@ void TestRichTextViewWindow::testOutlineSourceSnapshotEditAndPairedUndoRedo() {
   QVERIFY(renameReceipt->m_undo());
   QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings.size(), 4);
   QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings[1].m_name, QStringLiteral("Alpha"));
+}
+
+void TestRichTextViewWindow::testLinksGraphActionRegisteredLinkAndBacklinkAnchor() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  NotebookIoGate ioGate;
+  env.notebookSvc->setNotebookIoGate(&ioGate);
+  env.services.registerService<NotebookIoGate>(&ioGate);
+  FileTypeCoreService fileTypes(env.ctx, QStringLiteral("en_US"));
+  env.services.registerService<FileTypeCoreService>(&fileTypes);
+  NoteLinkService noteLinks(env.services);
+  env.services.registerService<NoteLinkService>(&noteLinks);
+  env.bufferSvc->setNoteLinkService(&noteLinks);
+  registerNoteLinkExtractors(*env.notebookSvc);
+  const auto detachLinks = qScopeGuard([&]() { env.bufferSvc->setNoteLinkService(nullptr); });
+
+  const QString targetId =
+      env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("target.md"));
+  const QString sourcePath = QStringLiteral("source.vhtml");
+  const QString otherPath = QStringLiteral("other.vhtml");
+  QVERIFY(!targetId.isEmpty());
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), sourcePath).isEmpty());
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), otherPath).isEmpty());
+
+  Buffer2 sourceBuf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, sourcePath});
+  Buffer2 otherBuf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, otherPath});
+  QVERIFY(sourceBuf.isValid() && otherBuf.isValid());
+  QVERIFY(sourceBuf.setContentRaw(
+      QByteArray("<h1>Intro</h1><p>Go to <a href=\"target.md\">Target Link</a> here.</p>")));
+  QVERIFY(sourceBuf.save());
+
+  RichTextViewWindow win(env.services, sourceBuf);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  // 1. Links Graph toolbar action exists before MindMap and Outline, is enabled, and emits
+  // graphRequested().
+  auto *toolBar = win.findChild<QToolBar *>();
+  QVERIFY(toolBar != nullptr);
+  QAction *graphAct = nullptr;
+  int graphIdx = -1;
+  int mindMapIdx = -1;
+  const auto actions = toolBar->actions();
+  for (int i = 0; i < actions.size(); ++i) {
+    if (actions[i]->objectName() == QStringLiteral("graphViewAction")) {
+      graphAct = actions[i];
+      graphIdx = i;
+    } else if (actions[i]->objectName() == QStringLiteral("outlineMindMapAction")) {
+      mindMapIdx = i;
+    }
+  }
+  QVERIFY(graphAct != nullptr);
+  QVERIFY(graphIdx >= 0 && mindMapIdx > graphIdx);
+  QVERIFY(graphAct->isVisible());
+  QVERIFY(graphAct->isEnabled());
+  QSignalSpy graphSpy(&win, &ViewWindow2::graphRequested);
+  graphAct->trigger();
+  QCOMPARE(graphSpy.count(), 1);
+
+  // 2. Buffer replacement invokes finalizeBufferNoteLinks(), indexing target.md in vx.json.
+  QVERIFY(win.replaceBuffer(otherBuf, FileOpenSettings()));
+  QString err;
+  const auto bindings = noteLinks.bindings(sourceBuf, &err);
+  QVERIFY2(err.isEmpty(), qPrintable(err));
+  QCOMPARE(bindings.size(), 1);
+  QCOMPARE(bindings.first().targetId, targetId);
+
+  // 3. Reload sourceBuf and apply backlink vhtml-link anchor -> selects exact link text.
+  QVERIFY(win.replaceBuffer(sourceBuf, FileOpenSettings()));
+  const auto backlinks = noteLinks.links(targetId, true, &err);
+  QVERIFY2(err.isEmpty(), qPrintable(err));
+  QCOMPARE(backlinks.size(), 1);
+  FileOpenSettings openSettings;
+  openSettings.m_anchor = backlinks.first().nodeId;
+  win.applyFileOpenSettings(openSettings);
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  QCOMPARE(editor->getTextEdit()->textCursor().selectedText(), QStringLiteral("Target Link"));
+
+  // 4. Heading fragment anchor navigates to matching heading.
+  FileOpenSettings headingSettings;
+  headingSettings.m_anchor = QStringLiteral("Intro");
+  win.applyFileOpenSettings(headingSettings);
+  QCOMPARE(editor->getTextEdit()->textCursor().blockNumber(), 0);
+
+  // 5. Rename target.md and place an imposter at target.md; activating the link opens moved.md
+  // by UUID rather than the imposter.
+  QVERIFY(env.notebookSvc->renameFile(env.notebookId, QStringLiteral("target.md"),
+                                      QStringLiteral("moved.md")));
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("target.md"))
+               .isEmpty());
+  emit editor->linkActivated(QStringLiteral("target.md"));
+  bool openedMoved = false;
+  bool openedImposter = false;
+  for (const auto &entry : env.bufferSvc->listBuffers()) {
+    const QString rel = entry.toObject().value(QStringLiteral("filePath")).toString();
+    if (rel == QStringLiteral("moved.md")) {
+      openedMoved = true;
+    } else if (rel == QStringLiteral("target.md")) {
+      openedImposter = true;
+    }
+  }
+  QVERIFY(openedMoved);
+  QVERIFY(!openedImposter);
 }
 
 } // namespace tests

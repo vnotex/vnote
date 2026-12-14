@@ -50,6 +50,8 @@ public:
 
   bool supportsBufferReplacement() const override { return true; }
 
+  bool aboutToClose(bool p_force) override;
+
   void setMode(ViewWindowMode p_mode) override;
 
   int getCursorPosition() const override;
@@ -98,6 +100,7 @@ protected:
   void paintEvent(QPaintEvent *p_event) override;
 
   void syncEditorFromBuffer() override;
+  void releaseBufferResources() override;
 
   void applyReadableWidth() override;
 
@@ -126,6 +129,9 @@ private:
   void updateOutline();
   void updateCurrentOutlineHeading();
   bool navigateToOutlineHeading(int p_index, bool p_focus);
+  bool navigateToAnchor(const QString &p_anchor);
+  void finalizeBufferNoteLinks();
+  bool isLastWindowForBuffer() const;
   bool outlineSourceWriterCurrent() const;
   void invalidateOutlineSourceHistory();
   void reconcileOutlineSourceEdit();

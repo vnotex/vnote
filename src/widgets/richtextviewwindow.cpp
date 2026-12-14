@@ -24,6 +24,8 @@
 #include <vtextedit/textblockdata.h>
 #include <vtextedit/vtextedit.h>
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <controllers/richtextviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
@@ -31,6 +33,8 @@
 #include <core/richtexteditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
+#include <core/services/notelinkservice.h>
+#include <core/services/workspacecoreservice.h>
 #include <core/widgetconfig.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/externallinkconfirmation.h>
@@ -57,6 +61,8 @@ RichTextViewWindow::RichTextViewWindow(ServiceLocator &p_services, const Buffer2
                                        QWidget *p_parent)
     : ViewWindow2(p_services, p_buffer, p_parent) {
   m_controller = new RichTextViewWindowController(p_services, this);
+  connect(m_controller, &RichTextViewWindowController::statusMessage, this,
+          &RichTextViewWindow::showMessage);
   m_mode = ViewWindowMode::Edit;
   setupUI();
 }
@@ -526,11 +532,19 @@ void RichTextViewWindow::handleInsertTableDialog() {
 
 void RichTextViewWindow::handleLinkActivated(const QString &p_href) {
   const quint64 epoch = m_operationEpoch;
+  if (!getBuffer().isEncrypted() && m_controller->openRegisteredLink(getBuffer(), p_href)) {
+    return;
+  }
   const QString basePath = getBuffer().isValid() ? getBuffer().getResourceBasePath() : QString();
   const auto resolved = RichTextViewWindowController::resolveLink(p_href, basePath);
 
+  if (resolved.action == RichTextViewWindowController::LinkAction::ScrollToAnchor) {
+    navigateToAnchor(resolved.fragment);
+    return;
+  }
+
   if (resolved.action == RichTextViewWindowController::LinkAction::OpenInternalFile) {
-    m_controller->openInternalFile(resolved.targetPath);
+    m_controller->openInternalFile(resolved.targetPath, resolved.fragment);
     return;
   }
 
@@ -1342,7 +1356,85 @@ void RichTextViewWindow::applySnippet() { TextViewWindowHelper::applySnippetProm
 
 void RichTextViewWindow::clearHighlights() { TextViewWindowHelper::clearSearchHighlights(this); }
 
+bool RichTextViewWindow::navigateToAnchor(const QString &p_anchor) {
+  if (!m_sourceAvailable || !m_editor || !m_editor->document() || p_anchor.isEmpty()) {
+    return false;
+  }
+  int start = -1;
+  int end = -1;
+  if (RichTextViewWindowController::navigateToLinkAnchor(m_editor->document(), p_anchor, &start,
+                                                         &end)) {
+    QTextCursor cursor(m_editor->document());
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    m_editor->getTextEdit()->setTextCursor(cursor);
+    m_editor->getTextEdit()->ensureCursorVisible();
+    return true;
+  }
+  if (m_outlineTimer && m_outlineTimer->isActive()) {
+    m_outlineTimer->stop();
+    updateOutline();
+  }
+  for (int i = 0; i < m_outlineHeadings.size(); ++i) {
+    if (m_outlineHeadings.at(i).name.compare(p_anchor, Qt::CaseInsensitive) == 0) {
+      return navigateToOutlineHeading(i, true);
+    }
+  }
+  return false;
+}
+
+bool RichTextViewWindow::aboutToClose(bool p_force) {
+  if (isOutlineSourceEditBusy()) {
+    return false;
+  }
+  const QPointer<RichTextViewWindow> guard(this);
+  const auto generation = getBufferGeneration();
+  const bool accepted = ViewWindow2::aboutToClose(p_force);
+  if (accepted && guard && guard->getBufferGeneration() == generation) {
+    finalizeBufferNoteLinks();
+  }
+  return accepted;
+}
+
+void RichTextViewWindow::releaseBufferResources() {
+  finalizeBufferNoteLinks();
+  ViewWindow2::releaseBufferResources();
+}
+
+void RichTextViewWindow::finalizeBufferNoteLinks() {
+  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
+    return;
+  }
+  if (auto *links = getServices().get<NoteLinkService>()) {
+    links->syncBufferLinks(getBuffer());
+  }
+}
+
+bool RichTextViewWindow::isLastWindowForBuffer() const {
+  auto *wsSvc = getServices().get<WorkspaceCoreService>();
+  if (!wsSvc || !getBuffer().isValid()) {
+    return true;
+  }
+  const auto bufferId = getBuffer().id();
+  if (bufferId.isEmpty()) {
+    return true;
+  }
+  int count = 0;
+  for (const auto &workspaceValue : wsSvc->listWorkspaces()) {
+    const auto bufferIds = workspaceValue.toObject().value(QStringLiteral("bufferIds")).toArray();
+    for (const auto &bufferIdValue : bufferIds) {
+      if (bufferIdValue.toString() == bufferId && ++count > 1) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 void RichTextViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
+  if (!p_settings.m_anchor.isEmpty() && navigateToAnchor(p_settings.m_anchor)) {
+    return;
+  }
   if (p_settings.m_lineNumber >= 0 && m_editor) {
     m_editor->scrollToLine(p_settings.m_lineNumber, true);
   }

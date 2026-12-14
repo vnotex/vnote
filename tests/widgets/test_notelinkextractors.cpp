@@ -8,6 +8,7 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTextDocument>
 #include <QUuid>
 
 #include <memory>
@@ -38,6 +39,7 @@ private slots:
   void mindMapAndEmindTrackNodesOrphansAndDuplicates();
   void typstTracksUnicodeEscapedEncodedAndFailsClosedOnSyntaxError();
   void todoTracksTaskNoteLinksGraphAndFailsClosed();
+  void richTextTracksHtmlLinksGraphBacklinksAndFailsClosed();
 
 private:
   QTemporaryDir m_dir;
@@ -370,5 +372,193 @@ void TestNoteLinkExtractors::todoTracksTaskNoteLinksGraphAndFailsClosed() {
   QVERIFY(cleared.isEmpty());
 }
 
-QTEST_GUILESS_MAIN(TestNoteLinkExtractors)
+void TestNoteLinkExtractors::richTextTracksHtmlLinksGraphBacklinksAndFailsClosed() {
+  const auto cafeId = m_notebooks->createFile(m_notebook, QString(), QStringLiteral("café.md"));
+  const auto euroId = m_notebooks->createFile(m_notebook, QString(), QStringLiteral("€.md"));
+  const auto richId = m_notebooks->createFile(m_notebook, QString(), QStringLiteral("note.vhtml"));
+  QVERIFY(!cafeId.isEmpty());
+  QVERIFY(!euroId.isEmpty());
+  QVERIFY(!richId.isEmpty());
+
+  // Install a global resource provider trap to prove SealedRichTextDocument never invokes it.
+  bool globalResourceProviderHit = false;
+  const auto prevProvider = QTextDocument::defaultResourceProvider();
+  QTextDocument::setDefaultResourceProvider([&globalResourceProviderHit](const QUrl &) -> QVariant {
+    globalResourceProviderHit = true;
+    return QVariant(QStringLiteral("body { white-space: pre; }"));
+  });
+  const auto restoreProvider =
+      qScopeGuard([&prevProvider]() { QTextDocument::setDefaultResourceProvider(prevProvider); });
+
+  // HTML exercises:
+  // - entity decoding in double-quoted href (caf&eacute;.md -> café.md, &#128;.md -> €.md)
+  // - single-quoted href (Qt does NOT decode entities inside single-quoted attributes)
+  // - adjacent merged anchor runs, cross-node whitespace collapse, non-anchor <img> split,
+  //   empty anchor non-split, <address> inline, <pre> newline split, white-space:pre-wrap split
+  // - comments, <style>, <script>, quoted fake anchors, and <img> must NOT be extracted.
+  const QByteArray richHtml =
+      "<!DOCTYPE html><html><head>"
+      "<link rel=\"stylesheet\" href=\"trap.css\"/>"
+      "<style>/* <a href=\"target.md\">StyleFake</a> */</style>"
+      "<script>var s = '<a href=\"target.md\">ScriptFake</a>';</script>"
+      "</head><body>"
+      "<!-- <a href=\"target.md\">CommentFake</a> -->"
+      "<p><span title=\"<a href='target.md'>QuotedFake</a>\">plain</span></p>"
+      "<p><a href=\"target.md#s1\">First </a> <a href=\"target.md#s1\"><b>Merged</b></a>"
+      "<img src=\"pic.png\"/><a href=\"target.md#s1\">AfterImg</a></p>"
+      "<p><a href=\"caf&eacute;.md\">Caf&eacute;&nbsp;Link</a>"
+      "<a href=\"empty.md\"></a>"
+      "<a href=\"caf&eacute;.md\">Cont</a></p>"
+      "<p><a href=\"&#128;.md\">Euro &amp;lt;</a></p>"
+      "<pre><a href=\"target.md\">Pre1\nPre2</a></pre>"
+      "<p style=\"white-space:pre-wrap\"><a href=\"target.md\">Wrap1\nWrap2</a></p>"
+      "</body></html>";
+
+  auto richBuf = m_buffers->openBuffer({m_notebook, QStringLiteral("note.vhtml")});
+  QVERIFY(m_links->supports(richBuf));
+  QVERIFY(richBuf.setContentRaw(richHtml));
+  QVERIFY(m_buffers->saveBuffer(richBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(richBuf.id()), 5000);
+  QVERIFY(m_links->syncBufferLinks(richBuf));
+  QVERIFY(!globalResourceProviderHit);
+
+  // Verify bindings: target.md#s1, target.md, café.md, €.md.
+  QString error;
+  const auto bindings = m_links->bindings(richBuf, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(bindings.size(), 4);
+
+  // Backlinks on target.md: 2 from target.md#s1 ("First Merged", "AfterImg")
+  // + 2 from <pre> ("Pre1", "Pre2") + 2 from pre-wrap ("Wrap1", "Wrap2") = 6 occurrences.
+  const auto targetRows = m_links->links(m_targetId, true, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(targetRows.size(), 6);
+
+  // Verify parity against a QTextDocument loaded with the exact same HTML.
+  QTextDocument parityDoc;
+  parityDoc.setResourceProvider([](const QUrl &) -> QVariant { return {}; });
+  parityDoc.setHtml(QString::fromUtf8(richHtml));
+  const auto docRuns = extractRichTextLinkRuns(&parityDoc);
+  QSet<QString> docAnchors;
+  for (const auto &r : docRuns) {
+    docAnchors.insert(r.m_anchor);
+  }
+  for (const auto &row : targetRows) {
+    QVERIFY2(docAnchors.contains(row.nodeId), qPrintable(row.nodeId));
+  }
+
+  // Verify café.md backlink merged across empty anchor and normalized &nbsp;.
+  const auto cafeRows = m_links->links(cafeId, true, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(cafeRows.size(), 1);
+  QCOMPARE(cafeRows.first().context, QStringLiteral("Café LinkCont"));
+  QVERIFY(docAnchors.contains(cafeRows.first().nodeId));
+
+  // Verify €.md backlink decoded &#128; -> € and single-pass &amp;lt; -> &lt;.
+  const auto euroRows = m_links->links(euroId, true, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(euroRows.size(), 1);
+  QCOMPARE(euroRows.first().context, QStringLiteral("Euro &lt;"));
+
+  // GraphViewWindowController renders readable anchor text with distinct occurrence IDs.
+  GraphViewWindowController graph(m_services, m_targetId);
+  graph.setVisible(true);
+  QTRY_VERIFY_WITH_TIMEOUT(!graph.projection().isEmpty(), 5000);
+  const auto json = QJsonDocument::fromJson(graph.projection()).object();
+  const auto crossLinks = json.value(QStringLiteral("crossLinks")).toArray();
+  QCOMPARE(crossLinks.size(), 1);
+  const auto linkId = crossLinks.first().toObject().value(QStringLiteral("id")).toString();
+  const auto occs = graph.occurrencesForLink(linkId);
+  QCOMPARE(occs.size(), 6);
+  QSet<QString> occIds(occs.begin(), occs.end());
+  QCOMPARE(occIds.size(), 6);
+  QStringList occTexts;
+  for (const auto &occId : occs) {
+    occTexts.append(graph.occurrenceText(occId));
+  }
+  QVERIFY(occTexts.contains(QStringLiteral("First Merged")));
+  QVERIFY(occTexts.contains(QStringLiteral("AfterImg")));
+  QVERIFY(occTexts.contains(QStringLiteral("Pre1")));
+  QVERIFY(occTexts.contains(QStringLiteral("Pre2")));
+  QVERIFY(occTexts.contains(QStringLiteral("Wrap1")));
+  QVERIFY(occTexts.contains(QStringLiteral("Wrap2")));
+
+  // Rename target.md and place an imposter at target.md; registered link still resolves to
+  // m_targetId.
+  QVERIFY(
+      m_notebooks->renameFile(m_notebook, QStringLiteral("target.md"), QStringLiteral("moved.md")));
+  const auto imposterId =
+      m_notebooks->createFile(m_notebook, QString(), QStringLiteral("target.md"));
+  QVERIFY(!imposterId.isEmpty());
+  bool registered = false;
+  const auto loc = m_links->resolveLink(richBuf, QStringLiteral("target.md#s1"), &registered);
+  QVERIFY(registered);
+  QCOMPARE(loc.status, NoteLinkStatus::Unique);
+  QCOMPARE(loc.targetId, m_targetId);
+  QCOMPARE(loc.node.relativePath, QStringLiteral("moved.md"));
+
+  // Stale backlink detection: changing link text invalidates the old nodeId anchor.
+  NoteLinkRow staleRow;
+  for (const auto &row : targetRows) {
+    if (row.context == QStringLiteral("First Merged")) {
+      staleRow = row;
+      break;
+    }
+  }
+  QVERIFY(!staleRow.nodeId.isEmpty());
+  QByteArray mutatedHtml = richHtml;
+  mutatedHtml.replace("First ", "Changed ");
+  QVERIFY(richBuf.setContentRaw(mutatedHtml));
+  QVERIFY(m_buffers->saveBuffer(richBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(richBuf.id()), 5000);
+  QVERIFY(m_links->syncBufferLinks(richBuf));
+  NoteLinkController controller(m_services);
+  QSignalSpy statusSpy(&controller, &NoteLinkController::statusMessage);
+  controller.activate(m_targetId, staleRow, true);
+  QCOMPARE(statusSpy.count(), 1);
+
+  // Background worker-thread refresh (NoteLinkService::refreshNotebook) succeeds cleanly.
+  QSignalSpy refreshSpy(m_links.get(), &NoteLinkService::refreshFinished);
+  m_links->refreshNotebook(m_notebook);
+  QTRY_COMPARE_WITH_TIMEOUT(refreshSpy.count(), 1, 10000);
+  QVERIFY(refreshSpy.first().at(1).toBool());
+  QVERIFY(!globalResourceProviderHit);
+
+  // Malformed HTML (NUL byte, unterminated tag after valid link, unterminated comment,
+  // unterminated <style>, unterminated quote in </style x=">, and adversarial repeated
+  // unclosed </style sequences) must fail closed in linear time and preserve persisted bindings.
+  QByteArray adversarialStyle("<style>");
+  adversarialStyle.reserve(7 + 5000 * 8);
+  for (int i = 0; i < 5000; ++i) {
+    adversarialStyle.append("</style ");
+  }
+  const QVector<QByteArray> malformedSamples = {
+      QByteArray("<p><a href=\"moved.md\">Ok</a></p>\0", 33),
+      QByteArray("<p><a href=\"moved.md\">Ok</a></p><a href=\"broken"),
+      QByteArray("<p><a href=\"moved.md\">Ok</a></p><!-- unterminated"),
+      QByteArray("<p><a href=\"moved.md\">Ok</a></p><style>body{color:red}"),
+      QByteArray("<style></style x=\">"),
+      adversarialStyle,
+  };
+  for (const auto &bad : malformedSamples) {
+    QVERIFY(richBuf.setContentRaw(bad));
+    QVERIFY(m_buffers->saveBuffer(richBuf.id()));
+    QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(richBuf.id()), 5000);
+    QVERIFY(!m_links->syncBufferLinks(richBuf));
+    const auto preserved = m_links->bindings(richBuf, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(preserved.size(), 4);
+  }
+
+  // Empty .vhtml is valid and clears bindings.
+  QVERIFY(richBuf.setContentRaw(QByteArray()));
+  QVERIFY(m_buffers->saveBuffer(richBuf.id()));
+  QTRY_VERIFY_WITH_TIMEOUT(!m_buffers->isSaveQueueBusy(richBuf.id()), 5000);
+  QVERIFY(m_links->syncBufferLinks(richBuf));
+  const auto cleared = m_links->bindings(richBuf, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QVERIFY(cleared.isEmpty());
+}
+
+QTEST_MAIN(TestNoteLinkExtractors)
 #include "test_notelinkextractors.moc"

@@ -10,6 +10,8 @@
 #include <QVariant>
 #include <QVector>
 
+#include <core/fileopensettings.h>
+
 class QTextDocument;
 
 namespace vte {
@@ -20,9 +22,10 @@ namespace vnotex {
 
 class Buffer2;
 class EditorConfig;
+class NoteLinkController;
 class RichTextEditorConfig;
 class ServiceLocator;
-
+struct FileOpenSettings;
 // MVC Controller for RichTextViewWindow (QObject only, zero QWidget dependencies).
 // Owns:
 // - Config revision tracking and vte::RichTextEditorConfig translation.
@@ -52,6 +55,7 @@ public:
 
   enum class LinkAction {
     Ignore,
+    ScrollToAnchor,
     OpenInternalFile,
     OpenExternalUrl,
   };
@@ -59,6 +63,7 @@ public:
   struct ResolvedLink {
     LinkAction action = LinkAction::Ignore;
     QString targetPath; // Absolute path for OpenInternalFile
+    QString fragment;   // Decoded fragment for ScrollToAnchor / OpenInternalFile
     QUrl externalUrl;   // Valid URL for OpenExternalUrl
   };
 
@@ -136,12 +141,21 @@ public:
   // Convenience overload bound to a Buffer2 snapshot.
   static QVariant loadImageResource(const Buffer2 &p_buffer, int p_type, const QUrl &p_url);
   // Open an internal file through BufferService (keeps service calls in Controller, not View).
-  bool openInternalFile(const QString &p_filePath) const;
+  bool openInternalFile(const QString &p_filePath, const QString &p_anchor = QString()) const;
 
-  // ============ Link Resolution ============
+  // Attempt to open a registered note link by durable target UUID before path fallback.
+  // Returns true if the URL is registered (opened or reported statusMessage); false if
+  // unregistered.
+  bool openRegisteredLink(const Buffer2 &p_buffer, const QString &p_href,
+                          const FileOpenSettings &p_settings = {});
+
+  // ============ Link Resolution & Anchor Navigation ============
 
   static ResolvedLink resolveLink(const QString &p_href, const QString &p_resourceBasePath);
 
+  // Resolve a "vhtml-link:<index>:<digest>" anchor to its exact [start, end) range in p_document.
+  static bool navigateToLinkAnchor(const QTextDocument *p_document, const QString &p_anchor,
+                                   int *p_outStart, int *p_outEnd);
   // ============ Outline Extraction & Source Editing ============
 
   static QVector<OutlineHeading> extractOutlineHeadings(QTextDocument *p_document,
@@ -166,8 +180,12 @@ public:
                             int p_cursorPosition, int p_cursorAnchor, int p_selectionStart = -1,
                             int p_selectionEnd = -1);
 
+signals:
+  void statusMessage(const QString &p_message);
+
 private:
   ServiceLocator &m_services;
+  NoteLinkController *m_noteLinkController = nullptr;
   int m_editorConfigRevision = 0;
   int m_richTextEditorConfigRevision = 0;
   int m_richTextZoomDelta = 0;

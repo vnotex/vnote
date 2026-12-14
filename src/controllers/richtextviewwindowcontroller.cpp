@@ -17,6 +17,7 @@
 #include <vtextedit/theme.h>
 #include <vtextedit/vrichtexteditor.h>
 
+#include "notelinkcontroller.h"
 #include <core/configmgr2.h>
 #include <core/coreconfig.h>
 #include <core/editorconfig.h>
@@ -26,8 +27,8 @@
 #include <core/services/buffer2.h>
 #include <core/services/bufferservice.h>
 #include <core/sessionconfig.h>
+#include <notelinkextractors.h>
 #include <utils/editorthemecache.h>
-
 using namespace vnotex;
 
 namespace {
@@ -136,7 +137,11 @@ QImage decodeBoundedImage(const QByteArray &p_bytes, QByteArray *p_detectedForma
 
 RichTextViewWindowController::RichTextViewWindowController(ServiceLocator &p_services,
                                                            QObject *p_parent)
-    : QObject(p_parent), m_services(p_services) {}
+    : QObject(p_parent), m_services(p_services),
+      m_noteLinkController(new NoteLinkController(p_services, this)) {
+  connect(m_noteLinkController, &NoteLinkController::statusMessage, this,
+          &RichTextViewWindowController::statusMessage);
+}
 
 bool RichTextViewWindowController::checkAndUpdateConfigRevision() {
   bool changed = false;
@@ -462,7 +467,8 @@ QVariant RichTextViewWindowController::loadImageResource(const Buffer2 &p_buffer
   return loadImageResource(p_buffer.getResourceBasePath(), p_buffer.isEncrypted(), p_type, p_url);
 }
 
-bool RichTextViewWindowController::openInternalFile(const QString &p_filePath) const {
+bool RichTextViewWindowController::openInternalFile(const QString &p_filePath,
+                                                    const QString &p_anchor) const {
   if (p_filePath.isEmpty()) {
     return false;
   }
@@ -471,9 +477,23 @@ bool RichTextViewWindowController::openInternalFile(const QString &p_filePath) c
     return false;
   }
   FileOpenSettings settings;
+  settings.m_anchor = p_anchor;
   NodeIdentifier nodeId;
   nodeId.relativePath = p_filePath;
   return bufferSvc->openBuffer(nodeId, settings).isValid();
+}
+
+bool RichTextViewWindowController::openRegisteredLink(const Buffer2 &p_buffer,
+                                                      const QString &p_href,
+                                                      const FileOpenSettings &p_settings) {
+  if (!p_buffer.isValid() || p_buffer.isEncrypted() || !m_noteLinkController) {
+    return false;
+  }
+  const QString destination = p_href.trimmed();
+  if (destination.isEmpty()) {
+    return false;
+  }
+  return m_noteLinkController->openRegisteredLink(p_buffer, destination, p_settings);
 }
 
 RichTextViewWindowController::ResolvedLink
@@ -485,35 +505,98 @@ RichTextViewWindowController::resolveLink(const QString &p_href,
     return result;
   }
 
-  const QUrl url = QUrl::fromUserInput(trimmed);
-  const QString scheme = QUrl(trimmed).scheme().toLower();
-  if (!scheme.isEmpty() && scheme != QLatin1String("file")) {
+  const QUrl parsed(trimmed);
+  const QString scheme = parsed.scheme().toLower();
+#ifdef Q_OS_WIN
+  const bool isDrivePath =
+      scheme.size() == 1 && trimmed.size() > 2 && trimmed.at(1) == QLatin1Char(':');
+#else
+  const bool isDrivePath = false;
+#endif
+  const bool isUncPath =
+      trimmed.startsWith(QLatin1String("//")) || trimmed.startsWith(QLatin1String("\\\\"));
+  if (!scheme.isEmpty() && !isDrivePath) {
     result.action = LinkAction::OpenExternalUrl;
-    result.externalUrl = QUrl(trimmed);
+    result.externalUrl = parsed;
+    return result;
+  }
+  if (isUncPath) {
+    // Never strip the UNC host via QUrl::path() and resolve against the local base dir.
+    const QUrl uncUrl = QUrl::fromUserInput(trimmed);
+    if (uncUrl.isValid() && !uncUrl.scheme().isEmpty()) {
+      result.action = LinkAction::OpenExternalUrl;
+      result.externalUrl = uncUrl;
+    }
     return result;
   }
 
-  if (scheme == QLatin1String("file")) {
-    result.action = LinkAction::OpenExternalUrl;
-    result.externalUrl = QUrl(trimmed);
+  const QString decodedFragment = parsed.fragment(QUrl::FullyDecoded);
+  const qsizetype hashIdx = trimmed.indexOf(QLatin1Char('#'));
+  const QString rawPath = hashIdx >= 0 ? trimmed.left(hashIdx) : trimmed;
+  const QString decodedPath =
+      isDrivePath ? QUrl::fromPercentEncoding(rawPath.toUtf8()) : parsed.path(QUrl::FullyDecoded);
+  if (!isDrivePath && decodedPath.isEmpty() && parsed.query().isEmpty() && parsed.hasFragment()) {
+    if (!decodedFragment.isEmpty()) {
+      result.action = LinkAction::ScrollToAnchor;
+      result.fragment = decodedFragment;
+    }
     return result;
   }
 
-  if (!p_resourceBasePath.isEmpty()) {
-    const QString candidate = QDir(p_resourceBasePath).filePath(trimmed);
-    const QFileInfo fi(candidate);
-    if (fi.exists() && fi.isFile()) {
-      result.action = LinkAction::OpenInternalFile;
-      result.targetPath = fi.absoluteFilePath();
+  if (!decodedPath.isEmpty() && (isDrivePath || !p_resourceBasePath.isEmpty())) {
+    const auto resolveCandidate = [&](const QString &p_candidatePath) -> bool {
+      const QString fullPath =
+          isDrivePath ? p_candidatePath : QDir(p_resourceBasePath).filePath(p_candidatePath);
+      const QFileInfo fi(fullPath);
+      if (fi.exists() && fi.isFile()) {
+        result.action = LinkAction::OpenInternalFile;
+        result.targetPath = fi.absoluteFilePath();
+        result.fragment = decodedFragment;
+        return true;
+      }
+      return false;
+    };
+    if (resolveCandidate(decodedPath)) {
+      return result;
+    }
+    // Fallback for literal '%' filenames when decoded path does not exist.
+    if (rawPath != decodedPath && !rawPath.isEmpty() && resolveCandidate(rawPath)) {
       return result;
     }
   }
-
-  if (url.isValid() && !url.scheme().isEmpty()) {
+  const QUrl userUrl = QUrl::fromUserInput(trimmed);
+  if (userUrl.isValid() && !userUrl.scheme().isEmpty()) {
     result.action = LinkAction::OpenExternalUrl;
-    result.externalUrl = url;
+    result.externalUrl = userUrl;
   }
   return result;
+}
+
+bool RichTextViewWindowController::navigateToLinkAnchor(const QTextDocument *p_document,
+                                                        const QString &p_anchor, int *p_outStart,
+                                                        int *p_outEnd) {
+  if (p_outStart) {
+    *p_outStart = -1;
+  }
+  if (p_outEnd) {
+    *p_outEnd = -1;
+  }
+  if (!p_document || !p_anchor.startsWith(QLatin1String("vhtml-link:"))) {
+    return false;
+  }
+  const auto runs = extractRichTextLinkRuns(p_document);
+  for (const auto &run : runs) {
+    if (run.m_anchor == p_anchor) {
+      if (p_outStart) {
+        *p_outStart = run.m_start;
+      }
+      if (p_outEnd) {
+        *p_outEnd = run.m_end;
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 namespace {

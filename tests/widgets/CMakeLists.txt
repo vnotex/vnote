@@ -2127,7 +2127,11 @@ if(WIN32)
 endif()
 
 add_qt_test(test_richtextviewwindow
-  SOURCES test_richtextviewwindow.cpp ${_markdown_window_test_sources}
+  SOURCES
+    test_richtextviewwindow.cpp
+    ${CMAKE_SOURCE_DIR}/src/notelinkextractors.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/tododocument.cpp
+    ${_markdown_window_test_sources}
   LINKS ${_markdown_window_links} Qt6::Pdf
   ARGS -nocrashhandler
 )
