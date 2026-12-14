@@ -235,6 +235,12 @@ public:
 
   static ResolvedLink resolveLink(const QString &p_href, const QString &p_resourceBasePath);
 
+  // Format the full address shown in the status bar when hovering a link.
+  // Resolves relative note/file links against p_resourceBasePath to a full file URL (preserving
+  // any #fragment), keeps external URLs and in-document #anchors intact, and returns empty for
+  // empty input.
+  static QString formatLinkHoverText(const QString &p_href, const QString &p_resourceBasePath);
+
   // Resolve a "vhtml-link:<index>:<digest>" anchor to its exact [start, end) range in p_document.
   static bool navigateToLinkAnchor(const QTextDocument *p_document, const QString &p_anchor,
                                    int *p_outStart, int *p_outEnd);

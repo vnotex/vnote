@@ -1037,6 +1037,31 @@ RichTextViewWindowController::resolveLink(const QString &p_href,
   return result;
 }
 
+QString RichTextViewWindowController::formatLinkHoverText(const QString &p_href,
+                                                          const QString &p_resourceBasePath) {
+  const QString trimmed = p_href.trimmed();
+  if (trimmed.isEmpty()) {
+    return QString();
+  }
+  const ResolvedLink resolved = resolveLink(trimmed, p_resourceBasePath);
+  switch (resolved.action) {
+  case LinkAction::OpenInternalFile: {
+    QUrl fileUrl = QUrl::fromLocalFile(resolved.targetPath);
+    if (!resolved.fragment.isEmpty()) {
+      fileUrl.setFragment(resolved.fragment);
+    }
+    return fileUrl.toString(QUrl::FullyDecoded);
+  }
+  case LinkAction::OpenExternalUrl:
+    return resolved.externalUrl.toString(QUrl::FullyDecoded);
+  case LinkAction::ScrollToAnchor:
+    return QLatin1Char('#') + resolved.fragment;
+  case LinkAction::Ignore:
+    return trimmed;
+  }
+  return trimmed;
+}
+
 bool RichTextViewWindowController::navigateToLinkAnchor(const QTextDocument *p_document,
                                                         const QString &p_anchor, int *p_outStart,
                                                         int *p_outEnd) {

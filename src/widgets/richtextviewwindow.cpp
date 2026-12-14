@@ -427,6 +427,14 @@ void RichTextViewWindow::connectEditorSignals() {
           &RichTextViewWindow::syncToolBarState);
   connect(m_editor, &vte::VRichTextEditor::linkActivated, this,
           [this](const QString &p_href) { handleLinkActivated(p_href, false); });
+  connect(m_editor, &vte::VRichTextEditor::linkHovered, this, [this](const QString &p_href) {
+    if (p_href.isEmpty()) {
+      showMessage(QString());
+      return;
+    }
+    const QString basePath = getBuffer().isValid() ? getBuffer().getResourceBasePath() : QString();
+    showMessage(RichTextViewWindowController::formatLinkHoverText(p_href, basePath));
+  });
   connect(m_editor, &RichTextEditor::openLinkFromContextMenuRequested, this,
           [this](const QString &p_href) { handleLinkActivated(p_href, true); });
   connect(m_editor, &RichTextEditor::editLinkRequested, this, &RichTextViewWindow::handleTypeLink);

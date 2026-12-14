@@ -7,6 +7,7 @@
 #include <QDropEvent>
 #include <QFile>
 #include <QImage>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -1077,6 +1078,24 @@ void TestRichTextViewWindow::testContextMenuEditLinkOpensDialogAndUpdatesLink() 
   QCOMPARE(hookCalls, 2);
   QCOMPARE(capturedContextMenu.m_previewSourceWindowId, quint64(0));
   QVERIFY(capturedContextMenu.m_alwaysNewWindow);
+
+  // Hovering a link displays the resolved full address in the status bar and clears on unhover.
+  auto *statusBar = win.findChild<StatusBar *>();
+  QVERIFY(statusBar != nullptr);
+  emit editor->linkHovered(QStringLiteral("preview_target.md#Sec"));
+  QVERIFY(statusBar->isMessageVisible());
+  const QString expectedHover = RichTextViewWindowController::formatLinkHoverText(
+      QStringLiteral("preview_target.md#Sec"), buf.getResourceBasePath());
+  bool foundHoverLabel = false;
+  for (auto *lbl : statusBar->findChildren<QLabel *>()) {
+    if (lbl->text() == expectedHover) {
+      foundHoverLabel = true;
+      break;
+    }
+  }
+  QVERIFY2(foundHoverLabel, qPrintable(expectedHover));
+  emit editor->linkHovered(QString());
+  QVERIFY(!statusBar->isMessageVisible());
 }
 
 static void chooseSelectDialogItem(SelectDialog *p_dlg, const QString &p_label) {

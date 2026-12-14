@@ -340,6 +340,20 @@ void TestRichTextViewWindowController::testResolveLinkClassification() {
   const auto empty = RichTextViewWindowController::resolveLink(QString(), tempDir.path());
   QCOMPARE(empty.action, RichTextViewWindowController::LinkAction::Ignore);
 
+  // formatLinkHoverText resolves relative files to full file:// URLs with fragments, preserves
+  // external URLs and in-document anchors, and clears on empty input.
+  QCOMPARE(RichTextViewWindowController::formatLinkHoverText(QString(), tempDir.path()), QString());
+  QCOMPARE(RichTextViewWindowController::formatLinkHoverText(
+               QStringLiteral("https://example.com/page"), tempDir.path()),
+           QStringLiteral("https://example.com/page"));
+  QCOMPARE(RichTextViewWindowController::formatLinkHoverText(QStringLiteral("#Section%201"),
+                                                             tempDir.path()),
+           QStringLiteral("#Section 1"));
+  const QString relHover = RichTextViewWindowController::formatLinkHoverText(
+      QStringLiteral("my%20note.vhtml#Top"), tempDir.path());
+  QVERIFY2(relHover.startsWith(QStringLiteral("file://")), qPrintable(relHover));
+  QVERIFY2(relHover.endsWith(QStringLiteral("/my note.vhtml#Top")), qPrintable(relHover));
+
   // navigateToLinkAnchor matches exact run range and rejects stale digest.
   vte::VRichTextEditor editor;
   editor.setHtml(
