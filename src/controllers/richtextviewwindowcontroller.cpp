@@ -219,6 +219,7 @@ RichTextViewWindowController::buildRichTextEditorConfigFromContent(
   config->m_maxImageWidth = p_richTextConfig.getMaxImageWidth();
   config->m_codeBlockLanguageSelectorEnabled =
       p_richTextConfig.getCodeBlockLanguageSelectorEnabled();
+  config->m_codeBlockLineWrapEnabled = p_richTextConfig.getCodeBlockLineWrapEnabled();
   config->m_highlightCursorLine = p_richTextConfig.getHighlightCursorLine();
   return config;
 }

@@ -40,6 +40,11 @@ void RichTextEditorConfig::fromJson(const QJsonObject &p_jobj) {
   }
 
   {
+    const auto val = p_jobj.value(QStringLiteral("codeBlockLineWrapEnabled"));
+    m_codeBlockLineWrapEnabled = val.isBool() ? val.toBool() : false;
+  }
+
+  {
     const auto val = p_jobj.value(QStringLiteral("highlightCursorLine"));
     m_highlightCursorLine = val.isBool() ? val.toBool() : false;
   }
@@ -52,6 +57,7 @@ QJsonObject RichTextEditorConfig::toJson() const {
   obj[QStringLiteral("tabStopWidth")] = m_tabStopWidth;
   obj[QStringLiteral("lineSpacing")] = m_lineSpacing;
   obj[QStringLiteral("constrainImageWidthToViewport")] = m_constrainImageWidthToViewport;
+  obj[QStringLiteral("codeBlockLineWrapEnabled")] = m_codeBlockLineWrapEnabled;
   obj[QStringLiteral("maxImageWidth")] = m_maxImageWidth;
   obj[QStringLiteral("codeBlockLanguageSelectorEnabled")] = m_codeBlockLanguageSelectorEnabled;
   obj[QStringLiteral("highlightCursorLine")] = m_highlightCursorLine;
@@ -168,6 +174,14 @@ bool RichTextEditorConfig::getCodeBlockLanguageSelectorEnabled() const {
 
 void RichTextEditorConfig::setCodeBlockLanguageSelectorEnabled(bool p_enabled) {
   updateConfig(m_codeBlockLanguageSelectorEnabled, p_enabled, this);
+}
+
+bool RichTextEditorConfig::getCodeBlockLineWrapEnabled() const {
+  return m_codeBlockLineWrapEnabled;
+}
+
+void RichTextEditorConfig::setCodeBlockLineWrapEnabled(bool p_enabled) {
+  updateConfig(m_codeBlockLineWrapEnabled, p_enabled, this);
 }
 
 bool RichTextEditorConfig::getHighlightCursorLine() const { return m_highlightCursorLine; }

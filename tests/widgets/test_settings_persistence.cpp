@@ -536,8 +536,9 @@ void TestSettingsPersistence::test_richTextEditorPreferencesPersistAndPreservePr
   auto *constrainImg = page.findChild<QCheckBox *>(QStringLiteral("richTextConstrainImageWidth"));
   auto *maxImgWidth = page.findChild<QSpinBox *>(QStringLiteral("richTextMaxImageWidth"));
   auto *codeLang = page.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLanguageSelector"));
+  auto *codeWrap = page.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLineWrap"));
   QVERIFY(centerCursor && wrapMode && tabStop && lineSpacing && highlightLine && constrainImg &&
-          maxImgWidth && codeLang);
+          maxImgWidth && codeLang && codeWrap);
 
   QCOMPARE(lineSpacing->value(), 1.25);
   QCOMPARE(maxImgWidth->value(), 12000);
@@ -561,6 +562,7 @@ void TestSettingsPersistence::test_richTextEditorPreferencesPersistAndPreservePr
   constrainImg->setChecked(false);
   maxImgWidth->setValue(1400);
   codeLang->setChecked(false);
+  codeWrap->setChecked(true);
   QVERIFY(page.save());
 
   const auto persisted = [&] {
@@ -597,6 +599,8 @@ void TestSettingsPersistence::test_richTextEditorPreferencesPersistAndPreservePr
              1400);
     QVERIFY(!freshPage.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLanguageSelector"))
                  ->isChecked());
+    QVERIFY(
+        freshPage.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLineWrap"))->isChecked());
     m_services->registerService<ConfigMgr2>(m_configMgr);
   }
 

@@ -173,6 +173,21 @@ void RichTextEditorPage::setupUI() {
             &RichTextEditorPage::pageIsChanged);
   }
 
+  {
+    const QString label(tr("Wrap lines in code blocks"));
+    m_codeBlockLineWrapCheckBox = WidgetsFactory::createCheckBox(label, this);
+    m_codeBlockLineWrapCheckBox->setObjectName(QStringLiteral("richTextCodeBlockLineWrap"));
+    m_codeBlockLineWrapCheckBox->setToolTip(
+        tr("Wrap long lines in code blocks using the editor wrap mode (applies to new code blocks "
+           "and when a note is loaded or has no undo history)"));
+    cardLayout->addWidget(SettingsPageHelper::createSeparator(this));
+    cardLayout->addWidget(SettingsPageHelper::createCheckBoxRow(
+        m_codeBlockLineWrapCheckBox, m_codeBlockLineWrapCheckBox->toolTip(), this));
+    addSearchItem(label, m_codeBlockLineWrapCheckBox->toolTip(), m_codeBlockLineWrapCheckBox);
+    connect(m_codeBlockLineWrapCheckBox, &QCheckBox::stateChanged, this,
+            &RichTextEditorPage::pageIsChanged);
+  }
+
   mainLayout->addStretch();
 }
 
@@ -198,6 +213,7 @@ void RichTextEditorPage::loadInternal() {
   m_constrainImageWidthCheckBox->setChecked(richConfig.getConstrainImageWidthToViewport());
   m_maxImageWidthSpinBox->setValue(richConfig.getMaxImageWidth());
   m_codeBlockLanguageSelectorCheckBox->setChecked(richConfig.getCodeBlockLanguageSelectorEnabled());
+  m_codeBlockLineWrapCheckBox->setChecked(richConfig.getCodeBlockLineWrapEnabled());
 }
 
 bool RichTextEditorPage::saveInternal() {
@@ -220,6 +236,7 @@ bool RichTextEditorPage::saveInternal() {
   richConfig.setMaxImageWidth(m_maxImageWidthSpinBox->value());
   richConfig.setCodeBlockLanguageSelectorEnabled(m_codeBlockLanguageSelectorCheckBox->isChecked());
 
+  richConfig.setCodeBlockLineWrapEnabled(m_codeBlockLineWrapCheckBox->isChecked());
   EditorPage::notifyEditorConfigChange(m_services.get<HookManager>());
 
   return true;

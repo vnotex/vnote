@@ -40,6 +40,9 @@ public:
   bool getCodeBlockLanguageSelectorEnabled() const;
   void setCodeBlockLanguageSelectorEnabled(bool p_enabled);
 
+  bool getCodeBlockLineWrapEnabled() const;
+  void setCodeBlockLineWrapEnabled(bool p_enabled);
+
   bool getHighlightCursorLine() const;
   void setHighlightCursorLine(bool p_enabled);
 
@@ -69,6 +72,8 @@ private:
   int m_maxImageWidth = 0;
 
   bool m_codeBlockLanguageSelectorEnabled = true;
+
+  bool m_codeBlockLineWrapEnabled = false;
 
   bool m_highlightCursorLine = false;
 };

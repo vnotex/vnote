@@ -4263,6 +4263,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
   QCOMPARE(defaultObj.value(QStringLiteral("constrainImageWidthToViewport")).toBool(), true);
   QCOMPARE(defaultObj.value(QStringLiteral("maxImageWidth")).toInt(), 0);
   QCOMPARE(defaultObj.value(QStringLiteral("codeBlockLanguageSelectorEnabled")).toBool(), true);
+  QCOMPARE(defaultObj.value(QStringLiteral("codeBlockLineWrapEnabled")).toBool(), false);
   QCOMPARE(defaultObj.value(QStringLiteral("highlightCursorLine")).toBool(), false);
 
   {
@@ -4276,6 +4277,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
     richConfig.setConstrainImageWidthToViewport(false);
     richConfig.setMaxImageWidth(12000);
     richConfig.setCodeBlockLanguageSelectorEnabled(false);
+    richConfig.setCodeBlockLineWrapEnabled(true);
     richConfig.setHighlightCursorLine(true);
   }
 
@@ -4290,6 +4292,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
     QCOMPARE(richConfig.getConstrainImageWidthToViewport(), false);
     QCOMPARE(richConfig.getMaxImageWidth(), 12000);
     QCOMPARE(richConfig.getCodeBlockLanguageSelectorEnabled(), false);
+    QCOMPARE(richConfig.getCodeBlockLineWrapEnabled(), true);
     QCOMPARE(richConfig.getHighlightCursorLine(), true);
   }
 
@@ -4301,6 +4304,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
       {QStringLiteral("constrainImageWidthToViewport"), QStringLiteral("false")},
       {QStringLiteral("maxImageWidth"), -50},
       {QStringLiteral("codeBlockLanguageSelectorEnabled"), 0},
+      {QStringLiteral("codeBlockLineWrapEnabled"), QStringLiteral("true")},
       {QStringLiteral("highlightCursorLine"), QStringLiteral("true")}};
   const auto normalized = loadThroughMergePath(QJsonObject{
       {QStringLiteral("editor"), QJsonObject{{QStringLiteral("richTextEditor"), invalidObj}}}});
@@ -4312,6 +4316,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
   QCOMPARE(normalizedObj.value(QStringLiteral("constrainImageWidthToViewport")).toBool(), true);
   QCOMPARE(normalizedObj.value(QStringLiteral("maxImageWidth")).toInt(), 0);
   QCOMPARE(normalizedObj.value(QStringLiteral("codeBlockLanguageSelectorEnabled")).toBool(), true);
+  QCOMPARE(normalizedObj.value(QStringLiteral("codeBlockLineWrapEnabled")).toBool(), false);
   QCOMPARE(normalizedObj.value(QStringLiteral("highlightCursorLine")).toBool(), false);
 }
 

@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QPdfWriter>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTextDocument>
 #include <QToolBar>
 #include <QToolButton>
@@ -421,7 +422,8 @@ void TestRichTextViewWindow::testRichTextConfigAppliesOnLoadRefreshAndThemeChang
   QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), notePath).isEmpty());
   Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, notePath});
   QVERIFY(buf.isValid());
-  QVERIFY(buf.setContentRaw(QByteArray("<p>hello world</p>")));
+  QVERIFY(
+      buf.setContentRaw(QByteArray("<pre class=\"language-cpp\">int x = 1;</pre><p>hello</p>")));
   QVERIFY(buf.save());
 
   RichTextViewWindow win(env.services, buf);
@@ -434,14 +436,17 @@ void TestRichTextViewWindow::testRichTextConfigAppliesOnLoadRefreshAndThemeChang
   QCOMPARE(editor->getTextEdit()->wordWrapMode(), QTextOption::NoWrap);
   QCOMPARE(editor->getTextEdit()->getTabStopWidthInSpaces(), 8);
   QVERIFY(!win.isModified());
+  QVERIFY(editor->document()->findBlockByNumber(0).blockFormat().nonBreakableLines());
 
   // Live rich-only config change passes revision gate without marking buffer modified.
   richConfig.setWrapMode(RichTextEditorConfig::WrapMode::WrapAnywhere);
   richConfig.setTabStopWidth(6);
+  richConfig.setCodeBlockLineWrapEnabled(true);
   win.handleEditorConfigChange();
   QCOMPARE(editor->getTextEdit()->wordWrapMode(), QTextOption::WrapAnywhere);
   QCOMPARE(editor->getTextEdit()->getTabStopWidthInSpaces(), 6);
   QVERIFY(!win.isModified());
+  QVERIFY(!editor->document()->findBlockByNumber(0).blockFormat().nonBreakableLines());
 
   // Theme change preserves rich-text preferences without marking buffer modified.
   win.handleThemeChanged();

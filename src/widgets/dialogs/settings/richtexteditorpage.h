@@ -41,6 +41,8 @@ private:
   QSpinBox *m_maxImageWidthSpinBox = nullptr;
 
   QCheckBox *m_codeBlockLanguageSelectorCheckBox = nullptr;
+
+  QCheckBox *m_codeBlockLineWrapCheckBox = nullptr;
 };
 } // namespace vnotex
 

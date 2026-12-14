@@ -91,6 +91,7 @@ void TestRichTextViewWindowController::testBuildConfigAndZoomPersistence() {
   richConfig.setConstrainImageWidthToViewport(false);
   richConfig.setMaxImageWidth(800);
   richConfig.setCodeBlockLanguageSelectorEnabled(false);
+  richConfig.setCodeBlockLineWrapEnabled(true);
   richConfig.setHighlightCursorLine(true);
   QVERIFY(controller.checkAndUpdateConfigRevision());
   QVERIFY(!controller.checkAndUpdateConfigRevision());
@@ -108,6 +109,7 @@ void TestRichTextViewWindowController::testBuildConfigAndZoomPersistence() {
   QCOMPARE(cfg->m_constrainImageWidthToViewport, false);
   QCOMPARE(cfg->m_maxImageWidth, 800);
   QCOMPARE(cfg->m_codeBlockLanguageSelectorEnabled, false);
+  QCOMPARE(cfg->m_codeBlockLineWrapEnabled, true);
   QCOMPARE(cfg->m_highlightCursorLine, true);
   QCOMPARE(controller.persistZoomDelta(2), 2);
   QCOMPARE(configMgr.getSessionConfig().getRichTextEditorZoomDelta(), 2);
