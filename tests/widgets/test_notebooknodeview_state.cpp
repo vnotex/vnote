@@ -27,6 +27,8 @@ namespace {
 bool g_singleClickActivationEnabled = false;
 int g_openNodeCallCount = 0;
 NodeIdentifier g_lastOpenedNode;
+bool g_lastAlwaysNewWindow = false;
+bool g_lastFocus = true;
 } // namespace
 
 NotebookNodeController::NotebookNodeController(ServiceLocator &p_services, QObject *p_parent)
@@ -45,9 +47,12 @@ QMenu *NotebookNodeController::createExternalNodeContextMenu(const NodeIdentifie
 }
 void NotebookNodeController::newNote(const NodeIdentifier &) {}
 void NotebookNodeController::newFolder(const NodeIdentifier &) {}
-void NotebookNodeController::openNode(const NodeIdentifier &p_nodeId, bool) {
+void NotebookNodeController::openNode(const NodeIdentifier &p_nodeId, bool p_alwaysNewWindow,
+                                      bool p_focus) {
   ++g_openNodeCallCount;
   g_lastOpenedNode = p_nodeId;
+  g_lastAlwaysNewWindow = p_alwaysNewWindow;
+  g_lastFocus = p_focus;
 }
 void NotebookNodeController::openNodeWithDefaultApp(const NodeIdentifier &) {}
 void NotebookNodeController::deleteNodes(const QList<NodeIdentifier> &) {}
@@ -121,6 +126,7 @@ private slots:
   void testSingleClickActivation_modifiersDoNotToggleFolder();
   void testSingleClickActivation_disabledDoesNotToggleFolder();
   void testSingleClickActivation_fileOpensNode();
+  void testKeyboardActivation_shiftEnterOpensWithoutFocus();
 };
 
 void TestNotebookNodeViewState::testGetExpandedFolders_noModel() {
@@ -382,6 +388,59 @@ void TestNotebookNodeViewState::testSingleClickActivation_fileOpensNode() {
   QTest::mouseClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, itemCenter);
   QCOMPARE(g_openNodeCallCount, 1);
   QCOMPARE(g_lastOpenedNode, fileId);
+}
+
+void TestNotebookNodeViewState::testKeyboardActivation_shiftEnterOpensWithoutFocus() {
+  NotebookFixture fixture;
+  QVERIFY(!fixture.notebookId.isEmpty());
+
+  NotebookNodeModel model(fixture.services);
+  model.setNotebookId(fixture.notebookId);
+
+  NotebookNodeController controller(fixture.services);
+  g_singleClickActivationEnabled = false;
+  g_openNodeCallCount = 0;
+  g_lastOpenedNode = NodeIdentifier();
+  g_lastAlwaysNewWindow = false;
+  g_lastFocus = true;
+
+  NotebookNodeView view;
+  view.setAnimated(false);
+  view.setModel(&model);
+  view.setController(&controller);
+  view.resize(300, 300);
+  view.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+  const NodeIdentifier fileId{fixture.notebookId, QStringLiteral("root.md")};
+  const QModelIndex fileIdx = model.indexFromNodeId(fileId);
+  QVERIFY(fileIdx.isValid());
+  view.setCurrentIndex(fileIdx);
+
+  QTest::keyClick(&view, Qt::Key_Return, Qt::NoModifier);
+  QCOMPARE(g_openNodeCallCount, 1);
+  QCOMPARE(g_lastOpenedNode, fileId);
+  QCOMPARE(g_lastAlwaysNewWindow, false);
+  QCOMPARE(g_lastFocus, true);
+
+  QTest::keyClick(&view, Qt::Key_Return, Qt::ShiftModifier);
+  QCOMPARE(g_openNodeCallCount, 2);
+  QCOMPARE(g_lastOpenedNode, fileId);
+  QCOMPARE(g_lastAlwaysNewWindow, false);
+  QCOMPARE(g_lastFocus, false);
+
+  QTest::keyClick(&view, Qt::Key_Enter, Qt::ControlModifier | Qt::ShiftModifier);
+  QCOMPARE(g_openNodeCallCount, 3);
+  QCOMPARE(g_lastOpenedNode, fileId);
+  QCOMPARE(g_lastAlwaysNewWindow, true);
+  QCOMPARE(g_lastFocus, false);
+
+  const NodeIdentifier folderId{fixture.notebookId, QStringLiteral("FolderA")};
+  const QModelIndex folderIdx = model.indexFromNodeId(folderId);
+  QVERIFY(folderIdx.isValid());
+  view.setCurrentIndex(folderIdx);
+  QTest::keyClick(&view, Qt::Key_Return, Qt::ShiftModifier);
+  QCOMPARE(g_openNodeCallCount, 3);
 }
 
 } // namespace tests

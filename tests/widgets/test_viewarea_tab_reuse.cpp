@@ -1231,6 +1231,8 @@ private slots:
   void siblingAndVirtualTabs();
   void explorerGestures_data();
   void explorerGestures();
+  void explorerShiftEnterKeepsFocus_data();
+  void explorerShiftEnterKeepsFocus();
   void restoreOrderedWorkspacesAndLockedNote();
   void reopenSplitAndBatches();
   void detachedWindowFirstShow_data();
@@ -11775,6 +11777,100 @@ void TestViewAreaTabReuse::explorerGestures() {
   QCOMPARE(f->tabs(), 2);
   QTRY_VERIFY(!rename || !rename->isVisible());
   QVERIFY(QFileInfo::exists(f->absolute(QStringLiteral("renamed.md"))));
+}
+
+void TestViewAreaTabReuse::explorerShiftEnterKeepsFocus_data() {
+  QTest::addColumn<bool>("flat");
+  QTest::addColumn<int>("key");
+  for (bool flat : {false, true}) {
+    const QByteArray prefix = flat ? "list-" : "tree-";
+    QTest::newRow((prefix + "Return").constData()) << flat << int(Qt::Key_Return);
+    QTest::newRow((prefix + "Enter").constData()) << flat << int(Qt::Key_Enter);
+  }
+}
+
+void TestViewAreaTabReuse::explorerShiftEnterKeepsFocus() {
+  QFETCH(bool, flat);
+  QFETCH(int, key);
+  f->reuse();
+  QVERIFY(f->create(QStringLiteral("a.md"), "# Alpha\n"));
+  QVERIFY(f->create(QStringLiteral("b.md"), "# Beta\n"));
+  QVERIFY(f->create(QStringLiteral("c.md"), "# Gamma\n"));
+  const auto a = f->open(QStringLiteral("a.md"));
+  QVERIFY(a.isValid());
+
+  NotebookNodeModel model(f->services);
+  model.setNotebookId(f->notebook);
+  NotebookNodeController controller(f->services);
+  controller.setModel(&model);
+
+  // Host the explorer inside f->area so ViewArea2 and the explorer share one
+  // top-level window and compete for the same Qt keyboard focus.
+  std::unique_ptr<QAbstractItemView> explorer;
+  if (flat) {
+    auto *view = new FileListView(f->area.get());
+    view->setModel(&model);
+    view->setController(&controller);
+    controller.setSelectedNodesCallback([view] { return view->selectedNodeIds(); });
+    explorer.reset(view);
+  } else {
+    auto *view = new NotebookNodeView(f->area.get());
+    view->setModel(&model);
+    view->setController(&controller);
+    controller.setView(view);
+    explorer.reset(view);
+  }
+  connect(&controller, &NotebookNodeController::nodeActivated, f->buffers->asQObject(),
+          [&](const NodeIdentifier &node, const FileOpenSettings &settings) {
+            f->buffers->openBuffer(node, settings);
+          });
+  explorer->setGeometry(0, 0, 260, 420);
+  explorer->raise();
+  explorer->show();
+  QVERIFY(activateNativeHost(f->area.get()));
+  if (model.canFetchMore(QModelIndex()))
+    model.fetchMore(QModelIndex());
+  QCoreApplication::processEvents();
+
+  const auto bIndex = model.indexFromNodeId(f->node(QStringLiteral("b.md")));
+  const auto cIndex = model.indexFromNodeId(f->node(QStringLiteral("c.md")));
+  QVERIFY(bIndex.isValid());
+  QVERIFY(cIndex.isValid());
+  QCOMPARE(model.index(bIndex.row() + 1, 0), cIndex);
+
+  explorer->setCurrentIndex(bIndex);
+  explorer->setFocus();
+  QCoreApplication::processEvents();
+  QVERIFY(explorer->hasFocus());
+
+  // Shift+Enter opens b.md without stealing focus from the explorer or replacing a.md.
+  QTest::keyClick(QApplication::focusWidget(), static_cast<Qt::Key>(key), Qt::ShiftModifier);
+  QCoreApplication::processEvents();
+  QVERIFY(explorer->hasFocus());
+  QCOMPARE(f->tabs(), 2);
+  QCOMPARE(f->current()->getBuffer().id(), a.id());
+  const auto bBuf = f->buffers->getBufferHandle(f->order().at(1));
+  QCOMPARE(bBuf.nodeId(), f->node(QStringLiteral("b.md")));
+
+  // Without restoring focus, Down arrow moves to c.md and Shift+Enter opens it too.
+  QTest::keyClick(QApplication::focusWidget(), Qt::Key_Down, Qt::NoModifier);
+  QCoreApplication::processEvents();
+  QCOMPARE(explorer->currentIndex(), cIndex);
+  QVERIFY(explorer->hasFocus());
+
+  QTest::keyClick(QApplication::focusWidget(), static_cast<Qt::Key>(key), Qt::ShiftModifier);
+  QCoreApplication::processEvents();
+  QVERIFY(explorer->hasFocus());
+  QCOMPARE(f->tabs(), 3);
+  QCOMPARE(f->current()->getBuffer().id(), a.id());
+  const auto cBuf = f->buffers->getBufferHandle(f->order().at(2));
+  QCOMPARE(cBuf.nodeId(), f->node(QStringLiteral("c.md")));
+
+  // Plain Enter still focuses the opened view window.
+  QTest::keyClick(QApplication::focusWidget(), static_cast<Qt::Key>(key), Qt::NoModifier);
+  QCoreApplication::processEvents();
+  QVERIFY(!explorer->hasFocus());
+  QCOMPARE(f->current()->getNodeId(), f->node(QStringLiteral("c.md")));
 }
 
 void TestViewAreaTabReuse::restoreOrderedWorkspacesAndLockedNote() {

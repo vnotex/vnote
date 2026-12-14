@@ -366,7 +366,9 @@ void FileListView::keyPressEvent(QKeyEvent *p_event) {
     }
     NodeInfo nodeInfo = nodeInfoFromIndex(currentIndex());
     if (nodeInfo.isValid() && !nodeInfo.isFolder && m_controller) {
-      m_controller->openNode(nodeInfo.id, p_event->modifiers().testFlag(Qt::ControlModifier));
+      const bool alwaysNewWindow = p_event->modifiers().testFlag(Qt::ControlModifier);
+      const bool focus = !p_event->modifiers().testFlag(Qt::ShiftModifier);
+      m_controller->openNode(nodeInfo.id, alwaysNewWindow, focus);
       p_event->accept();
       return;
     }

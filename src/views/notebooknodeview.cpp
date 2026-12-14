@@ -698,8 +698,10 @@ void NotebookNodeView::keyPressEvent(QKeyEvent *p_event) {
       break;
     }
     NodeInfo nodeInfo = nodeInfoFromIndex(currentIndex());
-    if (nodeInfo.isValid() && !nodeInfo.isFolder) {
-      m_controller->openNode(nodeInfo.id, p_event->modifiers().testFlag(Qt::ControlModifier));
+    if (nodeInfo.isValid() && !nodeInfo.isFolder && m_controller) {
+      const bool alwaysNewWindow = p_event->modifiers().testFlag(Qt::ControlModifier);
+      const bool focus = !p_event->modifiers().testFlag(Qt::ShiftModifier);
+      m_controller->openNode(nodeInfo.id, alwaysNewWindow, focus);
       p_event->accept();
       return;
     }
