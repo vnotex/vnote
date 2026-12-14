@@ -5,13 +5,22 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPointer>
 #include <QScopeGuard>
+#include <QSet>
 #include <QUuid>
+#include <QVector>
 
+#include <memory>
 #include <new>
+
+#include <m3/m3.h>
 
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
@@ -403,6 +412,113 @@ QString MindMapViewWindowController::composeNodeLink(const QString &p_resolvedNo
   QUrl url = PathUtils::pathToUrl(p_resolvedNotePath);
   url.setFragment(p_nodeId, QUrl::DecodedMode);
   return url.toString();
+}
+
+QString MindMapViewWindowController::subtreeToMarkdown(const QByteArray &p_documentJson,
+                                                       const QString &p_nodeId) {
+  if (p_documentJson.isEmpty() || p_nodeId.isEmpty() || p_documentJson.contains('\0')) {
+    return QString();
+  }
+  QJsonParseError parseError;
+  const auto document = QJsonDocument::fromJson(p_documentJson, &parseError);
+  if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+    return QString();
+  }
+  const auto rootObj = document.object();
+  const auto schemaVersion = rootObj.value(QStringLiteral("schemaVersion"));
+  if (!schemaVersion.isDouble() || schemaVersion.toInt(-1) != 1 ||
+      !rootObj.value(QStringLiteral("nodes")).isArray()) {
+    return QString();
+  }
+
+  const auto nodesArray = rootObj.value(QStringLiteral("nodes")).toArray();
+  QHash<QString, QJsonObject> nodeById;
+  nodeById.reserve(nodesArray.size());
+  for (const auto &value : nodesArray) {
+    if (!value.isObject()) {
+      return QString();
+    }
+    const auto obj = value.toObject();
+    const auto idVal = obj.value(QStringLiteral("id"));
+    if (!idVal.isString() || idVal.toString().isEmpty()) {
+      return QString();
+    }
+    const QString id = idVal.toString();
+    if (nodeById.contains(id)) {
+      return QString();
+    }
+    nodeById.insert(id, obj);
+  }
+
+  if (!nodeById.contains(p_nodeId)) {
+    return QString();
+  }
+
+  QJsonArray subtreeNodes;
+  QSet<QString> visited;
+  QVector<QString> stack;
+  stack.append(p_nodeId);
+  while (!stack.isEmpty()) {
+    const QString currentId = stack.takeLast();
+    if (visited.contains(currentId)) {
+      continue;
+    }
+    const auto it = nodeById.constFind(currentId);
+    if (it == nodeById.constEnd()) {
+      return QString();
+    }
+    visited.insert(currentId);
+    subtreeNodes.append(it.value());
+    const auto childrenVal = it.value().value(QStringLiteral("children"));
+    if (childrenVal.isArray()) {
+      const auto children = childrenVal.toArray();
+      for (int i = children.size() - 1; i >= 0; --i) {
+        if (!children.at(i).isString()) {
+          return QString();
+        }
+        stack.append(children.at(i).toString());
+      }
+    }
+  }
+
+  QJsonArray subtreeLinks;
+  const auto linksVal = rootObj.value(QStringLiteral("crossLinks"));
+  if (linksVal.isArray()) {
+    for (const auto &value : linksVal.toArray()) {
+      if (!value.isObject()) {
+        continue;
+      }
+      const auto linkObj = value.toObject();
+      const QString source = linkObj.value(QStringLiteral("source")).toString();
+      const QString target = linkObj.value(QStringLiteral("target")).toString();
+      if (visited.contains(source) && visited.contains(target)) {
+        subtreeLinks.append(linkObj);
+      }
+    }
+  }
+
+  QJsonObject subtreeDoc;
+  subtreeDoc.insert(QStringLiteral("schemaVersion"), 1);
+  subtreeDoc.insert(QStringLiteral("rootId"), p_nodeId);
+  subtreeDoc.insert(QStringLiteral("nodes"), subtreeNodes);
+  subtreeDoc.insert(QStringLiteral("crossLinks"), subtreeLinks);
+  const QByteArray subtreeBytes = QJsonDocument(subtreeDoc).toJson(QJsonDocument::Compact);
+  if (subtreeBytes.isEmpty() || subtreeBytes.contains('\0')) {
+    return QString();
+  }
+
+  M3Mindmap *rawMap = nullptr;
+  if (m3_mindmap_from_json(subtreeBytes.constData(), &rawMap) != M3_OK || !rawMap) {
+    return QString();
+  }
+  const std::unique_ptr<M3Mindmap, decltype(&m3_mindmap_destroy)> map(rawMap, m3_mindmap_destroy);
+
+  char *rawMarkdown = nullptr;
+  if (m3_mindmap_to_markdown(map.get(), &rawMarkdown) != M3_OK || !rawMarkdown) {
+    return QString();
+  }
+  const std::unique_ptr<char, decltype(&m3_string_free)> markdown(rawMarkdown, m3_string_free);
+  return QString::fromUtf8(markdown.get());
 }
 
 void MindMapViewWindowController::requestEditNote(

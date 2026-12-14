@@ -6817,6 +6817,10 @@ Trust is remembered until you close this notebook.</source>
         <translation>마인드맵 버퍼를 사용할 수 없습니다.</translation>
     </message>
     <message>
+        <source>Copy Tree as Markdown</source>
+        <translation>트리를 Markdown으로 복사</translation>
+    </message>
+    <message>
         <location line="+6"/>
         <source>The mind map has not been loaded.</source>
         <translation>마인드맵을 아직 불러오지 않았습니다.</translation>

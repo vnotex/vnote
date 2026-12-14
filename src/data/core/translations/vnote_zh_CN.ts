@@ -6987,6 +6987,10 @@ Trust is remembered until you close this notebook.</source>
         <translation>复制链接</translation>
     </message>
     <message>
+        <source>Copy Tree as Markdown</source>
+        <translation>将子树复制为 Markdown</translation>
+    </message>
+    <message>
         <location line="+309"/>
         <source>The mind map has not been loaded.</source>
         <translation>思维导图尚未加载。</translation>

@@ -626,6 +626,7 @@ private slots:
   void bareFragmentLinkNavigatesInSameMap();
   void nodeContextMenuCopyLink();
   void testM3TranslationsLoaded();
+  void nodeContextMenuCopyTreeAsMarkdown();
 
 private:
   Buffer2 openNote(const QString &p_relativePath, const QByteArray &p_content,
@@ -3738,6 +3739,104 @@ void TestMindMapEditor::testM3TranslationsLoaded() {
   }
   QVERIFY2(panelLabels.contains(QStringLiteral("外观")), qPrintable(panelLabels.join(", ")));
   QVERIFY2(panelLabels.contains(QStringLiteral("详细信息")), qPrintable(panelLabels.join(", ")));
+}
+
+void TestMindMapEditor::nodeContextMenuCopyTreeAsMarkdown() {
+  const QByteArray content(R"({
+    "schemaVersion": 1,
+    "rootId": "root",
+    "orphanIds": ["o-root"],
+    "nodes": [
+      {"id": "root", "topic": "Root Topic", "children": ["n-branch", "n-other"]},
+      {"id": "n-branch", "topic": "Branch Topic", "tags": ["plan"], "note": "Branch note", "children": ["n-leaf"]},
+      {"id": "n-leaf", "topic": "Leaf Topic"},
+      {"id": "n-other", "topic": "Other Sibling"},
+      {"id": "o-root", "topic": "Orphan Root", "children": ["o-child"]},
+      {"id": "o-child", "topic": "Orphan Child"}
+    ],
+    "crossLinks": [
+      {"id": "l-internal", "source": "n-branch", "target": "n-leaf", "directed": true, "topic": "Internal Link"},
+      {"id": "l-external", "source": "n-branch", "target": "n-other", "directed": true, "topic": "External Link"}
+    ]
+  })");
+
+  const auto nodeLabelPoint = [](QGraphicsView *p_view, const QString &p_text) -> QPoint {
+    for (auto *item : p_view->scene()->items()) {
+      auto *label = dynamic_cast<QGraphicsTextItem *>(item);
+      if (label && label->isVisible() && label->toPlainText().endsWith(p_text)) {
+        return p_view->mapFromScene(label->sceneBoundingRect().center());
+      }
+    }
+    return QPoint(-100, -100);
+  };
+
+  for (bool readOnly : {false, true}) {
+    const auto name = readOnly ? QStringLiteral("copy-md-ro.mmm") : QStringLiteral("copy-md.mmm");
+    const auto buffer = openNote(name, content, readOnly);
+    QVERIFY(buffer.isValid());
+    MindMapEditor editor(*m_services, buffer);
+    QVERIFY(editor.loadContent(content));
+    auto *view = showEditor(editor);
+    QVERIFY(view);
+    QVERIFY(editor.focusNode(QStringLiteral("n-branch")));
+    QCoreApplication::processEvents();
+
+    const QPoint pt = nodeLabelPoint(view, QStringLiteral("Branch Topic"));
+    QVERIFY(view->viewport()->rect().contains(pt));
+    QApplication::clipboard()->clear();
+    bool foundAction = false;
+    QVERIFY(withContextMenu(view, pt, [&](QMenu *p_menu) {
+      for (auto *action : p_menu->actions()) {
+        if (action->objectName() == QStringLiteral("copyNodeTreeAsMarkdown")) {
+          foundAction = true;
+          action->trigger();
+          return;
+        }
+      }
+      p_menu->close();
+    }));
+    QVERIFY(foundAction);
+
+    const QString copied = QApplication::clipboard()->text();
+    QVERIFY2(copied.startsWith(QStringLiteral("# <a id=\"m3-node-")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("Branch Topic")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("## <a id=\"m3-node-")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("Leaf Topic")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("\\#plan")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("Branch note")), qPrintable(copied));
+    QVERIFY2(copied.contains(QStringLiteral("Internal Link")), qPrintable(copied));
+    QVERIFY2(!copied.contains(QStringLiteral("Root Topic")), qPrintable(copied));
+    QVERIFY2(!copied.contains(QStringLiteral("Other Sibling")), qPrintable(copied));
+    QVERIFY2(!copied.contains(QStringLiteral("External Link")), qPrintable(copied));
+  }
+
+  // Orphan subtree projection and pure static helper edge cases.
+  const QString orphanMd =
+      MindMapViewWindowController::subtreeToMarkdown(content, QStringLiteral("o-root"));
+  QVERIFY2(orphanMd.contains(QStringLiteral("Orphan Root")), qPrintable(orphanMd));
+  QVERIFY2(orphanMd.contains(QStringLiteral("## <a id=\"m3-node-")), qPrintable(orphanMd));
+  QVERIFY2(orphanMd.contains(QStringLiteral("Orphan Child")), qPrintable(orphanMd));
+  QVERIFY2(!orphanMd.contains(QStringLiteral("Root Topic")), qPrintable(orphanMd));
+
+  QVERIFY(MindMapViewWindowController::subtreeToMarkdown(QByteArray(), QStringLiteral("root"))
+              .isEmpty());
+  QVERIFY(MindMapViewWindowController::subtreeToMarkdown(content, QString()).isEmpty());
+  QVERIFY(
+      MindMapViewWindowController::subtreeToMarkdown(content, QStringLiteral("missing")).isEmpty());
+  QVERIFY(
+      MindMapViewWindowController::subtreeToMarkdown(QByteArrayLiteral("{bad"), QStringLiteral("r"))
+          .isEmpty());
+  QByteArray withNul = content;
+  withNul.append('\0');
+  QVERIFY(
+      MindMapViewWindowController::subtreeToMarkdown(withNul, QStringLiteral("root")).isEmpty());
+
+  // Verify VNote zh_CN catalog translates the new action label.
+  QTranslator vnoteTranslator;
+  QVERIFY(vnoteTranslator.load(QLocale(QStringLiteral("zh_CN")), QStringLiteral("vnote"),
+                               QStringLiteral("_"), QStringLiteral(VNOTE_TRANSLATIONS_DIR)));
+  QCOMPARE(vnoteTranslator.translate("vnotex::MindMapEditor", "Copy Tree as Markdown"),
+           QStringLiteral("将子树复制为 Markdown"));
 }
 
 } // namespace tests

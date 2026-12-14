@@ -489,31 +489,55 @@ void MindMapEditor::populateNodeContextMenu(const QString &p_nodeId, QMenu *p_me
   const auto generation = m_generation;
   const QString nodeId(p_nodeId);
   if (!guard || !menu || nodeId.isEmpty() || !m_contentLoaded || m_loading || !isVisible() ||
-      !isEnabled() || !canUseBuffer() || m_buffer.nodeId().isVirtual() ||
-      m_buffer.resolvedPath().isEmpty() || nodeJson(nodeId).isEmpty()) {
+      !isEnabled() || !canUseBuffer() || nodeJson(nodeId).isEmpty()) {
     return;
   }
-  auto *copyLink = new QAction(tr("Copy Link"), menu.data());
-  copyLink->setObjectName(QStringLiteral("copyNodeLink"));
-  connect(copyLink, &QAction::triggered, this, [guard, generation, nodeId] {
+  auto *paste = commandAction(QStringLiteral("paste"));
+  const bool insertBeforePaste = paste && menu->actions().contains(paste);
+  const auto insertAction = [&](QAction *p_action) {
+    if (insertBeforePaste) {
+      menu->insertAction(paste, p_action);
+    } else {
+      menu->addAction(p_action);
+    }
+  };
+
+  if (!m_buffer.nodeId().isVirtual() && !m_buffer.resolvedPath().isEmpty()) {
+    auto *copyLink = new QAction(tr("Copy Link"), menu.data());
+    copyLink->setObjectName(QStringLiteral("copyNodeLink"));
+    connect(copyLink, &QAction::triggered, this, [guard, generation, nodeId] {
+      if (!guard || generation != guard->m_generation || !guard->m_contentLoaded ||
+          guard->m_loading || !guard->isVisible() || !guard->isEnabled() ||
+          !guard->canUseBuffer() || guard->m_buffer.nodeId().isVirtual() ||
+          guard->nodeJson(nodeId).isEmpty()) {
+        return;
+      }
+      const QString link =
+          MindMapViewWindowController::composeNodeLink(guard->m_buffer.resolvedPath(), nodeId);
+      if (!link.isEmpty()) {
+        // The helper can pump events and delete the host. Keep link local and call it last.
+        ClipboardUtils::setLinkToClipboard(link);
+      }
+    });
+    insertAction(copyLink);
+  }
+
+  auto *copyTreeAsMarkdown = new QAction(tr("Copy Tree as Markdown"), menu.data());
+  copyTreeAsMarkdown->setObjectName(QStringLiteral("copyNodeTreeAsMarkdown"));
+  connect(copyTreeAsMarkdown, &QAction::triggered, this, [guard, generation, nodeId] {
     if (!guard || generation != guard->m_generation || !guard->m_contentLoaded ||
         guard->m_loading || !guard->isVisible() || !guard->isEnabled() || !guard->canUseBuffer() ||
-        guard->m_buffer.nodeId().isVirtual() || guard->nodeJson(nodeId).isEmpty()) {
+        guard->nodeJson(nodeId).isEmpty()) {
       return;
     }
-    const QString link =
-        MindMapViewWindowController::composeNodeLink(guard->m_buffer.resolvedPath(), nodeId);
-    if (!link.isEmpty()) {
-      // The helper can pump events and delete the host. Keep link local and call it last.
-      ClipboardUtils::setLinkToClipboard(link);
+    const QString markdown =
+        MindMapViewWindowController::subtreeToMarkdown(guard->toJson(), nodeId);
+    if (!markdown.isEmpty()) {
+      // The helper can pump events and delete the host. Keep markdown local and call it last.
+      ClipboardUtils::setTextToClipboard(markdown);
     }
   });
-  if (auto *paste = commandAction(QStringLiteral("paste"));
-      paste && menu->actions().contains(paste)) {
-    menu->insertAction(paste, copyLink);
-  } else {
-    menu->addAction(copyLink);
-  }
+  insertAction(copyTreeAsMarkdown);
 }
 
 void MindMapEditor::populateImageContextMenu(const QString &p_nodeId, QMenu *p_menu) {

@@ -6987,6 +6987,10 @@ Trust is remembered until you close this notebook.</source>
         <translation>リンクをコピー</translation>
     </message>
     <message>
+        <source>Copy Tree as Markdown</source>
+        <translation>ツリーを Markdown としてコピー</translation>
+    </message>
+    <message>
         <location line="+309"/>
         <source>The mind map has not been loaded.</source>
         <translation>マインドマップが読み込まれていません。</translation>

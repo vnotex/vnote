@@ -35,6 +35,7 @@ public:
                            QString *p_error);
   QString relativeLink(const QUrl &p_url) const;
   static QString composeNodeLink(const QString &p_resolvedNotePath, const QString &p_nodeId);
+  static QString subtreeToMarkdown(const QByteArray &p_documentJson, const QString &p_nodeId);
   void requestOpenLink(const QString &p_url,
                        const FileOpenSettings &p_settings = FileOpenSettings());
   // Opens a .txt plain-text buffer confined to this source's preview, following
