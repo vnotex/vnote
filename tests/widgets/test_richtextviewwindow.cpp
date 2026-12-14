@@ -310,6 +310,13 @@ void TestRichTextViewWindow::testToolBarOrderAndCheckedTaskList() {
   QVERIFY(buf.setContentRaw(QByteArray("<p>task item</p>")));
 
   RichTextViewWindow win(env.services, buf);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  QVERIFY(editor->isVisible());
+  QVERIFY(editor->width() > 100 && editor->height() > 100);
   auto *toolBar = win.findChild<QToolBar *>();
   QVERIFY(toolBar != nullptr);
   const QList<QAction *> actions = toolBar->actions();
