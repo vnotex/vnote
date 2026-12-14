@@ -33,12 +33,11 @@ set(VX_TS_FILES data/core/translations/vnote_zh_CN.ts
 # Generate .qm files from .ts files (lrelease)
 set_source_files_properties(${VX_TS_FILES} PROPERTIES
     OUTPUT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/translations")
-qt_add_translation(VX_QM_FILES ${VX_TS_FILES})
-add_custom_target(lrelease DEPENDS ${VX_QM_FILES})
+qt_add_translation(VX_GENERATED_QM_FILES ${VX_TS_FILES})
 
 # Pre-built .qm files shipped as-is. VTextEdit and m3 catalogs are committed in their
 # submodules; refresh their .ts files explicitly, then run lrelease and commit the .qm files.
-list(APPEND VX_QM_FILES
+set(VX_PREBUILT_QM_FILES
     ${CMAKE_CURRENT_LIST_DIR}/../libs/vtextedit/src/data/translations/vtextedit_ja.qm
     ${CMAKE_CURRENT_LIST_DIR}/../libs/vtextedit/src/data/translations/vtextedit_ko.qm
     ${CMAKE_CURRENT_LIST_DIR}/../libs/vtextedit/src/data/translations/vtextedit_zh_CN.qm
@@ -54,6 +53,24 @@ list(APPEND VX_QM_FILES
     ${CMAKE_CURRENT_LIST_DIR}/data/core/translations/qwebengine_ko.qm
     ${CMAKE_CURRENT_LIST_DIR}/data/core/translations/qwebengine_zh_CN.qm
 )
+
+set(VX_STAGED_PREBUILT_QM_FILES)
+foreach(qm_file IN LISTS VX_PREBUILT_QM_FILES)
+    get_filename_component(qm_name "${qm_file}" NAME)
+    set(staged_qm "${CMAKE_CURRENT_BINARY_DIR}/translations/${qm_name}")
+    add_custom_command(
+        OUTPUT "${staged_qm}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/translations"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${qm_file}" "${staged_qm}"
+        DEPENDS "${qm_file}"
+        COMMENT "Staging translation ${qm_name}"
+        VERBATIM
+    )
+    list(APPEND VX_STAGED_PREBUILT_QM_FILES "${staged_qm}")
+endforeach()
+
+set(VX_QM_FILES ${VX_GENERATED_QM_FILES} ${VX_PREBUILT_QM_FILES})
+add_custom_target(lrelease DEPENDS ${VX_GENERATED_QM_FILES} ${VX_STAGED_PREBUILT_QM_FILES})
 
 # Resources
 set(VX_RESOURCE_FILES data/core/core.qrc)
@@ -99,6 +116,27 @@ elseif(UNIX)
     set_property(TARGET vnote PROPERTY BUILD_RPATH_USE_ORIGIN TRUE)
 endif()
 add_dependencies(vnote vnote_typst_runtime)
+
+# Stage all translation catalogs next to the build-tree executable so local runs
+# match packaged builds (VNote, VTextEdit, m3, and Qt catalogs).
+add_custom_target(vnote_translations_runtime)
+add_dependencies(vnote_translations_runtime lrelease)
+if(APPLE)
+    add_custom_command(TARGET vnote_translations_runtime
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:vnote>/../Resources/translations"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${VX_QM_FILES} "$<TARGET_FILE_DIR:vnote>/../Resources/translations"
+        VERBATIM
+    )
+elseif(CMAKE_CONFIGURATION_TYPES)
+    add_custom_command(TARGET vnote_translations_runtime
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:vnote>/translations"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${VX_QM_FILES} "$<TARGET_FILE_DIR:vnote>/translations"
+        VERBATIM
+    )
+endif()
+add_dependencies(vnote vnote_translations_runtime)
 
 if(APPLE)
     # application.cpp hosts the native NSServices provider ("Create Note in

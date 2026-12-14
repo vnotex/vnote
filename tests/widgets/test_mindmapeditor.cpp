@@ -23,8 +23,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMimeData>
@@ -48,6 +50,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTranslator>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -622,6 +625,7 @@ private slots:
   void nodeNoteWidgetLifecycleAndProtection();
   void bareFragmentLinkNavigatesInSameMap();
   void nodeContextMenuCopyLink();
+  void testM3TranslationsLoaded();
 
 private:
   Buffer2 openNote(const QString &p_relativePath, const QByteArray &p_content,
@@ -3674,6 +3678,66 @@ void TestMindMapEditor::nodeContextMenuCopyLink() {
   const auto composed = MindMapViewWindowController::composeNodeLink(
       openNote(QStringLiteral("percent.mmm"), content).resolvedPath(), QStringLiteral("id%20#1"));
   QCOMPARE(QUrl(composed).fragment(QUrl::FullyDecoded), QStringLiteral("id%20#1"));
+}
+
+void TestMindMapEditor::testM3TranslationsLoaded() {
+  QTranslator m3Translator;
+  QVERIFY2(m3Translator.load(QLocale(QStringLiteral("zh_CN")), QStringLiteral("m3"),
+                             QStringLiteral("_"), QStringLiteral(VNOTE_TRANSLATIONS_DIR)),
+           "m3_zh_CN.qm must be staged in the build translations directory");
+  QVERIFY(QCoreApplication::installTranslator(&m3Translator));
+  const auto removeTranslator =
+      qScopeGuard([&]() { QCoreApplication::removeTranslator(&m3Translator); });
+
+  const QByteArray content(R"({
+    "schemaVersion": 1,
+    "rootId": "root",
+    "nodes": [
+      {"id": "root", "topic": "Root", "children": ["n1"]},
+      {"id": "n1", "topic": "Child Node"}
+    ],
+    "crossLinks": []
+  })");
+  const auto buffer = openNote(QStringLiteral("i18n.mmm"), content, false);
+  QVERIFY(buffer.isValid());
+  MindMapEditor editor(*m_services, buffer);
+  QVERIFY(editor.loadContent(content));
+  auto *view = showEditor(editor);
+  QVERIFY(view);
+  QVERIFY(editor.focusNode(QStringLiteral("n1")));
+  QCoreApplication::processEvents();
+
+  QPoint pt(-100, -100);
+  for (auto *item : view->scene()->items()) {
+    auto *label = dynamic_cast<QGraphicsTextItem *>(item);
+    if (label && label->isVisible() &&
+        label->toPlainText().endsWith(QStringLiteral("Child Node"))) {
+      pt = view->mapFromScene(label->sceneBoundingRect().center());
+      break;
+    }
+  }
+  QVERIFY(view->viewport()->rect().contains(pt));
+
+  QStringList menuTexts;
+  QVERIFY(withContextMenu(view, pt, [&](QMenu *p_menu) {
+    for (auto *action : p_menu->actions()) {
+      if (!action->isSeparator()) {
+        menuTexts.append(action->text());
+      }
+    }
+    p_menu->close();
+  }));
+  QVERIFY2(menuTexts.contains(QStringLiteral("添加子节点")), qPrintable(menuTexts.join(", ")));
+  QVERIFY2(menuTexts.contains(QStringLiteral("分离子树")), qPrintable(menuTexts.join(", ")));
+  QVERIFY2(menuTexts.contains(QStringLiteral("分支颜色")), qPrintable(menuTexts.join(", ")));
+  QVERIFY2(menuTexts.contains(QStringLiteral("全部展开")), qPrintable(menuTexts.join(", ")));
+
+  QStringList panelLabels;
+  for (auto *label : editor.findChildren<QLabel *>()) {
+    panelLabels.append(label->text());
+  }
+  QVERIFY2(panelLabels.contains(QStringLiteral("外观")), qPrintable(panelLabels.join(", ")));
+  QVERIFY2(panelLabels.contains(QStringLiteral("详细信息")), qPrintable(panelLabels.join(", ")));
 }
 
 } // namespace tests

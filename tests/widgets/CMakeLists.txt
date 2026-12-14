@@ -1809,6 +1809,10 @@ set_tests_properties(test_mindmapeditor PROPERTIES TIMEOUT 180)
 target_include_directories(test_mindmapeditor PRIVATE
   ${CMAKE_SOURCE_DIR}/src/gui
 )
+add_dependencies(test_mindmapeditor lrelease)
+target_compile_definitions(test_mindmapeditor PRIVATE
+  VNOTE_TRANSLATIONS_DIR="${CMAKE_BINARY_DIR}/src/translations"
+)
 
 # MathJax is optional in the app, but its shared-runtime isolation must be tested
 # against the real engine. Fetch only for tests; no test uses the network at runtime.
