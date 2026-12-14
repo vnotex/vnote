@@ -1883,6 +1883,56 @@ bool TodoViewWindowController::removeTask(const QString &p_itemId) {
   return commit(change);
 }
 
+bool TodoViewWindowController::duplicateTask(const QString &p_itemKey, QString *p_createdKey) {
+  if (p_createdKey) {
+    p_createdKey->clear();
+  }
+  if (!admit()) {
+    return false;
+  }
+  const TodoList *list = nullptr;
+  const auto *item = m_snapshot.findItem(p_itemKey, &list);
+  if (!item || !list) {
+    return reject(tr("The task no longer exists."));
+  }
+  Change change;
+  Change copied;
+  ensureHeader(change);
+  ensureListOwners(change, *list);
+  const auto title =
+      item->m_fields.m_title.trimmed().isEmpty() ? tr("Untitled task") : item->m_fields.m_title;
+  copied.m_edits.append(m_snapshot.titleEdit(*item, tr("%1 (copy)").arg(title)));
+  const auto id = newId();
+  auto properties = item->m_properties;
+  properties.insert(QStringLiteral("id"), id);
+  properties.insert(QStringLiteral("createdAt"),
+                    QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+  appendMetadata(copied, QStringLiteral("todo-item"), properties, item->m_metadataRange,
+                 item->m_metadataInsertion, item->m_continuationIndent);
+  for (auto &edit : copied.m_edits) {
+    edit.m_range.m_start -= item->m_range.m_start;
+    edit.m_range.m_end -= item->m_range.m_start;
+  }
+  if (!mergeEdits(copied.m_edits)) {
+    return reject(tr("Conflicting source edits were rejected."));
+  }
+  QString block;
+  QString error;
+  if (!TodoDocument::applyEdits(m_snapshot.text(item->m_range), copied.m_edits, &block, &error)) {
+    return reject(error);
+  }
+  const int position = item->m_range.m_end;
+  const auto createdKey = runtimeKey(id);
+  change.m_selectKey = createdKey;
+  change.m_edits.append(
+      m_snapshot.edit({position, position}, separatedBlock(m_snapshot.m_source, position, block)));
+  const bool duplicated = commit(change);
+  if (duplicated && p_createdKey) {
+    *p_createdKey = createdKey;
+  }
+  return duplicated;
+}
+
 bool TodoViewWindowController::moveTask(const QString &p_itemId, const QString &p_listId,
                                         const QString &p_beforeItemId) {
   if (!admit()) {

@@ -893,6 +893,7 @@ private slots:
   void taskMenuNavigationRejectsStaleOwner_data();
   void taskMenuNavigationRejectsStaleOwner();
   void taskMenuGesturesRejectStaleOwner();
+  void taskMenuDuplicate();
   void taskMenuAndListShortcuts();
   void taskShortcutsStayScoped();
   void nativeListActions();
@@ -3230,7 +3231,8 @@ void TestTodoViewWindow::taskMenuMoveOwnershipAndAdmission() {
   for (const char *name :
        {"todoToggleMyDayAction", "todoToggleImportantAction", "todoToggleCompletedAction",
         "todoDueTodayAction", "todoDueTomorrowAction", "todoDueNextWeekAction",
-        "todoPickDueDateAction", "todoMoveTaskAction", "todoDeleteTaskAction"}) {
+        "todoPickDueDateAction", "todoMoveTaskAction", "todoDuplicateTaskAction",
+        "todoDeleteTaskAction"}) {
     auto *action = control<QAction>(menu, name);
     QVERIFY(action && !action->isEnabled());
   }
@@ -3330,7 +3332,7 @@ void TestTodoViewWindow::taskMenuGoToList() {
                                 QStringLiteral("Due Today"), QStringLiteral("Due Tomorrow"),
                                 QStringLiteral("Due Next Week"), QStringLiteral("Pick a Date"),
                                 QStringLiteral("Go to List"), QStringLiteral("Move Task to..."),
-                                QStringLiteral("Delete Task")}));
+                                QStringLiteral("Duplicate"), QStringLiteral("Delete Task")}));
   const auto actions = menu->actions();
   QCOMPARE(actions.at(actions.indexOf(goToList) + 1), control<QAction>(menu, "todoMoveTaskAction"));
   if (completed)
@@ -3441,7 +3443,8 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
   for (const char *name :
        {"todoToggleMyDayAction", "todoToggleImportantAction", "todoToggleCompletedAction",
         "todoDueTodayAction", "todoDueTomorrowAction", "todoDueNextWeekAction",
-        "todoPickDueDateAction", "todoMoveTaskAction", "todoDeleteTaskAction"}) {
+        "todoPickDueDateAction", "todoMoveTaskAction", "todoDuplicateTaskAction",
+        "todoDeleteTaskAction"}) {
     for (int change = 0; change < 5; ++change) {
       qInfo() << "Stale task menu gesture:" << name << "transition:" << change;
       QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
@@ -3528,6 +3531,42 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
       QVERIFY(!window->isModified());
     }
   }
+}
+
+void TestTodoViewWindow::taskMenuDuplicate() {
+  createArea();
+  const QByteArray source =
+      "<!-- todo: {\"version\":1} -->\n\n"
+      "## Work\n<!-- todo-list: {\"id\":\"work\"} -->\n\n"
+      "- [ ] Alpha\n"
+      "  <!-- todo-item: {\"id\":\"alpha\",\"important\":true,\"tags\":[\"tag1\"]} -->\n\n"
+      "  > Alpha note\n\n"
+      "  - [x] Step one\n"
+      "  - [ ] Step two\n\n"
+      "- [ ] Beta\n  <!-- todo-item: {\"id\":\"beta\"} -->\n";
+  QVERIFY(openNote(QStringLiteral("task-menu-duplicate.todo"), source).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  auto *controller = window->getController();
+  auto *tasks = control<QListView>(window, "todoTasks");
+  QVERIFY(tasks);
+
+  QVERIFY(chooseTaskMenu(window, QStringLiteral("id:alpha"), "todoDuplicateTaskAction"));
+  const auto *work = controller->getDocument().findList(QStringLiteral("id:work"));
+  QVERIFY(work && work->m_items.size() == 3);
+  const auto &copy = work->m_items.at(1);
+  QCOMPARE(copy.m_fields.m_title, QStringLiteral("Alpha (copy)"));
+  QVERIFY(copy.m_fields.m_important);
+  QCOMPARE(copy.m_fields.m_tags, QStringList({QStringLiteral("tag1")}));
+  QCOMPARE(copy.m_fields.m_note, QStringLiteral("Alpha note"));
+  QCOMPARE(copy.m_steps.size(), 2);
+  QCOMPARE(controller->getSelectedItemKey(), copy.m_key);
+  QCOMPARE(tasks->currentIndex().data(TodoTaskModel::IdRole).toString(), copy.m_key);
+  QVERIFY(tasks->hasFocus());
+  QVERIFY(window->isModified());
+
+  window->undo();
+  QCOMPARE(window->getLatestContent().toUtf8(), source);
 }
 
 void TestTodoViewWindow::taskMenuAndListShortcuts() {

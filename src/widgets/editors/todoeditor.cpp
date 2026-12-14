@@ -2851,6 +2851,18 @@ void TodoEditor::duplicateList(const QString &p_key) {
   }
 }
 
+void TodoEditor::duplicateTask(const QString &p_key) {
+  const QPointer<TodoEditor> self(this);
+  const QPointer<TodoViewWindowController> controller(m_controller);
+  QString createdKey;
+  if (command([controller, p_key, &createdKey]() {
+        return controller->duplicateTask(p_key, &createdKey);
+      }) &&
+      self && m_controller == controller) {
+    focusTasks(true);
+  }
+}
+
 void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPosition) {
   const auto *list = m_controller ? m_controller->getDocument().findList(p_key) : nullptr;
   const auto *group = list ? m_controller->getDocument().groupForList(*list) : nullptr;
@@ -3252,6 +3264,8 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
     action->setData(key);
   }
   destinations->menuAction()->setEnabled(canMutate() && !destinations->isEmpty());
+  add(menu, icon(QStringLiteral("copy_path.svg")), tr("Duplicate"), "todoDuplicateTaskAction",
+      [this, p_key]() { duplicateTask(p_key); });
   menu->addSeparator();
   const auto deleteIcon = IconUtils::fetchIcon(
       theme->getIconFile(QStringLiteral("delete.svg")),

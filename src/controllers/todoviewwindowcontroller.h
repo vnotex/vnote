@@ -81,6 +81,7 @@ public:
   // Preserve the offered intent; additions use the execution day's local date.
   bool setTaskInMyDay(const QString &p_itemId, bool p_inMyDay);
   bool removeTask(const QString &p_itemId);
+  bool duplicateTask(const QString &p_itemKey, QString *p_createdKey = nullptr);
   bool moveTask(const QString &p_itemId, const QString &p_listId, const QString &p_beforeItemId);
   bool addStep(const QString &p_itemId, const QString &p_title);
   bool updateStep(const QString &p_itemId, int p_index, const QString &p_title, bool p_checked);

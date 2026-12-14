@@ -134,6 +134,9 @@ private slots:
   void duplicatePreservesOwnedData();
   void duplicateIdlessOwnersAndEof();
   void groupAndDuplicateAdmission();
+  void duplicateTaskPreservesOwnedData();
+  void duplicateTaskIdlessEmptyAndEof();
+  void duplicateTaskAdmission();
   void listModelDrops();
   void listModelDropAdmission();
   void listModelSourceIdentityDrops();
@@ -1503,6 +1506,175 @@ void TestTodoViewWindowController::groupAndDuplicateAdmission() {
   QVERIFY(!m_controller->duplicateList(key("list"), &created));
   QVERIFY(created.isEmpty());
   QVERIFY(!m_controller->ungroupLists(key("g")));
+  QVERIFY(!m_document->isUndoAvailable());
+}
+
+void TestTodoViewWindowController::duplicateTaskPreservesOwnedData() {
+  const auto source = groupedHeader() + QString::fromUtf8(R"TODO(## Work
+<!-- todo-list: {"id":"work"} -->
+
+- [x] Ship [v1]
+  <!-- todo-item: {"id":"first","createdAt":"2025-01-01T00:00:00.000Z","completedAt":"2025-01-02T00:00:00.000Z","important":true,"due":"2026-11-11","myDay":"2026-11-12","tags":["Work","release"],"extra":{"k":3}} -->
+
+  <!-- task comment -->
+
+  > Note line 1
+  > Note line 2
+
+  - [x] Done step
+  - [ ] Pending step
+
+- [ ] Sibling
+  <!-- todo-item: {"id":"sibling"} -->
+)TODO");
+  QVERIFY(load(source));
+  const auto original = item("first");
+  const auto originalBody = m_controller->getDocument().text(original.m_range);
+  const auto siblingBody = m_controller->getDocument().text(item("sibling").m_range);
+  m_controller->setView(TodoViewKind::List, key("work"));
+  m_controller->setCompletedExpanded(true);
+  m_controller->setSelectedItemKey(original.m_key);
+  QSignalSpy changed(m_controller.get(), &TodoViewWindowController::documentChanged);
+  QString created = QStringLiteral("old-output");
+  const auto beforeDuplication = QDateTime::currentDateTimeUtc();
+  QVERIFY(m_controller->duplicateTask(original.m_key, &created));
+  const auto afterDuplication = QDateTime::currentDateTimeUtc();
+  QCOMPARE(changed.count(), 1);
+  const auto &after = m_controller->getDocument();
+  const auto *work = after.findList(key("work"));
+  QVERIFY(work && work->m_items.size() == 3);
+  QCOMPARE(work->m_items.at(0).m_key, original.m_key);
+  QCOMPARE(work->m_items.at(1).m_key, created);
+  QCOMPARE(work->m_items.at(2).m_key, key("sibling"));
+  const auto *copy = after.findItem(created);
+  QVERIFY(copy && !copy->m_id.isEmpty() && copy->m_id != original.m_id);
+  QCOMPARE(copy->m_listKey, original.m_listKey);
+  QCOMPARE(copy->m_fields.m_title, QStringLiteral("Ship [v1] (copy)"));
+  QCOMPARE(copy->m_fields.m_checked, original.m_fields.m_checked);
+  QCOMPARE(copy->m_fields.m_important, original.m_fields.m_important);
+  QCOMPARE(copy->m_fields.m_due, original.m_fields.m_due);
+  QCOMPARE(copy->m_fields.m_myDay, original.m_fields.m_myDay);
+  QCOMPARE(copy->m_fields.m_tags, original.m_fields.m_tags);
+  QCOMPARE(copy->m_fields.m_note, original.m_fields.m_note);
+  QCOMPARE(stepTitles(*copy), stepTitles(original));
+  for (int i = 0; i < original.m_steps.size(); ++i) {
+    QCOMPARE(copy->m_steps.at(i).m_checked, original.m_steps.at(i).m_checked);
+  }
+  QVERIFY(copy->m_createdAt.isValid());
+  QVERIFY(copy->m_createdAt >= beforeDuplication && copy->m_createdAt <= afterDuplication);
+  QVERIFY(copy->m_createdAt != original.m_createdAt);
+  QCOMPARE(copy->m_properties.value(QStringLiteral("createdAt")).toString(),
+           copy->m_createdAt.toUTC().toString(Qt::ISODateWithMs));
+  auto actualProps = copy->m_properties;
+  actualProps.remove(QStringLiteral("id"));
+  actualProps.remove(QStringLiteral("createdAt"));
+  auto expectedProps = original.m_properties;
+  expectedProps.remove(QStringLiteral("id"));
+  expectedProps.remove(QStringLiteral("createdAt"));
+  QCOMPARE(actualProps, expectedProps);
+  QCOMPARE(after.text(item("first").m_range), originalBody);
+  QCOMPARE(after.text(item("sibling").m_range), siblingBody);
+  QCOMPARE(m_document->toPlainText().count(QStringLiteral("task comment")), 2);
+  QCOMPARE(m_controller->getSelectedItemKey(), created);
+
+  const auto result = m_document->toPlainText();
+  auto fields = copy->m_fields;
+  fields.m_title = QStringLiteral("Independent");
+  QVERIFY(m_controller->updateTask(created, fields));
+  QCOMPARE(item("first").m_fields.m_title, QStringLiteral("Ship [v1]"));
+  QCOMPARE(m_controller->getDocument().findItem(created)->m_fields.m_title, fields.m_title);
+  m_document->undo();
+  QCOMPARE(m_document->toPlainText(), result);
+  m_document->undo();
+  QCOMPARE(m_document->toPlainText(), source);
+  QVERIFY(!m_document->isUndoAvailable());
+  m_document->redo();
+  QCOMPARE(m_document->toPlainText(), result);
+  QVERIFY(m_controller->getDocument().findItem(created));
+}
+
+void TestTodoViewWindowController::duplicateTaskIdlessEmptyAndEof() {
+  for (const auto &source :
+       {QStringLiteral("## List\n\n- [ ]"), QStringLiteral("## List\n\n- [ ] Only task"),
+        QStringLiteral("## List\n\n- [x] With extra\n"
+                       "  <!-- todo-item: {\"extra\":17} -->")}) {
+    QVERIFY(load(source));
+    const auto original = m_controller->getDocument().m_lists.first().m_items.first();
+    const auto originalBody = m_controller->getDocument().text(original.m_range);
+    m_controller->setView(TodoViewKind::List, m_controller->getDocument().m_lists.first().m_key);
+    m_controller->setCompletedExpanded(true);
+    m_controller->setSelectedItemKey(original.m_key);
+    QString created;
+    const auto beforeDuplication = QDateTime::currentDateTimeUtc();
+    QVERIFY(m_controller->duplicateTask(original.m_key, &created));
+    const auto afterDuplication = QDateTime::currentDateTimeUtc();
+    const auto &after = m_controller->getDocument();
+    QVERIFY(after.isValid());
+    QCOMPARE(after.m_lists.size(), 1);
+    QCOMPARE(after.m_lists.first().m_items.size(), 2);
+    const auto &retained = after.m_lists.first().m_items.first();
+    const auto *copy = after.findItem(created);
+    QVERIFY(copy && !copy->m_id.isEmpty());
+    QCOMPARE(copy->m_titleRange.isValid(), true);
+    QCOMPARE(copy->m_fields.m_title,
+             (original.m_fields.m_title.isEmpty() ? QStringLiteral("Untitled task")
+                                                  : original.m_fields.m_title) +
+                 QStringLiteral(" (copy)"));
+    QVERIFY(retained.m_id.isEmpty());
+    QCOMPARE(retained.m_properties, original.m_properties);
+    QCOMPARE(after.text(retained.m_range).trimmed(), originalBody.trimmed());
+    QVERIFY(copy->m_createdAt.isValid());
+    QVERIFY(copy->m_createdAt >= beforeDuplication && copy->m_createdAt <= afterDuplication);
+    QCOMPARE(copy->m_fields.m_checked, retained.m_fields.m_checked);
+    QCOMPARE(copy->m_properties.value(QStringLiteral("extra")),
+             retained.m_properties.value(QStringLiteral("extra")));
+    QCOMPARE(m_controller->getSelectedItemKey(), created);
+    const auto result = m_document->toPlainText();
+    m_document->undo();
+    QCOMPARE(m_document->toPlainText(), source);
+    QVERIFY(!m_document->isUndoAvailable());
+    m_document->redo();
+    QCOMPARE(m_document->toPlainText(), result);
+  }
+}
+
+void TestTodoViewWindowController::duplicateTaskAdmission() {
+  const auto source =
+      header() + QStringLiteral("# Work\n<!-- todo-group: {\"id\":\"g\"} -->\n\n"
+                                "## List\n<!-- todo-list: {\"id\":\"list\"} -->\n\n"
+                                "- [ ] Task\n  <!-- todo-item: {\"id\":\"task\"} -->");
+  for (const bool readOnly : {false, true}) {
+    QVERIFY(load(source, readOnly));
+    if (!readOnly) {
+      m_controller->setEditable(false);
+    }
+    QString created = QStringLiteral("must-clear");
+    QVERIFY(!m_controller->duplicateTask(key("task"), &created));
+    QVERIFY(created.isEmpty());
+    QCOMPARE(m_document->toPlainText(), source);
+    QVERIFY(!m_document->isUndoAvailable());
+  }
+  QVERIFY(load(source));
+  QString created = QStringLiteral("must-clear");
+  QVERIFY(!m_controller->duplicateTask(key("missing"), &created));
+  QVERIFY(created.isEmpty());
+  m_controller->setSourceRefreshEnabled(false);
+  QTextCursor cursor(m_document.get());
+  cursor.movePosition(QTextCursor::End);
+  cursor.insertText(QStringLiteral(" changed"));
+  const auto changed = m_document->toPlainText();
+  created = QStringLiteral("must-clear");
+  QVERIFY(!m_controller->duplicateTask(key("task"), &created));
+  QVERIFY(created.isEmpty());
+  QCOMPARE(m_document->toPlainText(), changed);
+  m_document->undo();
+  QCOMPARE(m_document->toPlainText(), source);
+  QVERIFY(!m_document->isUndoAvailable());
+  QVERIFY(load(source + QStringLiteral("\n\nUnsupported paragraph")));
+  QVERIFY(!m_controller->getDocument().isValid());
+  created = QStringLiteral("must-clear");
+  QVERIFY(!m_controller->duplicateTask(key("task"), &created));
+  QVERIFY(created.isEmpty());
   QVERIFY(!m_document->isUndoAvailable());
 }
 
