@@ -160,13 +160,13 @@
       "source": "First[^x], again[^x], inline^[body].\n\n[^x]: note\n",
       "contains": [
         "href=\"#fn1\"",
-        "id=\"fnref1:1\"",
-        "[1:1]",
-        "href=\"#fnref1:1\"",
+        "id=\"fnref1:1\">[1]</a>",
+        "href=\"#fnref1:1\" class=\"footnote-backref\">\u21a9\ufe0e<sup>2</sup></a>",
         "id=\"fn2\""
       ],
       "excludes": [
-        "[^x]"
+        "[^x]",
+        "[1:1]"
       ]
     },
     {
