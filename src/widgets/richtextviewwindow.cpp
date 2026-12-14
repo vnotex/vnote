@@ -9,14 +9,18 @@
 #include <QPointer>
 #include <QPrinter>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
+#include <QTextBlock>
 #include <QTextDocument>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUrl>
 
 #include <stdexcept>
 
+#include <vtextedit/textblockdata.h>
 #include <vtextedit/vtextedit.h>
 
 #include <controllers/richtextviewwindowcontroller.h>
@@ -38,6 +42,8 @@
 #include "dialogs/tableinsertdialog.h"
 #include "editors/editorstatusbarbinder.h"
 #include "editors/richtexteditor.h"
+#include "outlinepopup.h"
+#include "outlineprovider.h"
 #include "presentationtoolbareffect.h"
 #include "propertydefs.h"
 #include "tableinsertpopup.h"
@@ -83,6 +89,8 @@ void RichTextViewWindow::setupUI() {
   const auto def = m_statusBinder->buildRichTextDef(m_editor);
   setStatusBarDef(def);
   m_statusBinder->attachRichText(m_editor, statusBar());
+
+  setupOutlineProvider();
 
   setupToolBar();
 
@@ -212,6 +220,15 @@ void RichTextViewWindow::setupToolBar() {
   syncToolBarState();
 }
 
+void RichTextViewWindow::addAdditionalRightToolBarActions(QToolBar *p_toolBar) {
+  auto *action = addAction(p_toolBar, ViewWindowToolBarHelper2::Outline);
+  if (auto *button = qobject_cast<QToolButton *>(p_toolBar->widgetForAction(action))) {
+    if (auto *popup = qobject_cast<OutlinePopup *>(button->menu())) {
+      popup->setOutlineProvider(m_outlineProvider);
+    }
+  }
+}
+
 void RichTextViewWindow::addAdditionalViewToolBarActions(QToolBar *p_toolBar) {
   const auto iconName = QStringLiteral("presentation_editor.svg");
   m_presentationAction = p_toolBar->addAction(
@@ -262,6 +279,15 @@ void RichTextViewWindow::connectEditorSignals() {
     }
   });
 
+  connect(m_editor->document(), &QTextDocument::contentsChanged, this, [this]() {
+    if (m_sourceAvailable && m_outlineTimer) {
+      m_outlineTimer->start();
+    }
+  });
+
+  connect(m_editor->getTextEdit(), &QTextEdit::cursorPositionChanged, this,
+          &RichTextViewWindow::updateCurrentOutlineHeading);
+
   connect(m_editor, &vte::VRichTextEditor::formatStateChanged, this,
           &RichTextViewWindow::syncToolBarState);
   connect(m_editor, &vte::VRichTextEditor::linkActivated, this,
@@ -306,6 +332,10 @@ void RichTextViewWindow::syncEditorFromBuffer() {
   m_lastKnownRevision = state.revision;
   m_propagateEditorToBuffer = old;
   syncToolBarState();
+  if (m_outlineTimer) {
+    m_outlineTimer->stop();
+  }
+  updateOutline();
 }
 
 void RichTextViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
@@ -538,6 +568,158 @@ QString RichTextViewWindow::getLatestContent() const {
   return QString::fromUtf8(getBuffer().getContentRaw());
 }
 
+QSharedPointer<OutlineProvider> RichTextViewWindow::getOutlineProvider() const {
+  return m_outlineProvider;
+}
+
+bool RichTextViewWindow::activateOutlineHeading(int p_index) {
+  return navigateToOutlineHeading(p_index, false);
+}
+
+void RichTextViewWindow::setupOutlineProvider() {
+  m_outlineProvider = QSharedPointer<OutlineProvider>::create();
+  m_outlineProvider->setOutline(QSharedPointer<Outline>::create());
+  m_outlineProvider->setAutoSectionNumberAllowed(false);
+  connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this,
+          [this](int p_idx) { navigateToOutlineHeading(p_idx, true); });
+
+  m_outlineTimer = new QTimer(this);
+  m_outlineTimer->setSingleShot(true);
+  m_outlineTimer->setInterval(250);
+  connect(m_outlineTimer, &QTimer::timeout, this, &RichTextViewWindow::updateOutline);
+}
+
+void RichTextViewWindow::clearOutlineAnchors() {
+  if (!m_editor || !m_editor->document() || m_outlineHeadings.isEmpty()) {
+    return;
+  }
+  QSet<quint64> staleIds;
+  staleIds.reserve(m_outlineHeadings.size());
+  for (const auto &h : m_outlineHeadings) {
+    if (h.anchorId != 0) {
+      staleIds.insert(h.anchorId);
+    }
+  }
+  if (staleIds.isEmpty()) {
+    return;
+  }
+  // Single O(blocks) pass removes all stale outline anchor IDs even when
+  // paragraph insertions/deletions shifted every heading's block number.
+  auto *doc = m_editor->document();
+  for (QTextBlock cur = doc->firstBlock(); cur.isValid() && !staleIds.isEmpty(); cur = cur.next()) {
+    if (auto *data = static_cast<vte::TextBlockData *>(cur.userData())) {
+      const auto &ids = data->floatingAnchorIds();
+      for (int i = ids.size() - 1; i >= 0; --i) {
+        const quint64 id = ids.at(i);
+        if (staleIds.remove(id)) {
+          data->removeFloatingAnchorId(id);
+        }
+      }
+    }
+  }
+}
+
+void RichTextViewWindow::updateOutline() {
+  if (!m_outlineProvider) {
+    return;
+  }
+  clearOutlineAnchors();
+  if (!m_sourceAvailable || !m_editor) {
+    m_outlineHeadings.clear();
+    const auto current = m_outlineProvider->getOutline();
+    if (!current || !current->isEmpty()) {
+      m_outlineProvider->setOutline(QSharedPointer<Outline>::create());
+    }
+    m_outlineProvider->setCurrentHeadingIndex(-1);
+    return;
+  }
+
+  m_outlineHeadings = RichTextViewWindowController::extractOutlineHeadings(m_editor->document(),
+                                                                           &m_nextOutlineAnchorId);
+  auto outline = QSharedPointer<Outline>::create();
+  outline->m_maxLevel = 6;
+  outline->m_hasSectionNumber = false;
+  outline->m_reorderSupported = false;
+  outline->m_headings.reserve(m_outlineHeadings.size());
+  for (const auto &h : m_outlineHeadings) {
+    outline->m_headings.append(Outline::Heading(h.name, h.level));
+  }
+  // Only republish when the displayed outline actually changed so ordinary
+  // body edits do not reset OutlineModel or collapse user-expanded tree nodes.
+  const auto current = m_outlineProvider->getOutline();
+  if (!current || !(*current == *outline)) {
+    m_outlineProvider->setOutline(outline);
+  }
+  updateCurrentOutlineHeading();
+}
+
+void RichTextViewWindow::updateCurrentOutlineHeading() {
+  if (!m_outlineProvider) {
+    return;
+  }
+  const int idx = (m_sourceAvailable && m_editor)
+                      ? RichTextViewWindowController::findCurrentHeadingIndex(
+                            m_outlineHeadings, m_editor->getTextEdit()->textCursor().blockNumber())
+                      : -1;
+  m_outlineProvider->setCurrentHeadingIndex(idx);
+}
+
+bool RichTextViewWindow::navigateToOutlineHeading(int p_index, bool p_focus) {
+  if (!m_sourceAvailable || !isEnabled() || !m_editor || p_index < 0 ||
+      p_index >= m_outlineHeadings.size()) {
+    return false;
+  }
+
+  const quint64 targetAnchorId = m_outlineHeadings.at(p_index).anchorId;
+  int resolvedIndex = p_index;
+
+  if (m_outlineTimer && m_outlineTimer->isActive()) {
+    m_outlineTimer->stop();
+    // Locate the surviving block carrying targetAnchorId BEFORE updateOutline()
+    // clears and reassigns anchor IDs. If the heading block was deleted, Qt
+    // destroyed its TextBlockData so no block will carry targetAnchorId.
+    int survivingBlockNum = -1;
+    if (targetAnchorId != 0) {
+      for (QTextBlock cur = m_editor->document()->firstBlock(); cur.isValid(); cur = cur.next()) {
+        if (auto *data = static_cast<vte::TextBlockData *>(cur.userData());
+            data && data->hasFloatingAnchorId(targetAnchorId)) {
+          survivingBlockNum = cur.blockNumber();
+          break;
+        }
+      }
+    }
+    updateOutline();
+    resolvedIndex = -1;
+    if (survivingBlockNum >= 0) {
+      for (int i = 0; i < m_outlineHeadings.size(); ++i) {
+        if (m_outlineHeadings.at(i).blockNumber == survivingBlockNum) {
+          resolvedIndex = i;
+          break;
+        }
+      }
+    }
+    if (resolvedIndex < 0) {
+      return false;
+    }
+  }
+
+  if (resolvedIndex < 0 || resolvedIndex >= m_outlineHeadings.size()) {
+    return false;
+  }
+  const int blockNumber = m_outlineHeadings.at(resolvedIndex).blockNumber;
+  if (blockNumber < 0 || blockNumber >= m_editor->document()->blockCount()) {
+    return false;
+  }
+
+  m_editor->scrollToLine(blockNumber, true);
+  if (p_focus) {
+    m_editor->getTextEdit()->setFocus();
+  }
+  if (m_outlineProvider) {
+    m_outlineProvider->setCurrentHeadingIndex(resolvedIndex);
+  }
+  return true;
+}
 void RichTextViewWindow::setModified(bool p_modified) {
   if (m_editor) {
     m_editor->setModified(p_modified);

@@ -29,6 +29,8 @@
 #include <vxcore/vxcore.h>
 #include <widgets/editors/richtexteditor.h>
 #include <widgets/editors/statusbar.h>
+#include <widgets/outlinepopup.h>
+#include <widgets/outlineprovider.h>
 #include <widgets/propertydefs.h>
 #include <widgets/richtextviewwindow.h>
 
@@ -46,6 +48,7 @@ private slots:
   void testToolBarOrderAndCheckedTaskList();
   void testKeystrokesAndFormattingMarkWindowModified();
   void testRichTextConfigAppliesOnLoadRefreshAndThemeChange();
+  void testOutlineProviderNavigationDebounceAndReset();
 };
 
 struct TestEnv {
@@ -464,6 +467,176 @@ void TestRichTextViewWindow::testRichTextConfigAppliesOnLoadRefreshAndThemeChang
   win.handleEditorConfigChange();
   QVERIFY(editor->document()->isUndoAvailable());
   QCOMPARE(editor->getTextEdit()->wordWrapMode(), QTextOption::WrapAnywhere);
+}
+
+void TestRichTextViewWindow::testOutlineProviderNavigationDebounceAndReset() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString noteA = QStringLiteral("outline_a.vhtml");
+  const QString noteB = QStringLiteral("outline_b.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), noteA).isEmpty());
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), noteB).isEmpty());
+  Buffer2 bufA = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, noteA});
+  Buffer2 bufB = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, noteB});
+  QVERIFY(bufA.isValid() && bufB.isValid());
+  QVERIFY(bufA.setContentRaw(QByteArray("<p>intro</p>"
+                                        "<h1>Alpha</h1>"
+                                        "<p>body 1</p>"
+                                        "<h2>Beta</h2>"
+                                        "<p>body 2</p>"
+                                        "<h3>Gamma</h3>")));
+  QVERIFY(bufA.save());
+  QVERIFY(bufB.setContentRaw(QByteArray("<p>no headings here</p>")));
+  QVERIFY(bufB.save());
+
+  RichTextViewWindow win(env.services, bufA);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto provider = win.getOutlineProvider();
+  QVERIFY(provider != nullptr);
+  QVERIFY(!provider->getAutoSectionNumberAllowed());
+  QVERIFY(provider->getOutline() != nullptr);
+  QCOMPARE(provider->getOutline()->m_headings.size(), 3);
+  QCOMPARE(provider->getOutline()->m_headings[0].m_name, QStringLiteral("Alpha"));
+  QCOMPARE(provider->getOutline()->m_headings[0].m_level, 1);
+  QCOMPARE(provider->getOutline()->m_headings[1].m_name, QStringLiteral("Beta"));
+  QCOMPARE(provider->getOutline()->m_headings[1].m_level, 2);
+  QCOMPARE(provider->getOutline()->m_headings[2].m_name, QStringLiteral("Gamma"));
+  QCOMPARE(provider->getOutline()->m_headings[2].m_level, 3);
+
+  // Toolbar exposes Outline button with OutlinePopup wired.
+  auto *toolBar = win.findChild<QToolBar *>();
+  QVERIFY(toolBar != nullptr);
+  QAction *outlineAct = nullptr;
+  for (QAction *act : toolBar->actions()) {
+    if (act->property("iconName").toString() == QStringLiteral("outline_editor.svg")) {
+      outlineAct = act;
+      break;
+    }
+  }
+  QVERIFY(outlineAct != nullptr);
+  auto *outlineBtn = qobject_cast<QToolButton *>(toolBar->widgetForAction(outlineAct));
+  QVERIFY(outlineBtn != nullptr);
+  QVERIFY(qobject_cast<OutlinePopup *>(outlineBtn->menu()) != nullptr);
+
+  // activateOutlineHeading navigates to Gamma (block 5) and updates current heading index.
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  QVERIFY(win.activateOutlineHeading(2));
+  QCOMPARE(editor->getTextEdit()->textCursor().blockNumber(), 5);
+  QCOMPARE(provider->getCurrentHeadingIndex(), 2);
+  QVERIFY(!win.activateOutlineHeading(-1));
+  QVERIFY(!win.activateOutlineHeading(99));
+
+  // Cursor movement updates current heading index.
+  editor->getTextEdit()->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(2)));
+  QCOMPARE(provider->getCurrentHeadingIndex(), 0);
+  editor->getTextEdit()->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(0)));
+  QCOMPARE(provider->getCurrentHeadingIndex(), -1);
+
+  // Pending-debounce identity preservation: demote Alpha (index 0) while debounce is pending,
+  // then activate displayed Beta (old index 1) -> must navigate to Beta (block 3), NOT Gamma!
+  {
+    editor->getTextEdit()->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(1)));
+    editor->setHeadingLevel(0); // Demotes Alpha -> starts 250ms debounce timer.
+    QVERIFY(win.activateOutlineHeading(1));
+    QCOMPARE(editor->getTextEdit()->textCursor().blockNumber(), 3);
+    QCOMPARE(provider->getOutline()->m_headings.size(), 2);
+    QCOMPARE(provider->getOutline()->m_headings[0].m_name, QStringLiteral("Beta"));
+    QCOMPARE(provider->getCurrentHeadingIndex(), 0);
+  }
+
+  // Pending-debounce target deletion: demote Beta (index 0) while debounce is pending,
+  // then activate displayed Beta (index 0) -> must return false, NOT jump to Gamma.
+  {
+    editor->getTextEdit()->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(3)));
+    editor->setHeadingLevel(0); // Demotes Beta -> starts debounce timer.
+    QVERIFY(!win.activateOutlineHeading(0));
+    QCOMPARE(provider->getOutline()->m_headings.size(), 1);
+    QCOMPARE(provider->getOutline()->m_headings[0].m_name, QStringLiteral("Gamma"));
+  }
+
+  // Live format-only heading toggle (paragraph -> H2) updates outline after debounce.
+  {
+    editor->getTextEdit()->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(0)));
+    editor->setHeadingLevel(2);
+    QTRY_COMPARE(provider->getOutline()->m_headings.size(), 2);
+    QCOMPARE(provider->getOutline()->m_headings[0].m_name, QStringLiteral("intro"));
+    QCOMPARE(provider->getOutline()->m_headings[0].m_level, 2);
+  }
+
+  // Converting a heading to a code block removes it from the outline.
+  {
+    editor->getTextEdit()->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(0)));
+    editor->toggleCodeBlock(QStringLiteral("cpp"));
+    QTRY_COMPARE(provider->getOutline()->m_headings.size(), 1);
+    QCOMPARE(provider->getOutline()->m_headings[0].m_name, QStringLiteral("Gamma"));
+  }
+
+  // Ordinary body-only edit must NOT emit outlineChanged (preserves tree expansion).
+  {
+    QSignalSpy outlineChangedSpy(provider.data(), &OutlineProvider::outlineChanged);
+    QTextCursor bodyCur(editor->document()->findBlockByNumber(2));
+    bodyCur.movePosition(QTextCursor::EndOfBlock);
+    bodyCur.insertText(QStringLiteral(" extra body text"));
+    QTest::qWait(350);
+    QCOMPARE(outlineChangedSpy.count(), 0);
+  }
+
+  // Actual deletion of a heading block immediately before another heading (including
+  // paragraph separator) while debounce is pending must NOT jump to the next heading.
+  {
+    editor->setHtml(QStringLiteral("<h1>One</h1><h2>Two</h2><h3>Three</h3>"));
+    QTRY_COMPARE(provider->getOutline()->m_headings.size(), 3);
+    const QTextBlock twoBlk = editor->document()->findBlockByNumber(1);
+    QTextCursor del(editor->document());
+    // Delete "Two\n" (from start of Two through the paragraph separator before Three).
+    del.setPosition(twoBlk.position());
+    del.setPosition(twoBlk.position() + twoBlk.length(), QTextCursor::KeepAnchor);
+    del.removeSelectedText();
+    // Immediately activate stale index 1 ("Two") before debounce fires -> must return false.
+    QVERIFY(!win.activateOutlineHeading(1));
+    QCOMPARE(provider->getOutline()->m_headings.size(), 2);
+    QCOMPARE(provider->getOutline()->m_headings[0].m_name, QStringLiteral("One"));
+    QCOMPARE(provider->getOutline()->m_headings[1].m_name, QStringLiteral("Three"));
+  }
+
+  // Buffer replacement with a heading-less note (even with a pending debounce) clears outline.
+  QVERIFY(win.save());
+  editor->getTextEdit()->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(2)));
+  editor->setHeadingLevel(1); // Starts pending debounce right before buffer replacement.
+  QVERIFY(win.save());
+  QVERIFY(win.replaceBuffer(bufB, FileOpenSettings()));
+  QVERIFY(provider->getOutline()->m_headings.isEmpty());
+  QCOMPARE(provider->getCurrentHeadingIndex(), -1);
+  QVERIFY(!win.activateOutlineHeading(0));
+  // Wait past debounce window to ensure no stale timer restores previous headings.
+  QTest::qWait(350);
+  QVERIFY(provider->getOutline()->m_headings.isEmpty());
+  QCOMPARE(provider->getCurrentHeadingIndex(), -1);
+
+  // Populated-to-unavailable transition with pending debounce clears outline and stays empty.
+  {
+    QVERIFY(win.replaceBuffer(bufA, FileOpenSettings()));
+    QCOMPARE(provider->getOutline()->m_headings.size(), 2);
+    QTextCursor c(editor->document()->findBlockByNumber(0));
+    c.movePosition(QTextCursor::EndOfBlock);
+    c.insertText(QStringLiteral(" edit")); // Starts pending debounce.
+    QVERIFY(win.save());
+    // Replace with an empty/invalid buffer to exercise the !m_sourceAvailable reset path.
+    Buffer2 invalidBuf;
+    QVERIFY(!win.replaceBuffer(invalidBuf, FileOpenSettings()));
+    // Simulate source becoming unavailable via a fresh window bound to an invalid buffer.
+    RichTextViewWindow unavailableWin(env.services, invalidBuf);
+    auto unavailProvider = unavailableWin.getOutlineProvider();
+    QVERIFY(unavailProvider != nullptr);
+    QVERIFY(unavailProvider->getOutline()->m_headings.isEmpty());
+    QCOMPARE(unavailProvider->getCurrentHeadingIndex(), -1);
+    QVERIFY(!unavailableWin.activateOutlineHeading(0));
+  }
 }
 
 } // namespace tests

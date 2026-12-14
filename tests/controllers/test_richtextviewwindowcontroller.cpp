@@ -2,12 +2,14 @@
 #include <QFile>
 #include <QImage>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTextDocument>
 #include <QUrl>
 #include <QtTest>
 
 #include <vtextedit/richtexteditorconfig.h>
 #include <vtextedit/vrichtexteditor.h>
+#include <vtextedit/vtextedit.h>
 
 #include <controllers/richtextviewwindowcontroller.h>
 #include <core/configmgr2.h>
@@ -35,6 +37,7 @@ private slots:
   void testPrepareBufferStateNormalizesUtf8();
   void testImportAndRollbackImageAssets();
   void testLoadImageResourceContainmentAndDenial();
+  void testExtractOutlineHeadingsAndCurrentHeading();
   void testResolveLinkClassification();
 };
 
@@ -293,6 +296,49 @@ void TestRichTextViewWindowController::testResolveLinkClassification() {
 
   const auto empty = RichTextViewWindowController::resolveLink(QString(), tempDir.path());
   QCOMPARE(empty.action, RichTextViewWindowController::LinkAction::Ignore);
+}
+
+void TestRichTextViewWindowController::testExtractOutlineHeadingsAndCurrentHeading() {
+  QTextDocument doc;
+  doc.setHtml(QStringLiteral("<p>intro</p>"
+                             "<h1>Title One</h1>"
+                             "<p>body</p>"
+                             "<h2>&nbsp;</h2>"
+                             "<h2>Sub<br/>Heading</h2>"
+                             "<h6>Deep</h6>"));
+
+  const auto headings = RichTextViewWindowController::extractOutlineHeadings(&doc);
+  QCOMPARE(headings.size(), 3);
+  QCOMPARE(headings[0].name, QStringLiteral("Title One"));
+  QCOMPARE(headings[0].level, 1);
+  QCOMPARE(headings[0].blockNumber, 1);
+  QCOMPARE(headings[1].name, QStringLiteral("Sub Heading"));
+  QCOMPARE(headings[1].level, 2);
+  QCOMPARE(headings[1].blockNumber, 4);
+  QCOMPARE(headings[2].name, QStringLiteral("Deep"));
+  QCOMPARE(headings[2].level, 6);
+  QCOMPARE(headings[2].blockNumber, 5);
+
+  // Current heading index lookup.
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 0), -1);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 1), 0);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 3), 0);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 4), 1);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 5), 2);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 99), 2);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex({}, 0), -1);
+
+  // Code-block semantic property must exclude blocks even if headingLevel() is non-zero.
+  vte::VRichTextEditor editor;
+  editor.setHtml(QStringLiteral("<h1>Keep</h1><h2>Convert To Code</h2>"));
+  {
+    QTextCursor c(editor.document()->findBlockByNumber(1));
+    editor.getTextEdit()->setTextCursor(c);
+    editor.toggleCodeBlock(QStringLiteral("cpp"));
+  }
+  const auto afterCode = RichTextViewWindowController::extractOutlineHeadings(editor.document());
+  QCOMPARE(afterCode.size(), 1);
+  QCOMPARE(afterCode[0].name, QStringLiteral("Keep"));
 }
 
 } // namespace tests

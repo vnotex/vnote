@@ -5,8 +5,12 @@
 #include <QObject>
 #include <QSharedPointer>
 #include <QString>
+#include <QTextCursor>
 #include <QUrl>
 #include <QVariant>
+#include <QVector>
+
+class QTextDocument;
 
 namespace vte {
 class RichTextEditorConfig;
@@ -56,6 +60,15 @@ public:
     LinkAction action = LinkAction::Ignore;
     QString targetPath; // Absolute path for OpenInternalFile
     QUrl externalUrl;   // Valid URL for OpenExternalUrl
+  };
+
+  struct OutlineHeading {
+    QString name;
+    int level = 1; // 1..6
+    int blockNumber = -1;
+    // Deletion-aware identity attached to the heading QTextBlock's TextBlockData.
+    // Destroyed automatically by Qt when the block is deleted or merged into its predecessor.
+    quint64 anchorId = 0;
   };
 
   // ============ Config Revision Tracking ============
@@ -115,6 +128,13 @@ public:
   // ============ Link Resolution ============
 
   static ResolvedLink resolveLink(const QString &p_href, const QString &p_resourceBasePath);
+
+  // ============ Outline Extraction ============
+
+  static QVector<OutlineHeading> extractOutlineHeadings(QTextDocument *p_document,
+                                                        quint64 *p_nextAnchorId = nullptr);
+  static int findCurrentHeadingIndex(const QVector<OutlineHeading> &p_headings,
+                                     int p_cursorBlockNumber);
 
 private:
   ServiceLocator &m_services;

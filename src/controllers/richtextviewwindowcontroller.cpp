@@ -7,9 +7,11 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
+#include <QTextBlock>
 #include <QTextDocument>
 
 #include <vtextedit/richtexteditorconfig.h>
+#include <vtextedit/textblockdata.h>
 #include <vtextedit/theme.h>
 #include <vtextedit/vrichtexteditor.h>
 
@@ -510,4 +512,59 @@ RichTextViewWindowController::resolveLink(const QString &p_href,
     result.externalUrl = url;
   }
   return result;
+}
+
+QVector<RichTextViewWindowController::OutlineHeading>
+RichTextViewWindowController::extractOutlineHeadings(QTextDocument *p_document,
+                                                     quint64 *p_nextAnchorId) {
+  QVector<OutlineHeading> headings;
+  if (!p_document) {
+    return headings;
+  }
+
+  for (QTextBlock b = p_document->firstBlock(); b.isValid(); b = b.next()) {
+    const QTextBlockFormat bfmt = b.blockFormat();
+    if (vte::VRichTextEditor::isCodeBlockFormat(bfmt)) {
+      continue;
+    }
+    const int level = bfmt.headingLevel();
+    if (level < 1 || level > 6) {
+      continue;
+    }
+    QString name = b.text();
+    name.replace(QChar::LineSeparator, QLatin1Char(' '));
+    name = name.trimmed();
+    if (name.isEmpty()) {
+      continue;
+    }
+    OutlineHeading item;
+    item.name = name;
+    item.level = level;
+    item.blockNumber = b.blockNumber();
+    if (p_nextAnchorId) {
+      const quint64 id = (*p_nextAnchorId)++;
+      if (auto *data = vte::TextBlockData::get(b)) {
+        data->addFloatingAnchorId(id);
+        item.anchorId = id;
+      }
+    }
+    headings.append(item);
+  }
+  return headings;
+}
+
+int RichTextViewWindowController::findCurrentHeadingIndex(const QVector<OutlineHeading> &p_headings,
+                                                          int p_cursorBlockNumber) {
+  if (p_headings.isEmpty() || p_cursorBlockNumber < 0) {
+    return -1;
+  }
+  int idx = -1;
+  for (int i = 0; i < p_headings.size(); ++i) {
+    if (p_headings.at(i).blockNumber <= p_cursorBlockNumber) {
+      idx = i;
+    } else {
+      break;
+    }
+  }
+  return idx;
 }

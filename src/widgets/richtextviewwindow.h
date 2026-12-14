@@ -4,9 +4,13 @@
 #include "viewwindow2.h"
 
 #include <QColor>
+#include <QSharedPointer>
 #include <QVector>
 
+#include <controllers/richtextviewwindowcontroller.h>
+
 class QAction;
+class QTimer;
 class QToolBar;
 
 namespace vnotex {
@@ -30,6 +34,10 @@ public:
   ~RichTextViewWindow() override;
 
   QString getLatestContent() const override;
+
+  QSharedPointer<OutlineProvider> getOutlineProvider() const override;
+
+  bool activateOutlineHeading(int p_index) override;
 
   bool isEncodingSupported() const override { return false; }
 
@@ -76,6 +84,8 @@ protected slots:
   void handleFindAndReplaceWidgetClosed() override;
 
 protected:
+  void addAdditionalRightToolBarActions(QToolBar *p_toolBar) override;
+
   void addAdditionalViewToolBarActions(QToolBar *p_toolBar) override;
 
   void paintEvent(QPaintEvent *p_event) override;
@@ -104,6 +114,11 @@ protected:
 private:
   void setupUI();
   void setupToolBar();
+  void setupOutlineProvider();
+  void clearOutlineAnchors();
+  void updateOutline();
+  void updateCurrentOutlineHeading();
+  bool navigateToOutlineHeading(int p_index, bool p_focus);
   void connectEditorSignals();
   void updateEditorFromConfig();
   void rebindResourceLoader();
@@ -119,6 +134,11 @@ private:
   RichTextViewWindowController *m_controller = nullptr;
   RichTextEditor *m_editor = nullptr;
   EditorStatusBarBinder *m_statusBinder = nullptr;
+  QSharedPointer<OutlineProvider> m_outlineProvider;
+  QVector<RichTextViewWindowController::OutlineHeading> m_outlineHeadings;
+  QTimer *m_outlineTimer = nullptr;
+  // Distinct high-bit range so outline anchor IDs never collide with BlockFloatingWidgetMgr IDs.
+  quint64 m_nextOutlineAnchorId = (quint64(1) << 62) + 1;
 
   QAction *m_headingAction = nullptr;
   QVector<QAction *> m_headingLevelActions;
