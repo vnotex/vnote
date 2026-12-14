@@ -39,6 +39,13 @@ public:
 
   bool activateOutlineHeading(int p_index) override;
 
+  OutlineSourceSnapshot outlineSourceSnapshot() const override;
+
+  QSharedPointer<OutlineSourceEditReceipt> applyOutlineSourceEdit(const OutlineSourceEdit &p_edit,
+                                                                  bool p_focus) override;
+
+  bool isOutlineSourceEditBusy() const override { return m_applyingOutlineSourceEdit; }
+
   bool isEncodingSupported() const override { return false; }
 
   bool supportsBufferReplacement() const override { return true; }
@@ -119,6 +126,12 @@ private:
   void updateOutline();
   void updateCurrentOutlineHeading();
   bool navigateToOutlineHeading(int p_index, bool p_focus);
+  bool outlineSourceWriterCurrent() const;
+  void invalidateOutlineSourceHistory();
+  void reconcileOutlineSourceEdit();
+  bool replayOutlineSourceEdit(const QSharedPointer<OutlineSourceEditReceipt> &p_receipt,
+                               bool p_undo, const QString &p_bufferId, quint64 p_bufferGeneration,
+                               quint64 p_historyEpoch);
   void connectEditorSignals();
   void updateEditorFromConfig();
   void rebindResourceLoader();
@@ -139,6 +152,12 @@ private:
   QTimer *m_outlineTimer = nullptr;
   // Distinct high-bit range so outline anchor IDs never collide with BlockFloatingWidgetMgr IDs.
   quint64 m_nextOutlineAnchorId = (quint64(1) << 62) + 1;
+  quint64 m_outlineContentGeneration = 0;
+  quint64 m_outlinePublishedGeneration = 0;
+  int m_outlinePublishedRevision = -1;
+  quint64 m_outlineHistoryEpoch = 0;
+  bool m_applyingOutlineSourceEdit = false;
+  QSharedPointer<OutlineSourceEditReceipt> m_pendingOutlineSourceEdit;
 
   QAction *m_headingAction = nullptr;
   QVector<QAction *> m_headingLevelActions;

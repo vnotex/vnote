@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QPrinter>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSet>
 #include <QSignalBlocker>
@@ -221,6 +222,7 @@ void RichTextViewWindow::setupToolBar() {
 }
 
 void RichTextViewWindow::addAdditionalRightToolBarActions(QToolBar *p_toolBar) {
+  addAction(p_toolBar, ViewWindowToolBarHelper2::MindMap);
   auto *action = addAction(p_toolBar, ViewWindowToolBarHelper2::Outline);
   if (auto *button = qobject_cast<QToolButton *>(p_toolBar->widgetForAction(action))) {
     if (auto *popup = qobject_cast<OutlinePopup *>(button->menu())) {
@@ -279,8 +281,24 @@ void RichTextViewWindow::connectEditorSignals() {
     }
   });
 
+  connect(m_editor->document(), &QTextDocument::contentsChange, this,
+          [this](int p_position, int p_removed, int p_added) {
+            Q_UNUSED(p_position);
+            if (!m_sourceAvailable ||
+                (!m_propagateEditorToBuffer && !m_applyingOutlineSourceEdit)) {
+              return;
+            }
+            if (p_removed != 0 || p_added != 0 || m_applyingOutlineSourceEdit) {
+              ++m_outlineContentGeneration;
+              if (!m_applyingOutlineSourceEdit) {
+                invalidateOutlineSourceHistory();
+                emit outlineSourceChanged();
+              }
+            }
+          });
+
   connect(m_editor->document(), &QTextDocument::contentsChanged, this, [this]() {
-    if (m_sourceAvailable && m_outlineTimer) {
+    if (m_sourceAvailable && m_outlineTimer && !m_applyingOutlineSourceEdit) {
       m_outlineTimer->start();
     }
   });
@@ -332,6 +350,8 @@ void RichTextViewWindow::syncEditorFromBuffer() {
   m_lastKnownRevision = state.revision;
   m_propagateEditorToBuffer = old;
   syncToolBarState();
+  invalidateOutlineSourceHistory();
+  ++m_outlineContentGeneration;
   if (m_outlineTimer) {
     m_outlineTimer->stop();
   }
@@ -582,6 +602,19 @@ void RichTextViewWindow::setupOutlineProvider() {
   m_outlineProvider->setAutoSectionNumberAllowed(false);
   connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this,
           [this](int p_idx) { navigateToOutlineHeading(p_idx, true); });
+  connect(m_outlineProvider.data(), &OutlineProvider::moveRequested, this,
+          [this](const OutlineMove &p_move) {
+            const auto snapshot = outlineSourceSnapshot();
+            if (snapshot.m_revision < 0 || !snapshot.m_outline) {
+              return;
+            }
+            OutlineSourceEdit edit;
+            edit.m_kind = OutlineSourceEdit::Kind::Move;
+            edit.m_placement = p_move;
+            edit.m_expectedRevision = snapshot.m_revision;
+            edit.m_expectedFingerprint = snapshot.m_outline->navigationFingerprint();
+            applyOutlineSourceEdit(edit, true);
+          });
 
   m_outlineTimer = new QTimer(this);
   m_outlineTimer->setSingleShot(true);
@@ -626,11 +659,15 @@ void RichTextViewWindow::updateOutline() {
   clearOutlineAnchors();
   if (!m_sourceAvailable || !m_editor) {
     m_outlineHeadings.clear();
+    m_outlinePublishedRevision = -1;
+    m_outlinePublishedGeneration = m_outlineContentGeneration;
     const auto current = m_outlineProvider->getOutline();
-    if (!current || !current->isEmpty()) {
+    if (!current || !current->isEmpty() || current->m_reorderSupported) {
       m_outlineProvider->setOutline(QSharedPointer<Outline>::create());
     }
     m_outlineProvider->setCurrentHeadingIndex(-1);
+    reconcileOutlineSourceEdit();
+    emit outlineSourceChanged();
     return;
   }
 
@@ -639,18 +676,40 @@ void RichTextViewWindow::updateOutline() {
   auto outline = QSharedPointer<Outline>::create();
   outline->m_maxLevel = 6;
   outline->m_hasSectionNumber = false;
-  outline->m_reorderSupported = false;
+  const auto &buffer = getBuffer();
+  outline->m_reorderSupported = !m_editor->isReadOnly() && buffer.isValid() && !buffer.isReadOnly();
   outline->m_headings.reserve(m_outlineHeadings.size());
   for (const auto &h : m_outlineHeadings) {
-    outline->m_headings.append(Outline::Heading(h.name, h.level));
+    Outline::Heading heading(h.name, h.level);
+    heading.m_reorderable = h.inRootFrame;
+    heading.m_acceptsChildren = h.inRootFrame;
+    outline->m_headings.append(heading);
   }
-  // Only republish when the displayed outline actually changed so ordinary
+
+  m_outlinePublishedGeneration = m_outlineContentGeneration;
+  m_outlinePublishedRevision = m_editor->document()->revision();
+
+  // Only republish when displayed headings OR permissions changed so ordinary
   // body edits do not reset OutlineModel or collapse user-expanded tree nodes.
   const auto current = m_outlineProvider->getOutline();
-  if (!current || !(*current == *outline)) {
+  bool changed = !current || !(*current == *outline) ||
+                 current->m_reorderSupported != outline->m_reorderSupported;
+  if (!changed) {
+    for (int i = 0; i < outline->m_headings.size(); ++i) {
+      if (current->m_headings.at(i).m_reorderable != outline->m_headings.at(i).m_reorderable ||
+          current->m_headings.at(i).m_acceptsChildren !=
+              outline->m_headings.at(i).m_acceptsChildren) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (changed) {
     m_outlineProvider->setOutline(outline);
   }
   updateCurrentOutlineHeading();
+  reconcileOutlineSourceEdit();
+  emit outlineSourceChanged();
 }
 
 void RichTextViewWindow::updateCurrentOutlineHeading() {
@@ -718,6 +777,388 @@ bool RichTextViewWindow::navigateToOutlineHeading(int p_index, bool p_focus) {
   if (m_outlineProvider) {
     m_outlineProvider->setCurrentHeadingIndex(resolvedIndex);
   }
+  return true;
+}
+
+bool RichTextViewWindow::outlineSourceWriterCurrent() const {
+  const auto buffer = getBuffer();
+  auto *buffers = getServices().get<BufferService>();
+  if (!buffer.isValid() || buffer.isReadOnly() || buffer.isEncrypted() || !buffers || !m_editor ||
+      !isEnabled() || !m_editor->isEnabled() || m_editor->isReadOnly() || !m_sourceAvailable ||
+      !m_propagateEditorToBuffer || isNoteConversionFrozen() ||
+      buffers->isContentReplacementActive(buffer.id())) {
+    return false;
+  }
+  const QPointer<const RichTextViewWindow> guard(this);
+  const auto generation = getBufferGeneration();
+  const auto contentGeneration = m_outlineContentGeneration;
+  const auto historyEpoch = m_outlineHistoryEpoch;
+  const auto revision = m_editor->document()->revision();
+  QString html;
+  bool hasWriter = false;
+  if (!buffers->captureActiveWriterContent(buffer.id(), &html, &hasWriter) || !hasWriter ||
+      !guard || generation != getBufferGeneration() || !m_editor ||
+      contentGeneration != m_outlineContentGeneration || historyEpoch != m_outlineHistoryEpoch ||
+      revision != m_editor->document()->revision() || html != m_editor->toHtml()) {
+    return false;
+  }
+  if (!isEnabled() || !m_editor->isEnabled() || m_editor->isReadOnly() || buffer.isReadOnly() ||
+      !m_sourceAvailable || !m_propagateEditorToBuffer || isNoteConversionFrozen() ||
+      buffers->isContentReplacementActive(buffer.id())) {
+    return false;
+  }
+  if (buffer.getRevision() != m_lastKnownRevision) {
+    VxCoreError error = VXCORE_OK;
+    const auto raw = buffer.peekContentRaw(&error);
+    const auto encoded = buffers->encodeContent(buffer.id(), html);
+    if (error != VXCORE_OK || raw != QByteArrayView(encoded)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+OutlineSourceSnapshot RichTextViewWindow::outlineSourceSnapshot() const {
+  OutlineSourceSnapshot snapshot;
+  snapshot.m_outline = m_outlineProvider ? m_outlineProvider->getOutline() : nullptr;
+  snapshot.m_contentGeneration = m_outlineContentGeneration;
+  if (!outlineSourceWriterCurrent() || m_applyingOutlineSourceEdit || m_pendingOutlineSourceEdit ||
+      m_outlinePublishedRevision < 0 ||
+      m_outlinePublishedGeneration != m_outlineContentGeneration ||
+      (m_outlineTimer && m_outlineTimer->isActive()) || !snapshot.m_outline ||
+      snapshot.m_outline->m_headings.size() != m_outlineHeadings.size()) {
+    return snapshot;
+  }
+  const int length = m_editor->document()->characterCount() - 1;
+  int previousEnd = -1;
+  snapshot.m_headingPositions.reserve(m_outlineHeadings.size());
+  for (int i = 0; i < m_outlineHeadings.size(); ++i) {
+    const auto &heading = m_outlineHeadings.at(i);
+    const auto &published = snapshot.m_outline->m_headings.at(i);
+    // Empty headings (created by Mind Map Add before inline editing) have startPos == endPos.
+    if (heading.level != published.m_level || heading.name != published.m_name ||
+        published.m_isPlaceholder || heading.startPos < 0 || heading.startPos < previousEnd ||
+        heading.endPos < heading.startPos || heading.endPos > length) {
+      snapshot.m_headingPositions.clear();
+      return snapshot;
+    }
+    snapshot.m_headingPositions.append(heading.startPos);
+    previousEnd = heading.endPos;
+  }
+  snapshot.m_revision = m_editor->document()->revision();
+  return snapshot;
+}
+
+void RichTextViewWindow::invalidateOutlineSourceHistory() {
+  ++m_outlineHistoryEpoch;
+  if (m_pendingOutlineSourceEdit) {
+    m_pendingOutlineSourceEdit->m_stale = true;
+    m_pendingOutlineSourceEdit->m_pending = false;
+    m_pendingOutlineSourceEdit.reset();
+  }
+}
+
+void RichTextViewWindow::reconcileOutlineSourceEdit() {
+  if (!m_pendingOutlineSourceEdit || m_applyingOutlineSourceEdit || !m_editor ||
+      m_outlinePublishedGeneration != m_outlineContentGeneration) {
+    return;
+  }
+  const auto receipt = m_pendingOutlineSourceEdit;
+  const auto &levels =
+      receipt->m_awaitingBefore ? receipt->m_beforeHeadingLevels : receipt->m_afterHeadingLevels;
+  auto &positions = receipt->m_awaitingBefore ? receipt->m_beforeHeadingPositions
+                                              : receipt->m_afterHeadingPositions;
+  bool matches = receipt->m_document == m_editor->document() &&
+                 levels.size() == receipt->m_trackedHeadingStarts.size() &&
+                 m_outlineHeadings.size() == levels.size();
+  for (int i = 0; matches && i < m_outlineHeadings.size(); ++i) {
+    if (m_outlineHeadings.at(i).level != levels.at(i) ||
+        m_outlineHeadings.at(i).startPos != receipt->m_trackedHeadingStarts.at(i).position()) {
+      matches = false;
+    }
+  }
+  if (matches) {
+    receipt->m_contentGeneration = m_outlineContentGeneration;
+    for (int i = 0; i < positions.size(); ++i) {
+      positions[i] = receipt->m_trackedHeadingStarts.at(i).position();
+    }
+    if (receipt->m_awaitingBefore) {
+      receipt->m_beforeUndoSteps = m_editor->document()->availableUndoSteps();
+      receipt->m_redoSteps = m_editor->document()->availableRedoSteps();
+    } else {
+      receipt->m_afterUndoSteps = m_editor->document()->availableUndoSteps();
+    }
+  }
+  receipt->m_stale = !matches;
+  receipt->m_pending = false;
+  m_pendingOutlineSourceEdit.reset();
+}
+
+QSharedPointer<OutlineSourceEditReceipt>
+RichTextViewWindow::applyOutlineSourceEdit(const OutlineSourceEdit &p_edit, bool p_focus) {
+  const auto snapshot = outlineSourceSnapshot();
+  if (snapshot.m_revision < 0 || !snapshot.m_outline ||
+      snapshot.m_revision != p_edit.m_expectedRevision ||
+      snapshot.m_outline->navigationFingerprint() != p_edit.m_expectedFingerprint) {
+    return {};
+  }
+  const auto &placement = p_edit.m_placement;
+  const auto isReal = [this](int p_idx) { return p_idx >= 0 && p_idx < m_outlineHeadings.size(); };
+  if ((p_edit.m_kind != OutlineSourceEdit::Kind::Insert &&
+       !isReal(placement.m_sourceHeadingIndex)) ||
+      (p_edit.m_kind == OutlineSourceEdit::Kind::Insert && placement.m_sourceHeadingIndex != -1) ||
+      (placement.m_beforeHeadingIndex != -1 && !isReal(placement.m_beforeHeadingIndex)) ||
+      (placement.m_parentHeadingIndex != -1 && !isReal(placement.m_parentHeadingIndex))) {
+    return {};
+  }
+  if (p_edit.m_kind == OutlineSourceEdit::Kind::Rename &&
+      m_outlineHeadings.at(placement.m_sourceHeadingIndex).name == p_edit.m_topic.trimmed()) {
+    const QTextBlock blk = m_editor->document()->findBlockByNumber(
+        m_outlineHeadings.at(placement.m_sourceHeadingIndex).blockNumber);
+    if (blk.isValid() && blk.text() == p_edit.m_topic) {
+      return {};
+    }
+  }
+  auto *textEdit = m_editor->getTextEdit();
+  auto *document = textEdit->document();
+  if (!document->isUndoRedoEnabled()) {
+    return {};
+  }
+
+  const auto headings = m_outlineHeadings;
+  QVector<int> order;
+  order.reserve(headings.size() + 1);
+  const auto receipt = QSharedPointer<OutlineSourceEditReceipt>::create();
+  receipt->m_document = document;
+  receipt->m_beforeUndoSteps = document->availableUndoSteps();
+  receipt->m_beforeHeadingPositions.reserve(headings.size());
+  receipt->m_beforeHeadingLevels.reserve(headings.size());
+  receipt->m_beforeVisibleHeadings.reserve(headings.size());
+  for (int i = 0; i < headings.size(); ++i) {
+    order.append(i);
+    receipt->m_beforeHeadingPositions.append(headings.at(i).startPos);
+    receipt->m_beforeHeadingLevels.append(headings.at(i).level);
+    receipt->m_beforeVisibleHeadings.append(true);
+  }
+
+  int sourceEnd = placement.m_sourceHeadingIndex + 1;
+  int levelDelta = 0;
+  if (p_edit.m_kind == OutlineSourceEdit::Kind::Move) {
+    while (sourceEnd < headings.size() &&
+           headings.at(sourceEnd).level > headings.at(placement.m_sourceHeadingIndex).level) {
+      ++sourceEnd;
+    }
+    if (placement.m_targetLevel < 1 || placement.m_targetLevel > 6 ||
+        (placement.m_beforeHeadingIndex >= placement.m_sourceHeadingIndex &&
+         placement.m_beforeHeadingIndex < sourceEnd) ||
+        (placement.m_parentHeadingIndex >= placement.m_sourceHeadingIndex &&
+         placement.m_parentHeadingIndex < sourceEnd)) {
+      return {};
+    }
+    levelDelta = placement.m_targetLevel - headings.at(placement.m_sourceHeadingIndex).level;
+    int destination =
+        placement.m_beforeHeadingIndex < 0 ? order.size() : placement.m_beforeHeadingIndex;
+    if (destination < placement.m_sourceHeadingIndex) {
+      std::rotate(order.begin() + destination, order.begin() + placement.m_sourceHeadingIndex,
+                  order.begin() + sourceEnd);
+    } else {
+      std::rotate(order.begin() + placement.m_sourceHeadingIndex, order.begin() + sourceEnd,
+                  order.begin() + destination);
+      destination -= sourceEnd - placement.m_sourceHeadingIndex;
+    }
+    int parent = -1;
+    for (int i = destination - 1; i >= 0; --i) {
+      if (headings.at(order.at(i)).level < placement.m_targetLevel) {
+        parent = order.at(i);
+        break;
+      }
+    }
+    if (parent != placement.m_parentHeadingIndex) {
+      return {};
+    }
+  } else if (p_edit.m_kind == OutlineSourceEdit::Kind::Insert) {
+    const int destination =
+        placement.m_beforeHeadingIndex < 0 ? order.size() : placement.m_beforeHeadingIndex;
+    order.insert(destination, headings.size());
+  }
+
+  receipt->m_afterHeadingPositions.resize(order.size());
+  receipt->m_afterHeadingLevels.reserve(order.size());
+  receipt->m_afterVisibleHeadings.fill(true, order.size());
+  receipt->m_trackedHeadingStarts.reserve(order.size());
+  for (const int idx : order) {
+    int level = (idx == headings.size()) ? placement.m_targetLevel : headings.at(idx).level;
+    if (p_edit.m_kind == OutlineSourceEdit::Kind::Move && idx >= placement.m_sourceHeadingIndex &&
+        idx < sourceEnd) {
+      level += levelDelta;
+    }
+    if (level < 1 || level > 6) {
+      return {};
+    }
+    receipt->m_afterHeadingLevels.append(level);
+    receipt->m_trackedHeadingStarts.append(QTextCursor(document));
+  }
+
+  const auto buffer = getBuffer();
+  const auto bufferId = buffer.id();
+  const auto generation = getBufferGeneration();
+  const auto epoch = m_outlineHistoryEpoch;
+  const auto weakReceipt = receipt.toWeakRef();
+  const QPointer<RichTextViewWindow> self(this);
+  receipt->m_undo = [self, weakReceipt, bufferId, generation, epoch]() {
+    const auto locked = weakReceipt.toStrongRef();
+    return self && locked &&
+           self->replayOutlineSourceEdit(locked, true, bufferId, generation, epoch);
+  };
+  receipt->m_redo = [self, weakReceipt, bufferId, generation, epoch]() {
+    const auto locked = weakReceipt.toStrongRef();
+    return self && locked &&
+           self->replayOutlineSourceEdit(locked, false, bufferId, generation, epoch);
+  };
+
+  const QTextCursor cursor = textEdit->textCursor();
+  const auto &selection = textEdit->getSelection();
+  const bool overridden = selection.isValid() &&
+                          (!cursor.hasSelection() || cursor.selectionStart() != selection.start() ||
+                           cursor.selectionEnd() != selection.end());
+  const int selectionStart = overridden ? selection.start() : -1;
+  const int selectionEnd = overridden ? selection.end() : -1;
+  const int scroll = textEdit->verticalScrollBar()->value();
+
+  RichTextViewWindowController::RichTextHeadingEditResult result;
+  const quint64 generationBeforeEdit = m_outlineContentGeneration;
+  {
+    QScopedValueRollback<bool> applying(m_applyingOutlineSourceEdit, true);
+    if (!outlineSourceWriterCurrent() || document->revision() != p_edit.m_expectedRevision) {
+      return {};
+    }
+    m_lastKnownRevision = buffer.getRevision();
+    getServices().get<BufferService>()->registerActiveWriter(
+        bufferId, reinterpret_cast<quintptr>(this), [this]() { return getLatestContent(); });
+    m_pendingOutlineSourceEdit = receipt;
+
+    switch (p_edit.m_kind) {
+    case OutlineSourceEdit::Kind::Move:
+      result = RichTextViewWindowController::moveOutlineHeadingSection(
+          document, headings, placement.m_sourceHeadingIndex, placement.m_beforeHeadingIndex,
+          placement.m_targetLevel, cursor.position(), cursor.anchor(), selectionStart,
+          selectionEnd);
+      break;
+    case OutlineSourceEdit::Kind::Rename:
+      result = RichTextViewWindowController::renameOutlineHeading(
+          document, headings, placement.m_sourceHeadingIndex, p_edit.m_topic, cursor.position(),
+          cursor.anchor(), selectionStart, selectionEnd);
+      break;
+    case OutlineSourceEdit::Kind::Insert:
+      result = RichTextViewWindowController::insertOutlineHeading(
+          document, headings, placement.m_beforeHeadingIndex, placement.m_parentHeadingIndex,
+          placement.m_targetLevel, p_edit.m_topic, cursor.position(), cursor.anchor(),
+          selectionStart, selectionEnd);
+      break;
+    }
+
+    if (!result.changed) {
+      m_pendingOutlineSourceEdit.reset();
+      // Restore the externally visible content generation for a rejected or fully
+      // rolled-back transaction so an already-open Mind Map preview stays current.
+      m_outlineContentGeneration = generationBeforeEdit;
+      m_outlinePublishedGeneration = generationBeforeEdit;
+      m_outlinePublishedRevision = document->revision();
+      return {};
+    }
+    for (int i = 0; i < order.size(); ++i) {
+      const int pos = result.headingPositions.at(order.at(i));
+      receipt->m_afterHeadingPositions[i] = pos;
+      receipt->m_trackedHeadingStarts[i].setPosition(pos);
+      receipt->m_trackedHeadingStarts[i].setKeepPositionOnInsert(true);
+    }
+    receipt->m_afterUndoSteps = document->availableUndoSteps();
+    QTextCursor restored(document);
+    restored.setPosition(result.cursorAnchor);
+    restored.setPosition(result.cursorPosition, QTextCursor::KeepAnchor);
+    textEdit->setTextCursor(restored);
+    if (result.selectionStart >= 0 && result.selectionEnd > result.selectionStart) {
+      textEdit->setOverriddenSelection(result.selectionStart, result.selectionEnd);
+    }
+    textEdit->verticalScrollBar()->setValue(scroll);
+  }
+  // m_applyingOutlineSourceEdit is now false so updateOutline() settles the receipt cleanly.
+  if (m_outlineTimer) {
+    m_outlineTimer->stop();
+  }
+  updateOutline();
+  if (p_focus && self) {
+    textEdit->setFocus();
+  }
+  return receipt;
+}
+
+bool RichTextViewWindow::replayOutlineSourceEdit(
+    const QSharedPointer<OutlineSourceEditReceipt> &p_receipt, bool p_undo,
+    const QString &p_bufferId, quint64 p_bufferGeneration, quint64 p_historyEpoch) {
+  if (m_applyingOutlineSourceEdit || !m_editor || getBuffer().id() != p_bufferId ||
+      getBufferGeneration() != p_bufferGeneration || m_outlineHistoryEpoch != p_historyEpoch ||
+      p_receipt->m_document != m_editor->document() || p_receipt->m_awaitingBefore == p_undo ||
+      (m_pendingOutlineSourceEdit && m_pendingOutlineSourceEdit != p_receipt) ||
+      !outlineSourceWriterCurrent()) {
+    return false;
+  }
+  auto *textEdit = m_editor->getTextEdit();
+  auto *document = textEdit->document();
+  if (!document->isUndoRedoEnabled() ||
+      document->availableUndoSteps() !=
+          (p_undo ? p_receipt->m_afterUndoSteps : p_receipt->m_beforeUndoSteps) ||
+      (p_undo ? !document->isUndoAvailable()
+              : !document->isRedoAvailable() ||
+                    document->availableRedoSteps() != p_receipt->m_redoSteps)) {
+    return false;
+  }
+  const auto &positions =
+      p_undo ? p_receipt->m_beforeHeadingPositions : p_receipt->m_afterHeadingPositions;
+  while (p_receipt->m_trackedHeadingStarts.size() < positions.size()) {
+    p_receipt->m_trackedHeadingStarts.append(QTextCursor(document));
+  }
+  p_receipt->m_trackedHeadingStarts.resize(positions.size());
+  QTextCursor cursor = textEdit->textCursor();
+  QTextCursor selection(document);
+  const auto &selected = textEdit->getSelection();
+  const bool overridden = selected.isValid() &&
+                          (!cursor.hasSelection() || cursor.selectionStart() != selected.start() ||
+                           cursor.selectionEnd() != selected.end());
+  if (overridden) {
+    selection.setPosition(selected.start());
+    selection.setPosition(selected.end(), QTextCursor::KeepAnchor);
+  }
+  const int scroll = textEdit->verticalScrollBar()->value();
+  {
+    QScopedValueRollback<bool> applying(m_applyingOutlineSourceEdit, true);
+    m_lastKnownRevision = getBuffer().getRevision();
+    getServices().get<BufferService>()->registerActiveWriter(
+        p_bufferId, reinterpret_cast<quintptr>(this), [this]() { return getLatestContent(); });
+    p_receipt->m_pending = true;
+    p_receipt->m_stale = false;
+    p_receipt->m_awaitingBefore = p_undo;
+    m_pendingOutlineSourceEdit = p_receipt;
+    if (p_undo) {
+      document->undo();
+      p_receipt->m_redoSteps = document->availableRedoSteps();
+    } else {
+      document->redo();
+    }
+    for (int i = 0; i < positions.size(); ++i) {
+      p_receipt->m_trackedHeadingStarts[i].setPosition(positions.at(i));
+      p_receipt->m_trackedHeadingStarts[i].setKeepPositionOnInsert(true);
+    }
+    textEdit->setTextCursor(cursor);
+    if (overridden && selection.hasSelection()) {
+      textEdit->setOverriddenSelection(selection.selectionStart(), selection.selectionEnd());
+    }
+    textEdit->verticalScrollBar()->setValue(scroll);
+  }
+  if (m_outlineTimer) {
+    m_outlineTimer->stop();
+  }
+  updateOutline();
   return true;
 }
 void RichTextViewWindow::setModified(bool p_modified) {

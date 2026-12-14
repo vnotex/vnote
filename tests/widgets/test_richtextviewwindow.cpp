@@ -48,6 +48,7 @@ private slots:
   void testToolBarOrderAndCheckedTaskList();
   void testKeystrokesAndFormattingMarkWindowModified();
   void testRichTextConfigAppliesOnLoadRefreshAndThemeChange();
+  void testOutlineSourceSnapshotEditAndPairedUndoRedo();
   void testOutlineProviderNavigationDebounceAndReset();
 };
 
@@ -507,21 +508,26 @@ void TestRichTextViewWindow::testOutlineProviderNavigationDebounceAndReset() {
   QCOMPARE(provider->getOutline()->m_headings[2].m_name, QStringLiteral("Gamma"));
   QCOMPARE(provider->getOutline()->m_headings[2].m_level, 3);
 
-  // Toolbar exposes Outline button with OutlinePopup wired.
+  // Toolbar exposes Mind Map button immediately before Outline button with OutlinePopup wired.
   auto *toolBar = win.findChild<QToolBar *>();
   QVERIFY(toolBar != nullptr);
-  QAction *outlineAct = nullptr;
-  for (QAction *act : toolBar->actions()) {
-    if (act->property("iconName").toString() == QStringLiteral("outline_editor.svg")) {
-      outlineAct = act;
-      break;
+  int mindMapIdx = -1;
+  int outlineIdx = -1;
+  const auto tbActions = toolBar->actions();
+  for (int i = 0; i < tbActions.size(); ++i) {
+    const QString icon = tbActions[i]->property("iconName").toString();
+    if (icon == QStringLiteral("brain_editor.svg")) {
+      mindMapIdx = i;
+    } else if (icon == QStringLiteral("outline_editor.svg")) {
+      outlineIdx = i;
     }
   }
-  QVERIFY(outlineAct != nullptr);
-  auto *outlineBtn = qobject_cast<QToolButton *>(toolBar->widgetForAction(outlineAct));
+  QVERIFY(mindMapIdx >= 0);
+  QCOMPARE(outlineIdx, mindMapIdx + 1);
+  QCOMPARE(tbActions[mindMapIdx]->objectName(), QStringLiteral("outlineMindMapAction"));
+  auto *outlineBtn = qobject_cast<QToolButton *>(toolBar->widgetForAction(tbActions[outlineIdx]));
   QVERIFY(outlineBtn != nullptr);
   QVERIFY(qobject_cast<OutlinePopup *>(outlineBtn->menu()) != nullptr);
-
   // activateOutlineHeading navigates to Gamma (block 5) and updates current heading index.
   auto *editor = win.findChild<RichTextEditor *>();
   QVERIFY(editor != nullptr);
@@ -637,6 +643,94 @@ void TestRichTextViewWindow::testOutlineProviderNavigationDebounceAndReset() {
     QCOMPARE(unavailProvider->getCurrentHeadingIndex(), -1);
     QVERIFY(!unavailableWin.activateOutlineHeading(0));
   }
+}
+
+void TestRichTextViewWindow::testOutlineSourceSnapshotEditAndPairedUndoRedo() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString notePath = QStringLiteral("mindmap_edit.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), notePath).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, notePath});
+  QVERIFY(buf.isValid());
+  QVERIFY(buf.setContentRaw(QByteArray("<h1>Book</h1><p>intro</p>"
+                                       "<h2>Alpha</h2><pre class=\"language-cpp\">int a = 1;</pre>"
+                                       "<h3>Child</h3><p>c body</p>"
+                                       "<h2>Beta</h2><p>b body</p>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  // Register active writer as ViewArea2 does so outlineSourceWriterCurrent() validates.
+  env.bufferSvc->registerActiveWriter(buf.id(), reinterpret_cast<quintptr>(&win),
+                                      [&win]() { return win.getLatestContent(); });
+  auto snap = win.outlineSourceSnapshot();
+  QVERIFY(snap.m_revision >= 0);
+  QVERIFY(snap.m_outline != nullptr);
+  QVERIFY(snap.m_outline->m_reorderSupported);
+  QCOMPARE(snap.m_outline->m_headings.size(), 4);
+  QCOMPARE(snap.m_headingPositions.size(), 4);
+
+  // Rename Alpha -> Alpha2 via applyOutlineSourceEdit.
+  OutlineSourceEdit renameEdit;
+  renameEdit.m_kind = OutlineSourceEdit::Kind::Rename;
+  renameEdit.m_placement.m_sourceHeadingIndex = 1;
+  renameEdit.m_topic = QStringLiteral("Alpha2");
+  renameEdit.m_expectedRevision = snap.m_revision;
+  renameEdit.m_expectedFingerprint = snap.m_outline->navigationFingerprint();
+  auto renameReceipt = win.applyOutlineSourceEdit(renameEdit, false);
+  QVERIFY(renameReceipt != nullptr);
+  QVERIFY(!renameReceipt->m_pending && !renameReceipt->m_stale);
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings[1].m_name, QStringLiteral("Alpha2"));
+
+  // Insert an empty H2 at the end (Mind Map Add contract: startPos == endPos).
+  snap = win.outlineSourceSnapshot();
+  QVERIFY(snap.m_revision >= 0);
+  OutlineSourceEdit insertEdit;
+  insertEdit.m_kind = OutlineSourceEdit::Kind::Insert;
+  insertEdit.m_placement = {-1, -1, 2, 0};
+  insertEdit.m_topic = QString();
+  insertEdit.m_expectedRevision = snap.m_revision;
+  insertEdit.m_expectedFingerprint = snap.m_outline->navigationFingerprint();
+  auto insertReceipt = win.applyOutlineSourceEdit(insertEdit, false);
+  QVERIFY(insertReceipt != nullptr);
+  QVERIFY(!insertReceipt->m_pending && !insertReceipt->m_stale);
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings.size(), 5);
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings[4].m_name, QString());
+  // Snapshot remains valid with empty heading (startPos == endPos).
+  snap = win.outlineSourceSnapshot();
+  QVERIFY(snap.m_revision >= 0);
+
+  // Move Beta (index 3) before Alpha2 (index 1) at level 2.
+  OutlineSourceEdit moveEdit;
+  moveEdit.m_kind = OutlineSourceEdit::Kind::Move;
+  moveEdit.m_placement = snap.m_outline->planMove(3, 1, OutlineDropPosition::AboveItem);
+  QVERIFY(moveEdit.m_placement.isValid());
+  moveEdit.m_expectedRevision = snap.m_revision;
+  moveEdit.m_expectedFingerprint = snap.m_outline->navigationFingerprint();
+  auto moveReceipt = win.applyOutlineSourceEdit(moveEdit, false);
+  QVERIFY(moveReceipt != nullptr);
+  QVERIFY(!moveReceipt->m_pending && !moveReceipt->m_stale);
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings[1].m_name, QStringLiteral("Beta"));
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings[2].m_name, QStringLiteral("Alpha2"));
+
+  // Paired Undo/Redo replays cleanly and navigation still works after replay.
+  QVERIFY(moveReceipt->m_undo());
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings[1].m_name, QStringLiteral("Alpha2"));
+  QVERIFY(moveReceipt->m_redo());
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings[1].m_name, QStringLiteral("Beta"));
+  QVERIFY(win.activateOutlineHeading(2));
+  QCOMPARE(win.getOutlineProvider()->getCurrentHeadingIndex(), 2);
+
+  // Undo all three edits back to original state.
+  QVERIFY(moveReceipt->m_undo());
+  QVERIFY(insertReceipt->m_undo());
+  QVERIFY(renameReceipt->m_undo());
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings.size(), 4);
+  QCOMPARE(win.getOutlineProvider()->getOutline()->m_headings[1].m_name, QStringLiteral("Alpha"));
 }
 
 } // namespace tests

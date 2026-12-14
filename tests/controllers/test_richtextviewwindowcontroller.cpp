@@ -4,6 +4,7 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextTable>
 #include <QUrl>
 #include <QtTest>
 
@@ -37,6 +38,7 @@ private slots:
   void testPrepareBufferStateNormalizesUtf8();
   void testImportAndRollbackImageAssets();
   void testLoadImageResourceContainmentAndDenial();
+  void testOutlineSourceEditRenameInsertMoveAndGuards();
   void testExtractOutlineHeadingsAndCurrentHeading();
   void testResolveLinkClassification();
 };
@@ -308,24 +310,29 @@ void TestRichTextViewWindowController::testExtractOutlineHeadingsAndCurrentHeadi
                              "<h6>Deep</h6>"));
 
   const auto headings = RichTextViewWindowController::extractOutlineHeadings(&doc);
-  QCOMPARE(headings.size(), 3);
+  // Empty heading blocks are preserved literally so Mind Map Add-before-edit settles cleanly.
+  QCOMPARE(headings.size(), 4);
   QCOMPARE(headings[0].name, QStringLiteral("Title One"));
   QCOMPARE(headings[0].level, 1);
   QCOMPARE(headings[0].blockNumber, 1);
-  QCOMPARE(headings[1].name, QStringLiteral("Sub Heading"));
+  QCOMPARE(headings[1].name, QString());
   QCOMPARE(headings[1].level, 2);
-  QCOMPARE(headings[1].blockNumber, 4);
-  QCOMPARE(headings[2].name, QStringLiteral("Deep"));
-  QCOMPARE(headings[2].level, 6);
-  QCOMPARE(headings[2].blockNumber, 5);
+  QCOMPARE(headings[1].blockNumber, 3);
+  QCOMPARE(headings[2].name, QStringLiteral("Sub Heading"));
+  QCOMPARE(headings[2].level, 2);
+  QCOMPARE(headings[2].blockNumber, 4);
+  QCOMPARE(headings[3].name, QStringLiteral("Deep"));
+  QCOMPARE(headings[3].level, 6);
+  QCOMPARE(headings[3].blockNumber, 5);
 
   // Current heading index lookup.
   QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 0), -1);
   QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 1), 0);
-  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 3), 0);
-  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 4), 1);
-  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 5), 2);
-  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 99), 2);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 2), 0);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 3), 1);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 4), 2);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 5), 3);
+  QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex(headings, 99), 3);
   QCOMPARE(RichTextViewWindowController::findCurrentHeadingIndex({}, 0), -1);
 
   // Code-block semantic property must exclude blocks even if headingLevel() is non-zero.
@@ -339,6 +346,182 @@ void TestRichTextViewWindowController::testExtractOutlineHeadingsAndCurrentHeadi
   const auto afterCode = RichTextViewWindowController::extractOutlineHeadings(editor.document());
   QCOMPARE(afterCode.size(), 1);
   QCOMPARE(afterCode[0].name, QStringLiteral("Keep"));
+}
+
+void TestRichTextViewWindowController::testOutlineSourceEditRenameInsertMoveAndGuards() {
+  // 1. Rename preserves formatting and is single-step undoable.
+  {
+    QTextDocument doc;
+    doc.setHtml(QStringLiteral("<h1>Book</h1><p>intro</p><h2>Alpha</h2><p>body</p>"));
+    const auto beforeHtml = doc.toHtml();
+    const auto headings = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    const auto res = RichTextViewWindowController::renameOutlineHeading(
+        &doc, headings, 1, QStringLiteral("Alpha Renamed"), 0, 0);
+    QVERIFY(res.changed);
+    const auto after = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    QCOMPARE(after.size(), 2);
+    QCOMPARE(after[1].name, QStringLiteral("Alpha Renamed"));
+    QCOMPARE(after[1].level, 2);
+    // Multiline topic is rejected.
+    QVERIFY(!RichTextViewWindowController::renameOutlineHeading(&doc, after, 1,
+                                                                QStringLiteral("Bad\nLine"), 0, 0)
+                 .changed);
+    doc.undo();
+    QCOMPARE(doc.toHtml(), beforeHtml);
+  }
+
+  // 2. Insert enforces structural placement (rejects adopting deeper skipped-level following
+  //    heading) and supports empty heading creation.
+  {
+    QTextDocument doc;
+    doc.setHtml(QStringLiteral("<h1>Root</h1><h4>Deep</h4>"));
+    const auto headings = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    // Inserting H2 before H4 under H1 would adopt H4 -> must be rejected.
+    QVERIFY(!RichTextViewWindowController::insertOutlineHeading(&doc, headings, 1, 0, 2,
+                                                                QStringLiteral("Bad"), 0, 0)
+                 .changed);
+    // Appending empty H2 at end under H1 succeeds and extracts with empty name.
+    const auto ins = RichTextViewWindowController::insertOutlineHeading(&doc, headings, -1, 0, 2,
+                                                                        QString(), 0, 0);
+    QVERIFY(ins.changed);
+    const auto after = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    QCOMPARE(after.size(), 3);
+    QCOMPARE(after[2].name, QString());
+    QCOMPARE(after[2].level, 2);
+    QCOMPARE(after[2].startPos, ins.headingPositions.last());
+  }
+
+  // 3. Pure same-level move preserves custom non-bold heading formatting ON THE MOVED HEADING
+  //    AND tracks selection inside the moved section; multi-block move to pos 0 works;
+  //    level-changing move shifts subtree levels; single undo restores.
+  {
+    QTextDocument doc;
+    doc.setHtml(QStringLiteral("<h1>Book</h1>"
+                               "<h2><span style=\"font-weight:400;\">Alpha</span></h2><p>A body</p>"
+                               "<h3>Child</h3><p>C body</p>"
+                               "<h2>Beta</h2><p>B body</p>"));
+    const auto beforeHtml = doc.toHtml();
+    const auto headings = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    QCOMPARE(headings.size(), 4);
+    // Place selection inside "A body" (block 2) and move Alpha+Child AFTER Beta (end, same level
+    // 2).
+    const QTextBlock aBody = doc.findBlockByNumber(2);
+    const int selStart = aBody.position();
+    const int selEnd = aBody.position() + 4;
+    const auto moved = RichTextViewWindowController::moveOutlineHeadingSection(
+        &doc, headings, 1, -1, 2, selEnd, selStart, selStart, selEnd);
+    QVERIFY(moved.changed);
+    const auto afterMove = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    QCOMPARE(afterMove.size(), 4);
+    QCOMPARE(afterMove[1].name, QStringLiteral("Beta"));
+    QCOMPARE(afterMove[2].name, QStringLiteral("Alpha"));
+    QCOMPARE(afterMove[3].name, QStringLiteral("Child"));
+    // Selection stayed attached to "A bo" inside the moved section.
+    QTextCursor checkSel(&doc);
+    checkSel.setPosition(moved.cursorAnchor);
+    checkSel.setPosition(moved.cursorPosition, QTextCursor::KeepAnchor);
+    QCOMPARE(checkSel.selectedText(), QStringLiteral("A bo"));
+    // Pure reorder preserved the MOVED Alpha heading's non-bold custom formatting.
+    QTextCursor alphaSample(&doc);
+    alphaSample.setPosition(afterMove[2].startPos + 1);
+    QCOMPARE(alphaSample.charFormat().fontWeight(), QFont::Normal);
+
+    // Move Alpha+Child under Beta (target level 3 -> Child becomes 4).
+    const auto demoted =
+        RichTextViewWindowController::moveOutlineHeadingSection(&doc, afterMove, 2, -1, 3, 0, 0);
+    QVERIFY(demoted.changed);
+    const auto afterDemote = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    QCOMPARE(afterDemote[2].level, 3);
+    QCOMPARE(afterDemote[3].level, 4);
+
+    doc.undo();
+    doc.undo();
+    QCOMPARE(doc.toHtml(), beforeHtml);
+  }
+
+  // 3b. Multi-block section moved to document position 0 preserves its leading heading format.
+  {
+    QTextDocument doc;
+    doc.setHtml(QStringLiteral("<h1>A</h1><p>a body</p><h1>B</h1><p>b body</p>"));
+    const auto beforeHtml = doc.toHtml();
+    const auto headings = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    QCOMPARE(headings.size(), 2);
+    const auto moved =
+        RichTextViewWindowController::moveOutlineHeadingSection(&doc, headings, 1, 0, 1, 0, 0);
+    QVERIFY(moved.changed);
+    const auto after = RichTextViewWindowController::extractOutlineHeadings(&doc);
+    QCOMPARE(after.size(), 2);
+    QCOMPARE(after[0].name, QStringLiteral("B"));
+    QCOMPARE(after[0].level, 1);
+    QCOMPARE(after[0].startPos, 0);
+    QCOMPARE(after[1].name, QStringLiteral("A"));
+    QVERIFY(doc.toPlainText().contains(QStringLiteral("b body")));
+    doc.undo();
+    QCOMPARE(doc.toHtml(), beforeHtml);
+  }
+
+  // 4. Table boundary guards:
+  //    (a) Section terminated by a heading inside a table cell is rejected.
+  //    (b) Moving the final section immediately following a table preserves the table intact.
+  //    (c) Moving a section containing an ordinary table preserves QTextTable structure & cells.
+  {
+    QTextDocument tableDoc;
+    tableDoc.setHtml(
+        QStringLiteral("<h1>S1</h1><table><tr><td><h1>CellH1</h1></td></tr></table><h1>S2</h1>"));
+    const auto th = RichTextViewWindowController::extractOutlineHeadings(&tableDoc);
+    QCOMPARE(th.size(), 3);
+    QVERIFY(!th[1].inRootFrame);
+    QVERIFY(!RichTextViewWindowController::moveOutlineHeadingSection(&tableDoc, th, 0, -1, 1, 0, 0)
+                 .changed);
+  }
+  {
+    QTextDocument adjDoc;
+    adjDoc.setHtml(
+        QStringLiteral("<h1>Book</h1><h2>A</h2><table><tr><td>keepA</td><td>keepB</td></tr></table>"
+                       "<h2>B</h2><p>b body</p>"));
+    const auto beforeHtml = adjDoc.toHtml();
+    const auto th = RichTextViewWindowController::extractOutlineHeadings(&adjDoc);
+    QCOMPARE(th.size(), 3);
+    // Move final section B (immediately after the table) before A.
+    const auto moved =
+        RichTextViewWindowController::moveOutlineHeadingSection(&adjDoc, th, 2, 1, 2, 0, 0);
+    QVERIFY(moved.changed);
+    const auto after = RichTextViewWindowController::extractOutlineHeadings(&adjDoc);
+    QCOMPARE(after.size(), 3);
+    QCOMPARE(after[1].name, QStringLiteral("B"));
+    QCOMPARE(after[2].name, QStringLiteral("A"));
+    // Preceding table must survive intact as a QTextTable with both cells.
+    QCOMPARE(adjDoc.rootFrame()->childFrames().size(), 1);
+    auto *tbl = qobject_cast<QTextTable *>(adjDoc.rootFrame()->childFrames().first());
+    QVERIFY(tbl != nullptr);
+    QCOMPARE(tbl->rows(), 1);
+    QCOMPARE(tbl->columns(), 2);
+    QCOMPARE(tbl->cellAt(0, 0).firstCursorPosition().block().text(), QStringLiteral("keepA"));
+    QCOMPARE(tbl->cellAt(0, 1).firstCursorPosition().block().text(), QStringLiteral("keepB"));
+    adjDoc.undo();
+    QCOMPARE(adjDoc.toHtml(), beforeHtml);
+  }
+  {
+    QTextDocument okTableDoc;
+    okTableDoc.setHtml(QStringLiteral(
+        "<h1>S1</h1><table><tr><td>cellA</td><td>cellB</td></tr></table><h1>S2</h1><p>end</p>"));
+    const auto th = RichTextViewWindowController::extractOutlineHeadings(&okTableDoc);
+    QCOMPARE(th.size(), 2);
+    const auto moved =
+        RichTextViewWindowController::moveOutlineHeadingSection(&okTableDoc, th, 0, -1, 1, 0, 0);
+    QVERIFY(moved.changed);
+    const auto after = RichTextViewWindowController::extractOutlineHeadings(&okTableDoc);
+    QCOMPARE(after.size(), 2);
+    QCOMPARE(after[0].name, QStringLiteral("S2"));
+    QCOMPARE(after[1].name, QStringLiteral("S1"));
+    QCOMPARE(okTableDoc.rootFrame()->childFrames().size(), 1);
+    auto *tbl = qobject_cast<QTextTable *>(okTableDoc.rootFrame()->childFrames().first());
+    QVERIFY(tbl != nullptr);
+    QCOMPARE(tbl->rows(), 1);
+    QCOMPARE(tbl->columns(), 2);
+    QCOMPARE(tbl->cellAt(0, 0).firstCursorPosition().block().text(), QStringLiteral("cellA"));
+    QCOMPARE(tbl->cellAt(0, 1).firstCursorPosition().block().text(), QStringLiteral("cellB"));
+  }
 }
 
 } // namespace tests

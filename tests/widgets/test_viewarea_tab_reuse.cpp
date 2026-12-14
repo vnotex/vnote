@@ -115,6 +115,7 @@
 #include <widgets/editors/mindmapeditor.h>
 #include <widgets/editors/pdfviewer.h>
 #include <widgets/editors/pdfvieweradapter.h>
+#include <widgets/editors/richtexteditor.h>
 #include <widgets/editors/texteditor.h>
 #include <widgets/editreaddiscardaction.h>
 #include <widgets/encodingbutton.h>
@@ -1166,6 +1167,7 @@ private slots:
   void outlineMindMapNewHeading_data();
   void outlineMindMapNewHeading();
   void outlineMindMapSourceEditing();
+  void richTextOutlineMindMapSourceEditing();
   void outlineMindMapSourceSavePolicy_data();
   void outlineMindMapSourceSavePolicy();
   void outlineMindMapSourceClose_data();
@@ -2027,6 +2029,115 @@ void TestViewAreaTabReuse::outlineMindMapSourceEditing() {
   QVERIFY(!map->renameNode(QStringLiteral("root"), QStringLiteral("Still not a heading")));
   QCOMPARE(source->getLatestContent(), gapExpected);
   QCOMPARE(readBytes(f->absolute(QStringLiteral("gap-siblings.md"))), gapOriginal.toUtf8());
+}
+
+void TestViewAreaTabReuse::richTextOutlineMindMapSourceEditing() {
+  const QByteArray original("<h1>Book</h1><p>Intro</p>"
+                            "<h2>Alpha</h2><pre class=\"language-cpp\">int a = 1;</pre>"
+                            "<h3>Child</h3><p>Child body</p>"
+                            "<h2>Beta</h2><p>B body</p>");
+  QVERIFY(f->create(QStringLiteral("source-map.vhtml"), original));
+  const auto buffer = f->open(QStringLiteral("source-map.vhtml"));
+  QVERIFY(buffer.isValid());
+  QPointer<ViewWindow2> source(f->current());
+  auto *editor = source->findChild<RichTextEditor *>();
+  QVERIFY(editor);
+  QTRY_VERIFY_WITH_TIMEOUT(source->outlineSourceSnapshot().m_revision >= 0, 30000);
+  const auto alpha = QStringLiteral("h%1").arg(outlineTopicIndex(source, QStringLiteral("Alpha")));
+  const auto beta = QStringLiteral("h%1").arg(outlineTopicIndex(source, QStringLiteral("Beta")));
+  const auto child = QStringLiteral("h%1").arg(outlineTopicIndex(source, QStringLiteral("Child")));
+
+  // Open Outline Mind Map via the Mind Map toolbar button.
+  QVERIFY(clickOutlineMindMap(source));
+  QPointer<ViewWindow2> generated(f->current());
+  QVERIFY(generated && generated->isOutlineMindMapPreview());
+  auto *map = generated->findChild<MindMapEditor *>();
+  QVERIFY(map && waitForSourceMap(source, map));
+  auto *canvas = map->findChild<QGraphicsView *>();
+  QVERIFY(canvas);
+
+  // Click-to-navigate moves source cursor to Beta without stealing preview focus.
+  QVERIFY(clickOutlineMapNode(map, beta));
+  QCOMPARE(f->current(), generated.data());
+  QVERIFY(map->isAncestorOf(QApplication::focusWidget()));
+  QCOMPARE(source->getOutlineProvider()->getCurrentHeadingIndex(), 3);
+
+  // Rename Alpha inline.
+  auto *draft = beginMapTopic(map, alpha);
+  QVERIFY(draft);
+  const QString renamed = QStringLiteral("Alpha Updated");
+  draft->selectAll();
+  draft->insertPlainText(renamed);
+  QTest::keyClick(draft, Qt::Key_Return);
+  QVERIFY(waitForSourceMap(source, map));
+  QVERIFY(hasOutlineTopic(source, renamed));
+  QCOMPARE(mapNode(map, alpha).value(QStringLiteral("topic")).toString(), renamed);
+
+  // Move confirmation: No leaves both histories unchanged; Yes moves Beta before Alpha.
+  const auto beforeMoveHtml = source->getLatestContent();
+  const auto beforeMoveJson = map->toJson();
+  QVERIFY(map->selectNode(alpha));
+  {
+    DialogAnswer decline(QMessageBox::No);
+    QTest::keyClick(canvas->viewport(), Qt::Key_Down, Qt::ControlModifier);
+    QVERIFY(decline.accepted());
+  }
+  QCOMPARE(source->getLatestContent(), beforeMoveHtml);
+  QCOMPARE(map->toJson(), beforeMoveJson);
+  {
+    DialogAnswer accept(QMessageBox::Yes);
+    QTest::keyClick(canvas->viewport(), Qt::Key_Down, Qt::ControlModifier);
+    QVERIFY(accept.accepted());
+  }
+  QVERIFY(waitForSourceMap(source, map));
+  QCOMPARE(mapChildren(map, QStringLiteral("root")), QStringList({beta, alpha}));
+  QVERIFY(source->getLatestContent().contains(QStringLiteral("language-cpp")));
+  QVERIFY(source->getLatestContent().contains(QStringLiteral("int a = 1;")));
+
+  // Enter adds a sibling (empty heading -> accept title); Tab adds a child (Escape retains empty).
+  QVERIFY(map->selectNode(beta));
+  canvas->setFocus();
+  QTest::keyClick(canvas->viewport(), Qt::Key_Return);
+  const auto gamma = map->selectedNodeId();
+  QVERIFY(!gamma.isEmpty() && gamma != beta);
+  draft = canvas->findChild<QPlainTextEdit *>(QStringLiteral("topicEditor"));
+  QVERIFY(draft && draft->isVisible() && draft->toPlainText().isEmpty());
+  QVERIFY(waitForSourceMap(source, map));
+  draft->insertPlainText(QStringLiteral("Gamma"));
+  QTest::keyClick(draft, Qt::Key_Return);
+  QVERIFY(waitForSourceMap(source, map));
+  QVERIFY(hasOutlineTopic(source, QStringLiteral("Gamma")));
+  QVERIFY(map->selectNode(gamma));
+  canvas->setFocus();
+  QTest::keyClick(canvas->viewport(), Qt::Key_Tab);
+  const auto emptyChild = map->selectedNodeId();
+  QVERIFY(!emptyChild.isEmpty() && emptyChild != gamma);
+  QVERIFY(waitForSourceMap(source, map));
+  if (auto *childDraft = canvas->findChild<QPlainTextEdit *>(QStringLiteral("topicEditor"));
+      childDraft && childDraft->isVisible()) {
+    QTest::keyClick(childDraft, Qt::Key_Escape);
+    QVERIFY(waitForSourceMap(source, map));
+  }
+  QCOMPARE(mapNode(map, emptyChild).value(QStringLiteral("topic")).toString(), QString());
+
+  // Native Undo/Redo across operations, followed by navigation and another edit.
+  QVERIFY(map->canUndo());
+  map->undo(); // undo emptyChild insert
+  QVERIFY(waitForSourceMap(source, map));
+  map->undo(); // undo Gamma rename
+  QVERIFY(waitForSourceMap(source, map));
+  map->undo(); // undo Gamma insert
+  QVERIFY(waitForSourceMap(source, map));
+  map->undo(); // undo Beta move
+  QVERIFY(waitForSourceMap(source, map));
+  QCOMPARE(mapChildren(map, QStringLiteral("root")), QStringList({alpha, beta}));
+  map->redo(); // redo Beta move
+  QVERIFY(waitForSourceMap(source, map));
+  QCOMPARE(mapChildren(map, QStringLiteral("root")), QStringList({beta, alpha}));
+  QVERIFY(clickOutlineMapNode(map, child));
+  QVERIFY(map->renameNode(beta, QStringLiteral("Beta Final")));
+  QVERIFY(waitForSourceMap(source, map));
+  QVERIFY(hasOutlineTopic(source, QStringLiteral("Beta Final")));
 }
 
 void TestViewAreaTabReuse::outlineMindMapSourceSavePolicy_data() {

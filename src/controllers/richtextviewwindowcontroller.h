@@ -66,9 +66,22 @@ public:
     QString name;
     int level = 1; // 1..6
     int blockNumber = -1;
+    int startPos = -1;
+    int endPos = -1;
+    bool inRootFrame = true;
     // Deletion-aware identity attached to the heading QTextBlock's TextBlockData.
     // Destroyed automatically by Qt when the block is deleted or merged into its predecessor.
     quint64 anchorId = 0;
+  };
+
+  struct RichTextHeadingEditResult {
+    bool changed = false;
+    int cursorPosition = -1;
+    int cursorAnchor = -1;
+    int selectionStart = -1;
+    int selectionEnd = -1;
+    // Updated start positions in input heading order, with inserted heading appended for Insert.
+    QVector<int> headingPositions;
   };
 
   // ============ Config Revision Tracking ============
@@ -129,12 +142,29 @@ public:
 
   static ResolvedLink resolveLink(const QString &p_href, const QString &p_resourceBasePath);
 
-  // ============ Outline Extraction ============
+  // ============ Outline Extraction & Source Editing ============
 
   static QVector<OutlineHeading> extractOutlineHeadings(QTextDocument *p_document,
                                                         quint64 *p_nextAnchorId = nullptr);
   static int findCurrentHeadingIndex(const QVector<OutlineHeading> &p_headings,
                                      int p_cursorBlockNumber);
+
+  static RichTextHeadingEditResult
+  renameOutlineHeading(QTextDocument *p_document, const QVector<OutlineHeading> &p_headings,
+                       int p_headingIndex, const QString &p_topic, int p_cursorPosition,
+                       int p_cursorAnchor, int p_selectionStart = -1, int p_selectionEnd = -1);
+
+  static RichTextHeadingEditResult
+  insertOutlineHeading(QTextDocument *p_document, const QVector<OutlineHeading> &p_headings,
+                       int p_beforeHeadingIndex, int p_parentHeadingIndex, int p_level,
+                       const QString &p_topic, int p_cursorPosition, int p_cursorAnchor,
+                       int p_selectionStart = -1, int p_selectionEnd = -1);
+
+  static RichTextHeadingEditResult
+  moveOutlineHeadingSection(QTextDocument *p_document, const QVector<OutlineHeading> &p_headings,
+                            int p_sourceHeadingIndex, int p_beforeHeadingIndex, int p_targetLevel,
+                            int p_cursorPosition, int p_cursorAnchor, int p_selectionStart = -1,
+                            int p_selectionEnd = -1);
 
 private:
   ServiceLocator &m_services;

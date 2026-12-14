@@ -9,6 +9,8 @@
 #include <QImageReader>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
+#include <QTextFrame>
 
 #include <vtextedit/richtexteditorconfig.h>
 #include <vtextedit/textblockdata.h>
@@ -514,6 +516,74 @@ RichTextViewWindowController::resolveLink(const QString &p_href,
   return result;
 }
 
+namespace {
+int richHeadingSizeAdjustment(int p_level) {
+  switch (p_level) {
+  case 1:
+    return 3;
+  case 2:
+    return 2;
+  case 3:
+    return 1;
+  case 4:
+    return 0;
+  case 5:
+  case 6:
+    return -1;
+  default:
+    return 0;
+  }
+}
+
+QTextCharFormat headingCharFormatForLevel(int p_level) {
+  QTextCharFormat fmt;
+  if (p_level > 0) {
+    fmt.setFontWeight(QFont::Bold);
+    fmt.setProperty(QTextFormat::FontSizeAdjustment, richHeadingSizeAdjustment(p_level));
+  } else {
+    fmt.setFontWeight(QFont::Normal);
+    fmt.setProperty(QTextFormat::FontSizeAdjustment, 0);
+  }
+  return fmt;
+}
+
+void applyHeadingLevelToBlock(QTextCursor &p_edit, const QTextBlock &p_block, int p_level) {
+  if (!p_block.isValid()) {
+    return;
+  }
+  QTextBlockFormat bfmt = p_block.blockFormat();
+  bfmt.setHeadingLevel(p_level);
+  const QTextCharFormat charFmt = headingCharFormatForLevel(p_level);
+  p_edit.setPosition(p_block.position());
+  p_edit.setBlockFormat(bfmt);
+  p_edit.mergeBlockCharFormat(charFmt);
+  const int textLen = p_block.length() - 1;
+  if (textLen > 0) {
+    p_edit.setPosition(p_block.position());
+    p_edit.setPosition(p_block.position() + textLen, QTextCursor::KeepAnchor);
+    p_edit.mergeCharFormat(charFmt);
+  }
+}
+
+bool isValidOutlineTopic(const QString &p_topic) {
+  for (const QChar ch : p_topic) {
+    if (ch == QLatin1Char('\n') || ch == QLatin1Char('\r') || ch == QChar::ParagraphSeparator ||
+        ch == QChar::LineSeparator) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool isBlockInRootFrame(QTextDocument *p_document, const QTextBlock &p_block) {
+  if (!p_document || !p_block.isValid()) {
+    return false;
+  }
+  QTextCursor cur(p_block);
+  return cur.currentFrame() == p_document->rootFrame();
+}
+} // namespace
+
 QVector<RichTextViewWindowController::OutlineHeading>
 RichTextViewWindowController::extractOutlineHeadings(QTextDocument *p_document,
                                                      quint64 *p_nextAnchorId) {
@@ -534,13 +604,13 @@ RichTextViewWindowController::extractOutlineHeadings(QTextDocument *p_document,
     QString name = b.text();
     name.replace(QChar::LineSeparator, QLatin1Char(' '));
     name = name.trimmed();
-    if (name.isEmpty()) {
-      continue;
-    }
     OutlineHeading item;
     item.name = name;
     item.level = level;
     item.blockNumber = b.blockNumber();
+    item.startPos = b.position();
+    item.endPos = b.position() + b.length() - 1;
+    item.inRootFrame = isBlockInRootFrame(p_document, b);
     if (p_nextAnchorId) {
       const quint64 id = (*p_nextAnchorId)++;
       if (auto *data = vte::TextBlockData::get(b)) {
@@ -567,4 +637,520 @@ int RichTextViewWindowController::findCurrentHeadingIndex(const QVector<OutlineH
     }
   }
   return idx;
+}
+
+RichTextViewWindowController::RichTextHeadingEditResult
+RichTextViewWindowController::renameOutlineHeading(QTextDocument *p_document,
+                                                   const QVector<OutlineHeading> &p_headings,
+                                                   int p_headingIndex, const QString &p_topic,
+                                                   int p_cursorPosition, int p_cursorAnchor,
+                                                   int p_selectionStart, int p_selectionEnd) {
+  RichTextHeadingEditResult result;
+  result.cursorPosition = p_cursorPosition;
+  result.cursorAnchor = p_cursorAnchor;
+  result.selectionStart = p_selectionStart;
+  result.selectionEnd = p_selectionEnd;
+  if (!p_document || p_headingIndex < 0 || p_headingIndex >= p_headings.size() ||
+      !isValidOutlineTopic(p_topic)) {
+    return result;
+  }
+  const auto &target = p_headings.at(p_headingIndex);
+  if (!target.inRootFrame) {
+    return result;
+  }
+  const QTextBlock block = p_document->findBlockByNumber(target.blockNumber);
+  if (!block.isValid() || block.position() != target.startPos ||
+      block.blockFormat().headingLevel() != target.level ||
+      vte::VRichTextEditor::isCodeBlockFormat(block.blockFormat()) ||
+      !isBlockInRootFrame(p_document, block)) {
+    return result;
+  }
+  const QString trimmedTopic = p_topic.trimmed();
+  if (target.name == trimmedTopic && block.text() == p_topic) {
+    return result;
+  }
+
+  QVector<QTextCursor> trackedHeadings;
+  trackedHeadings.reserve(p_headings.size());
+  for (const auto &h : p_headings) {
+    QTextCursor tc(p_document);
+    tc.setPosition(qBound(0, h.startPos, qMax(0, p_document->characterCount() - 1)));
+    tc.setKeepPositionOnInsert(true);
+    trackedHeadings.append(tc);
+  }
+  const int maxPos = qMax(0, p_document->characterCount() - 1);
+  QTextCursor trackedPos(p_document);
+  trackedPos.setPosition(qBound(0, p_cursorPosition, maxPos));
+  QTextCursor trackedAnchor(p_document);
+  trackedAnchor.setPosition(qBound(0, p_cursorAnchor, maxPos));
+  QTextCursor trackedSelStart(p_document);
+  QTextCursor trackedSelEnd(p_document);
+  const bool hasSel = p_selectionStart >= 0 && p_selectionEnd > p_selectionStart;
+  if (hasSel) {
+    trackedSelStart.setPosition(qBound(0, p_selectionStart, maxPos));
+    trackedSelEnd.setPosition(qBound(0, p_selectionEnd, maxPos));
+  }
+
+  const int blockStart = block.position();
+  const int blockEnd = block.position() + block.length() - 1;
+  QTextCharFormat charFmt = block.charFormat();
+  if (block.length() > 1) {
+    QTextCursor sample(p_document);
+    sample.setPosition(blockStart + 1);
+    charFmt = sample.charFormat();
+  } else {
+    charFmt.merge(headingCharFormatForLevel(target.level));
+  }
+
+  QTextCursor edit(p_document);
+  edit.beginEditBlock();
+  edit.setPosition(blockStart);
+  edit.setPosition(blockEnd, QTextCursor::KeepAnchor);
+  edit.insertText(p_topic, charFmt);
+  edit.endEditBlock();
+
+  result.changed = true;
+  result.cursorPosition = trackedPos.position();
+  result.cursorAnchor = trackedAnchor.position();
+  if (hasSel && trackedSelEnd.position() > trackedSelStart.position()) {
+    result.selectionStart = trackedSelStart.position();
+    result.selectionEnd = trackedSelEnd.position();
+  } else {
+    result.selectionStart = -1;
+    result.selectionEnd = -1;
+  }
+  result.headingPositions.reserve(trackedHeadings.size());
+  for (const auto &tc : trackedHeadings) {
+    result.headingPositions.append(tc.position());
+  }
+  return result;
+}
+
+RichTextViewWindowController::RichTextHeadingEditResult
+RichTextViewWindowController::insertOutlineHeading(
+    QTextDocument *p_document, const QVector<OutlineHeading> &p_headings, int p_beforeHeadingIndex,
+    int p_parentHeadingIndex, int p_level, const QString &p_topic, int p_cursorPosition,
+    int p_cursorAnchor, int p_selectionStart, int p_selectionEnd) {
+  RichTextHeadingEditResult result;
+  result.cursorPosition = p_cursorPosition;
+  result.cursorAnchor = p_cursorAnchor;
+  result.selectionStart = p_selectionStart;
+  result.selectionEnd = p_selectionEnd;
+  if (!p_document || p_beforeHeadingIndex < -1 || p_beforeHeadingIndex >= p_headings.size() ||
+      p_parentHeadingIndex < -1 || p_parentHeadingIndex >= p_headings.size() || p_level < 1 ||
+      p_level > 6 || !isValidOutlineTopic(p_topic)) {
+    return result;
+  }
+  if (p_beforeHeadingIndex >= 0 && !p_headings.at(p_beforeHeadingIndex).inRootFrame) {
+    return result;
+  }
+  if (p_parentHeadingIndex >= 0 && !p_headings.at(p_parentHeadingIndex).inRootFrame) {
+    return result;
+  }
+
+  // Structural placement validation (mirrors OutlineSectionEditor::insertHeading):
+  // verify the actual parent immediately preceding the insertion point matches
+  // p_parentHeadingIndex and that the following heading is not deeper than p_level
+  // (which would silently adopt it as a child of the new heading).
+  const int before = p_beforeHeadingIndex < 0 ? p_headings.size() : p_beforeHeadingIndex;
+  int actualParent = -1;
+  for (int i = before - 1; i >= 0; --i) {
+    if (p_headings.at(i).level < p_level) {
+      actualParent = i;
+      break;
+    }
+  }
+  if (actualParent != p_parentHeadingIndex ||
+      (before < p_headings.size() && p_headings.at(before).level > p_level)) {
+    return result;
+  }
+
+  QTextBlock beforeBlock;
+  if (before < p_headings.size()) {
+    beforeBlock = p_document->findBlockByNumber(p_headings.at(before).blockNumber);
+    if (!beforeBlock.isValid() || beforeBlock.position() != p_headings.at(before).startPos ||
+        !isBlockInRootFrame(p_document, beforeBlock)) {
+      return result;
+    }
+  }
+
+  const int maxPos = qMax(0, p_document->characterCount() - 1);
+  QVector<QTextCursor> trackedHeadings;
+  trackedHeadings.reserve(p_headings.size());
+  for (const auto &h : p_headings) {
+    QTextCursor tc(p_document);
+    tc.setPosition(qBound(0, h.startPos, maxPos));
+    tc.setKeepPositionOnInsert(false);
+    trackedHeadings.append(tc);
+  }
+  QTextCursor trackedPos(p_document);
+  trackedPos.setPosition(qBound(0, p_cursorPosition, maxPos));
+  QTextCursor trackedAnchor(p_document);
+  trackedAnchor.setPosition(qBound(0, p_cursorAnchor, maxPos));
+  QTextCursor trackedSelStart(p_document);
+  QTextCursor trackedSelEnd(p_document);
+  const bool hasSel = p_selectionStart >= 0 && p_selectionEnd > p_selectionStart;
+  if (hasSel) {
+    trackedSelStart.setPosition(qBound(0, p_selectionStart, maxPos));
+    trackedSelEnd.setPosition(qBound(0, p_selectionEnd, maxPos));
+  }
+
+  QTextBlockFormat headingBlockFmt;
+  headingBlockFmt.setHeadingLevel(p_level);
+  const QTextCharFormat headingCharFmt = headingCharFormatForLevel(p_level);
+
+  int insertedStartPos = -1;
+  QTextCursor edit(p_document);
+  edit.beginEditBlock();
+  if (beforeBlock.isValid()) {
+    const QTextBlockFormat origBeforeFmt = beforeBlock.blockFormat();
+    const QTextCharFormat origBeforeCharFmt = beforeBlock.charFormat();
+    insertedStartPos = beforeBlock.position();
+    edit.setPosition(insertedStartPos);
+    edit.insertBlock(origBeforeFmt, origBeforeCharFmt);
+    // The new block is at insertedStartPos; original beforeBlock shifted down by 1.
+    edit.setPosition(insertedStartPos);
+    edit.setBlockFormat(headingBlockFmt);
+    edit.setBlockCharFormat(headingCharFmt);
+    if (!p_topic.isEmpty()) {
+      edit.insertText(p_topic, headingCharFmt);
+    }
+  } else {
+    const QTextBlock lastBlk = p_document->lastBlock();
+    edit.setPosition(lastBlk.position() + lastBlk.length() - 1);
+    edit.insertBlock(headingBlockFmt, headingCharFmt);
+    insertedStartPos = edit.block().position();
+    if (!p_topic.isEmpty()) {
+      edit.insertText(p_topic, headingCharFmt);
+    }
+  }
+  edit.endEditBlock();
+
+  result.changed = true;
+  result.cursorPosition = trackedPos.position();
+  result.cursorAnchor = trackedAnchor.position();
+  if (hasSel && trackedSelEnd.position() > trackedSelStart.position()) {
+    result.selectionStart = trackedSelStart.position();
+    result.selectionEnd = trackedSelEnd.position();
+  } else {
+    result.selectionStart = -1;
+    result.selectionEnd = -1;
+  }
+  result.headingPositions.reserve(trackedHeadings.size() + 1);
+  for (const auto &tc : trackedHeadings) {
+    result.headingPositions.append(tc.position());
+  }
+  result.headingPositions.append(insertedStartPos);
+  return result;
+}
+
+RichTextViewWindowController::RichTextHeadingEditResult
+RichTextViewWindowController::moveOutlineHeadingSection(QTextDocument *p_document,
+                                                        const QVector<OutlineHeading> &p_headings,
+                                                        int p_sourceHeadingIndex,
+                                                        int p_beforeHeadingIndex, int p_targetLevel,
+                                                        int p_cursorPosition, int p_cursorAnchor,
+                                                        int p_selectionStart, int p_selectionEnd) {
+  RichTextHeadingEditResult result;
+  result.cursorPosition = p_cursorPosition;
+  result.cursorAnchor = p_cursorAnchor;
+  result.selectionStart = p_selectionStart;
+  result.selectionEnd = p_selectionEnd;
+  if (!p_document || p_sourceHeadingIndex < 0 || p_sourceHeadingIndex >= p_headings.size() ||
+      p_beforeHeadingIndex < -1 || p_beforeHeadingIndex >= p_headings.size() || p_targetLevel < 1 ||
+      p_targetLevel > 6) {
+    return result;
+  }
+
+  const int sourceLevel = p_headings.at(p_sourceHeadingIndex).level;
+  int sourceEndHeading = p_sourceHeadingIndex + 1;
+  while (sourceEndHeading < p_headings.size() &&
+         p_headings.at(sourceEndHeading).level > sourceLevel) {
+    ++sourceEndHeading;
+  }
+  if (p_beforeHeadingIndex >= p_sourceHeadingIndex && p_beforeHeadingIndex < sourceEndHeading) {
+    return result;
+  }
+
+  // Validate every heading in the moved subtree AND the terminating boundary heading
+  // (so a section cannot end inside a table cell!) AND the destination heading are all
+  // in rootFrame() with valid shifted levels.
+  const int levelDelta = p_targetLevel - sourceLevel;
+  for (int i = p_sourceHeadingIndex; i < sourceEndHeading; ++i) {
+    if (!p_headings.at(i).inRootFrame) {
+      return result;
+    }
+    const int shifted = p_headings.at(i).level + levelDelta;
+    if (shifted < 1 || shifted > 6) {
+      return result;
+    }
+  }
+  if (sourceEndHeading < p_headings.size() && !p_headings.at(sourceEndHeading).inRootFrame) {
+    return result;
+  }
+  if (p_beforeHeadingIndex >= 0 && !p_headings.at(p_beforeHeadingIndex).inRootFrame) {
+    return result;
+  }
+
+  const QTextBlock sourceFirstBlock =
+      p_document->findBlockByNumber(p_headings.at(p_sourceHeadingIndex).blockNumber);
+  if (!sourceFirstBlock.isValid() ||
+      sourceFirstBlock.position() != p_headings.at(p_sourceHeadingIndex).startPos ||
+      !isBlockInRootFrame(p_document, sourceFirstBlock)) {
+    return result;
+  }
+
+  QTextBlock sectionLastBlock;
+  if (sourceEndHeading < p_headings.size()) {
+    const QTextBlock nextHeadingBlock =
+        p_document->findBlockByNumber(p_headings.at(sourceEndHeading).blockNumber);
+    if (!nextHeadingBlock.isValid() ||
+        nextHeadingBlock.position() != p_headings.at(sourceEndHeading).startPos ||
+        !isBlockInRootFrame(p_document, nextHeadingBlock)) {
+      return result;
+    }
+    sectionLastBlock = nextHeadingBlock.previous();
+  } else {
+    sectionLastBlock = p_document->lastBlock();
+  }
+  if (!sectionLastBlock.isValid() ||
+      sectionLastBlock.blockNumber() < sourceFirstBlock.blockNumber()) {
+    return result;
+  }
+
+  // Reject if the section's last block is inside a child frame (e.g. a table at the
+  // end of the section with no trailing root block) without complete frame containment:
+  // if sectionLastBlock is in a child frame, expand to the frame's lastPosition if and
+  // only if the entire child frame starts >= sourceFirstBlock.position().
+  const int sectionStartPos = sourceFirstBlock.position();
+  int sectionEndPos = sectionLastBlock.position() + sectionLastBlock.length() - 1;
+  {
+    QTextCursor endCheck(sectionLastBlock);
+    QTextFrame *endFrame = endCheck.currentFrame();
+    if (endFrame && endFrame != p_document->rootFrame()) {
+      while (endFrame->parentFrame() && endFrame->parentFrame() != p_document->rootFrame()) {
+        endFrame = endFrame->parentFrame();
+      }
+      if (endFrame->firstPosition() < sectionStartPos || endFrame->lastPosition() > sectionEndPos) {
+        return result;
+      }
+    }
+  }
+
+  QTextBlock destBeforeBlock;
+  if (p_beforeHeadingIndex >= 0) {
+    destBeforeBlock =
+        p_document->findBlockByNumber(p_headings.at(p_beforeHeadingIndex).blockNumber);
+    if (!destBeforeBlock.isValid() ||
+        destBeforeBlock.position() != p_headings.at(p_beforeHeadingIndex).startPos ||
+        !isBlockInRootFrame(p_document, destBeforeBlock)) {
+      return result;
+    }
+  }
+
+  // No-op check: already at the target position with no level change.
+  const bool samePosition = (p_beforeHeadingIndex == sourceEndHeading) ||
+                            (p_beforeHeadingIndex == -1 && sourceEndHeading == p_headings.size());
+  if (samePosition && levelDelta == 0) {
+    return result;
+  }
+
+  // Build expected post-move heading order (indices into p_headings) so we can map
+  // re-extracted heading positions back to input heading order.
+  QVector<int> order;
+  order.reserve(p_headings.size());
+  for (int i = 0; i < p_headings.size(); ++i) {
+    order.append(i);
+  }
+  int destOrderIdx = p_beforeHeadingIndex < 0 ? order.size() : p_beforeHeadingIndex;
+  if (destOrderIdx < p_sourceHeadingIndex) {
+    std::rotate(order.begin() + destOrderIdx, order.begin() + p_sourceHeadingIndex,
+                order.begin() + sourceEndHeading);
+  } else if (destOrderIdx > sourceEndHeading) {
+    std::rotate(order.begin() + p_sourceHeadingIndex, order.begin() + sourceEndHeading,
+                order.begin() + destOrderIdx);
+  }
+
+  // Record offsets for cursor/anchor/selection relative to the moved section if inside it,
+  // or as live QTextCursors if outside it.
+  const int maxPos = qMax(0, p_document->characterCount() - 1);
+  auto clampPos = [maxPos](int p) { return qBound(0, p, maxPos); };
+  const int origPos = clampPos(p_cursorPosition);
+  const int origAnchor = clampPos(p_cursorAnchor);
+  const bool hasSel = p_selectionStart >= 0 && p_selectionEnd > p_selectionStart;
+  const int origSelStart = hasSel ? clampPos(p_selectionStart) : -1;
+  const int origSelEnd = hasSel ? clampPos(p_selectionEnd) : -1;
+
+  const bool posInSection = (origPos >= sectionStartPos && origPos <= sectionEndPos);
+  const bool anchorInSection = (origAnchor >= sectionStartPos && origAnchor <= sectionEndPos);
+  const bool selStartInSection =
+      hasSel && (origSelStart >= sectionStartPos && origSelStart <= sectionEndPos);
+  const bool selEndInSection =
+      hasSel && (origSelEnd >= sectionStartPos && origSelEnd <= sectionEndPos);
+
+  QTextCursor trackedPos(p_document);
+  trackedPos.setPosition(origPos);
+  QTextCursor trackedAnchor(p_document);
+  trackedAnchor.setPosition(origAnchor);
+  QTextCursor trackedSelStart(p_document);
+  QTextCursor trackedSelEnd(p_document);
+  if (hasSel) {
+    trackedSelStart.setPosition(origSelStart);
+    trackedSelEnd.setPosition(origSelEnd);
+  }
+
+  // Track destination block across removal of the source section.
+  QTextCursor destTracker(p_document);
+  if (destBeforeBlock.isValid()) {
+    destTracker.setPosition(destBeforeBlock.position());
+    destTracker.setKeepPositionOnInsert(false);
+  }
+
+  QTextCursor edit(p_document);
+  edit.beginEditBlock();
+
+  int insertedStartPos = sectionStartPos;
+  int insertedEndPos = sectionEndPos;
+  if (!samePosition) {
+    // Capture the entire section as a rich QTextDocumentFragment.
+    QTextCursor grab(p_document);
+    grab.setPosition(sectionStartPos);
+    grab.setPosition(sectionEndPos, QTextCursor::KeepAnchor);
+    const QTextDocumentFragment fragment(grab);
+    const QTextBlockFormat firstMovedBlockFmt = sourceFirstBlock.blockFormat();
+
+    // Remove the source section including its owning paragraph separator.
+    // When moving the final section and the preceding block belongs to a child frame
+    // (e.g. a table), position sectionStartPos - 1 is the table's closing frame delimiter;
+    // selecting across it would expand Qt's cursor to delete the entire table! In that case
+    // clear the root paragraph in place (leaving the required empty trailing root block
+    // after the table) rather than crossing the frame boundary.
+    const int docEnd = p_document->characterCount() - 1;
+    if (sectionEndPos < docEnd) {
+      const QTextBlock nextBlk = sectionLastBlock.next();
+      if (isBlockInRootFrame(p_document, nextBlk)) {
+        const QTextBlockFormat nextFmt = nextBlk.blockFormat();
+        edit.setPosition(sectionStartPos);
+        edit.setPosition(sectionEndPos + 1, QTextCursor::KeepAnchor);
+        edit.removeSelectedText();
+        edit.setPosition(sectionStartPos);
+        edit.setBlockFormat(nextFmt);
+      } else {
+        // Trailing neighbor is a child frame (table): remove section content without
+        // crossing the frame-opening delimiter, resetting the surviving root block to normal.
+        edit.setPosition(sectionStartPos);
+        edit.setPosition(sectionEndPos, QTextCursor::KeepAnchor);
+        edit.removeSelectedText();
+        edit.setPosition(sectionStartPos);
+        edit.setBlockFormat(QTextBlockFormat());
+        edit.setBlockCharFormat(QTextCharFormat());
+      }
+    } else if (sectionStartPos > 0) {
+      const QTextBlock prevBlk = sourceFirstBlock.previous();
+      if (isBlockInRootFrame(p_document, prevBlk)) {
+        const QTextBlockFormat prevFmt = prevBlk.blockFormat();
+        edit.setPosition(sectionStartPos - 1);
+        edit.setPosition(sectionEndPos, QTextCursor::KeepAnchor);
+        edit.removeSelectedText();
+        edit.setPosition(sectionStartPos - 1);
+        edit.setBlockFormat(prevFmt);
+      } else {
+        // Preceding block is inside a child frame (table): clear the trailing root
+        // blocks without touching sectionStartPos - 1 (the table's closing delimiter).
+        edit.setPosition(sectionStartPos);
+        edit.setPosition(sectionEndPos, QTextCursor::KeepAnchor);
+        edit.removeSelectedText();
+        edit.setPosition(sectionStartPos);
+        edit.setBlockFormat(QTextBlockFormat());
+        edit.setBlockCharFormat(QTextCharFormat());
+      }
+    } else {
+      // Entire document is the section (should have been caught by samePosition).
+      edit.endEditBlock();
+      return result;
+    }
+
+    // Insert fragment at destination.
+    // Always restore firstMovedBlockFmt on the leading inserted block (for BOTH
+    // single-block and multi-block sections) while recording insertedEndPos FIRST,
+    // because QTextDocumentFragment copied from a nonzero source position drops
+    // its leading block's QTextBlockFormat on insertFragment().
+    if (destBeforeBlock.isValid()) {
+      const QTextBlock targetBlk = destTracker.block();
+      const QTextBlockFormat targetOrigFmt = targetBlk.blockFormat();
+      const QTextCharFormat targetOrigCharFmt = targetBlk.charFormat();
+      insertedStartPos = targetBlk.position();
+      edit.setPosition(insertedStartPos);
+      edit.insertBlock(targetOrigFmt, targetOrigCharFmt);
+      edit.setPosition(insertedStartPos);
+      edit.setBlockFormat(firstMovedBlockFmt);
+      edit.insertFragment(fragment);
+      insertedEndPos = edit.position();
+      edit.setPosition(insertedStartPos);
+      edit.setBlockFormat(firstMovedBlockFmt);
+    } else {
+      const QTextBlock lastBlk = p_document->lastBlock();
+      edit.setPosition(lastBlk.position() + lastBlk.length() - 1);
+      edit.insertBlock(firstMovedBlockFmt);
+      insertedStartPos = edit.block().position();
+      edit.insertFragment(fragment);
+      insertedEndPos = edit.position();
+      edit.setPosition(insertedStartPos);
+      edit.setBlockFormat(firstMovedBlockFmt);
+    }
+  }
+
+  // Apply levelDelta ONLY when the level actually changed so pure reordering
+  // preserves custom non-bold / custom-sized heading formatting.
+  if (levelDelta != 0) {
+    const QTextBlock endBlk = p_document->findBlock(insertedEndPos);
+    for (QTextBlock b = p_document->findBlock(insertedStartPos); b.isValid(); b = b.next()) {
+      const QTextBlockFormat bfmt = b.blockFormat();
+      if (!vte::VRichTextEditor::isCodeBlockFormat(bfmt) && bfmt.headingLevel() >= 1 &&
+          bfmt.headingLevel() <= 6 && isBlockInRootFrame(p_document, b)) {
+        const int newLevel = qBound(1, bfmt.headingLevel() + levelDelta, 6);
+        applyHeadingLevelToBlock(edit, b, newLevel);
+      }
+      if (b == endBlk) {
+        break;
+      }
+    }
+  }
+
+  edit.endEditBlock();
+
+  // Re-extract headings in document order and map back to input heading order.
+  const auto afterHeadings = extractOutlineHeadings(p_document);
+  if (afterHeadings.size() != order.size()) {
+    // Structural mismatch: undo atomically and fail closed.
+    p_document->undo();
+    return result;
+  }
+  result.headingPositions.resize(p_headings.size());
+  for (int i = 0; i < order.size(); ++i) {
+    result.headingPositions[order.at(i)] = afterHeadings.at(i).startPos;
+  }
+
+  const int newMaxPos = qMax(0, p_document->characterCount() - 1);
+  auto mapMovedPos = [&](int p_orig, bool p_inSection, const QTextCursor &p_tracked) {
+    if (p_inSection) {
+      return qBound(0, insertedStartPos + (p_orig - sectionStartPos), newMaxPos);
+    }
+    return qBound(0, p_tracked.position(), newMaxPos);
+  };
+  result.changed = true;
+  result.cursorPosition = mapMovedPos(origPos, posInSection, trackedPos);
+  result.cursorAnchor = mapMovedPos(origAnchor, anchorInSection, trackedAnchor);
+  if (hasSel) {
+    const int ns = mapMovedPos(origSelStart, selStartInSection, trackedSelStart);
+    const int ne = mapMovedPos(origSelEnd, selEndInSection, trackedSelEnd);
+    if (ne > ns) {
+      result.selectionStart = ns;
+      result.selectionEnd = ne;
+    } else {
+      result.selectionStart = -1;
+      result.selectionEnd = -1;
+    }
+  }
+  return result;
 }
