@@ -20,6 +20,7 @@
 #include <core/services/noteoperationservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <cstdlib>
+#include <vtextedit/markdowntext.h>
 
 using namespace vnotex;
 
@@ -27,13 +28,30 @@ namespace {
 QString newId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 QString runtimeKey(const QString &p_id) { return QStringLiteral("id:") + p_id; }
 
+using TitleContext = vte::MarkdownText::Context;
+
+bool appendTitleLine(QString &p_out, const QString &p_title, TitleContext p_context) {
+  const auto encoded = vte::MarkdownText::toMarkdown(p_title, p_context);
+  if (encoded.isNull()) {
+    return false;
+  }
+  p_out += encoded;
+  p_out += QLatin1Char('\n');
+  return true;
+}
+
 QString groupBlock(const QString &p_title, const QString &p_id, bool p_default = false) {
   QJsonObject properties{{QStringLiteral("id"), p_id}};
   if (p_default) {
     properties.insert(QStringLiteral("default"), true);
   }
-  return QStringLiteral("# ") + TodoDocument::escapeTitle(p_title) + QLatin1Char('\n') +
-         TodoDocument::encodeMetadata(QStringLiteral("todo-group"), properties) + QLatin1Char('\n');
+  QString block = QStringLiteral("# ");
+  if (!appendTitleLine(block, p_title, TitleContext::AtxHeading)) {
+    return {};
+  }
+  block += TodoDocument::encodeMetadata(QStringLiteral("todo-group"), properties);
+  block += QLatin1Char('\n');
+  return block;
 }
 
 QString listBlock(const QString &p_title, const QString &p_id, bool p_default = false) {
@@ -41,8 +59,13 @@ QString listBlock(const QString &p_title, const QString &p_id, bool p_default = 
   if (p_default) {
     properties.insert(QStringLiteral("default"), true);
   }
-  return QStringLiteral("## ") + TodoDocument::escapeTitle(p_title) + QLatin1Char('\n') +
-         TodoDocument::encodeMetadata(QStringLiteral("todo-list"), properties) + QLatin1Char('\n');
+  QString block = QStringLiteral("## ");
+  if (!appendTitleLine(block, p_title, TitleContext::AtxHeading)) {
+    return {};
+  }
+  block += TodoDocument::encodeMetadata(QStringLiteral("todo-list"), properties);
+  block += QLatin1Char('\n');
+  return block;
 }
 
 bool singleLine(const QString &p_text) {
@@ -112,6 +135,14 @@ QString separatedBlock(const QString &p_source, int p_position, QString p_block,
   return prefix + p_block;
 }
 
+TodoSourceEdit insertBlock(const TodoDocument &p_document, int p_position, QString p_block) {
+  if (p_block.isNull()) {
+    return {};
+  }
+  return p_document.edit({p_position, p_position},
+                         separatedBlock(p_document.m_source, p_position, std::move(p_block)));
+}
+
 // Preserve construction order for coincident insertions (header, identity,
 // note, steps). An insertion at a replacement's start is its prefix.
 bool mergeEdits(QVector<TodoSourceEdit> &p_edits) {
@@ -121,6 +152,9 @@ bool mergeEdits(QVector<TodoSourceEdit> &p_edits) {
   QVector<TodoSourceEdit> merged;
   merged.reserve(p_edits.size());
   for (const auto &edit : p_edits) {
+    if (!edit.m_range.isValid()) {
+      return false;
+    }
     if (edit.m_expected == edit.m_replacement) {
       continue;
     }
@@ -180,7 +214,9 @@ QString taskBlock(const TodoTaskFields &p_fields, const QString &p_id) {
   setOptional(properties, QStringLiteral("tags"), QJsonArray::fromStringList(tags),
               !tags.isEmpty());
   QString block = p_fields.m_checked ? QStringLiteral("- [x] ") : QStringLiteral("- [ ] ");
-  block += TodoDocument::escapeTitle(p_fields.m_title) + QLatin1Char('\n');
+  if (!appendTitleLine(block, p_fields.m_title, TitleContext::TaskItem)) {
+    return {};
+  }
   block += QStringLiteral("  ") +
            TodoDocument::encodeMetadata(QStringLiteral("todo-item"), properties) +
            QLatin1Char('\n');
@@ -254,16 +290,21 @@ void appendExportItemPlainText(QString &p_out, const TodoItem &p_item) {
   }
 }
 
-void appendExportItemMarkdown(QString &p_out, const TodoItem &p_item) {
+bool appendExportItemMarkdown(QString &p_out, const TodoItem &p_item) {
   p_out += p_item.m_fields.m_checked ? QStringLiteral("- [x] ") : QStringLiteral("- [ ] ");
-  p_out += TodoDocument::escapeTitle(exportItemTitle(p_item)) + QLatin1Char('\n');
+  if (!appendTitleLine(p_out, exportItemTitle(p_item), TitleContext::TaskItem)) {
+    return false;
+  }
   if (!p_item.m_fields.m_note.trimmed().isEmpty()) {
     p_out += TodoDocument::quoteMarkdown(p_item.m_fields.m_note, QStringLiteral("  "));
   }
   for (const auto &step : p_item.m_steps) {
     p_out += step.m_checked ? QStringLiteral("  - [x] ") : QStringLiteral("  - [ ] ");
-    p_out += TodoDocument::escapeTitle(exportStepTitle(step)) + QLatin1Char('\n');
+    if (!appendTitleLine(p_out, exportStepTitle(step), TitleContext::TaskItem)) {
+      return false;
+    }
   }
+  return true;
 }
 
 bool exportMatchesView(const TodoItem &p_item, const TodoList &p_list, TodoViewKind p_view,
@@ -987,9 +1028,32 @@ QString TodoViewWindowController::exportCurrentView(const QString &p_listKey,
   const bool report = !explicitList && !filtered && m_projection.m_view == TodoViewKind::Report;
   const QString title = exportViewTitle(p_listKey);
   const bool markdown = p_format == Qt::MarkdownText;
-  const auto appendItem = markdown ? appendExportItemMarkdown : appendExportItemPlainText;
-  const auto sectionPrefix = markdown ? QStringLiteral("\n## ") : QStringLiteral("\n");
-  QString output = markdown ? QStringLiteral("# ") + TodoDocument::escapeTitle(title) : title;
+  QString output;
+  const auto appendHeading = [&](const QString &p_title, bool p_section = false) {
+    if (p_section) {
+      output += QLatin1Char('\n');
+    }
+    if (markdown) {
+      output += p_section ? QStringLiteral("## ") : QStringLiteral("# ");
+      return appendTitleLine(output, p_title, TitleContext::AtxHeading);
+    }
+    output += p_title;
+    output += QLatin1Char('\n');
+    return true;
+  };
+  const auto appendItems = [&](const QVector<const TodoItem *> &p_items) {
+    if (!p_items.isEmpty()) {
+      output += QLatin1Char('\n');
+    }
+    for (const auto *item : p_items) {
+      if (!markdown) {
+        appendExportItemPlainText(output, *item);
+      } else if (!appendExportItemMarkdown(output, *item)) {
+        return false;
+      }
+    }
+    return true;
+  };
   if (report) {
     QVector<const TodoItem *> buckets[3];
     const auto today = m_projection.m_today;
@@ -997,7 +1061,9 @@ QString TodoViewWindowController::exportCurrentView(const QString &p_listKey,
     const QDate last7DaysEnd = today.isValid() ? today.addDays(-2) : QDate();
     const QDate sevenDaysStart = today.isValid() ? today.addDays(-6) : QDate();
     const QString reportRange = formatExportDateRange(sevenDaysStart, today);
-    output = appendExportDateRange(output, reportRange) + QLatin1Char('\n');
+    if (!appendHeading(appendExportDateRange(title, reportRange))) {
+      return {};
+    }
     if (today.isValid()) {
       for (const auto &list : m_snapshot.m_lists) {
         for (const auto &item : list.m_items) {
@@ -1028,17 +1094,15 @@ QString TodoViewWindowController::exportCurrentView(const QString &p_listKey,
                        [](const TodoItem *p_left, const TodoItem *p_right) {
                          return p_left->m_completedAt > p_right->m_completedAt;
                        });
-      output += sectionPrefix + sectionTitles[section] + QLatin1Char('\n');
-      if (!buckets[section].isEmpty()) {
-        output += QLatin1Char('\n');
-        for (const auto *item : buckets[section]) {
-          appendItem(output, *item);
-        }
+      if (!appendHeading(sectionTitles[section], true) || !appendItems(buckets[section])) {
+        return {};
       }
     }
     return output;
   }
-  output += QLatin1Char('\n');
+  if (!appendHeading(title)) {
+    return {};
+  }
 
   const TodoList *targetList = explicitList
                                    ? explicitList
@@ -1128,17 +1192,11 @@ QString TodoViewWindowController::exportCurrentView(const QString &p_listKey,
         });
   }
 
-  if (!active.isEmpty()) {
-    output += QLatin1Char('\n');
-    for (const auto *item : active) {
-      appendItem(output, *item);
-    }
+  if (!appendItems(active)) {
+    return {};
   }
-  if (!completed.isEmpty()) {
-    output += sectionPrefix + tr("Completed") + QStringLiteral("\n\n");
-    for (const auto *item : completed) {
-      appendItem(output, *item);
-    }
+  if (!completed.isEmpty() && (!appendHeading(tr("Completed"), true) || !appendItems(completed))) {
+    return {};
   }
   return output;
 }
@@ -1229,9 +1287,8 @@ QString TodoViewWindowController::ensureGroupIdentity(Change &p_change,
   const auto id = newId();
   if (p_group.m_implicit) {
     const int position = p_group.m_range.m_start;
-    p_change.m_edits.append(m_snapshot.edit(
-        {position, position},
-        separatedBlock(m_snapshot.m_source, position, groupBlock(p_group.m_title, id, true))));
+    p_change.m_edits.append(
+        insertBlock(m_snapshot, position, groupBlock(p_group.m_title, id, true)));
   } else {
     auto properties = p_group.m_properties;
     properties.insert(QStringLiteral("id"), id);
@@ -1251,9 +1308,7 @@ QString TodoViewWindowController::ensureDefaultGroup(Change &p_change, int *p_in
   *p_insertion = int(m_snapshot.m_source.size());
   const auto id = newId();
   const auto title = QCoreApplication::translate("TodoDocument", "Default");
-  p_change.m_edits.append(m_snapshot.edit(
-      {*p_insertion, *p_insertion},
-      separatedBlock(m_snapshot.m_source, *p_insertion, groupBlock(title, id, true))));
+  p_change.m_edits.append(insertBlock(m_snapshot, *p_insertion, groupBlock(title, id, true)));
   return runtimeKey(id);
 }
 
@@ -1415,9 +1470,7 @@ bool TodoViewWindowController::addGroup(const QString &p_title, QString *p_creat
   ensureHeader(change);
   const auto id = newId();
   const int position = int(m_snapshot.m_source.size());
-  change.m_edits.append(
-      m_snapshot.edit({position, position},
-                      separatedBlock(m_snapshot.m_source, position, groupBlock(p_title, id))));
+  change.m_edits.append(insertBlock(m_snapshot, position, groupBlock(p_title, id)));
   const bool added = commit(change);
   if (added && p_createdGroupKey) {
     *p_createdGroupKey = runtimeKey(id);
@@ -1441,9 +1494,7 @@ bool TodoViewWindowController::renameGroup(const QString &p_groupKey, const QStr
   if (group->m_implicit) {
     const auto id = newId();
     const int position = group->m_range.m_start;
-    change.m_edits.append(
-        m_snapshot.edit({position, position}, separatedBlock(m_snapshot.m_source, position,
-                                                             groupBlock(p_title, id, true))));
+    change.m_edits.append(insertBlock(m_snapshot, position, groupBlock(p_title, id, true)));
     change.m_keys.insert(group->m_key, runtimeKey(id));
   } else {
     change.m_edits.append(m_snapshot.titleEdit(*group, p_title));
@@ -1470,9 +1521,12 @@ bool TodoViewWindowController::ungroupLists(const QString &p_groupKey) {
     } else {
       // Replace the entire heading (including a Setext underline), not the
       // children: their synthetic identities remain offset-remappable.
-      change.m_edits.append(m_snapshot.edit(
-          group->m_headingRange,
-          groupBlock(QCoreApplication::translate("TodoDocument", "Default"), newId(), true)));
+      const auto block =
+          groupBlock(QCoreApplication::translate("TodoDocument", "Default"), newId(), true);
+      if (block.isNull()) {
+        return reject(tr("A new group needs a nonempty, single-line title."));
+      }
+      change.m_edits.append(m_snapshot.edit(group->m_headingRange, block));
       if (group->m_metadataRange.isValid()) {
         change.m_edits.append(m_snapshot.edit(group->m_metadataRange, {}));
       }
@@ -1577,8 +1631,7 @@ bool TodoViewWindowController::addList(const QString &p_title, const QString &p_
     ensureDefaultGroup(change, &position);
   }
   const auto id = newId();
-  change.m_edits.append(m_snapshot.edit(
-      {position, position}, separatedBlock(m_snapshot.m_source, position, listBlock(p_title, id))));
+  change.m_edits.append(insertBlock(m_snapshot, position, listBlock(p_title, id)));
   const bool added = commit(change);
   if (added && p_createdListKey) {
     *p_createdListKey = runtimeKey(id);
@@ -1796,8 +1849,12 @@ bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFi
   Change change;
   ensureHeader(change);
   const auto id = newId();
+  QString block = taskBlock(p_fields, id);
+  if (block.isNull()) {
+    return reject(tr("A new task needs a nonempty, single-line title."));
+  }
   change.m_selectKey = runtimeKey(id);
-  insertTaskBlock(change, list, taskBlock(p_fields, id));
+  insertTaskBlock(change, list, std::move(block));
   return commit(change);
 }
 
@@ -1809,10 +1866,14 @@ void TodoViewWindowController::insertTaskBlock(Change &p_change, const TodoList 
     position = p_before ? p_before->m_range.m_start : p_list->m_taskInsertion;
   } else {
     ensureDefaultGroup(p_change, &position);
-    p_block.prepend(listBlock(tr("Tasks"), newId(), true) + QLatin1Char('\n'));
+    const auto heading = listBlock(tr("Tasks"), newId(), true);
+    if (heading.isNull()) {
+      p_block = QString();
+    } else {
+      p_block.prepend(heading + QLatin1Char('\n'));
+    }
   }
-  p_change.m_edits.append(m_snapshot.edit(
-      {position, position}, separatedBlock(m_snapshot.m_source, position, std::move(p_block))));
+  p_change.m_edits.append(insertBlock(m_snapshot, position, std::move(p_block)));
 }
 
 bool TodoViewWindowController::setTaskInMyDay(const QString &p_itemId, bool p_inMyDay) {
@@ -2040,11 +2101,11 @@ bool TodoViewWindowController::addStep(const QString &p_itemId, const QString &p
   ensureHeader(change);
   ensureListOwners(change, *list);
   ensureItemIdentity(change, *item);
-  const QString block = item->m_continuationIndent + QStringLiteral("- [ ] ") +
-                        TodoDocument::escapeTitle(p_title) + QLatin1Char('\n');
-  change.m_edits.append(m_snapshot.edit(
-      {item->m_stepInsertion, item->m_stepInsertion},
-      separatedBlock(m_snapshot.m_source, item->m_stepInsertion, block, true, true)));
+  QString block = item->m_continuationIndent + QStringLiteral("- [ ] ");
+  if (!appendTitleLine(block, p_title, TitleContext::TaskItem)) {
+    return reject(tr("A new step needs an existing task and a nonempty, single-line title."));
+  }
+  change.m_edits.append(insertBlock(m_snapshot, item->m_stepInsertion, std::move(block)));
   return commit(change);
 }
 
@@ -2114,9 +2175,7 @@ bool TodoViewWindowController::promoteStep(const QString &p_itemId, int p_index)
   fields.m_title = step.m_title;
   const int position = list->m_taskInsertion;
   change.m_edits.append(m_snapshot.edit(step.m_range, {}));
-  change.m_edits.append(
-      m_snapshot.edit({position, position},
-                      separatedBlock(m_snapshot.m_source, position, taskBlock(fields, newId()))));
+  change.m_edits.append(insertBlock(m_snapshot, position, taskBlock(fields, newId())));
   return commit(change);
 }
 

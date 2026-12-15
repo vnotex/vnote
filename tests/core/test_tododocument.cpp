@@ -3,7 +3,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTimeZone>
+#include <memory>
 
+#include <cmark.h>
 #include <core/tododocument.h>
 
 using namespace vnotex;
@@ -78,6 +80,7 @@ private slots:
   void listIconMetadata();
   void targetedEdits();
   void titleEditsAndEmptyTitles();
+  void literalTitleRoundTrips();
   void quoteRoundTrip_data();
   void quoteRoundTrip();
   void atomicEditValidation();
@@ -314,8 +317,7 @@ void TestTodoDocument::groupTitleEdits() {
   const auto change = document.titleEdit(document.m_groups[0], title);
   QCOMPARE(change.m_expected, QStringLiteral("Old"));
   QVERIFY(TodoDocument::applyEdits(source, {change}, &edited));
-  QVERIFY(edited.startsWith(QStringLiteral("  # ") + TodoDocument::escapeTitle(title) +
-                            QStringLiteral(" ###\r\n")));
+  QVERIFY(edited.startsWith(QString::fromUtf8(u8"  # 新组 😀 \\*plain* \\# ###\r\n")));
   const auto renamed = TodoDocument::parse(edited);
   QVERIFY2(renamed.isValid(), qPrintable(diagnostics(renamed)));
   QCOMPARE(renamed.m_groups[0].m_title, title);
@@ -923,8 +925,8 @@ void TestTodoDocument::titleEditsAndEmptyTitles() {
   QCOMPARE(parsed.m_lists[0].m_items[0].m_fields.m_title, title);
   QVERIFY(parsed.m_lists[0].m_items[0].m_steps[0].m_title.isEmpty());
   QVERIFY(parsed.m_lists[0].m_items[0].m_steps[0].m_checked);
-  QVERIFY(edited.startsWith(QStringLiteral("## ") + TodoDocument::escapeTitle(title) +
-                            QStringLiteral(" ###\n")));
+  QVERIFY(edited.startsWith(QStringLiteral("## \\*plain* \\[not a link](url) # ")));
+  QVERIFY(edited.section(QLatin1Char('\n'), 0, 0).endsWith(QStringLiteral(" ###")));
   QVERIFY(TodoDocument::applyEdits(
       source, {document.titleEdit(document.m_lists[1], QStringLiteral("Renamed"))}, &edited));
   QVERIFY(edited.endsWith(QLatin1String("Renamed\n------\n")));
@@ -958,6 +960,74 @@ void TestTodoDocument::titleEditsAndEmptyTitles() {
     QCOMPARE(restored.m_lists[0].m_title, QStringLiteral("List"));
     QCOMPARE(restored.m_lists[0].m_items[0].m_fields.m_title, QStringLiteral("Task"));
     QCOMPARE(restored.m_lists[0].m_items[0].m_steps[0].m_title, QStringLiteral("Step"));
+  }
+}
+
+void TestTodoDocument::literalTitleRoundTrips() {
+  const auto source = QStringLiteral("# Group ###\n\nList\n----\n\n- [ ] Task\n  - [x] Step\n");
+  const auto document = TodoDocument::parse(source);
+  QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
+  const auto &group = document.m_groups.first();
+  const auto &list = document.m_lists.first();
+  const auto &task = list.m_items.first();
+  const auto &step = task.m_steps.first();
+  const auto readable = QStringLiteral("Branch & Topic #old-plan foo_bar_baz C++ (Qt 6.9) "
+                                       "a < b > c 2 * 3 = 6 Version 1.2.3 Hello, world!");
+  for (const auto &title :
+       {readable, QStringLiteral("Release #"), QStringLiteral("# Heading"),
+        QStringLiteral("- bullet"), QStringLiteral("---"),
+        QStringLiteral("<Plan> &amp; *plain* [link](url) `code` $math$"),
+        QStringLiteral("https://example.com/path"), QStringLiteral("<!-- todo-item: {} -->")}) {
+    QString edited;
+    QVERIFY(
+        TodoDocument::applyEdits(source,
+                                 {document.titleEdit(group, title), document.titleEdit(list, title),
+                                  document.titleEdit(task, title), document.titleEdit(step, title)},
+                                 &edited));
+    if (title == readable) {
+      QCOMPARE(edited, QStringLiteral("# %1 ###\n\n%1\n----\n\n- [ ] %1\n  - [x] %1\n").arg(title));
+    }
+    const auto parsed = TodoDocument::parse(edited);
+    QVERIFY2(parsed.isValid(), qPrintable(diagnostics(parsed)));
+    QCOMPARE(parsed.m_groups.first().m_title, title);
+    QCOMPARE(parsed.m_lists.first().m_title, title);
+    QVERIFY(parsed.m_lists.first().m_setext);
+    const auto &item = parsed.m_lists.first().m_items.first();
+    QCOMPARE(item.m_fields.m_title, title);
+    QCOMPARE(item.m_steps.first().m_title, title);
+
+    const auto utf8 = edited.toUtf8();
+    std::unique_ptr<cmark_node, decltype(&cmark_node_free)> root(
+        cmark_parse_document(utf8.constData(), size_t(utf8.size()),
+                             CMARK_OPT_VIEWER | CMARK_OPT_LINKIFY),
+        &cmark_node_free);
+    QVERIFY(root);
+    std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> iter(cmark_iter_new(root.get()),
+                                                                 &cmark_iter_free);
+    QVERIFY(iter);
+    int fields = 0;
+    while (cmark_iter_next(iter.get()) != CMARK_EVENT_DONE) {
+      auto *node = cmark_iter_get_node(iter.get());
+      if (cmark_iter_get_event_type(iter.get()) != CMARK_EVENT_ENTER ||
+          (cmark_node_get_type(node) != CMARK_NODE_HEADING &&
+           cmark_node_get_type(node) != CMARK_NODE_PARAGRAPH)) {
+        continue;
+      }
+      QString text;
+      for (auto *child = cmark_node_first_child(node); child; child = cmark_node_next(child)) {
+        QCOMPARE(cmark_node_get_type(child), CMARK_NODE_TEXT);
+        text += QString::fromUtf8(cmark_node_get_literal(child));
+      }
+      QCOMPARE(text, title);
+      ++fields;
+    }
+    QCOMPARE(fields, 4);
+  }
+  for (const auto &invalid : {QStringLiteral("a\nb"), QStringLiteral("a\rb"),
+                              QStringLiteral("a\0b"), QStringLiteral("a\u2028b")}) {
+    QString unchanged = source;
+    QVERIFY(!TodoDocument::applyEdits(source, {document.titleEdit(task, invalid)}, &unchanged));
+    QCOMPARE(unchanged, source);
   }
 }
 

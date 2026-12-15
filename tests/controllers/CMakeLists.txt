@@ -21,6 +21,8 @@ add_qt_test(test_todoviewwindowcontroller
     cmark
   ARGS -nocrashhandler
 )
+target_include_directories(test_todoviewwindowcontroller PRIVATE
+  ${CMAKE_SOURCE_DIR}/libs/vtextedit/src/include)
 
 add_qt_test(test_duplicate_open_guard
   SOURCES

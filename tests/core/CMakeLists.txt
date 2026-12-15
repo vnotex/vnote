@@ -16,6 +16,7 @@ add_qt_test(test_tododocument
     cmark
   GUILESS
 )
+target_include_directories(test_tododocument PRIVATE ${CMAKE_SOURCE_DIR}/libs/vtextedit/src/include)
 
 add_qt_test(test_error
   SOURCES

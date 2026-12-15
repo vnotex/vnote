@@ -513,7 +513,7 @@ QString MindMapViewWindowController::subtreeToMarkdown(const QByteArray &p_docum
   }
   const std::unique_ptr<M3Mindmap, decltype(&m3_mindmap_destroy)> map(rawMap, m3_mindmap_destroy);
 
-  const M3MarkdownOptions options{0, 0};
+  const M3MarkdownOptions options{0, 1};
   char *rawMarkdown = nullptr;
   if (m3_mindmap_to_markdown_with_options(map.get(), &options, &rawMarkdown) != M3_OK ||
       !rawMarkdown) {

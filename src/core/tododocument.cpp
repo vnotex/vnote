@@ -13,6 +13,7 @@
 #include <memory>
 
 #include <cmark.h>
+#include <vtextedit/markdowntext.h>
 
 using namespace vnotex;
 
@@ -815,26 +816,37 @@ private:
   int m_currentList = -1;
 };
 
-QString titleReplacement(const QString &p_source, const TodoSourceRange &p_range,
-                         const QString &p_title) {
-  auto replacement = TodoDocument::escapeTitle(p_title);
+using TitleContext = vte::MarkdownText::Context;
+
+TodoSourceEdit encodedTitleEdit(const TodoDocument &p_document, const TodoSourceRange &p_range,
+                                const QString &p_title, TitleContext p_context) {
+  auto replacement = vte::MarkdownText::toMarkdown(p_title, p_context);
+  if (replacement.isNull()) {
+    return {};
+  }
   if (p_range.isValid() && p_range.length() == 0 && !replacement.isEmpty()) {
     if (p_range.m_start > 0) {
-      const auto previous = p_source.at(p_range.m_start - 1);
+      const auto previous = p_document.m_source.at(p_range.m_start - 1);
       if (previous == QLatin1Char('#') || previous == QLatin1Char(']')) {
         replacement.prepend(QLatin1Char(' '));
       }
     }
-    if (p_range.m_end < p_source.size() && p_source.at(p_range.m_end) == QLatin1Char('#')) {
+    if (p_range.m_end < p_document.m_source.size() &&
+        p_document.m_source.at(p_range.m_end) == QLatin1Char('#')) {
       replacement.append(QLatin1Char(' '));
     }
   }
-  return replacement;
+  return p_document.edit(p_range, replacement);
 }
 
 template <typename Owner>
 TodoSourceEdit headingTitleEdit(const TodoDocument &p_document, const Owner &p_owner,
                                 const QString &p_title, int p_level) {
+  // Keep rejecting whitespace-only Setext renames even though literal
+  // serialization can now represent them with character references.
+  if (p_owner.m_setext && !p_title.isEmpty() && p_title.trimmed().isEmpty()) {
+    return {};
+  }
   if (p_owner.m_setext && p_title.isEmpty()) {
     QString ending;
     const auto heading = p_document.text(p_owner.m_headingRange);
@@ -847,8 +859,9 @@ TodoSourceEdit headingTitleEdit(const TodoDocument &p_document, const Owner &p_o
     }
     return p_document.edit(p_owner.m_headingRange, QString(p_level, QLatin1Char('#')) + ending);
   }
-  return p_document.edit(p_owner.m_titleRange,
-                         titleReplacement(p_document.m_source, p_owner.m_titleRange, p_title));
+  return encodedTitleEdit(p_document, p_owner.m_titleRange, p_title,
+                          p_owner.m_setext ? TitleContext::SetextHeading
+                                           : TitleContext::AtxHeading);
 }
 
 } // namespace
@@ -878,20 +891,6 @@ QString TodoDocument::encodeMetadata(const QString &p_kind, const QJsonObject &p
   }
   return QStringLiteral("<!-- ") + p_kind + QStringLiteral(": ") + QString::fromUtf8(escaped) +
          QStringLiteral(" -->");
-}
-
-QString TodoDocument::escapeTitle(const QString &p_title) {
-  QString result;
-  result.reserve(p_title.size());
-  for (const auto ch : p_title) {
-    const auto value = ch.unicode();
-    if ((value >= 0x21 && value <= 0x2f) || (value >= 0x3a && value <= 0x40) ||
-        (value >= 0x5b && value <= 0x60) || (value >= 0x7b && value <= 0x7e)) {
-      result += QLatin1Char('\\');
-    }
-    result += ch;
-  }
-  return result;
 }
 
 QString TodoDocument::quoteMarkdown(const QString &p_markdown, const QString &p_indent,
@@ -1155,9 +1154,9 @@ TodoSourceEdit TodoDocument::titleEdit(const TodoList &p_list, const QString &p_
 }
 
 TodoSourceEdit TodoDocument::titleEdit(const TodoItem &p_item, const QString &p_title) const {
-  return edit(p_item.m_titleRange, titleReplacement(m_source, p_item.m_titleRange, p_title));
+  return encodedTitleEdit(*this, p_item.m_titleRange, p_title, TitleContext::TaskItem);
 }
 
 TodoSourceEdit TodoDocument::titleEdit(const TodoStep &p_step, const QString &p_title) const {
-  return edit(p_step.m_titleRange, titleReplacement(m_source, p_step.m_titleRange, p_title));
+  return encodedTitleEdit(*this, p_step.m_titleRange, p_title, TitleContext::TaskItem);
 }

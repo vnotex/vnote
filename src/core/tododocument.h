@@ -116,7 +116,6 @@ class TodoDocument {
 public:
   static TodoDocument parse(const QString &p_source);
   static QString encodeMetadata(const QString &p_kind, const QJsonObject &p_properties);
-  static QString escapeTitle(const QString &p_title);
   // Adds one outer blockquote level. Nonempty output ends in p_lineEnding;
   // input line endings are normalized; empty input removes the quote block.
   static QString quoteMarkdown(const QString &p_markdown, const QString &p_indent = {},
@@ -145,6 +144,7 @@ public:
   QString text(const TodoSourceRange &p_range) const;
   int lineAt(int p_position) const;
   TodoSourceEdit edit(const TodoSourceRange &p_range, const QString &p_replacement) const;
+  // A title that cannot be encoded as a single line returns an invalid edit.
   TodoSourceEdit titleEdit(const TodoGroup &p_group, const QString &p_title) const;
   TodoSourceEdit titleEdit(const TodoList &p_list, const QString &p_title) const;
   TodoSourceEdit titleEdit(const TodoItem &p_item, const QString &p_title) const;

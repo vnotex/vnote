@@ -9619,8 +9619,7 @@ void TestTodoViewWindow::reportViewAndMoreMenuCopyExport() {
   QFile mdFile(mdOut);
   QVERIFY(mdFile.open(QIODevice::ReadOnly));
   const QString mdContent = QString::fromUtf8(mdFile.readAll());
-  QVERIFY(mdContent.contains(QStringLiteral("# ") +
-                             TodoDocument::escapeTitle(QStringLiteral("Work & <Plan>"))));
+  QVERIFY(mdContent.startsWith(QStringLiteral("# Work & \\<Plan>\n")));
   QVERIFY(mdContent.contains(QStringLiteral("Done today 日本語")));
 
   editor->setExportFilePathProvider(

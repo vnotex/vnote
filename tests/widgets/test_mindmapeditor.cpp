@@ -72,6 +72,7 @@
 #include <core/services/syncworkqueuemanager.h>
 #include <core/sessionconfig.h>
 #include <core/theme.h>
+#include <utils/markdownhtmlrenderer.h>
 #include <vxcore/vxcore.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/imagesizedialog.h>
@@ -627,6 +628,7 @@ private slots:
   void nodeContextMenuCopyLink();
   void testM3TranslationsLoaded();
   void nodeContextMenuCopyTreeAsMarkdown();
+  void subtreeMarkdownKeepsLiteralText();
 
 private:
   Buffer2 openNote(const QString &p_relativePath, const QByteArray &p_content,
@@ -3739,6 +3741,40 @@ void TestMindMapEditor::testM3TranslationsLoaded() {
   }
   QVERIFY2(panelLabels.contains(QStringLiteral("外观")), qPrintable(panelLabels.join(", ")));
   QVERIFY2(panelLabels.contains(QStringLiteral("详细信息")), qPrintable(panelLabels.join(", ")));
+}
+
+void TestMindMapEditor::subtreeMarkdownKeepsLiteralText() {
+  const QByteArray json(R"json({
+    "schemaVersion":1,"rootId":"r","nodes":[
+      {"id":"r","topic":"Release #","children":["child"],
+       "tags":["old-plan"],"icons":["*start", "end*"],
+       "note":"[link](url)\n\n<Plan>\n\n*plain*\n\nhttps://example.test"},
+      {"id":"child","topic":"Topic*"}],
+    "crossLinks":[{"id":"link","source":"r","target":"child","directed":true,
+                   "icon":"*open", "topic":"[label](target)"}]
+  })json");
+  const auto markdown = MindMapViewWindowController::subtreeToMarkdown(json, QStringLiteral("r"));
+  QVERIFY2(markdown.startsWith(QStringLiteral("# Release \\#\n\n")), qPrintable(markdown));
+  QVERIFY(markdown.contains(QStringLiteral("\n#old-plan\n")));
+  QVERIFY(markdown.contains(QStringLiteral("\n\\[link](url)\n")));
+  QVERIFY(markdown.contains(QStringLiteral("\n\\<Plan>\n")));
+  QVERIFY(markdown.contains(QStringLiteral("\n\\*plain*\n")));
+  QVERIFY(!markdown.contains(QStringLiteral("m3-node-")));
+
+  const auto rendered = MarkdownHtmlRenderer::render(markdown.toUtf8(), {});
+  QVERIFY2(rendered.error.isEmpty(), qPrintable(rendered.error));
+  QCOMPARE(rendered.headings.size(), 2);
+  QVERIFY(!rendered.html.contains(QStringLiteral("<em>")));
+  QVERIFY(!rendered.html.contains(QStringLiteral("<a href=\"https://example.test")));
+  QTextDocument document;
+  document.setHtml(rendered.html);
+  const auto text = document.toPlainText();
+  for (const auto &literal : {QStringLiteral("Release #"), QStringLiteral("*start end*"),
+                              QStringLiteral("*open ↗ Topic* ([label](target))"),
+                              QStringLiteral("[link](url)"), QStringLiteral("<Plan>"),
+                              QStringLiteral("*plain*"), QStringLiteral("https://example.test")}) {
+    QVERIFY2(text.contains(literal), qPrintable(text));
+  }
 }
 
 void TestMindMapEditor::nodeContextMenuCopyTreeAsMarkdown() {

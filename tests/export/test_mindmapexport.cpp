@@ -34,6 +34,7 @@
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <cmark.h>
 #include <m3/m3.h>
 #include <memory>
 
@@ -157,22 +158,34 @@ QString forest(const QString &p_localImage = QStringLiteral("image.png"),
           .toJson(QJsonDocument::Compact));
 }
 
-bool containsForest(const QString &p_text, bool p_markdown = false) {
-  for (const auto &topic : forestTopics()) {
-    if (!p_text.contains(p_markdown ? topic.toHtmlEscaped() : topic)) {
-      return false;
-    }
-  }
-  return p_text.contains(QStringLiteral("Long note starts \u00e9\u6ce8\u91c8")) &&
-         p_text.contains(QStringLiteral("Long note ends here")) &&
-         p_text.contains(QStringLiteral("https://example.test/deep")) &&
-         (!p_markdown || p_text.contains(QStringLiteral("Across the forest")));
-}
-
 QString htmlText(const QString &p_html) {
   QTextDocument document;
   document.setHtml(p_html);
   return document.toPlainText();
+}
+
+bool containsForest(const QString &p_text, bool p_markdown = false) {
+  auto text = p_text;
+  if (p_markdown) {
+    // The cross-link title is metadata. Compare visible topics and URLs after
+    // parsing instead of requiring an HTML-entity spelling in Markdown source.
+    if (!p_text.contains(QStringLiteral("Across the forest"))) {
+      return false;
+    }
+    const auto rendered = MarkdownHtmlRenderer::render(p_text.toUtf8(), {});
+    if (!rendered.error.isEmpty()) {
+      return false;
+    }
+    text = htmlText(rendered.html);
+  }
+  for (const auto &topic : forestTopics()) {
+    if (!text.contains(topic)) {
+      return false;
+    }
+  }
+  return text.contains(QStringLiteral("Long note starts \u00e9\u6ce8\u91c8")) &&
+         text.contains(QStringLiteral("Long note ends here")) &&
+         text.contains(QStringLiteral("https://example.test/deep"));
 }
 
 QVector<QImage> embeddedNodeImages(const QString &p_html,
@@ -575,6 +588,7 @@ private slots:
   void nativeSnapshotsAndFailures();
   void nativeFiltersImageReferences();
   void markdownProjectsWholeForestAndCopiesImage();
+  void markdownEncodesLiteralFields();
   void markdownDoesNotCreateWidgets();
   void markdownRendersDocumentHierarchy();
   void markdownLinksMatchHtmlDirection_data();
@@ -772,6 +786,108 @@ void TestMindMapExport::markdownProjectsWholeForestAndCopiesImage() {
   QCOMPARE(readBytes(copiedPath), bytes);
   QVERIFY(!QImage(copiedPath).isNull());
   QCOMPARE(readBytes(path), json.toUtf8());
+}
+
+void TestMindMapExport::markdownEncodesLiteralFields() {
+  const char json[] = R"json({
+    "schemaVersion":1,"rootId":"r","nodes":[
+      {"id":"r","topic":"Branch & Topic","icons":["*open", "close*"],"tags":["old-plan"],
+       "hyperLink":"https://example.test/a?x=1&y=2",
+       "note":"foo_bar_baz C++ (Qt 6.9) a < b > c 2 * 3 = 6 Version 1.2.3 Hello, world!\r\n*open\r\nclose*\r\n \t\r\n# Literal **text** [link](url) &copy; $math$ https://example.test",
+       "children":["a","b","c","d"]},
+      {"id":"a","topic":"*plain*","image":{"url":"images/a b.png","width":0,"height":0}},
+      {"id":"b","topic":"<Plan>"},
+      {"id":"c","topic":"Release #"},
+      {"id":"d","topic":"*split\r\nend*\n"}],
+    "crossLinks":[{"id":"one","source":"r","target":"b","icon":"`left","directed":true},
+                  {"id":"two","source":"r","target":"c","icon":"right`\nhttps://example.org]","directed":true}]
+  })json";
+  M3Mindmap *rawMap = nullptr;
+  QCOMPARE(m3_mindmap_from_json(json, &rawMap), M3_OK);
+  const std::unique_ptr<M3Mindmap, decltype(&m3_mindmap_destroy)> map(rawMap, m3_mindmap_destroy);
+  char *rawMarkdown = nullptr;
+  QCOMPARE(m3_mindmap_to_markdown(map.get(), &rawMarkdown), M3_OK);
+  const std::unique_ptr<char, decltype(&m3_string_free)> markdown(rawMarkdown, m3_string_free);
+  const auto source = QByteArray::fromRawData(markdown.get(), qsizetype(qstrlen(markdown.get())));
+  const QByteArray readable(
+      "foo_bar_baz C++ (Qt 6.9) a < b > c 2 * 3 = 6 Version 1.2.3 Hello, world!");
+  QVERIFY2(source.contains(readable), source.constData());
+  QVERIFY(source.contains("</a>Branch & Topic\n"));
+  QVERIFY(source.contains("\n#old-plan\n"));
+  QVERIFY(source.contains("</a>\\*plain*\n"));
+  QVERIFY(source.contains("</a>\\<Plan>\n"));
+  QVERIFY(source.contains("</a>Release \\#\n"));
+  QVERIFY(source.contains("](<https://example.test/a?x=1&amp;y=2>)"));
+  QVERIFY(source.contains("](<images/a%20b.png>)"));
+  QVERIFY(source.contains("<br>https://example.org\\]"));
+
+  const std::unique_ptr<cmark_node, decltype(&cmark_node_free)> root(
+      cmark_parse_document(source.constData(), size_t(source.size()),
+                           CMARK_OPT_VIEWER | CMARK_OPT_LINKIFY),
+      cmark_node_free);
+  QVERIFY(root);
+  const std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> iter(cmark_iter_new(root.get()),
+                                                                     cmark_iter_free);
+  QVERIFY(iter);
+  QStringList blocks, links, images;
+  int headings = 0, hardBreaks = 0, inlineBreaks = 0;
+  for (auto event = cmark_iter_next(iter.get()); event != CMARK_EVENT_DONE;
+       event = cmark_iter_next(iter.get())) {
+    if (event != CMARK_EVENT_ENTER) {
+      continue;
+    }
+    auto *node = cmark_iter_get_node(iter.get());
+    switch (cmark_node_get_type(node)) {
+    case CMARK_NODE_DOCUMENT:
+      break;
+    case CMARK_NODE_HEADING:
+      ++headings;
+      [[fallthrough]];
+    case CMARK_NODE_PARAGRAPH:
+      blocks.append(QString());
+      break;
+    case CMARK_NODE_TEXT:
+      blocks.last() += QString::fromUtf8(cmark_node_get_literal(node));
+      break;
+    case CMARK_NODE_HTML_INLINE: {
+      const QByteArray html(cmark_node_get_literal(node));
+      if (html == "<br>") {
+        ++inlineBreaks;
+        blocks.last() += QLatin1Char('\n');
+      } else {
+        QVERIFY2(html.startsWith("<a id=\"m3-node-") || html == "</a>", html.constData());
+      }
+      break;
+    }
+    case CMARK_NODE_LINEBREAK:
+      ++hardBreaks;
+      blocks.last() += QLatin1Char('\n');
+      break;
+    case CMARK_NODE_LINK:
+      links.append(QString::fromUtf8(cmark_node_get_url(node)));
+      break;
+    case CMARK_NODE_IMAGE:
+      images.append(QString::fromUtf8(cmark_node_get_url(node)));
+      break;
+    default:
+      QFAIL(cmark_node_get_type_string(node));
+    }
+  }
+  QCOMPARE(headings, 5);
+  QCOMPARE(hardBreaks, 2);
+  QCOMPARE(inlineBreaks, 3);
+  QCOMPARE(links, (QStringList{QStringLiteral("https://example.test/a?x=1&y=2"),
+                               QStringLiteral("#m3-node-62"), QStringLiteral("#m3-node-63")}));
+  QCOMPARE(images, QStringList{QStringLiteral("images/a%20b.png")});
+  QCOMPARE(blocks,
+           (QStringList{
+               QStringLiteral("Branch & Topic"), QStringLiteral("*open close*"),
+               QStringLiteral("#old-plan"), QStringLiteral("https://example.test/a?x=1&y=2"),
+               QStringLiteral("`left ↗ <Plan> right`\nhttps://example.org] ↗ Release #"),
+               QString::fromUtf8(readable) + QStringLiteral("\n*open\nclose*"),
+               QStringLiteral("# Literal **text** [link](url) &copy; $math$ https://example.test"),
+               QStringLiteral("*plain*"), QStringLiteral("*plain*"), QStringLiteral("<Plan>"),
+               QStringLiteral("Release #"), QStringLiteral("*split\nend*\n")}));
 }
 
 void TestMindMapExport::markdownRendersDocumentHierarchy() {

@@ -2234,7 +2234,21 @@ void TestTodoViewWindowController::setextAndEmptyTitles() {
   const auto originalKey = m_controller->getDocument().m_lists.first().m_key;
   QVERIFY(m_controller->renameList(originalKey, QStringLiteral("New *plain*")));
   const auto listKey = m_controller->getDocument().m_lists.first().m_key;
-  QVERIFY(m_document->toPlainText().contains(QStringLiteral("New \\*plain\\*\n---------\n")));
+  QVERIFY(m_document->toPlainText().contains(QStringLiteral("New \\*plain*\n---------\n")));
+  QCOMPARE(m_controller->getDocument().m_lists.first().m_title, QStringLiteral("New *plain*"));
+  const auto beforeInvalid = m_document->toPlainText();
+  const auto invalid = QStringLiteral("a\0b");
+  QVERIFY(!m_controller->renameList(listKey, invalid));
+  QVERIFY(!m_controller->addGroup(invalid));
+  const auto &task = m_controller->getDocument().m_lists.first().m_items.first();
+  auto invalidFields = task.m_fields;
+  invalidFields.m_title = invalid;
+  invalidFields.m_checked = true;
+  QVERIFY(!m_controller->updateTask(task.m_key, invalidFields));
+  QVERIFY(!m_controller->addTask(listKey, invalidFields));
+  QVERIFY(!m_controller->addStep(task.m_key, invalid));
+  QVERIFY(!m_controller->updateStep(task.m_key, 0, invalid, true));
+  QCOMPARE(m_document->toPlainText(), beforeInvalid);
   QVERIFY(m_controller->renameList(listKey, {}));
   QVERIFY(m_controller->getDocument().isValid());
   QVERIFY(!m_document->toPlainText().contains(QStringLiteral("---------")));
@@ -2483,8 +2497,7 @@ void TestTodoViewWindowController::promoteStepPreservesOwnedSource() {
   QCOMPARE(m_controller->getSelectedItemKey(), key("a"));
 
   auto expected = source;
-  const auto block = QStringLiteral("- [ ] ") + TodoDocument::escapeTitle(step.m_title) +
-                     QStringLiteral("\n  ") +
+  const auto block = QStringLiteral("- [ ] Promote bold \\[literal] & text\n  ") +
                      TodoDocument::encodeMetadata(QStringLiteral("todo-item"), expectedProperties) +
                      QStringLiteral("\n\n");
   expected.insert(insertion, block);
@@ -2778,8 +2791,7 @@ void TestTodoViewWindowController::invalidCommandsAreAtomic() {
   QCOMPARE(m_document->toPlainText(), source);
   QVERIFY(!m_document->isModified());
   QVERIFY(!m_document->isUndoAvailable());
-  // A whitespace-only Setext rename would destroy the heading. The tentative
-  // parse rejects the whole title/identity/header transaction, not just one edit.
+  // Whitespace-only Setext renames reject the whole title/identity/header transaction.
   QVERIFY(load(QStringLiteral("Title\n-----\n\n- [ ] Task")));
   const auto before = m_document->toPlainText();
   QVERIFY(!m_controller->renameList(m_controller->getDocument().m_lists.first().m_key,
@@ -3928,14 +3940,11 @@ void TestTodoViewWindowController::exportCurrentViewMarkdownAndHtml() {
                                  "  ✓ Done <step>\n  ○ Open step\n\nCompleted\n\n✓ Done today\n"));
 
   const QString listMd = m_controller->exportCurrentViewAsMarkdown();
-  QVERIFY(listMd.contains(QStringLiteral("# ") +
-                          TodoDocument::escapeTitle(QStringLiteral("Sprint <draft>"))));
+  QVERIFY(listMd.startsWith(QStringLiteral("# Sprint \\<draft>\n")));
   QVERIFY(listMd.contains(QStringLiteral("Release checklist")));
-  QVERIFY(listMd.contains(QStringLiteral("- [ ] ") + TodoDocument::escapeTitle(QStringLiteral(
-                                                         "Check <draft> *text* [link](url)"))));
+  QVERIFY(listMd.contains(QStringLiteral("- [ ] Check \\<draft> \\*text* \\[link](url)\n")));
   QVERIFY(listMd.contains(QStringLiteral("  > Note line")));
-  QVERIFY(listMd.contains(QStringLiteral("  - [x] ") +
-                          TodoDocument::escapeTitle(QStringLiteral("Done <step>"))));
+  QVERIFY(listMd.contains(QStringLiteral("  - [x] Done \\<step>\n")));
   QVERIFY(listMd.contains(QStringLiteral("## Completed")));
   QVERIFY(listMd.contains(QStringLiteral("- [x] Done today")));
 
@@ -3979,9 +3988,7 @@ void TestTodoViewWindowController::exportCurrentViewMarkdownAndHtml() {
 
   // Explicit list export while Report is active must not add Report date ranges.
   const QString explicitListMd = m_controller->exportCurrentViewAsMarkdown(key("sprint"));
-  QVERIFY(explicitListMd.startsWith(QStringLiteral("# ") +
-                                    TodoDocument::escapeTitle(QStringLiteral("Sprint <draft>")) +
-                                    QLatin1Char('\n')));
+  QVERIFY(explicitListMd.startsWith(QStringLiteral("# Sprint \\<draft>\n")));
 
   // Invalid today omits parenthetical date suffixes on Report headings.
   m_controller->setToday(QDate());
