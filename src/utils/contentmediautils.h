@@ -26,6 +26,9 @@ public:
   static void copyMarkdownMediaFiles(const QString &p_content, const QString &p_basePath,
                                      INotebookBackend *p_backend, const QString &p_destFilePath);
 
+  // Return an existing file only if every ancestor stays under the resource root.
+  static QString resolveRelativeImageFile(const QString &p_decodedPath, const QString &p_basePath);
+
   // Copy decoded, filesystem-relative image paths without changing source references.
   // Missing/non-file and escaping paths warn and are skipped. Filesystem failures or
   // collisions (including the reserved source output itself) fail without overwriting.

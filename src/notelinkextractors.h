@@ -45,6 +45,9 @@ public:
 // core_services or vxcore to those format libraries.
 void registerNoteLinkExtractors(NotebookCoreService &p_notebooks);
 
+// Reject incomplete HTML tokens before either extracting links or exporting a snapshot.
+bool validateRichTextHtml(const QByteArray &p_utf8);
+
 // Shared SSOT for RichText (.vhtml) link-run identity between RichTextNoteLinkExtractor
 // and RichTextViewWindowController::navigateToLinkAnchor().
 struct RichTextLinkRun {

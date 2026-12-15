@@ -600,7 +600,8 @@ collector diagnostics, but actual export retains protected-note refusal before w
 `ExportRendererFactory` in `src/export` stores capabilities and creators together, using the
 same lowercase/Others lookup for metadata and construction. Metadata queries create no renderer,
 editor, browser or compiler. Built-ins map Markdown/Text/Others to `WebViewExporter`, MindMap to
-`MindMapExporter`, and Typst to `TypstExporter`. Typst targets are Typst/HTML/PDF/Custom;
+`MindMapExporter`, RichText (`.vhtml`) to `RichTextExporter`, and Typst to `TypstExporter`.
+Typst targets are Typst/HTML/PDF/Custom;
 MindMap adds native MindMap to its Markdown/HTML/PDF/Custom projection targets. Markdown and
 MindMap cannot target Typst. Persisted format values 0–3 are unchanged; Typst=4 and MindMap=5.
 
@@ -608,7 +609,7 @@ MindMap cannot target Typst. Persisted format values 0–3 are unchanged; Typst=
 It validates every selected source/target pair before creating any output directory; empty
 batches create nothing. Mixed selections use only shared formats, never silently omit an
 incompatible source. Source output uses `renderSource` in unique per-note folders, preserving
-the original Markdown filename, `.md` for MindMap projection, `.mmm` for native MindMap, and
+the original Markdown filename, `.md` for MindMap and RichText projections, `.mmm` for native MindMap, and
 `.typst` for Typst. Failed source attempts remove only their fresh bundle folder. Every HTML
 consumer carries its Standalone/Pdf/Custom purpose in `ExportHtmlRequest`; never infer native
 types from suffixes inside renderers or batch loops.
@@ -664,6 +665,13 @@ the real external CSS buffer without replacing the export's original source snap
 before exporting. Each output embeds the saved CSS after renderer styles as a UTF-8 data-URL
 stylesheet; relative CSS resources are not copied. Unreadable CSS or incompatible HTML fails
 without returning a published HTML file. Markdown's exportglobalstyles.css remains separate.
+
+RichText projects the supplied snapshot through VTextEdit's sealed semantic HTML importer,
+never the Markdown source parser or an active page. Markdown uses `vte::MarkdownText` for
+literal fields and bundles validated relative images. HTML, Custom HTML and HTML-backed PDF
+share a self-contained document built from typed formatting and passive raster data. Do not
+forward arbitrary note markup, CSS or image URLs into the browser. Missing, external or unsafe
+images warn and retain their alt text. Raw Custom still receives the saved `.vhtml` path.
 
 MindMap Markdown is the m3 C API's readable document projection with `.md` naming and
 media copied from that projection's resource base. The main topic is H1, levels 2–6 are

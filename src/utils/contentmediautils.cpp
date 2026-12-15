@@ -309,6 +309,24 @@ void ContentMediaUtils::copyMarkdownMediaFiles(const QString &p_content, const Q
   }
 }
 
+QString ContentMediaUtils::resolveRelativeImageFile(const QString &p_decodedPath,
+                                                    const QString &p_basePath) {
+  const auto path = QDir::fromNativeSeparators(p_decodedPath);
+  if (p_basePath.isEmpty() || p_basePath.contains(QChar::Null) || path.isEmpty() ||
+      path.contains(QChar::Null) || path.contains(QLatin1Char(':')) || QDir::isAbsolutePath(path) ||
+      path.split(QLatin1Char('/')).contains(QStringLiteral(".."))) {
+    return {};
+  }
+  const auto root = resolvedFileSystemPath(p_basePath);
+  QString resolved;
+  if (root.isEmpty() || !QFileInfo(root).isDir() ||
+      resolveContainedPath(root, QDir::cleanPath(path), &resolved) != ContainedPath::Valid ||
+      !QFileInfo(resolved).isFile()) {
+    return {};
+  }
+  return resolved;
+}
+
 bool ContentMediaUtils::copyRelativeImageFiles(const QStringList &p_decodedPaths,
                                                const QString &p_basePath,
                                                const QString &p_destFilePath,

@@ -163,6 +163,7 @@ private slots:
   void init();
   void cleanup();
   void targetOrderAndExplicitPages();
+  void richTextExportOptions();
   void selectedSourceWinsOverActiveBuffer();
   void folderRecursionNotebookAndWorkspace();
   void emptySelections_data();
@@ -578,6 +579,33 @@ void TestExportDialog2::targetOrderAndExplicitPages() {
   QVERIFY(selectSource(ExportSource::CurrentBuffer));
   verifyPage(ExportFormat::Custom);
   QVERIFY(control("exportButton")->isEnabled());
+}
+
+void TestExportDialog2::richTextExportOptions() {
+  const auto name = QStringLiteral("report.vhtml");
+  QVERIFY(createNote({}, name, "<p>Saved text</p>"));
+  auto selected = context();
+  selected.currentNodeId = {m_notebook, name};
+  selected.bufferPath = path(name);
+  selected.bufferName = name;
+  selected.bufferContent = QStringLiteral("<p>Live text</p>");
+  QVERIFY(openDialog(selected));
+  for (const auto source : {ExportSource::CurrentBuffer, ExportSource::CurrentNote}) {
+    QVERIFY(selectSource(source));
+    QCOMPARE(targets(), formats({ExportFormat::Markdown, ExportFormat::HTML, ExportFormat::PDF,
+                                 ExportFormat::Custom}));
+    QVERIFY(selectFormat(ExportFormat::Markdown));
+    verifyPage(ExportFormat::Markdown);
+    QVERIFY(selectFormat(ExportFormat::HTML));
+    verifyStyles(false, false);
+    verifyVisible(kHtmlControls, false);
+    QVERIFY(control("applyCustomizedStylesCheck")->isVisibleTo(m_dialog.get()));
+    QVERIFY(selectFormat(ExportFormat::PDF));
+    verifyPdfRows(true, false, true);
+    QVERIFY(selectFormat(ExportFormat::Custom));
+    verifyPage(ExportFormat::Custom);
+    QVERIFY(control("exportButton")->isEnabled());
+  }
 }
 
 void TestExportDialog2::selectedSourceWinsOverActiveBuffer() {

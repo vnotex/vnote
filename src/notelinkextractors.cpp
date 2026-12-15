@@ -201,10 +201,12 @@ char toAsciiLower(char p_ch) {
   return (p_ch >= 'A' && p_ch <= 'Z') ? static_cast<char>(p_ch - 'A' + 'a') : p_ch;
 }
 
+} // namespace
+
 // Strictly forward, quote-aware HTML tokenizer for fail-closed validation.
 // Rejects NUL bytes, unterminated tags/quotes, unterminated comments/CDATA/declarations/PIs,
 // and unterminated raw-text elements (<script>, <style>, <title>, <textarea>).
-bool validateRichTextHtml(const QByteArray &p_utf8) {
+bool vnotex::validateRichTextHtml(const QByteArray &p_utf8) {
   if (p_utf8.contains('\0')) {
     return false;
   }
@@ -379,6 +381,7 @@ bool validateRichTextHtml(const QByteArray &p_utf8) {
   return true;
 }
 
+namespace {
 class RichTextNoteLinkExtractor final : public INoteLinkExtractor {
 public:
   QString fileTypeName() const override { return QStringLiteral("RichText"); }

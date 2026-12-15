@@ -12,6 +12,7 @@
 #include <QSemaphore>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTextDocument>
 #include <QThread>
 #include <QTimer>
 #include <QWebEnginePage>
@@ -35,7 +36,9 @@
 #include <gui/services/themeservice.h>
 #include <gui/services/vxpdfschemehandler.h>
 #include <gui/services/webengineprofileservice.h>
+#include <utils/markdownhtmlrenderer.h>
 #include <vtextedit/typstruntime.h>
+#include <vtextedit/vrichtexteditor.h>
 #include <vxcore/vxcore.h>
 
 using namespace vnotex;
@@ -204,6 +207,9 @@ private slots:
   void allInOnePdfBeforeWrites();
   void mixedPdfBackends_data();
   void mixedPdfBackends();
+  void richTextSnapshot();
+  void richTextResourcesAndFailures();
+  void richTextCustomInput();
   void sourceSnapshotMediaAndAttachments();
   void sourceEmptyAndRepeatedNames();
   void dynamicAndMissingImages();
@@ -335,6 +341,9 @@ void TestTypstExport::init() {
   QVERIFY(writeBytes(sourceFile(QStringLiteral("Markdown")).filePath,
                      "# Markdown batch heading\n\n![pixel](images/nested/pixel.png)\n"));
   QVERIFY(writeBytes(sourceFile(QStringLiteral("MindMap")).filePath, mindMapSource().toUtf8()));
+  QVERIFY(writeBytes(sourceFile(QStringLiteral("RichText")).filePath,
+                     "<h1>RichText batch heading</h1><p><img src=\"images/nested/pixel.png\" "
+                     "width=\"36\" height=\"24\"></p>"));
   for (const auto &type :
        {QStringLiteral("Text"), QStringLiteral("Others"), QStringLiteral("Unregistered")})
     QVERIFY(writeBytes(sourceFile(type).filePath, "Plain source heading\n"));
@@ -389,8 +398,9 @@ ExportInput TestTypstExport::input(const QString &text) const {
 ExportFileInfo TestTypstExport::sourceFile(const QString &type) const {
   const auto name = type.compare(QStringLiteral("Markdown"), Qt::CaseInsensitive) == 0
                         ? QStringLiteral("markdown peer.md")
-                    : type == QStringLiteral("MindMap") ? QStringLiteral("mindmap peer.mmm")
-                    : type == QStringLiteral("Typst")   ? QStringLiteral("main.typst")
+                    : type == QStringLiteral("MindMap")  ? QStringLiteral("mindmap peer.mmm")
+                    : type == QStringLiteral("RichText") ? QStringLiteral("rich peer.vhtml")
+                    : type == QStringLiteral("Typst")    ? QStringLiteral("main.typst")
                     : type == QStringLiteral("Text")
                         ? QStringLiteral("text peer.txt")
                         : type.toLower() + QStringLiteral(" peer.other");
@@ -419,6 +429,12 @@ void TestTypstExport::capabilities_data() {
                         (web | ExportOptionGroup::CustomScrollable).toInt()}
         << false;
   }
+  QTest::newRow("RichText")
+      << QStringLiteral("rIchtext") << QVector<int>{md, html, pdf, custom}
+      << QStringList{QStringLiteral("md"), QStringLiteral("html"), QStringLiteral("pdf"), QString()}
+      << QVector<int>{0, 0, (ExportOptionGroup::PdfLayout | ExportOptionGroup::Wkhtmltopdf).toInt(),
+                      0}
+      << false;
   QTest::newRow("MindMap")
       << QStringLiteral("MindMap")
       << QVector<int>{int(ExportFormat::MindMap), md, html, pdf, custom}
@@ -477,6 +493,11 @@ void TestTypstExport::sharedCapabilities_data() {
       << QStringList{QStringLiteral("Markdown"), QStringLiteral("MindMap")} << projected;
   QTest::newRow("MindMap-Markdown")
       << QStringList{QStringLiteral("MindMap"), QStringLiteral("Markdown")} << projected;
+  QTest::newRow("RichText-MindMap")
+      << QStringList{QStringLiteral("RichText"), QStringLiteral("MindMap")} << projected;
+  QTest::newRow("RichText-Typst") << QStringList{QStringLiteral("RichText"),
+                                                 QStringLiteral("Typst")}
+                                  << rendered;
 }
 void TestTypstExport::sharedCapabilities() {
   QFETCH(QStringList, sourceTypes);
@@ -640,7 +661,8 @@ void TestTypstExport::allInOnePdfBeforeWrites() {
 void TestTypstExport::mixedPdfBackends_data() {
   QTest::addColumn<QString>("peerType");
   QTest::addColumn<bool>("nativeFirst");
-  for (const auto &type : {QStringLiteral("Markdown"), QStringLiteral("MindMap")}) {
+  for (const auto &type :
+       {QStringLiteral("Markdown"), QStringLiteral("MindMap"), QStringLiteral("RichText")}) {
     QTest::newRow(qPrintable(type + QStringLiteral("-then-Typst"))) << type << false;
     QTest::newRow(qPrintable(QStringLiteral("Typst-then-") + type)) << type << true;
   }
@@ -701,6 +723,150 @@ void TestTypstExport::mixedPdfBackends() {
     QVERIFY2(redPixels > 50, "Both PDF backends must retain the real relative image");
   }
 }
+void TestTypstExport::richTextSnapshot() {
+  const auto file = sourceFile(QStringLiteral("RichText"));
+  const auto saved = bytes(file.filePath);
+  // Exercise the editor's actual on-disk semantic markers, not just hand-written HTML.
+  vte::VRichTextEditor editor;
+  editor.setResourceLoader([](int, const QUrl &) -> QVariant { return {}; });
+  editor.setHtml(QStringLiteral(
+      "<h2>Live &amp; readable #</h2><p>C++ (Qt 6.9) *literal* [not](url)</p>"
+      "<p><b>Strong</b> and <i>emphasis</i> <code>x`y</code> "
+      "<a href=\"https://example.org/a?x=1&amp;y=2\">details</a></p>"
+      "<blockquote><p>Quoted text</p></blockquote><pre class=\"language-cpp\">int a;\n```</pre>"
+      "<ol><li>One</li><li>Two</li></ol>"
+      "<table><tr><td>Name</td><td>Value</td></tr><tr><td>a|b</td><td>42</td></tr></table>"
+      "<p><a href=\"https://example.org/other\">first<br>last]part</a></p>"
+      "<p><img src=\"images/nested/pixel.png?size=2#view\" alt=\"red pixel\" width=\"24\" "
+      "height=\"16\"></p>"));
+  const auto live = editor.toHtml();
+  const auto render = [&](ExportFormat format, const QString &source) {
+    return m_exporter->doExportFile(option(format), source, file.filePath, file.fileName,
+                                    file.resourcePath, {}, file.fileTypeName);
+  };
+  const auto path = render(ExportFormat::Markdown, live);
+  QVERIFY2(!path.isEmpty(), qPrintable(diagnostic()));
+  QCOMPARE(QFileInfo(path).fileName(), QStringLiteral("rich peer.md"));
+  const auto md = bytes(path);
+  QVERIFY2(md.contains("## Live & readable \\#"), md.constData());
+  QVERIFY2(md.contains("C++ (Qt 6.9) \\*literal* \\[not](url)"), md.constData());
+  QVERIFY2(md.contains("**Strong** and *emphasis*"), md.constData());
+  QVERIFY2(md.contains("``x`y``"), md.constData());
+  QVERIFY2(md.contains("> Quoted text"), md.constData());
+  QVERIFY2(md.contains("````cpp\nint a;\n```\n````"), md.constData());
+  QVERIFY2(md.contains("1. One\n2. Two"), md.constData());
+  const auto parsed = MarkdownHtmlRenderer::render(md, {});
+  QVERIFY2(parsed.error.isEmpty(), qPrintable(parsed.error));
+  QVERIFY2(parsed.html.contains(QStringLiteral("<td>a|b</td>")), qPrintable(parsed.html));
+  QVERIFY(parsed.html.contains(QStringLiteral("href=\"https://example.org/a?x=1&amp;y=2\"")));
+  QVERIFY2(parsed.html.contains(QStringLiteral("last]part</a>")), qPrintable(parsed.html));
+  QVERIFY(parsed.html.contains(QStringLiteral("src=\"images/nested/pixel.png\"")));
+  const auto relative = QStringLiteral("images/nested/pixel.png");
+  QCOMPARE(bytes(QFileInfo(path).dir().filePath(relative)),
+           bytes(QDir(m_project).filePath(relative)));
+
+  const auto html = render(ExportFormat::HTML, live);
+  QVERIFY2(!html.isEmpty(), qPrintable(diagnostic()));
+  QWebEngineView browser;
+  QVERIFY(loadHtml(browser, html));
+  verifyCenteredBody(browser, 80);
+  QVERIFY(
+      evaluate(
+          browser.page(),
+          QStringLiteral(
+              "document.querySelector('h2').textContent === 'Live & readable #' && "
+              "document.querySelector('strong').textContent === 'Strong' && "
+              "document.querySelector('pre code.language-cpp').textContent.includes('int a;') && "
+              "document.querySelector('blockquote').textContent.includes('Quoted text') && "
+              "document.querySelectorAll('ol li').length === 2 && "
+              "document.querySelectorAll('td').length === 4 && "
+              "document.images[0].naturalWidth === 12 && document.images[0].width === 24 && "
+              "document.images[0].src.startsWith('data:image/')"))
+          .toBool());
+  const auto empty = render(ExportFormat::Markdown, {});
+  QVERIFY(QFileInfo::exists(empty));
+  QVERIFY(bytes(empty).isEmpty());
+  QCOMPARE(bytes(file.filePath), saved);
+}
+
+void TestTypstExport::richTextResourcesAndFailures() {
+  const auto file = sourceFile(QStringLiteral("RichText"));
+  const auto render = [&](ExportFormat format, const QString &text) {
+    return m_exporter->doExportFile(option(format), text, file.filePath, file.fileName,
+                                    file.resourcePath, {}, file.fileTypeName);
+  };
+  const auto pixel = bytes(m_project + QStringLiteral("/images/nested/pixel.png"));
+  QVERIFY(writeBytes(m_case->filePath(QStringLiteral("outside.png")), pixel));
+  QVERIFY(writeBytes(m_project + QStringLiteral("/fake.png"), "not an image"));
+  QVERIFY(writeBytes(m_project + QStringLiteral("/a&copy;.png"), pixel));
+  const auto bundle =
+      render(ExportFormat::Markdown, QStringLiteral("<p><img src=\"a&amp;copy;.png?v=1\"></p>"));
+  QVERIFY2(!bundle.isEmpty(), qPrintable(diagnostic()));
+  QCOMPARE(bytes(QFileInfo(bundle).dir().filePath(QStringLiteral("a&copy;.png"))), pixel);
+  const auto parsed = MarkdownHtmlRenderer::render(bytes(bundle), {});
+  QVERIFY2(parsed.html.contains(QStringLiteral("src=\"a&amp;copy;.png\"")),
+           qPrintable(parsed.html));
+  bool externalLoad = false;
+  const auto provider = QTextDocument::defaultResourceProvider();
+  const auto restore = qScopeGuard([&] { QTextDocument::setDefaultResourceProvider(provider); });
+  QTextDocument::setDefaultResourceProvider([&](const QUrl &) -> QVariant {
+    externalLoad = true;
+    return {};
+  });
+  const auto input =
+      QStringLiteral(
+          "<p>Visible <a href=\"javascript:alert(1)\">label</a></p><script>bad()</script>"
+          "<p><a href=\"//invalid.example/file\">Network label</a></p>"
+          "<p><img src=\"%2e%2e/outside.png\"><img src=\"fake.png\">"
+          "<img src=\"https://invalid.example/image.png\"><img src=\"file:///private.png\">"
+          "<img src=\"data:image/png;base64,") +
+      QString::fromLatin1(pixel.toBase64()) +
+      QStringLiteral("\"></p><table><tr><td colspan=\"2\">Merged</td></tr>"
+                     "<tr><td>Left</td><td>Right</td></tr></table>");
+  for (const auto format : {ExportFormat::Markdown, ExportFormat::HTML}) {
+    const auto output = render(format, input);
+    QVERIFY2(!output.isEmpty(), qPrintable(diagnostic()));
+    const auto data = bytes(output);
+    QVERIFY2(data.contains("Visible") && data.contains("label"), data.constData());
+    QVERIFY(data.contains("Network label"));
+    QVERIFY(data.contains("colspan=\"2\""));
+    QVERIFY(data.contains("data:image/png;base64,"));
+    QCOMPARE(data.count(pixel.toBase64()), 1);
+    QVERIFY(!data.contains("javascript:") && !data.contains("<script"));
+    QVERIFY(!data.contains("invalid.example") && !data.contains("private.png"));
+    QVERIFY(!data.contains("fake.png") && !data.contains("outside.png"));
+    const auto before = files(m_output);
+    QVERIFY(render(format, QStringLiteral("<img src=\"unfinished")).isEmpty());
+    QVERIFY(render(format, QStringLiteral("<p>a\0b</p>")).isEmpty());
+    QCOMPARE(files(m_output), before);
+  }
+  QVERIFY(!externalLoad);
+}
+
+void TestTypstExport::richTextCustomInput() {
+  const auto file = sourceFile(QStringLiteral("RichText"));
+  auto custom = copyingCustomOption();
+  auto settings = option(ExportFormat::Custom);
+  settings.m_customOption = &custom;
+  const auto runCustom = [&](const QString &content) {
+    return m_exporter->doExportFile(settings, content, file.filePath, file.fileName,
+                                    file.resourcePath, {}, file.fileTypeName);
+  };
+  const auto source = QStringLiteral("<h1>Unsaved title</h1><p><b>Bold</b></p>");
+  custom.m_useHtmlInput = false;
+  const auto raw = runCustom(source);
+  QVERIFY2(!raw.isEmpty(), qPrintable(diagnostic()));
+  QCOMPARE(bytes(raw), bytes(file.filePath));
+  custom.m_useHtmlInput = true;
+  const auto rendered = runCustom(source);
+  QVERIFY2(!rendered.isEmpty(), qPrintable(diagnostic()));
+  const auto html = bytes(rendered);
+  QVERIFY(html.contains("Unsaved title") && html.contains("<strong>Bold</strong>"));
+  QVERIFY(html.contains("vnote-export-custom-style"));
+  QVERIFY(!html.contains("RichText batch heading"));
+  QVERIFY(runCustom(QStringLiteral("<p title=\"broken")).isEmpty());
+}
+
 void TestTypstExport::sourceSnapshotMediaAndAttachments() {
   const QString source = QStringLiteral(
       "= Live snapshot\r\n#image(\"images/nested/pixel.png\")\r#image(\"literal%20.png\")\n");
