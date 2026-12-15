@@ -1750,19 +1750,23 @@ bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFi
   Change change;
   ensureHeader(change);
   const auto id = newId();
-  QString block = taskBlock(p_fields, id);
-  int position;
-  if (list) {
-    ensureListOwners(change, *list);
-    position = list->m_taskInsertion;
-  } else {
-    ensureDefaultGroup(change, &position);
-    block.prepend(listBlock(tr("Tasks"), newId(), true) + QLatin1Char('\n'));
-  }
   change.m_selectKey = runtimeKey(id);
-  change.m_edits.append(
-      m_snapshot.edit({position, position}, separatedBlock(m_snapshot.m_source, position, block)));
+  insertTaskBlock(change, list, taskBlock(p_fields, id));
   return commit(change);
+}
+
+void TodoViewWindowController::insertTaskBlock(Change &p_change, const TodoList *p_list,
+                                               QString p_block, const TodoItem *p_before) const {
+  int position;
+  if (p_list) {
+    ensureListOwners(p_change, *p_list);
+    position = p_before ? p_before->m_range.m_start : p_list->m_taskInsertion;
+  } else {
+    ensureDefaultGroup(p_change, &position);
+    p_block.prepend(listBlock(tr("Tasks"), newId(), true) + QLatin1Char('\n'));
+  }
+  p_change.m_edits.append(m_snapshot.edit(
+      {position, position}, separatedBlock(m_snapshot.m_source, position, std::move(p_block))));
 }
 
 bool TodoViewWindowController::setTaskInMyDay(const QString &p_itemId, bool p_inMyDay) {
@@ -1940,13 +1944,13 @@ bool TodoViewWindowController::moveTask(const QString &p_itemId, const QString &
   }
   const TodoList *sourceList = nullptr;
   const auto *item = m_snapshot.findItem(p_itemId, &sourceList);
-  const auto *list = m_snapshot.findList(p_listId);
+  const auto *list =
+      p_listId.isEmpty() ? m_snapshot.defaultTaskList() : m_snapshot.findList(p_listId);
   const auto *before = p_beforeItemId.isEmpty() ? nullptr : m_snapshot.findItem(p_beforeItemId);
-  if (!item || !list ||
-      (!p_beforeItemId.isEmpty() && (!before || before->m_listKey != list->m_key))) {
+  if (!item || (!p_listId.isEmpty() && !list) ||
+      (!p_beforeItemId.isEmpty() && (!list || !before || before->m_listKey != list->m_key))) {
     return reject(tr("The task or its move destination no longer exists."));
   }
-  const int destination = before ? before->m_range.m_start : list->m_taskInsertion;
   if (list == sourceList &&
       (before == item || (before && item != &list->m_items.last() && before == item + 1))) {
     return true;
@@ -1958,7 +1962,6 @@ bool TodoViewWindowController::moveTask(const QString &p_itemId, const QString &
   Change owned;
   ensureHeader(change);
   ensureListOwners(change, *sourceList);
-  ensureListOwners(change, *list);
   ensureItemIdentity(owned, *item);
   for (auto it = owned.m_keys.cbegin(); it != owned.m_keys.cend(); ++it) {
     change.m_keys.insert(it.key(), it.value());
@@ -1974,8 +1977,7 @@ bool TodoViewWindowController::moveTask(const QString &p_itemId, const QString &
     return reject(error);
   }
   change.m_edits.append(m_snapshot.edit(item->m_range, {}));
-  change.m_edits.append(m_snapshot.edit({destination, destination},
-                                        separatedBlock(m_snapshot.m_source, destination, block)));
+  insertTaskBlock(change, list, std::move(block), before);
   return commit(change);
 }
 

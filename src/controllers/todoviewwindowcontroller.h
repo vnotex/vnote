@@ -76,6 +76,7 @@ public:
   bool removeList(const QString &p_listId);
   bool duplicateList(const QString &p_listKey, QString *p_createdKey = nullptr);
   bool moveList(const QString &p_listId, const QString &p_groupKey, const QString &p_beforeListId);
+  // An empty list ID targets Tasks for both add and move, creating its storage on demand.
   bool addTask(const QString &p_listId, const TodoTaskFields &p_fields);
   bool updateTask(const QString &p_itemId, const TodoTaskFields &p_fields);
   // Preserve the offered intent; additions use the execution day's local date.
@@ -111,6 +112,8 @@ private:
   QString ensureGroupIdentity(Change &p_change, const TodoGroup &p_group) const;
   QString ensureDefaultGroup(Change &p_change, int *p_insertion) const;
   void ensureListOwners(Change &p_change, const TodoList &p_list) const;
+  void insertTaskBlock(Change &p_change, const TodoList *p_list, QString p_block,
+                       const TodoItem *p_before = nullptr) const;
   QString ensureListIdentity(Change &p_change, const TodoList &p_list) const;
   QString ensureItemIdentity(Change &p_change, const TodoItem &p_item) const;
   void appendMetadata(Change &p_change, const QString &p_kind, const QJsonObject &p_properties,

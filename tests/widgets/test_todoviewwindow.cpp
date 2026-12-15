@@ -3188,24 +3188,37 @@ void TestTodoViewWindow::taskMenuMoveOwnershipAndAdmission() {
   QVERIFY(openNote(QStringLiteral("task-menu-move.todo"), source).isValid());
   auto *window = current();
   QVERIFY(window && selectView(window, TodoViewKind::Tasks));
-  QVERIFY(typeText(control<QLineEdit>(window, "todoSearch"), QStringLiteral("a")));
+  const auto destinationKeys = [](QMenu *p_menu) {
+    QStringList keys;
+    for (auto *action : p_menu->actions())
+      keys.append(action->data().toString());
+    return keys;
+  };
   auto *controller = window->getController();
   controller->setGroupExpanded(QStringLiteral("id:hidden"), false);
-  QVERIFY(openTask(window, QStringLiteral("id:gamma")));
-  QPointer<QMenu> menu = openTaskMenu(window, QStringLiteral("id:alpha"));
+  QPointer<QMenu> menu = openQuickAddListMenu(window);
   const auto closePopup = qScopeGuard([&] {
     if (menu)
       menu->close();
   });
   QVERIFY(menu);
+  QCOMPARE(destinationKeys(menu),
+           QStringList({QString(), QStringLiteral("id:empty"), QStringLiteral("id:work"),
+                        QStringLiteral("id:personal")}));
+  QVERIFY(menu->actions().first()->isChecked());
+  QTest::keyClick(menu, Qt::Key_Escape);
+  QVERIFY(typeText(control<QLineEdit>(window, "todoSearch"), QStringLiteral("a")));
+  QVERIFY(openTask(window, QStringLiteral("id:gamma")));
+  menu = openTaskMenu(window, QStringLiteral("id:alpha"));
+  QVERIFY(menu);
   QCOMPARE(controller->getSelectedItemKey(), QStringLiteral("id:alpha"));
   auto *move = control<QAction>(menu, "todoMoveTaskAction");
   QVERIFY(move && move->isEnabled() && move->menu());
-  QStringList destinations;
-  for (auto *action : move->menu()->actions())
-    destinations.append(action->data().toString());
-  destinations.sort();
-  QCOMPARE(destinations, QStringList({QStringLiteral("id:empty"), QStringLiteral("id:personal")}));
+  QCOMPARE(destinationKeys(move->menu()),
+           QStringList({QString(), QStringLiteral("id:empty"), QStringLiteral("id:personal")}));
+  QCOMPARE(move->menu()->actions().first()->text(), QStringLiteral("Tasks"));
+  QCOMPARE(move->menu()->actions().at(1)->text(),
+           QStringLiteral("Hidden && Empty / Empty && Ready"));
 
   // An own edit/undo returns to the same gesture state; source revision alone is not ownership.
   auto changed = controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields;
@@ -3246,15 +3259,41 @@ void TestTodoViewWindow::taskMenuMoveOwnershipAndAdmission() {
   const QByteArray singleList = "<!-- todo: {\"version\":1} -->\n\n"
                                 "## Only list\n<!-- todo-list: {\"id\":\"only\"} -->\n\n"
                                 "- [ ] Alone\n  <!-- todo-item: {\"id\":\"alone\"} -->\n";
-  QVERIFY(openNote(QStringLiteral("task-menu-no-destination.todo"), singleList).isValid());
+  QVERIFY(openNote(QStringLiteral("task-menu-default-destination.todo"), singleList).isValid());
   window = current();
   QVERIFY(window);
   menu = openTaskMenu(window, QStringLiteral("id:alone"));
   QVERIFY(menu);
   move = control<QAction>(menu, "todoMoveTaskAction");
-  QVERIFY(move && !move->isEnabled());
+  QVERIFY(move && move->isEnabled() && move->menu());
+  QCOMPARE(destinationKeys(move->menu()), QStringList({QString()}));
   QCOMPARE(window->getLatestContent().toUtf8(), singleList);
   QVERIFY(!window->isModified());
+  QVERIFY(chooseOpenTaskDestination({}));
+  controller = window->getController();
+  const auto *tasks = controller->getDocument().defaultTaskList();
+  QVERIFY(tasks);
+  QCOMPARE(tasks->m_items.size(), 1);
+  QCOMPARE(tasks->m_items.first().m_key, QStringLiteral("id:alone"));
+  QVERIFY(selectView(window, TodoViewKind::Tasks));
+  menu = openTaskMenu(window, QStringLiteral("id:alone"));
+  QVERIFY(menu);
+  move = control<QAction>(menu, "todoMoveTaskAction");
+  QVERIFY(move && move->menu());
+  QCOMPARE(destinationKeys(move->menu()), QStringList({QStringLiteral("id:only")}));
+  menu->close();
+  window->undo();
+  QCOMPARE(window->getLatestContent().toUtf8(), singleList);
+
+  auto onlyTasks = singleList;
+  onlyTasks.replace("\"id\":\"only\"", "\"id\":\"only\",\"default\":true");
+  QVERIFY(openNote(QStringLiteral("task-menu-no-destination.todo"), onlyTasks).isValid());
+  window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::Tasks));
+  menu = openTaskMenu(window, QStringLiteral("id:alone"));
+  QVERIFY(menu);
+  move = control<QAction>(menu, "todoMoveTaskAction");
+  QVERIFY(move && !move->isEnabled());
 }
 
 void TestTodoViewWindow::taskMenuGoToList_data() {

@@ -117,6 +117,7 @@ private slots:
   void initialCleanAndNoOps();
   void emptyQuickAddAtomic();
   void defaultTaskCreationAndReuse();
+  void moveToDefaultTasks();
   void defaultTaskNamedListRemainsIndependent();
   void defaultTaskMarkerLifecycle();
   void defaultTaskMarkerPrecedence();
@@ -641,6 +642,33 @@ void TestTodoViewWindowController::defaultTaskCreationAndReuse() {
   QVERIFY(m_controller->addTask(key("home"), fields));
   QCOMPARE(list("home").m_items.last().m_fields.m_title, fields.m_title);
   QCOMPARE(m_controller->getDocument().defaultTaskList()->m_items.size(), 2);
+}
+
+void TestTodoViewWindowController::moveToDefaultTasks() {
+  const auto source = projectionSource();
+  QVERIFY(load(source));
+  const auto block = m_controller->getDocument().text(item("a").m_range);
+  QVERIFY(!m_controller->moveTask(key("a"), {}, key("d")));
+  QCOMPARE(m_document->toPlainText(), source);
+  QVERIFY(m_controller->moveTask(key("a"), {}, {}));
+  const auto *tasks = m_controller->getDocument().defaultTaskList();
+  QVERIFY(tasks);
+  const auto tasksKey = tasks->m_key;
+  QCOMPARE(item("a").m_listKey, tasksKey);
+  QCOMPARE(m_controller->getDocument().text(item("a").m_range).trimmed(), block.trimmed());
+  const auto moved = m_document->toPlainText();
+  m_document->undo();
+  QCOMPARE(m_document->toPlainText(), source);
+  QVERIFY(!m_document->isUndoAvailable());
+  m_document->redo();
+  QCOMPARE(m_document->toPlainText(), moved);
+
+  QVERIFY(m_controller->renameList(tasksKey, QStringLiteral("Inbox")));
+  QVERIFY(m_controller->moveTask(key("d"), {}, key("a")));
+  QCOMPARE(m_controller->getDocument().m_lists.size(), 3);
+  QCOMPARE(item("d").m_listKey, tasksKey);
+  QCOMPARE(itemTitles(*m_controller->getDocument().findList(tasksKey)),
+           QStringList({QStringLiteral("alpha"), QStringLiteral("Alpha")}));
 }
 
 void TestTodoViewWindowController::defaultTaskNamedListRemainsIndependent() {

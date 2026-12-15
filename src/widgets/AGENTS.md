@@ -827,10 +827,11 @@ Lucide icons follow the theme; the trash icon uses the
 error foreground rather than a literal color.
 Go to List clears search/tag filters, reveals the owning list (including collapsed groups and
 completed tasks), and selects the same task with its details open. It is also available in Read mode.
-The move submenu lists every other real list, including empty lists in collapsed groups, using
-escaped qualified names and stable destination keys. It is disabled without a destination or
-in Read mode. There is no move dialog or move footer button; drag and Alt+Up/Down still reorder
-in eligible list views, but Move Up/Down are no longer context-menu entries.
+Move Task to and quick-add's Select List follow explorer order: Tasks, grouped lists (even
+in collapsed groups), then root lists. Both use escaped, group-qualified names and stable
+destination keys. Move omits the task's current list and is disabled without another destination
+or in Read mode. There is no move dialog or move footer button; drag and Alt+Up/Down still
+reorder in eligible list views, but Move Up/Down are no longer context-menu entries.
 Ctrl+T toggles My Day, Ctrl+D toggles completion, and Delete uses the existing confirmation.
 These keys are scoped to the task list and its context menu (including the move submenu), not
 text inputs, the sidebar or modal dialogs. The task list consumes unavailable commands on empty
@@ -1058,7 +1059,7 @@ or buffer replacement. The open real list is the implicit destination; smart vie
 the default Tasks list. The built-in Tasks entry shows only that list and its
 incomplete count; its backing list is omitted from ordinary sidebar rows. My Day, Important,
 Planned and search remain cross-list, as does the sticker's calendar date projection.
-The default list is created only on an add, with its group/task in one undo transaction. Its optional
+Adding or moving a task to Tasks creates its backing list if needed, in the same undo step. Its optional
 `todo-list.default:true` marker survives rename/move but not duplication. Only that marker identifies
 default storage: an ordinary user-created list named Tasks is never adopted or hidden by its title.
 Source navigation to default storage selects the built-in Tasks entry. Group badges, collapse and

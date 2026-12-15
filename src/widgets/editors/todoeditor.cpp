@@ -99,6 +99,32 @@ QString qualifiedListName(const TodoDocument &p_document, const TodoList &p_list
              : listName(p_list);
 }
 
+bool isTasksDestination(const TodoDocument &p_document, const QString &p_key) {
+  if (p_key.isEmpty()) {
+    return true;
+  }
+  const auto *list = p_document.defaultTaskList();
+  return list && list->m_key == p_key;
+}
+
+template <typename Add>
+void forEachTaskDestination(const TodoViewWindowController &p_controller, const QString &p_current,
+                            Add p_add) {
+  // The explorer keeps collapsed children in the model and projects default storage as Tasks.
+  const auto *model = p_controller.getListModel();
+  const auto &document = p_controller.getDocument();
+  const int tasksRow = model->rowForView(TodoViewKind::Tasks);
+  for (int row = 0; row < model->rowCount(); ++row) {
+    const auto *list = model->listAt(row);
+    if (!list && row != tasksRow) {
+      continue;
+    }
+    auto label = list ? qualifiedListName(document, *list) : TodoEditor::tr("Tasks");
+    p_add(label.replace(QLatin1Char('&'), QLatin1String("&&")), list ? list->m_key : QString(),
+          list ? list->m_key == p_current : isTasksDestination(document, p_current));
+  }
+}
+
 void addGroupChoices(QComboBox *p_combo, const TodoDocument &p_document) {
   p_combo->addItem(TodoEditor::tr("No group"), QString());
   for (const auto &group : p_document.m_groups) {
@@ -1617,12 +1643,11 @@ void TodoEditor::refreshQuickAdd() {
   m_addDue->setEnabled(writable);
   m_addTask->setEnabled(writable);
   const auto destination = quickAddDestination();
-  const auto *list = !m_controller           ? nullptr
-                     : destination.isEmpty() ? m_controller->getDocument().defaultTaskList()
-                                             : m_controller->getDocument().findList(destination);
-  const auto listName = list ? qualifiedListName(m_controller->getDocument(), *list)
-                        : destination.isEmpty() ? tr("Tasks")
-                                                : tr("List no longer exists");
+  const bool tasks = !m_controller || isTasksDestination(m_controller->getDocument(), destination);
+  const auto *list = tasks ? nullptr : m_controller->getDocument().findList(destination);
+  const auto listName = tasks  ? tr("Tasks")
+                        : list ? qualifiedListName(m_controller->getDocument(), *list)
+                               : tr("List no longer exists");
   m_selectList->setToolTip(tr("Select List\n%1").arg(listName));
   m_selectList->setAccessibleDescription(listName);
   const auto date =
@@ -1653,9 +1678,6 @@ void TodoEditor::showQuickAddListMenu() {
     return;
   }
   const auto token = gesture();
-  const auto &document = m_controller->getDocument();
-  const auto *defaultList = document.defaultTaskList();
-  const auto destination = quickAddDestination();
   auto *menu = named(new QMenu(this), "todoSelectListMenu", tr("Select List"));
   menu->setAttribute(Qt::WA_DeleteOnClose);
   auto *choices = new QActionGroup(menu);
@@ -1672,15 +1694,7 @@ void TodoEditor::showQuickAddListMenu() {
       }
     });
   };
-  auto defaultName = defaultList ? qualifiedListName(document, *defaultList) : tr("Tasks");
-  addList(defaultName.replace(QLatin1Char('&'), QLatin1String("&&")), {},
-          destination.isEmpty() || (defaultList && destination == defaultList->m_key));
-  for (const auto &list : document.m_lists) {
-    if (&list != defaultList) {
-      addList(qualifiedListName(document, list).replace(QLatin1Char('&'), QLatin1String("&&")),
-              list.m_key, destination == list.m_key);
-    }
-  }
+  forEachTaskDestination(*m_controller, quickAddDestination(), addList);
   menu->popup(m_selectList->mapToGlobal(QPoint(0, m_selectList->height())));
 }
 
@@ -3263,20 +3277,19 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
   }
   auto *destinations = menu->addMenu(icon(QStringLiteral("move.svg")), tr("Move Task to..."));
   destinations->menuAction()->setObjectName(QStringLiteral("todoMoveTaskAction"));
-  for (const auto &list : m_controller->getDocument().m_lists) {
-    if (list.m_key == ownerKey) {
-      continue;
+  const auto addDestination = [&](const QString &p_label, const QString &p_listKey,
+                                  bool p_current) {
+    if (p_current) {
+      return;
     }
-    const auto key = list.m_key;
     auto *action =
-        add(destinations, {},
-            qualifiedListName(m_controller->getDocument(), list)
-                .replace(QLatin1Char('&'), QLatin1String("&&")),
-            "todoMoveTaskToListAction", [this, p_key, key]() {
-              command([this, p_key, key]() { return m_controller->moveTask(p_key, key, {}); });
-            });
-    action->setData(key);
-  }
+        add(destinations, {}, p_label, "todoMoveTaskToListAction", [this, p_key, p_listKey]() {
+          command(
+              [this, p_key, p_listKey]() { return m_controller->moveTask(p_key, p_listKey, {}); });
+        });
+    action->setData(p_listKey);
+  };
+  forEachTaskDestination(*controller, ownerKey, addDestination);
   destinations->menuAction()->setEnabled(canMutate() && !destinations->isEmpty());
   add(menu, icon(QStringLiteral("copy_path.svg")), tr("Duplicate"), "todoDuplicateTaskAction",
       [this, p_key]() { duplicateTask(p_key); });
