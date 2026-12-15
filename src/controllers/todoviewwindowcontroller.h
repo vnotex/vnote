@@ -55,6 +55,7 @@ public:
   void setToday(const QDate &p_today);
 
   QString exportViewTitle(const QString &p_listKey = {}) const;
+  QString exportCurrentViewAsPlainText(const QString &p_listKey = {}) const;
   QString exportCurrentViewAsMarkdown(const QString &p_listKey = {}) const;
   QString exportCurrentViewAsHtml(const QString &p_listKey = {}, bool p_standalone = false) const;
 
@@ -100,6 +101,7 @@ signals:
 
 private:
   struct Change;
+  QString exportCurrentView(const QString &p_listKey, Qt::TextFormat p_format) const;
   bool reject(const QString &p_message);
   bool admit();
   bool snapshotIsCurrent() const;

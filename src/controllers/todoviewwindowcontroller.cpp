@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QScopeGuard>
 #include <QTextCursor>
+#include <QTextDocumentFragment>
 #include <QUuid>
 #include <algorithm>
 #include <utility>
@@ -218,6 +219,41 @@ QString appendExportDateRange(const QString &p_heading, const QString &p_range) 
   return p_heading + QStringLiteral(" (") + p_range + QLatin1Char(')');
 }
 
+QString exportStepTitle(const TodoStep &p_step) {
+  return p_step.m_title.trimmed().isEmpty() ? TodoViewWindowController::tr("Untitled step")
+                                            : p_step.m_title;
+}
+
+QString plainExportText(const QString &p_markdown) {
+  if (p_markdown.isEmpty()) {
+    return {};
+  }
+  constexpr QTextDocument::MarkdownFeatures features{QTextDocument::MarkdownDialectGitHub,
+                                                     QTextDocument::MarkdownNoHTML};
+  auto text = QTextDocumentFragment::fromMarkdown(p_markdown, features).toPlainText();
+  text.replace(QChar::LineSeparator, QLatin1Char('\n'));
+  text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+  text.remove(QChar::ObjectReplacementCharacter);
+  return normalizedMarkdown(std::move(text)).trimmed();
+}
+
+void appendExportItemPlainText(QString &p_out, const TodoItem &p_item) {
+  const auto appendTitle = [&](bool p_checked, const QString &p_title) {
+    p_out += p_checked ? QStringLiteral("✓ ") : QStringLiteral("○ ");
+    p_out += p_title + QLatin1Char('\n');
+  };
+  appendTitle(p_item.m_fields.m_checked, exportItemTitle(p_item));
+  auto note = plainExportText(p_item.m_fields.m_note);
+  if (!note.isEmpty()) {
+    p_out += QStringLiteral("  ") + note.replace(QLatin1Char('\n'), QStringLiteral("\n  ")) +
+             QLatin1Char('\n');
+  }
+  for (const auto &step : p_item.m_steps) {
+    p_out += QStringLiteral("  ");
+    appendTitle(step.m_checked, exportStepTitle(step));
+  }
+}
+
 void appendExportItemMarkdown(QString &p_out, const TodoItem &p_item) {
   p_out += p_item.m_fields.m_checked ? QStringLiteral("- [x] ") : QStringLiteral("- [ ] ");
   p_out += TodoDocument::escapeTitle(exportItemTitle(p_item)) + QLatin1Char('\n');
@@ -225,11 +261,8 @@ void appendExportItemMarkdown(QString &p_out, const TodoItem &p_item) {
     p_out += TodoDocument::quoteMarkdown(p_item.m_fields.m_note, QStringLiteral("  "));
   }
   for (const auto &step : p_item.m_steps) {
-    const auto stepTitle = step.m_title.trimmed().isEmpty()
-                               ? TodoViewWindowController::tr("Untitled step")
-                               : step.m_title;
     p_out += step.m_checked ? QStringLiteral("  - [x] ") : QStringLiteral("  - [ ] ");
-    p_out += TodoDocument::escapeTitle(stepTitle) + QLatin1Char('\n');
+    p_out += TodoDocument::escapeTitle(exportStepTitle(step)) + QLatin1Char('\n');
   }
 }
 
@@ -931,7 +964,16 @@ QString TodoViewWindowController::exportViewTitle(const QString &p_listKey) cons
   return tr("Tasks");
 }
 
+QString TodoViewWindowController::exportCurrentViewAsPlainText(const QString &p_listKey) const {
+  return exportCurrentView(p_listKey, Qt::PlainText);
+}
+
 QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_listKey) const {
+  return exportCurrentView(p_listKey, Qt::MarkdownText);
+}
+
+QString TodoViewWindowController::exportCurrentView(const QString &p_listKey,
+                                                    Qt::TextFormat p_format) const {
   if (!m_snapshot.isValid()) {
     return {};
   }
@@ -944,6 +986,10 @@ QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_l
                         m_projection.m_dueDate.isValid());
   const bool report = !explicitList && !filtered && m_projection.m_view == TodoViewKind::Report;
   const QString title = exportViewTitle(p_listKey);
+  const bool markdown = p_format == Qt::MarkdownText;
+  const auto appendItem = markdown ? appendExportItemMarkdown : appendExportItemPlainText;
+  const auto sectionPrefix = markdown ? QStringLiteral("\n## ") : QStringLiteral("\n");
+  QString output = markdown ? QStringLiteral("# ") + TodoDocument::escapeTitle(title) : title;
   if (report) {
     QVector<const TodoItem *> buckets[3];
     const auto today = m_projection.m_today;
@@ -951,9 +997,7 @@ QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_l
     const QDate last7DaysEnd = today.isValid() ? today.addDays(-2) : QDate();
     const QDate sevenDaysStart = today.isValid() ? today.addDays(-6) : QDate();
     const QString reportRange = formatExportDateRange(sevenDaysStart, today);
-    QString markdown = QStringLiteral("# ") +
-                       appendExportDateRange(TodoDocument::escapeTitle(title), reportRange) +
-                       QLatin1Char('\n');
+    output = appendExportDateRange(output, reportRange) + QLatin1Char('\n');
     if (today.isValid()) {
       for (const auto &list : m_snapshot.m_lists) {
         for (const auto &item : list.m_items) {
@@ -984,26 +1028,29 @@ QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_l
                        [](const TodoItem *p_left, const TodoItem *p_right) {
                          return p_left->m_completedAt > p_right->m_completedAt;
                        });
-      markdown +=
-          QLatin1Char('\n') + QStringLiteral("## ") + sectionTitles[section] + QLatin1Char('\n');
+      output += sectionPrefix + sectionTitles[section] + QLatin1Char('\n');
       if (!buckets[section].isEmpty()) {
-        markdown += QLatin1Char('\n');
+        output += QLatin1Char('\n');
         for (const auto *item : buckets[section]) {
-          appendExportItemMarkdown(markdown, *item);
+          appendItem(output, *item);
         }
       }
     }
-    return markdown;
+    return output;
   }
-  QString markdown = QStringLiteral("# ") + TodoDocument::escapeTitle(title) + QLatin1Char('\n');
+  output += QLatin1Char('\n');
 
   const TodoList *targetList = explicitList
                                    ? explicitList
                                    : (!filtered && m_projection.m_view == TodoViewKind::List
                                           ? m_snapshot.findList(m_projection.m_listKey)
                                           : nullptr);
-  if (targetList && !targetList->m_description.trimmed().isEmpty()) {
-    markdown += QLatin1Char('\n') + targetList->m_description.trimmed() + QLatin1Char('\n');
+  if (targetList) {
+    const auto description =
+        markdown ? targetList->m_description.trimmed() : plainExportText(targetList->m_description);
+    if (!description.isEmpty()) {
+      output += QLatin1Char('\n') + description + QLatin1Char('\n');
+    }
   }
 
   QVector<const TodoItem *> active;
@@ -1082,19 +1129,18 @@ QString TodoViewWindowController::exportCurrentViewAsMarkdown(const QString &p_l
   }
 
   if (!active.isEmpty()) {
-    markdown += QLatin1Char('\n');
+    output += QLatin1Char('\n');
     for (const auto *item : active) {
-      appendExportItemMarkdown(markdown, *item);
+      appendItem(output, *item);
     }
   }
   if (!completed.isEmpty()) {
-    markdown += QLatin1Char('\n') + QStringLiteral("## ") + tr("Completed") + QLatin1Char('\n') +
-                QLatin1Char('\n');
+    output += sectionPrefix + tr("Completed") + QStringLiteral("\n\n");
     for (const auto *item : completed) {
-      appendExportItemMarkdown(markdown, *item);
+      appendItem(output, *item);
     }
   }
-  return markdown;
+  return output;
 }
 
 QString TodoViewWindowController::exportCurrentViewAsHtml(const QString &p_listKey,

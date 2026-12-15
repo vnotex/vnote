@@ -3041,6 +3041,7 @@ void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPositi
     });
     return action;
   };
+  addExport(tr("Copy"), "todoCopyAction", [this, p_key]() { copyAsPlainText(p_key); });
   addExport(tr("Copy as Markdown"), "todoCopyAsMarkdownAction",
             [this, p_key]() { copyAsMarkdown(p_key); });
   addExport(tr("Copy as HTML"), "todoCopyAsHtmlAction", [this, p_key]() { copyAsHtml(p_key); });
@@ -3054,6 +3055,15 @@ void TodoEditor::showListMenu(const QString &p_key, const QPoint &p_globalPositi
 void TodoEditor::setExportFilePathProvider(
     std::function<QString(const QString &, const QString &, const QString &)> p_provider) {
   m_exportFilePathProvider = std::move(p_provider);
+}
+
+void TodoEditor::copyAsPlainText(const QString &p_key) {
+  const auto text = m_controller->exportCurrentViewAsPlainText(p_key);
+  if (text.isEmpty()) {
+    return;
+  }
+  ClipboardUtils::setTextToClipboard(text);
+  emit messageRequested(tr("Copied as plain text"));
 }
 
 void TodoEditor::copyAsMarkdown(const QString &p_key) {

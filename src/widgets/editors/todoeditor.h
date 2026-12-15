@@ -112,6 +112,7 @@ private:
   void moveListToGroup(const QString &p_key, const QString &p_groupKey);
   void duplicateList(const QString &p_key);
   void showListMenu(const QString &p_key, const QPoint &p_globalPosition);
+  void copyAsPlainText(const QString &p_key);
   void copyAsMarkdown(const QString &p_key);
   void copyAsHtml(const QString &p_key);
   void exportToMarkdown(const QString &p_key);

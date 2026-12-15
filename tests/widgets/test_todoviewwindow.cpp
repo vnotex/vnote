@@ -4794,18 +4794,22 @@ void TestTodoViewWindow::sidebarMenusAndDuplication() {
   menu = openListMenu(QStringLiteral("id:work"));
   QVERIFY(menu);
   auto *sort = control<QAction>(menu, "todoSortByAction");
+  auto *copyText = control<QAction>(menu, "todoCopyAction");
   auto *copyMd = control<QAction>(menu, "todoCopyAsMarkdownAction");
   auto *copyHtml = control<QAction>(menu, "todoCopyAsHtmlAction");
   auto *exportMd = control<QAction>(menu, "todoExportToMarkdownAction");
   auto *exportHtml = control<QAction>(menu, "todoExportToHtmlAction");
   QVERIFY(sort && sort->isEnabled());
+  QVERIFY(copyText && copyText->isEnabled());
+  QCOMPARE(copyText->text(), QStringLiteral("Copy"));
   QVERIFY(copyMd && copyMd->isEnabled());
+  QCOMPARE(menu->actions().indexOf(copyText) + 1, menu->actions().indexOf(copyMd));
   QVERIFY(copyHtml && copyHtml->isEnabled());
   QVERIFY(exportMd && exportMd->isEnabled());
   QVERIFY(exportHtml && exportHtml->isEnabled());
   for (auto *action : menu->actions()) {
-    if (action->isSeparator() || action == sort || action == copyMd || action == copyHtml ||
-        action == exportMd || action == exportHtml)
+    if (action->isSeparator() || action == sort || action == copyText || action == copyMd ||
+        action == copyHtml || action == exportMd || action == exportHtml)
       continue;
     QVERIFY(!action->isEnabled());
   }
@@ -9600,6 +9604,12 @@ void TestTodoViewWindow::reportViewAndMoreMenuCopyExport() {
   QVERIFY(
       QApplication::clipboard()->mimeData()->html().contains(QStringLiteral("Done today 日本語")));
 
+  QVERIFY(triggerMoreAction("todoCopyAction"));
+  QTRY_COMPARE(QApplication::clipboard()->text(),
+               QStringLiteral("Work & <Plan>\n\n○ Open item\n\nCompleted\n\n✓ Done today 日本語\n"
+                              "✓ Done yesterday\n✓ Done four days ago\n"));
+  QVERIFY(!QApplication::clipboard()->mimeData()->hasHtml());
+
   // Export to Markdown & HTML via file-path hook (including UTF-8 and HTML title escaping).
   const QString mdOut = m_directory->filePath(QStringLiteral("export-list.md"));
   const QString htmlOut = m_directory->filePath(QStringLiteral("export-list.html"));
@@ -9658,6 +9668,7 @@ void TestTodoViewWindow::reportViewAndMoreMenuCopyExport() {
     return reportMenu && reportMenu->objectName() == QLatin1String("todoListMenu");
   }));
   QVERIFY(!control<QAction>(reportMenu, "todoSortByAction"));
+  QVERIFY(control<QAction>(reportMenu, "todoCopyAction"));
   QVERIFY(control<QAction>(reportMenu, "todoCopyAsMarkdownAction"));
   QVERIFY(control<QAction>(reportMenu, "todoCopyAsHtmlAction"));
   QVERIFY(control<QAction>(reportMenu, "todoExportToMarkdownAction"));

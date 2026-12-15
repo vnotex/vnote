@@ -921,7 +921,9 @@ move to Default's pre-list region, not into another list. Without Default, the d
 heading becomes a fresh Default in place. The command is one source transaction/undo step.
 List menus contain Rename, Edit Description, Sort by, either Remove from Group (custom-group
 lists) or Move List To Group (Default lists, submenu of all custom groups), Duplicate, Delete,
-and (after a separator) Copy as Markdown, Copy as HTML, Export to Markdown and Export to HTML.
+and (after a separator) Copy, Copy as Markdown, Copy as HTML, Export to Markdown and Export to HTML.
+Copy puts plain text on the clipboard, with completion marks, indented notes and steps, and
+completed tasks even when the Completed section is collapsed.
 The move submenu is disabled when no custom group exists. The icon-only **More** button
 uses the themed three-dot `menu.svg`, retains a More tooltip/accessibility label, and
 opens the same menu. In smart or filtered views it offers Sort by plus the Copy/Export actions;

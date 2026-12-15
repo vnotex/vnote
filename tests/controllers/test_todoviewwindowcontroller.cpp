@@ -3908,10 +3908,10 @@ void TestTodoViewWindowController::exportCurrentViewMarkdownAndHtml() {
       groupedHeader() +
       QStringLiteral(
           "## Sprint \\<draft\\>\n<!-- todo-list: {\"id\":\"sprint\"} -->\n\n"
-          "> Release checklist\n\n"
+          "> Release checklist with **emphasis**\n\n"
           "- [ ] Check \\<draft\\> \\*text\\* \\[link\\]\\(url\\)\n"
           "  <!-- todo-item: {\"id\":\"a1\"} -->\n\n"
-          "  > Note line\n\n"
+          "  > Note line with [link](https://example.org)  \n  > **Next** line\n\n"
           "  - [x] Done \\<step\\>\n"
           "  - [ ] Open step\n\n"
           "- [x] Done today\n  <!-- todo-item: {\"id\":\"c1\",\"completedAt\":\"%1\"} -->\n")
@@ -3920,6 +3920,12 @@ void TestTodoViewWindowController::exportCurrentViewMarkdownAndHtml() {
   m_controller->setToday(today);
   m_controller->setView(TodoViewKind::List, key("sprint"));
   m_controller->setCompletedExpanded(false);
+
+  const auto plain = m_controller->exportCurrentViewAsPlainText();
+  QCOMPARE(plain, QStringLiteral("Sprint <draft>\n\nRelease checklist with emphasis\n\n"
+                                 "○ Check <draft> *text* [link](url)\n"
+                                 "  Note line with link\n  Next line\n"
+                                 "  ✓ Done <step>\n  ○ Open step\n\nCompleted\n\n✓ Done today\n"));
 
   const QString listMd = m_controller->exportCurrentViewAsMarkdown();
   QVERIFY(listMd.contains(QStringLiteral("# ") +
@@ -3943,6 +3949,11 @@ void TestTodoViewWindowController::exportCurrentViewMarkdownAndHtml() {
   QVERIFY(listHtml.contains(QStringLiteral("Done today")));
 
   m_controller->setView(TodoViewKind::Report);
+  const auto reportText = m_controller->exportCurrentViewAsPlainText();
+  QVERIFY(reportText.startsWith(QStringLiteral("Report (2026/11/14 - 2026/11/20)\n")));
+  QVERIFY(reportText.contains(QStringLiteral("Today (2026/11/20)\n\n✓ Done today\n")));
+  QVERIFY(!reportText.contains(QStringLiteral("Check")));
+  QCOMPARE(m_controller->exportCurrentViewAsPlainText(key("sprint")), plain);
   const QString reportMd = m_controller->exportCurrentViewAsMarkdown();
   QVERIFY(reportMd.contains(QStringLiteral("# Report (2026/11/14 - 2026/11/20)\n")));
   QVERIFY(reportMd.contains(QStringLiteral("## Today (2026/11/20)\n")));
