@@ -28,7 +28,7 @@ env:
 jobs:
   build:
     name: ${{ matrix.config.name }}
-    runs-on: windows-${{ matrix.config.vs_version }}
+    runs-on: ${{ matrix.config.os }}
     # Leave room for the full test suite and package gates after a cold build.
     timeout-minutes: 360
 
@@ -44,11 +44,21 @@ jobs:
           # is available regardless (qtwebengine depends on it); the
           # "Verify test registration" step below is the gate that proves it.
           - name: "Build on Win64 Qt 6"
+            os: windows-2022
             arch: win64_msvc2022_64
-            vs_version: 2022
             vs_cmd: "C:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise\\VC\\Auxiliary\\Build\\vcvars64.bat"
             qt: 6.10.3
             qt_modules: "qtwebengine qtwebchannel qtpositioning qtpdf qtimageformats qt5compat"
+          # aqt 3.3.0 cannot locate the qtwebengine/qtpdf extensions for the
+          # windows_arm64 host; pin an aqtinstall commit that can.
+          - name: "Build on Win ARM64 Qt 6"
+            os: windows-11-arm
+            arch: win64_msvc2022_arm64
+            vs_cmd: "C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Auxiliary\\Build\\vcvarsarm64.bat"
+            qt: 6.10.3
+            qt_modules: "qtwebengine qtwebchannel qtpositioning qtpdf qtimageformats qt5compat"
+            aqt_source: "git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4"
+            artifact_suffix: "-arm64"
 
     steps:
       # Checks-out your repository under $GITHUB_WORKSPACE.
@@ -72,8 +82,9 @@ jobs:
           key: ${{runner.os}}-${{matrix.config.arch}}-QtCache-${{matrix.config.qt}}
 
       - name: Install Qt Official Build
-        uses: jurplel/install-qt-action@v3
+        uses: jurplel/install-qt-action@v4
         with:
+          aqtsource: ${{matrix.config.aqt_source}}
           version: ${{matrix.config.qt}}
           target: desktop
           arch: ${{matrix.config.arch}}
@@ -92,7 +103,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ${{runner.workspace}}/build/typst-cargo
-          key: ${{runner.os}}-typst-Rust-1.99.0-${{hashFiles('libs/vtextedit/tools/typst-backend/Cargo.lock')}}
+          key: ${{runner.os}}${{matrix.config.artifact_suffix}}-typst-Rust-1.99.0-${{hashFiles('libs/vtextedit/tools/typst-backend/Cargo.lock')}}
 
       - name: Install pinned Typst build tools
         shell: cmd
@@ -105,6 +116,19 @@ jobs:
           REM Fetch every locked target dependency for offline deployment attribution.
           cargo +1.99.0 fetch --locked --manifest-path Cargo.toml || exit /b 1
         working-directory: ${{github.workspace}}/libs/vtextedit/tools/typst-backend
+
+      # The windows-11-arm image ships no WiX 3, which CPack needs for the MSI.
+      - name: Install WiX Toolset
+        if: ${{ matrix.config.artifact_suffix }}
+        shell: pwsh
+        run: |
+          $wix = Join-Path $env:RUNNER_TEMP 'wix'
+          Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile "$wix.zip"
+          if ((Get-FileHash -LiteralPath "$wix.zip" -Algorithm SHA256).Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') {
+            throw 'WiX archive hash mismatch'
+          }
+          Expand-Archive -LiteralPath "$wix.zip" -DestinationPath "$wix\bin"
+          "WIX=$wix" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Start restricted SSH debug session
         id: debug_session
@@ -119,7 +143,7 @@ jobs:
         if: ${{ !cancelled() && steps.debug_session.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: debug-connection-windows
+          name: debug-connection-windows${{ matrix.config.artifact_suffix }}
           path: ${{ steps.debug_session.outputs.connection_file }}
           if-no-files-found: error
           retention-days: 1
@@ -183,6 +207,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "HTTP API tests are not fully registered" }
         working-directory: ${{runner.workspace}}/build
 
+      # windows-11-arm animates combo popups, which swallows the GUI tests' synthetic clicks.
+      - name: Disable combo box animation
+        if: ${{ matrix.config.artifact_suffix && !startsWith(github.event.head_commit.message, '[Release]') }}
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Win32 -Name Spi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);'
+          # SPI_SETCOMBOBOXANIMATION = 0x1005, SPIF_SENDCHANGE = 0x2
+          if (-not [Win32.Spi]::SystemParametersInfo(0x1005, 0, [IntPtr]::Zero, 2)) { throw 'SystemParametersInfo failed' }
+
       - name: Build and Run Tests
         id: tests
         # Tests were built when VNOTE_BUILD_TESTS=ON; release commits skip them.
@@ -202,7 +235,7 @@ jobs:
         if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
-          name: native-typst-test-report
+          name: native-typst-test-report${{ matrix.config.artifact_suffix }}
           path: |
             ${{runner.workspace}}/build/tests/widgets/test_typstviewwindow_*.xml
             ${{runner.workspace}}/build/tests/gui/test_themeservice.txt
@@ -312,7 +345,8 @@ jobs:
         # `Release` step below. Non-release commits (PRs, continuous master
         # builds) skip manifest/delta generation entirely; those channels never
         # publish update assets, so producing them only risks failing the build.
-        if: github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, '[Release]')
+        # The external updater is x64-only, so ARM64 publishes no update assets.
+        if: github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, '[Release]') && !matrix.config.artifact_suffix
         shell: pwsh
         working-directory: ${{runner.workspace}}/build
         env:
@@ -395,7 +429,7 @@ jobs:
       - name: Assert update manifest channel
         # Only runs when the previous step generated the manifests, i.e. on a
         # `[Release]` master push.
-        if: github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, '[Release]')
+        if: github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, '[Release]') && !matrix.config.artifact_suffix
         shell: pwsh
         working-directory: ${{runner.workspace}}/build
         run: |
@@ -551,13 +585,13 @@ jobs:
       - name: Archive Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: VNote-${{env.VNOTE_VER}}-win64
+          name: VNote-${{env.VNOTE_VER}}-win64${{ matrix.config.artifact_suffix }}
           path: ${{runner.workspace}}/build/VNote-${{env.VNOTE_VER}}-win64
 
       - name: Archive Installer
         uses: actions/upload-artifact@v4
         with:
-          name: VNote-${{env.VNOTE_VER}}-win64.msi
+          name: VNote-${{env.VNOTE_VER}}-win64${{ matrix.config.artifact_suffix }}.msi
           path: ${{runner.workspace}}/build/VNote*.msi
 
       - name: Update Continuous Build Release
@@ -588,13 +622,13 @@ jobs:
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/continuous-build" \
             -F sha="$GITHUB_SHA" -F force=true || true
 
-          STABLE="VNote-continuous-win64.zip"
+          STABLE="VNote-continuous-win64${{ matrix.config.artifact_suffix }}.zip"
 
           # Copy the built artifact to a stable, non-versioned name.
           cp "VNote-${VNOTE_VER}-win64.zip" "$STABLE"
 
           # Retire old Windows 7 full ZIPs too; never prune delta/update assets.
-          PRUNE_RE='win64(-windows7)?\.zip$'
+          PRUNE_RE='win64(-windows7)?${{ matrix.config.artifact_suffix }}\.zip$'
           for asset in $(gh release view continuous-build \
               --json assets --jq '.assets[].name' \
               | grep -E "$PRUNE_RE"); do
@@ -615,6 +649,14 @@ jobs:
           # it as "D:avnote/build/...", matched nothing, and the job still went
           # GREEN while uploading no assets at all.
           $base = ("${{runner.workspace}}/build/VNote-${{env.VNOTE_VER}}-win64").Replace('\', '/')
+
+          # ARM64 publishes only its full ZIP, under a distinct name.
+          $suffix = '${{ matrix.config.artifact_suffix }}'
+          if ($suffix) {
+            Copy-Item -LiteralPath "$base.zip" -Destination "$base$suffix.zip"
+            "RELEASE_ARTIFACTS=$base$suffix.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            exit 0
+          }
 
           # Windows releases require a signed full package.
           $required = @("$base.zip", "$base.manifest.json", "$base.manifest.json.minisig")

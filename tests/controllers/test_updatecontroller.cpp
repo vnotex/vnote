@@ -23,6 +23,11 @@
 #include <QDesktopServices>
 #include <QUrl>
 
+// UpdateController launches the external updater only from x64 builds.
+#if defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64)
+#define VNOTE_TEST_SCRIPT_LAUNCH
+#endif
+
 #ifdef Q_OS_WIN
 #include <QDir>
 #include <QElapsedTimer>
@@ -168,7 +173,7 @@ private slots:
   void test_aLaterCheckSupersedesThePreviousOffer();
   void test_aDroppedManualRequestCannotRelabelARunningCheck();
   void test_evictingTheTrackedMessageClearsTheTrackedId();
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   void test_launchFailureKeepsReleaseFallbackAndAllowsRetry();
   void test_duplicateActivationStartsOnlyOneHelper();
   void test_dismissedOfferCallbackDoesNotLaunch();
@@ -340,7 +345,7 @@ void TestUpdateController::test_aLaterCheckSupersedesThePreviousOffer() {
   // renotify() retires the previous generation rather than leaving two rows.
   QVERIFY2(!m_notifications->isActive(firstId), "the superseded offer is still active");
   QCOMPARE(m_notifications->activeCount(), 1);
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   triggerScriptAction(first);
   QCOMPARE(m_launchCount, 0);
   triggerScriptAction(second);
@@ -423,7 +428,7 @@ void TestUpdateController::test_evictingTheTrackedMessageClearsTheTrackedId() {
   QVERIFY2(m_notifications->messages().size() <= NotificationService::c_maxMessages,
            "the store grew past the cap");
 
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   triggerScriptAction(offer);
   QCOMPARE(m_launchCount, 0);
 #endif
@@ -434,7 +439,7 @@ void TestUpdateController::test_evictingTheTrackedMessageClearsTheTrackedId() {
   NotificationMessage second;
   QVERIFY(activeWithKey(c_offerKey, &second));
   QVERIFY(second.m_id != offerId);
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   triggerScriptAction(second);
   QCOMPARE(m_launchCount, 1);
   QVERIFY(authenticateScript(m_scriptChildren.last()));
@@ -518,6 +523,9 @@ void TestUpdateController::triggerScriptAction(const NotificationMessage &p_offe
   }
 }
 
+#endif
+
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
 void TestUpdateController::test_launchFailureKeepsReleaseFallbackAndAllowsRetry() {
   emit m_updateService->checkFinished(makeInfo(true));
   NotificationMessage offer;
