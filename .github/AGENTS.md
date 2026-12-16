@@ -71,6 +71,21 @@ reported renderer's procfs maps is privileged: Chromium marks that process non-d
 The dedicated smoke supervisor adopts and reaps orphaned helpers, including descendants
 that leave the probe's process group; a leader's exit alone is not cleanup proof.
 
+### Windows architecture matrix
+
+`ci-win.yml` builds natively on `windows-2022` (x64) and `windows-11-arm` (ARM64).
+The ARM image has only Visual Studio 2026, so its `vs_cmd` is VS 18's `vcvarsarm64.bat`.
+Qt 6.10.3 uses the `win64_msvc2022_arm64` kit, installed with a pinned aqtinstall commit:
+aqt 3.3.0 cannot find the qtwebengine/qtpdf extensions for the ARM64 host.
+The image also lacks WiX 3, so the job installs the SHA-256-pinned 3.14.1 binaries for CPack.
+ARM64 Windows 11 animates combo popups, which swallows the GUI tests' synthetic clicks;
+the job disables that animation before CTest. Do not weaken the tests instead.
+
+`artifact_suffix: "-arm64"` keeps x64 artifact and continuous-release names unchanged and
+scopes the ARM job's asset pruning to its own family. ARM64 releases publish only the full
+ZIP (the MSI remains a workflow artifact): the external updater is x64-only, so manifest
+and delta steps run for x64 alone and `UpdateController` refuses Update Now on other builds.
+
 ### HTTP API test registration
 
 All test-enabled platform jobs run `scripts/e2e/smoke_http_api.py --check-registration`
@@ -121,7 +136,7 @@ Choose the workflow and connection artifact for the required platform:
 
 | Workflow | Connection artifact | Pause point |
 |----------|---------------------|-------------|
-| `ci-win.yml` | `debug-connection-windows` | After tools, before configure/build |
+| `ci-win.yml` | `debug-connection-windows`, `debug-connection-windows-arm64` | After tools, before configure/build |
 | `ci-linux.yml` | `debug-connection-linux-x64`, `debug-connection-linux-arm64` | After configure, before build and test dependencies |
 | `ci-macos.yml` | `debug-connection-macos-<Qt version>` | After configure, before test build/keychain setup |
 
