@@ -52,6 +52,8 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/widgets/viewwindowtoolbarhelper2actions.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/editors/markdowntable.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/updatedialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/docsutils.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputsearchhelper.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/locationinputsearchcontroller.cpp

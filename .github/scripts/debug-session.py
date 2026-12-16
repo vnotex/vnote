@@ -22,6 +22,7 @@ VERSION = "v0.39.0"
 CHECKSUMS_SHA256 = "88747180b176e29db6a73c6bc731177b5642844c4518da939d140cab0be00054"
 ARCHIVES = {
     ("Windows", "amd64"): ("upterm_windows_amd64.tar.gz", "6376f19531ec38f2ccfa866953cb761da3499fa2a65b3957ce2469f42d237dd2"),
+    ("Windows", "arm64"): ("upterm_windows_arm64.tar.gz", "7d6ee843eb71994e5c78a300100961143259e821df985e3d6c19dda226321b81"),
     ("Darwin", "arm64"): ("upterm_darwin_arm64.tar.gz", "9721c3b586a5de4f55d5e8d4cc8d9fcf17e1bcdc2e861cae9c31848fe204ede7"),
     ("Darwin", "amd64"): ("upterm_darwin_amd64.tar.gz", "eb31198215928ea003b42665c4ec248dba462f3ae921a7a6ff9d5a1faff30f71"),
     ("Linux", "amd64"): ("upterm_linux_amd64.tar.gz", "6149f1821dcd4abad864a2284ad8b32133a05a4032b0614abb66622860a68d17"),

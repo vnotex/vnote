@@ -77,14 +77,14 @@ that leave the probe's process group; a leader's exit alone is not cleanup proof
 The ARM image has only Visual Studio 2026, so its `vs_cmd` is VS 18's `vcvarsarm64.bat`.
 Qt 6.10.3 uses the `win64_msvc2022_arm64` kit, installed with a pinned aqtinstall commit:
 aqt 3.3.0 cannot find the qtwebengine/qtpdf extensions for the ARM64 host.
-The image also lacks WiX 3, so the job installs the SHA-256-pinned 3.14.1 binaries for CPack.
 ARM64 Windows 11 animates combo popups, which swallows the GUI tests' synthetic clicks;
 the job disables that animation before CTest. Do not weaken the tests instead.
 
 `artifact_suffix: "-arm64"` keeps x64 artifact and continuous-release names unchanged and
-scopes the ARM job's asset pruning to its own family. ARM64 releases publish only the full
-ZIP (the MSI remains a workflow artifact): the external updater is x64-only, so manifest
-and delta steps run for x64 alone and `UpdateController` refuses Update Now on other builds.
+scopes the ARM job's asset pruning to its own family. ARM64 is ZIP-only: no WiX, MSI,
+update manifest, delta, or `Update Now` action. Keep the x64 installer and signed updates.
+Verify the packaged application, editor, Typst and Qt PE machine types against the matrix
+before publication: Windows on ARM can launch x64 executables under emulation.
 
 ### HTTP API test registration
 
@@ -154,8 +154,8 @@ Download once the connection-upload step succeeds; the artifact is available whi
 the job is still running. Do not wait for workflow completion to obtain it. Each
 macOS matrix job has its own session/artifact, including the Qt 6.9 job whose unit
 suite is disabled. Account for every paused job. No guest within 15 minutes ends a
-session; the normal job deadline also continues to run. A Linux debug dispatch pauses
-both architecture jobs; download and close each session independently.
+session; the normal job deadline also continues to run. Linux and Windows debug dispatches
+pause both architecture jobs; download and close each session independently.
 
 ```powershell
 $connectionDir = Join-Path $debugDir 'connection'
@@ -232,7 +232,7 @@ working directories and **step-local environment**. The build directory is the s
 `build` of `GITHUB_WORKSPACE`, not a directory inside the checkout.
 
 - **Windows:** the debug shell is not a Visual Studio developer shell. The earlier
-  `vcvars64.bat` invocation affected only its own `cmd` process; `VS_CMD` and
+  `vcvars64.bat` or `vcvarsarm64.bat` invocation affected only its own `cmd` process; `VS_CMD` and
   `VNOTE_TESTS` from later steps are not already set. Use the matrix's toolchain and
   import its environment into the hosted shell, or run the entire command chain in
   an initialized `cmd`. Match Release/Ninja and `VNOTE_BUILD_TESTS=ON` for test work.

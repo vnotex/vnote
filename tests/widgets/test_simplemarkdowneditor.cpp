@@ -6,6 +6,7 @@
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QImage>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
@@ -35,6 +36,7 @@
 #include <core/services/notebookcoreservice.h>
 #include <gui/services/themeservice.h>
 #include <widgets/dialogs/linkinsertdialog.h>
+#include <widgets/dialogs/updatedialog.h>
 #include <widgets/editors/simplemarkdowneditor.h>
 #include <widgets/locationinputwithbrowsebutton.h>
 
@@ -100,6 +102,52 @@ private slots:
     qApp->setPalette(m_palette);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     QGuiApplication::styleHints()->unsetColorScheme();
+#endif
+  }
+
+  void updateDialogOffersOnlySupportedActionsWithReleaseNotes() {
+    ThemeService theme(m_themeConfig);
+    ServiceLocator services;
+    services.registerService(&theme);
+    services.registerService(m_config.get());
+    UpdateInfo info;
+    info.updateAvailable = true;
+    info.latestVersion = QStringLiteral("4.4.3");
+    info.currentVersion = QStringLiteral("4.4.2");
+    info.releaseNotes = QStringLiteral("# Release notes");
+    UpdateDialog dialog(services, info);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *notes = dialog.findChild<SimpleMarkdownEditor *>();
+    QVERIFY(notes && notes->isReadOnly());
+    QCOMPARE(notes->toPlainText(), info.releaseNotes);
+
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(box);
+    QPushButton *release = nullptr;
+    QPushButton *update = nullptr;
+    for (auto *button : box->findChildren<QPushButton *>()) {
+      if (box->buttonRole(button) == QDialogButtonBox::AcceptRole) {
+        release = button;
+      } else if (box->buttonRole(button) == QDialogButtonBox::ActionRole) {
+        update = button;
+      }
+    }
+    QVERIFY(release && release->isVisible() && release->isEnabled());
+    QCOMPARE(release->text(), QStringLiteral("Open Release Page"));
+    bool disclosed = false;
+    for (auto *label : dialog.findChildren<QLabel *>()) {
+      disclosed |= label->isVisible() && label->text().contains(QStringLiteral("Update Now"));
+    }
+#if defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64) && QT_POINTER_SIZE == 8
+    QVERIFY(disclosed);
+    QVERIFY(update && update->isVisible() && !update->isDefault() && !update->autoDefault());
+    QSignalSpy requested(&dialog, &UpdateDialog::updateRequested);
+    update->click();
+    QCOMPARE(requested.count(), 1);
+#else
+    QVERIFY(!disclosed);
+    QVERIFY(!update);
 #endif
   }
 

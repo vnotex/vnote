@@ -303,13 +303,13 @@ bundled `changes.md` through `DocsUtils`, using the active UI language with an E
 fallback (repository sources: `docs/changes.md` and `docs/changes_zh_CN.md`). The dialog
 fetches nothing and expands to fit nonempty notes. Empty or unavailable notes allocate no
 editor and use a compact layout. The release-page action stays available when notes are
-missing. On Windows, an available update also offers `Update Now`, with visible disclosure
+missing. On Windows x64, an available update also offers `Update Now`, with visible disclosure
 that it downloads the update, then closes and reopens VNote. This button is neither default
 nor auto-default; opening the dialog or pressing Return must not authorize an update.
 The view emits `updateRequested()` only; `UpdateController` owns the shared external updater
 launch. An existing attempt keeps the dialog open with visible in-progress feedback;
 otherwise the controller closes it before launch so warning notifications are accessible.
-Up-to-date results and non-Windows platforms do not offer the updater action.
+Up-to-date results and all other builds, including Windows ARM64, omit the updater action.
 
 `test_simplemarkdowneditor` covers concealed source preservation, live theme changes with
 editing state intact, shortcut focus/read-only transitions, chords, custom bindings and opt-outs.

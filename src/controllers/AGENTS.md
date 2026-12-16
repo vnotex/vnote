@@ -185,8 +185,8 @@ read-only with respect to the installation and fetch no release assets. `UpdateS
 dependency. Full check contract:
 [`../core/services/AGENTS.md` § Update Check](../core/services/AGENTS.md#update-check).
 
-Only explicit activation of Windows' `Update Now` action from the startup notification or
-manual-check dialog may start the deployed external PowerShell updater. Keep `Check Release`
+Only Windows x64 builds offer `Update Now`. Only explicit activation from the startup
+notification or manual-check dialog may start the deployed external PowerShell updater. Keep `Check Release`
 first and `m_dismissOnTrigger=false` on the notification action, and `Open Release Page`
 available in the dialog. Preserve attention, persistence, throttle/skip and supersession
 behavior; stale/dismissed/evicted offer callbacks cannot launch. Allow one active attempt,

@@ -206,9 +206,8 @@ if(WIN32)
     # only: a plain `cmake --install` is untouched.
     set(CPACK_PRE_BUILD_SCRIPTS "${PROJECT_SOURCE_DIR}/package/prune-package.cmake")
 
-    find_program(WIX_EXECUTABLE wix HINTS "${QT_BIN_DIR}" DOC "Path to the WiX utility")
-
-    if (NOT WIX_EXECUTABLE-NOTFOUND)
+    # ARM64 ships only the ZIP.
+    if(NOT VNOTE_WINDOWS_ARCH MATCHES "^(arm64|aarch64)")
         list(APPEND CPACK_GENERATOR WIX)
         message(STATUS "Package generation - Windows - WiX")
     endif()

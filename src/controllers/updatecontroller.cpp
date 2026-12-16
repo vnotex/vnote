@@ -238,11 +238,13 @@ void UpdateController::onCheckFinished(const vnotex::UpdateInfo &p_info) {
 
     NotificationMessage message;
     message.m_title = tr("Update Available");
-#ifdef Q_OS_WIN
+    message.m_actions.append(makeCheckReleaseAction(p_info));
+#if defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64) && QT_POINTER_SIZE == 8
     ++m_offerGeneration;
     message.m_text =
         tr("VNote %1 is available. Update Now downloads the update, then closes and reopens VNote.")
             .arg(p_info.latestVersion);
+    message.m_actions.append(makeScriptUpdateAction(p_info));
 #else
     message.m_text = tr("VNote %1 is available. Open the release page to download it.")
                          .arg(p_info.latestVersion);
@@ -250,10 +252,6 @@ void UpdateController::onCheckFinished(const vnotex::UpdateInfo &p_info) {
     message.m_severity = NotificationMessage::Severity::Info;
     // Persist: the user must be able to find this whenever they are ready.
     message.m_duration = NotificationMessage::Duration::Persist;
-    message.m_actions.append(makeCheckReleaseAction(p_info));
-#ifdef Q_OS_WIN
-    message.m_actions.append(makeScriptUpdateAction(p_info));
-#endif
     message.m_category = c_updateCategory;
     message.m_dedupKey = c_offerDedupKey;
     // A brand-new offer the user has not seen: this earns the interruption.
@@ -708,7 +706,7 @@ void UpdateController::showDialog(const UpdateInfo &p_info) {
 
   connect(dialog, &UpdateDialog::skipRequested, this,
           [this](const QString &p_version) { skipVersion(p_version); });
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64) && QT_POINTER_SIZE == 8
   connect(dialog, &UpdateDialog::updateRequested, this, [this, dialog, p_info]() {
     if (m_dialog != dialog || !dialog->isVisible() || m_checkInFlight) {
       return;

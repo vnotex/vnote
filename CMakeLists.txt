@@ -51,6 +51,13 @@ find_package(Qt6 6.9 REQUIRED COMPONENTS Core)
 if(WIN32)
   set(CMAKE_INSTALL_BINDIR ".")
 
+  # Packaging and updater tests must follow the compiler target, not the build host.
+  set(VNOTE_WINDOWS_ARCH "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+  if(NOT VNOTE_WINDOWS_ARCH)
+    set(VNOTE_WINDOWS_ARCH "${CMAKE_SYSTEM_PROCESSOR}")
+  endif()
+  string(TOLOWER "${VNOTE_WINDOWS_ARCH}" VNOTE_WINDOWS_ARCH)
+
   # Same reasoning, and it MUST also be set before add_subdirectory(libs):
   # cmark (vendored by both vtextedit and vxcore) calls
   # include(InstallRequiredSystemLibraries) itself without pinning a

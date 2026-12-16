@@ -46,6 +46,7 @@ jobs:
           - name: "Build on Win64 Qt 6"
             os: windows-2022
             arch: win64_msvc2022_64
+            machine: Amd64
             vs_cmd: "C:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise\\VC\\Auxiliary\\Build\\vcvars64.bat"
             qt: 6.10.3
             qt_modules: "qtwebengine qtwebchannel qtpositioning qtpdf qtimageformats qt5compat"
@@ -54,6 +55,7 @@ jobs:
           - name: "Build on Win ARM64 Qt 6"
             os: windows-11-arm
             arch: win64_msvc2022_arm64
+            machine: Arm64
             vs_cmd: "C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Auxiliary\\Build\\vcvarsarm64.bat"
             qt: 6.10.3
             qt_modules: "qtwebengine qtwebchannel qtpositioning qtpdf qtimageformats qt5compat"
@@ -117,19 +119,6 @@ jobs:
           cargo +1.99.0 fetch --locked --manifest-path Cargo.toml || exit /b 1
         working-directory: ${{github.workspace}}/libs/vtextedit/tools/typst-backend
 
-      # The windows-11-arm image ships no WiX 3, which CPack needs for the MSI.
-      - name: Install WiX Toolset
-        if: ${{ matrix.config.artifact_suffix }}
-        shell: pwsh
-        run: |
-          $wix = Join-Path $env:RUNNER_TEMP 'wix'
-          Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile "$wix.zip"
-          if ((Get-FileHash -LiteralPath "$wix.zip" -Algorithm SHA256).Hash -ne '6AC824E1642D6F7277D0ED7EA09411A508F6116BA6FAE0AA5F2C7DAA2FF43D31') {
-            throw 'WiX archive hash mismatch'
-          }
-          Expand-Archive -LiteralPath "$wix.zip" -DestinationPath "$wix\bin"
-          "WIX=$wix" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
       - name: Start restricted SSH debug session
         id: debug_session
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.debug_enabled }}
@@ -172,8 +161,10 @@ jobs:
           VNOTE_TESTS: ${{ !startsWith(github.event.head_commit.message, '[Release]') && 'ON' || 'OFF' }}
         run: |
           cmake --version
-          call "%VS_CMD%"
-          where cl || echo "cl.exe not on PATH"
+          call "%VS_CMD%" || exit /b 1
+          for %%I in (dumpbin.exe) do set "DUMPBIN_EXE=%%~$PATH:I"
+          if not defined DUMPBIN_EXE exit /b 1
+          >> "%GITHUB_ENV%" echo DUMPBIN_EXE=%DUMPBIN_EXE%
           cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DVNOTE_BUILD_TESTS=%VNOTE_TESTS% %GITHUB_WORKSPACE% > cmake-configure.log 2>&1 || (type cmake-configure.log && exit /b 1)
           type cmake-configure.log
           REM cmd reports only the LAST command's exit code, so every step here
@@ -532,7 +523,7 @@ jobs:
           }
           Write-Host "Qt6 zip composition OK"
 
-      - name: Verify packaged Typst runtime
+      - name: Verify packaged architecture and Typst runtime
         shell: pwsh
         working-directory: ${{runner.workspace}}/build
         run: |
@@ -548,9 +539,23 @@ jobs:
             }
           }
 
-          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
-          if (-not $dumpbin) { throw 'Could not locate MSVC dumpbin' }
-          $imports = & $dumpbin /DEPENDENTS (Join-Path $pkg 'VTextEdit.dll')
+          # Windows on ARM can run x64 applications, so a successful launch isn't architecture proof.
+          $expected = [System.Reflection.PortableExecutable.Machine]::${{ matrix.config.machine }}
+          $qt = Get-ChildItem -LiteralPath $pkg -File -Filter 'Qt6*.dll'
+          if (-not $qt) { throw 'No Qt6 runtime DLLs at the package root' }
+          $binaries = @('vnote.exe', 'VTextEdit.dll', 'vtextedit_typst.dll', 'QtWebEngineProcess.exe',
+                        'platforms/qwindows.dll') + $qt.Name
+          foreach ($file in $binaries) {
+            $stream = [IO.File]::OpenRead((Join-Path $pkg $file))
+            try {
+              $machine = [System.Reflection.PortableExecutable.PEHeaders]::new($stream).CoffHeader.Machine
+              if ($machine -ne $expected) { throw "$file is $machine, expected $expected" }
+            } finally {
+              $stream.Dispose()
+            }
+          }
+
+          $imports = & $env:DUMPBIN_EXE /DEPENDENTS (Join-Path $pkg 'VTextEdit.dll')
           if ($LASTEXITCODE -ne 0 -or ($imports -join "`n") -notmatch '(?i)vtextedit_typst\.dll') {
             throw 'Packaged VTextEdit does not import the native Typst DLL'
           }
@@ -589,9 +594,10 @@ jobs:
           path: ${{runner.workspace}}/build/VNote-${{env.VNOTE_VER}}-win64
 
       - name: Archive Installer
+        if: matrix.config.machine == 'Amd64'
         uses: actions/upload-artifact@v4
         with:
-          name: VNote-${{env.VNOTE_VER}}-win64${{ matrix.config.artifact_suffix }}.msi
+          name: VNote-${{env.VNOTE_VER}}-win64.msi
           path: ${{runner.workspace}}/build/VNote*.msi
 
       - name: Update Continuous Build Release

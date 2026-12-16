@@ -550,6 +550,12 @@ add_qt_test(test_updatecontroller
 )
 
 if(WIN32)
+  # MSVC's compiler predefines are not available to moc. Give both compilers the
+  # same switch so QtTest registers the script launcher slots on Windows x64.
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND VNOTE_WINDOWS_ARCH MATCHES "^(x64|amd64|x86_64)$")
+    target_compile_definitions(test_updatecontroller PRIVATE VNOTE_TEST_SCRIPT_LAUNCH)
+  endif()
+
   # Explicit prerequisite: build prepare_win_updater before running this test.
   # Do not add deployment downloads to normal application or test build targets.
   add_test(NAME test_windows_script_update

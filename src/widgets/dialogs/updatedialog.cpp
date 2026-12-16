@@ -78,7 +78,7 @@ void UpdateDialog::setupUi(ServiceLocator &p_services) {
                         "version and install it yourself.")
                          .arg(m_info.currentVersion));
 
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64) && QT_POINTER_SIZE == 8
   m_summary->setText(m_summary->text() + QStringLiteral("\n\n") +
                      tr("Update Now downloads the update, then closes and reopens VNote."));
   auto *updateButton = buttons->addButton(tr("Update Now"), QDialogButtonBox::ActionRole);

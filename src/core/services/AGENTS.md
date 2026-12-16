@@ -728,7 +728,7 @@ explicitly nominated origin, and it is independent of the source.
 `UpdateController` posts ONE notification per offer, keyed `update.available`, via
 `NotificationService::renotify()` — the toast is raised only by `messageAdded` carrying
 `Interrupt`, so a later check must replace the message rather than fold into it. The offer is
-`Duration::Persist` with `Check Release` first. Windows alone may append the explicit
+`Duration::Persist` with `Check Release` first. Windows x64 alone may append the explicit
 `Update Now` action (`m_dismissOnTrigger=false`); other platforms retain only the release
 page. Download/install progress belongs to the external script's visible console, not to
 `UpdateService`. See [../../controllers/AGENTS.md § Update Check](../../controllers/AGENTS.md#update-check)
@@ -894,7 +894,7 @@ This mirrors the vxcore/VNote ownership split used by sync: vxcore emits per-fil
 > [UpdateService](#updateservice) above are the service-scoped subset of this section.
 
 Ordinary startup and manual checks fetch release metadata and offer the **release page**.
-They do not install anything. Only explicit activation of Windows' `Update Now` action in
+They do not install anything. Only explicit activation of `Update Now` on Windows x64 in
 the startup notification or manual-check dialog may launch the deployed external script.
 Both keep a release-page alternative. The exception adds no installation behavior to
 `UpdateService` or `UpdateInfo`.
@@ -921,8 +921,8 @@ for authentication/replacement requirements and
 |---|---|---|
 | Service | [`UpdateService`](updateservice.h) | website HEAD discovery, optional bounded notes, validated redirects, exact source origins, cancellation, worker lifetime |
 | Controller | [`UpdateController`](../../controllers/updatecontroller.h) | ALL policy: configured source, 24 h throttle, skipped version, manual-vs-startup surface, failure loudness; explicit Windows helper launch and authenticated shutdown session |
-| View | [`UpdateDialog`](../../widgets/dialogs/updatedialog.h) | version, optional read-only Markdown notes, Open Release Page / Skip This Version / Later, explicit Windows-only Update Now intent |
-| View | [`NotificationPopup2`](../../widgets/notificationpopup2.h) | the startup surface: one persistent, interrupting "Update Available" row with Check Release first and Windows-only Update Now |
+| View | [`UpdateDialog`](../../widgets/dialogs/updatedialog.h) | version, optional read-only Markdown notes, Open Release Page / Skip This Version / Later, explicit Windows x64 Update Now intent |
+| View | [`NotificationPopup2`](../../widgets/notificationpopup2.h) | the startup surface: one persistent, interrupting "Update Available" row with Check Release first and Windows x64 Update Now |
 | External process | `scripts/update-vnote.ps1` (deployed under `updater/`) | exact-tag asset selection, signed full-package verification or eligible-delta reconstruction, safe replacement/backup and same-token relaunch after accepted shutdown |
 
 `UpdateService` deliberately does NOT depend on `ConfigMgr2`: `core_configs` links

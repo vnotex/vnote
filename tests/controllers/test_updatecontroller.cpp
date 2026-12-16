@@ -23,12 +23,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 
-// UpdateController launches the external updater only from x64 builds.
-#if defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64)
-#define VNOTE_TEST_SCRIPT_LAUNCH
-#endif
-
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -63,7 +58,7 @@ UpdateInfo makeInfo(bool p_updateAvailable, const QString &p_latest = QStringLit
   return info;
 }
 
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
 const QString c_installKey = QStringLiteral("update.install");
 const char *const c_scriptChildMode = "--update-script-child";
 
@@ -103,7 +98,7 @@ QByteArray writePipeBytes(QLocalSocket &p_socket, const QByteArray &p_bytes) {
 
 } // namespace
 
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
 // A real pipe peer, controlled over QProcess stdin. No controller authentication
 // seam is used: this process's PID must match the launcher's returned identity.
 int runScriptChild() {
@@ -195,7 +190,7 @@ private:
   UpdateService *m_updateService = nullptr;
   UpdateController *m_controller = nullptr;
   UrlSink *m_urlSink = nullptr;
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   void installScriptLauncher();
   QProcess *startScriptChild(const QStringList &p_arguments, const QString &p_workingDirectory);
   QByteArray childCommand(QProcess *p_child, const QByteArray &p_command);
@@ -240,7 +235,7 @@ void TestUpdateController::init() {
   // of the way. The check-result path is driven directly through the service's
   // signals instead.
   m_controller = new UpdateController(*m_services, nullptr);
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   m_launchCount = 0;
   m_failLaunch = false;
   m_installDir.reset(new QTemporaryDir(QDir::tempPath() + QStringLiteral("/vnote script-XXXXXX")));
@@ -262,7 +257,7 @@ void TestUpdateController::init() {
 void TestUpdateController::cleanup() {
   delete m_controller;
   m_controller = nullptr;
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   for (auto *child : m_scriptChildren) {
     if (child->state() != QProcess::NotRunning) {
       child->kill();
@@ -304,10 +299,11 @@ void TestUpdateController::test_availableUpdateBecomesAnInterruptingReleasePageO
   QCOMPARE(offer.m_category, QStringLiteral("update"));
   QCOMPARE(offer.m_attention, NotificationMessage::Attention::Interrupt);
   QCOMPARE(offer.m_duration, NotificationMessage::Duration::Persist);
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   QCOMPARE(offer.m_actions.size(), 2);
 #else
   QCOMPARE(offer.m_actions.size(), 1);
+  QVERIFY(!offer.m_text.contains(QStringLiteral("Update Now")));
 #endif
   QVERIFY2(offer.m_text.contains(QStringLiteral("4.4.3")), qPrintable(offer.m_text));
 
@@ -446,7 +442,7 @@ void TestUpdateController::test_evictingTheTrackedMessageClearsTheTrackedId() {
 #endif
 }
 
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
 void TestUpdateController::installScriptLauncher() {
   m_controller->testSetScriptLauncher([this](const QString &, const QStringList &p_arguments,
                                              const QString &p_workingDirectory, qint64 *p_pid) {
@@ -523,9 +519,6 @@ void TestUpdateController::triggerScriptAction(const NotificationMessage &p_offe
   }
 }
 
-#endif
-
-#ifdef VNOTE_TEST_SCRIPT_LAUNCH
 void TestUpdateController::test_launchFailureKeepsReleaseFallbackAndAllowsRetry() {
   emit m_updateService->checkFinished(makeInfo(true));
   NotificationMessage offer;
@@ -773,7 +766,7 @@ void TestUpdateController::test_resetLauncherRestoresProductionIdentityChecks() 
 } // namespace tests
 
 int main(int argc, char *argv[]) {
-#ifdef Q_OS_WIN
+#ifdef VNOTE_TEST_SCRIPT_LAUNCH
   if (argc > 1 && QByteArray(argv[1]) == tests::c_scriptChildMode) {
     QCoreApplication app(argc, argv);
     return tests::runScriptChild();
