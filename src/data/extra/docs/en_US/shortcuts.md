@@ -98,6 +98,13 @@ Toggle presentation mode in Markdown, text, PDF, or mind maps. Markdown switches
 - `Escape`  
 Leave presentation mode; if a popup is open, close the popup first.
 
+### Rich Text and Mind Maps
+
+- `Ctrl+Shift+C` opens Text Color.
+- `Ctrl+Shift+B` opens Background Color (Fill Color for the selected mind map node).
+
+Type the two digits on a swatch to apply it, or `11` for Auto. `Escape` cancels.
+
 ## Text Editor
 Save and zoom are shared editor commands. The text-input bindings below describe the default **VSCode** input mode. Select the input mode in **Settings → Text Editor → Input mode**; Normal and Vi modes have different bindings.
 

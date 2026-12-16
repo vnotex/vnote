@@ -230,8 +230,12 @@ field, in both embedded and separated panels. Inline topic editors remain unchan
 `RichTextViewWindow` uses `m3::qt::createColorMenu()` for Text Color and Background Color.
 The menus show the current character brush, including theme colors. Choose a swatch or type
 its row and column; Auto (`11`) clears only that brush. With no selection, the choice applies
-to subsequent typing. Background Color follows Mark's inline-code restriction. These are
-document formats, not preferences; no configuration migration is needed.
+to subsequent typing. Background Color follows Mark's inline-code restriction.
+
+Rich text and mind map toolbar palettes share `editor.core.shortcuts.TypeTextColor`
+(`Ctrl+Shift+C`) and `TypeBackgroundColor` (`Ctrl+Shift+B`). These view shortcuts do not
+replace m3's `C` and `F` properties-panel commands. No migration is needed: the defaults
+merge supplies missing keys, preserving custom sequences and explicit empty bindings.
 
 ### Embedded Markdown source
 

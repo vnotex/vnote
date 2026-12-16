@@ -435,6 +435,8 @@ void EditorConfig::initDefaults() {
   m_shortcuts[Shortcut::TypeImage] = QStringLiteral("");
   m_shortcuts[Shortcut::TypeTable] = QStringLiteral("Ctrl+/");
   m_shortcuts[Shortcut::TypeMark] = QStringLiteral("Ctrl+G, M");
+  m_shortcuts[Shortcut::TypeTextColor] = QStringLiteral("Ctrl+Shift+C");
+  m_shortcuts[Shortcut::TypeBackgroundColor] = QStringLiteral("Ctrl+Shift+B");
   m_shortcuts[Shortcut::TypeHorizontalRule] = QStringLiteral("");
   m_shortcuts[Shortcut::Outline] = QStringLiteral("Ctrl+G, O");
   m_shortcuts[Shortcut::AltPaste] = QStringLiteral("Ctrl+Shift+V");

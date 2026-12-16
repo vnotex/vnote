@@ -74,6 +74,8 @@ public:
     ToggleLayoutMode,
     PresentationMode,
     MindMap,
+    TypeTextColor,
+    TypeBackgroundColor,
     MaxShortcut
   };
   Q_ENUM(Shortcut)

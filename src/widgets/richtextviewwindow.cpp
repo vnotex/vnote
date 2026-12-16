@@ -324,6 +324,10 @@ void RichTextViewWindow::setupToolBar() {
     if (auto *button = qobject_cast<QToolButton *>(toolBar->widgetForAction(action))) {
       button->setPopupMode(QToolButton::InstantPopup);
       button->setProperty(PropertyDefs::c_toolButtonWithoutMenuIndicator, true);
+      const auto shortcut =
+          p_background ? EditorConfig::TypeBackgroundColor : EditorConfig::TypeTextColor;
+      const auto &config = getServices().get<ConfigMgr2>()->getEditorConfig();
+      ViewWindowToolBarHelper2::addButtonShortcut(button, config.getShortcut(shortcut), this);
     }
     return action;
   };

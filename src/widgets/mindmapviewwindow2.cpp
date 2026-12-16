@@ -382,10 +382,15 @@ void MindMapViewWindow2::setupToolBar() {
   const struct {
     const char *name;
     const char *icon;
+    EditorConfig::Shortcut shortcut = EditorConfig::MaxShortcut;
   } formattingActions[] = {
-      {"toggleBold", "type_bold_editor.svg"},      {"toggleItalic", "type_italic_editor.svg"},
-      {"resetStyle", "reset_editor.svg"},          {"textColorPopup", "text_color_editor.svg"},
-      {"fillColorPopup", "fill_color_editor.svg"}, {"iconsPopup", "icons_editor.svg"}};
+      {"toggleBold", "type_bold_editor.svg"},
+      {"toggleItalic", "type_italic_editor.svg"},
+      {"resetStyle", "reset_editor.svg"},
+      {"textColorPopup", "text_color_editor.svg", EditorConfig::TypeTextColor},
+      {"fillColorPopup", "fill_color_editor.svg", EditorConfig::TypeBackgroundColor},
+      {"iconsPopup", "icons_editor.svg"}};
+  const auto &config = getServices().get<ConfigMgr2>()->getEditorConfig();
   for (const auto &entry : formattingActions) {
     auto *action = m_editor->commandAction(QString::fromLatin1(entry.name));
     const auto iconName = QString::fromLatin1(entry.icon);
@@ -397,6 +402,12 @@ void MindMapViewWindow2::setupToolBar() {
       if (button) {
         button->setPopupMode(QToolButton::InstantPopup);
         button->setProperty(PropertyDefs::c_toolButtonWithoutMenuIndicator, true);
+        if (entry.shortcut != EditorConfig::MaxShortcut) {
+          ViewWindowToolBarHelper2::addButtonShortcut(button, config.getShortcut(entry.shortcut),
+                                                      this);
+          // m3 sets an explicit tooltip, so it does not follow the updated action text.
+          action->setToolTip(action->text());
+        }
       }
     }
   }

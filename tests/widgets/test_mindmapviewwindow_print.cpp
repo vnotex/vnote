@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMenu>
 #include <QPainter>
 #include <QPdfDocument>
 #include <QPdfSelection>
@@ -23,6 +24,7 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QtConcurrent/QtConcurrentRun>
@@ -225,6 +227,7 @@ private slots:
   void outlineRejectsUnavailable();
   void outlineRejectsProtectedLocking();
   void insertionActionTooltipsReflectShortcuts();
+  void colorShortcutsFormatSelectedNode();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_content, bool p_readOnly = false);
@@ -1122,6 +1125,49 @@ void TestMindMapViewWindowPrint::renderFailurePreservesState() {
   QCOMPARE(editor->toJson(), source);
   QCOMPARE(editor->selectedNodeIds(), selected);
   QCOMPARE(mapImage(*editor), expected);
+}
+
+void TestMindMapViewWindowPrint::colorShortcutsFormatSelectedNode() {
+  const auto buffer = openNote(QStringLiteral("colors.emind"), fixture());
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer);
+  auto *editor = showWindow(window);
+  QVERIFY(editor);
+  auto *view = editor->findChild<QGraphicsView *>();
+  QVERIFY(view);
+  editor->selectNode(QStringLiteral("a"));
+  view->setFocus();
+  QTRY_VERIFY(view->hasFocus());
+
+  auto choose = [editor, view](Qt::Key p_key, const QString &p_action, const QString &p_code) {
+    auto *action = editor->commandAction(p_action);
+    QVERIFY(action && action->menu());
+    auto *menu = action->menu();
+    QTimer::singleShot(0, menu, [menu, p_code]() {
+      if (auto *popup = QApplication::activePopupWidget(); popup && popup != menu) {
+        popup->hide();
+      }
+      QVERIFY(menu->isVisible());
+      QTest::keyClicks(menu, p_code);
+      const bool closed = !menu->isVisible();
+      menu->hide();
+      QVERIFY(closed);
+    });
+    QTest::keyClick(view->viewport(), p_key, Qt::ControlModifier | Qt::ShiftModifier);
+  };
+  choose(Qt::Key_C, QStringLiteral("textColorPopup"), QStringLiteral("22"));
+  choose(Qt::Key_B, QStringLiteral("fillColorPopup"), QStringLiteral("45"));
+
+  const auto document = QJsonDocument::fromJson(editor->toJson()).object();
+  QJsonObject style;
+  for (const auto &node : document.value(QStringLiteral("nodes")).toArray()) {
+    if (node.toObject().value(QStringLiteral("id")).toString() == QStringLiteral("a")) {
+      style = node.toObject().value(QStringLiteral("style")).toObject();
+      break;
+    }
+  }
+  QCOMPARE(style.value(QStringLiteral("color")).toString(), QStringLiteral("#e74c3c"));
+  QCOMPARE(style.value(QStringLiteral("background")).toString(), QStringLiteral("#a8e6cf"));
 }
 
 void TestMindMapViewWindowPrint::insertionActionTooltipsReflectShortcuts() {

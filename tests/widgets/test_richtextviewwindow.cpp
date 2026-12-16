@@ -424,6 +424,7 @@ void TestRichTextViewWindow::testToolBarColors() {
   RichTextViewWindow win(env.services, buf);
   win.resize(1200, 480);
   win.show();
+  win.activateWindow();
   QVERIFY(QTest::qWaitForWindowExposed(&win));
   auto *editor = win.findChild<RichTextEditor *>();
   auto *toolbar = win.findChild<QToolBar *>();
@@ -441,23 +442,28 @@ void TestRichTextViewWindow::testToolBarColors() {
   QVERIFY(text && background);
   auto *edit = editor->getTextEdit();
   edit->setFocus();
+  QTRY_VERIFY(edit->hasFocus());
   QTextCursor cursor(editor->document());
   cursor.setPosition(3, QTextCursor::KeepAnchor);
   edit->setTextCursor(cursor);
 
-  auto choose = [](QToolButton *p_button, const QString &p_code) {
+  auto choose = [edit](QToolButton *p_button, Qt::Key p_key, const QString &p_code) {
     auto *menu = p_button->defaultAction()->menu();
     QVERIFY(menu);
-    QVERIFY(p_button->isVisible() && p_button->isEnabled());
+    QVERIFY(p_button->isEnabled());
     QTimer::singleShot(0, menu, [menu, p_code]() {
+      if (auto *popup = QApplication::activePopupWidget(); popup && popup != menu) {
+        popup->hide();
+      }
+      QVERIFY(menu->isVisible());
       QTest::keyClicks(menu, p_code);
       const bool closed = !menu->isVisible();
       menu->hide();
       QVERIFY(closed);
     });
-    p_button->showMenu();
+    QTest::keyClick(edit, p_key, Qt::ControlModifier | Qt::ShiftModifier);
   };
-  choose(text, QStringLiteral("22")); // Red.
+  choose(text, Qt::Key_C, QStringLiteral("22")); // Red.
   QVERIFY(win.isModified());
   auto *menu = background->defaultAction()->menu();
   QVERIFY(menu);
@@ -479,21 +485,25 @@ void TestRichTextViewWindow::testToolBarColors() {
   saved.movePosition(QTextCursor::End);
   QCOMPARE(saved.charFormat().background().style(), Qt::NoBrush);
 
-  choose(text, QStringLiteral("11")); // Auto affects only the requested brush.
+  // Auto affects only the requested brush.
+  choose(text, Qt::Key_C, QStringLiteral("11"));
   QVERIFY(!editor->formatState().m_textColor.isValid());
   QCOMPARE(editor->formatState().m_backgroundColor, QColor("#a8e6cf"));
-  choose(background, QStringLiteral("11"));
+  choose(background, Qt::Key_B, QStringLiteral("11"));
   QVERIFY(!editor->formatState().m_backgroundColor.isValid());
   editor->toggleInlineCode();
   QTRY_VERIFY(!background->isEnabled());
   QVERIFY(text->isEnabled());
-  choose(text, QStringLiteral("22"));
+  choose(text, Qt::Key_C, QStringLiteral("22"));
   QVERIFY(editor->formatState().m_inlineCode);
   QCOMPARE(editor->formatState().m_textColor, QColor("#e74c3c"));
 
   edit->moveCursor(QTextCursor::End);
   QTRY_VERIFY(background->isEnabled());
-  choose(background, QStringLiteral("45")); // Mint for subsequent typing.
+  // The shortcut must still open the palette from an overflowed toolbar.
+  win.resize(240, 480);
+  QTRY_VERIFY(!background->isVisible());
+  choose(background, Qt::Key_B, QStringLiteral("45")); // Mint for subsequent typing.
   QTest::keyClicks(edit, QStringLiteral("!"));
   QCOMPARE(edit->textCursor().charFormat().background().color(), QColor("#a8e6cf"));
   edit->undo();
