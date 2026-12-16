@@ -2,7 +2,7 @@
 1. Shortcut letters such as `Ctrl+G` name keys; do not hold `Shift` unless it is shown. Reader navigation keys are case sensitive.
 2. On macOS, `Ctrl` generally corresponds to `Command`, except in Vi mode and for the reader shortcuts noted below. Standard text-selection shortcuts below use Windows/Linux key names; macOS uses its platform text-navigation bindings.
 3. The key sequence `Ctrl+G, I` means first press `Ctrl` and `G` together, release them, then press and release `I`.
-4. These are **common default shortcuts**. To inspect or customize configurable bindings, open **Settings → Edit JSON** and edit `vnotex.json`: general shortcuts are in `core.shortcuts`, editor actions in `editor.core.shortcuts`. Save and restart VNote to use edited bindings. Built-in reader navigation and text-input bindings are not all listed in this file.
+4. These are **common default shortcuts**. In **Settings → Shortcuts**, filter by action, key or scope. Double-click an action, press the new combination or sequence, then choose **OK**. **Clear** disables it; **Restore Default** restores the built-in binding. Mind map commands can have multiple alternatives. Choose **Apply** and restart VNote. **Reset** discards unapplied edits. Built-in reader and input-mode keys are not configurable here.
 5. **Settings → General → Allow Ctrl+Alt shortcuts** is enabled by default. Turning it off disables configured shortcuts containing `Ctrl+Alt`, including global hotkeys, after a restart. This can avoid conflicts with AltGr; it does not erase your configured bindings.
 
 ## General
@@ -38,7 +38,7 @@ Locate the current note in the navigation panel.
 Move down/up in widgets that support Vi-style navigation. These widget-navigation keys use physical **Control** on macOS, unlike the VSCode editor bindings below.
 
 Global hotkeys require VNote to be running and the operating system to accept their registration.
-The Search panel has no default activation shortcut. Open it from the sidebar, or configure `core.shortcuts.SearchDock` in `vnotex.json`.
+The Search panel has no default activation shortcut. Open it from the sidebar, or assign **Search Dock** in **Settings → Shortcuts**.
 
 ### Panels and Focus
 - `Ctrl+G, A`  

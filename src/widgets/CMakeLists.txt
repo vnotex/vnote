@@ -53,6 +53,7 @@ target_sources(vnote PRIVATE
     dialogs/settings/richtexteditorpage.cpp dialogs/settings/richtexteditorpage.h
     dialogs/settings/settingspage.cpp dialogs/settings/settingspage.h
     dialogs/settings/settingspagehelper.cpp dialogs/settings/settingspagehelper.h
+    dialogs/settings/shortcutspage.cpp dialogs/settings/shortcutspage.h
     dialogs/settings/syncpage.cpp dialogs/settings/syncpage.h
     dialogs/settings/texteditorpage.cpp dialogs/settings/texteditorpage.h
     dialogs/settings/themepage.cpp dialogs/settings/themepage.h
@@ -81,6 +82,7 @@ target_sources(vnote PRIVATE
     editors/markdownviewerpool.cpp editors/markdownviewerpool.h
     editors/markdownwebjobhost.cpp editors/markdownwebjobhost.h
     editors/mindmapeditor.cpp editors/mindmapeditor.h
+    editors/mindmapshortcuts.h
     editors/graphvieweditor.cpp editors/graphvieweditor.h
     editors/pdfviewer.cpp editors/pdfviewer.h
     editors/pdfvieweradapter.cpp editors/pdfvieweradapter.h

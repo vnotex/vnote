@@ -7,8 +7,6 @@
 #include <QStringList>
 #include <QtGlobal>
 
-#include <bitset>
-
 #include "global.h"
 
 namespace vnotex {
@@ -104,6 +102,9 @@ public:
   QString getLocaleToUse() const;
 
   const QString &getShortcut(Shortcut p_shortcut) const;
+  static const QStringList &defaultShortcuts();
+  const QStringList &getConfiguredShortcuts() const;
+  void setConfiguredShortcuts(const QStringList &p_shortcuts);
 
   bool isCtrlAltShortcutsAllowed() const;
   void setCtrlAltShortcutsAllowed(bool p_allowed);
@@ -201,9 +202,9 @@ private:
   // Empty if not specified.
   QString m_locale;
 
-  // Keep configured bindings intact; MainConfig masks runtime shortcuts on load.
-  QString m_shortcuts[Shortcut::MaxShortcut];
-  std::bitset<Shortcut::MaxShortcut> m_filteredShortcuts;
+  // Apply saves the configured bindings, not the shortcuts running until restart.
+  QStringList m_shortcuts = defaultShortcuts();
+  QStringList m_effectiveShortcuts = m_shortcuts;
   bool m_allowCtrlAltShortcuts = true;
 
   // Leader key of shortcuts defined in m_shortctus.

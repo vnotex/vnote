@@ -39,6 +39,8 @@ public:
   void setDefaultLayoutDirection(LayoutDirection p_direction);
 
   const QJsonObject &getShortcuts() const;
+  const QJsonObject &getConfiguredShortcuts() const;
+  void setConfiguredShortcuts(const QJsonObject &p_shortcuts);
 
   void fromJson(const QJsonObject &p_jobj) override;
   QJsonObject toJson() const override;

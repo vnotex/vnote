@@ -368,6 +368,11 @@ rewrite of the user's bindings. Turning the option on and restarting must
 restore them, including custom bindings. Setters persist the preference without
 changing the loaded masks or partially rebinding a running session.
 
+Settings → Shortcuts edits `getConfiguredShortcuts()` through `setConfiguredShortcuts()`.
+Core and editor lists use their `Shortcut` enum indices and share `defaultShortcuts()` with
+the page. `getShortcut()` continues to read the startup snapshot even for new views until
+restart. No schema or default change: existing custom and explicitly empty bindings stand.
+
 ### External-link confirmation
 
 `CoreConfig` stores `core.confirmExternalLinks` in `vnotex.json`, default `true`.
@@ -414,7 +419,7 @@ orphan roots remain unnumbered; each tree's children restart at 1. Authored topi
 
 `shortcuts` contains only overrides using m3 command member names and PortableText arrays:
 missing keys inherit m3, `[]` disables a binding, and arrays replace its full list. For example,
-`"addChild": ["Ctrl+J"]`. These JSON-only settings require restart. VNote-owned zoom keys and
+`"addChild": ["Ctrl+J"]`. Settings → Shortcuts edits these overrides for the next restart. VNote-owned zoom keys and
 buffer/encryption resource policy are not mind map preferences. Unknown/invalid raw entries
 survive saves, including JSON nulls: `ConfigMgr2` restores the whole user-owned shortcuts
 object after merge-patching. `toJson()` writes raw data; `getShortcuts()` exposes a separate

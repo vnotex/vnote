@@ -163,7 +163,6 @@ const QStringList &CoreConfig::getAvailableLocales() {
 }
 
 void CoreConfig::loadShortcuts(const QJsonObject &p_jobj) {
-  m_filteredShortcuts.reset();
   static const auto indexOfShortcutEnum =
       CoreConfig::staticMetaObject.indexOfEnumerator("Shortcut");
   Q_ASSERT(indexOfShortcutEnum >= 0);
@@ -179,6 +178,7 @@ void CoreConfig::loadShortcuts(const QJsonObject &p_jobj) {
       p_jobj.contains(QStringLiteral("CloseTab"))) {
     m_shortcuts[Shortcut::CloseFocus] = readString(p_jobj, QStringLiteral("CloseTab"));
   }
+  m_effectiveShortcuts = m_shortcuts;
 }
 
 void CoreConfig::loadNoteManagement(const QJsonObject &p_jobj) {
@@ -203,8 +203,85 @@ QJsonObject CoreConfig::saveShortcuts() const {
 
 const QString &CoreConfig::getShortcut(Shortcut p_shortcut) const {
   Q_ASSERT(p_shortcut < Shortcut::MaxShortcut);
-  static const QString c_empty;
-  return m_filteredShortcuts[p_shortcut] ? c_empty : m_shortcuts[p_shortcut];
+  return m_effectiveShortcuts.at(p_shortcut);
+}
+
+const QStringList &CoreConfig::getConfiguredShortcuts() const { return m_shortcuts; }
+
+void CoreConfig::setConfiguredShortcuts(const QStringList &p_shortcuts) {
+  if (p_shortcuts.size() == MaxShortcut) {
+    updateConfig(m_shortcuts, p_shortcuts, this);
+  }
+}
+
+const QStringList &CoreConfig::defaultShortcuts() {
+  static const auto c_defaults = []() {
+    QStringList shortcuts(MaxShortcut);
+    shortcuts[Shortcut::FullScreen] = QStringLiteral("F11");
+    shortcuts[Shortcut::StayOnTop] = QStringLiteral("F10");
+    shortcuts[Shortcut::ExpandContentArea] = QStringLiteral("Ctrl+G, E");
+    shortcuts[Shortcut::Settings] = QStringLiteral("Ctrl+Alt+P");
+    shortcuts[Shortcut::NewNote] = QStringLiteral("Ctrl+Alt+N");
+    shortcuts[Shortcut::NewQuickNote] = QStringLiteral("Ctrl+Alt+Q");
+    shortcuts[Shortcut::NewFolder] = QStringLiteral("Ctrl+Alt+S");
+    shortcuts[Shortcut::CloseFocus] = QStringLiteral("Ctrl+G, X");
+    shortcuts[Shortcut::CloseAllTabs] = QStringLiteral("");
+    shortcuts[Shortcut::CloseOtherTabs] = QStringLiteral("");
+    shortcuts[Shortcut::CloseTabsToTheLeft] = QStringLiteral("");
+    shortcuts[Shortcut::CloseTabsToTheRight] = QStringLiteral("");
+    shortcuts[Shortcut::NavigationDock] = QStringLiteral("Ctrl+G, A");
+    shortcuts[Shortcut::OutlineDock] = QStringLiteral("Ctrl+G, U");
+    shortcuts[Shortcut::SearchDock] = QStringLiteral("");
+    shortcuts[Shortcut::SnippetDock] = QStringLiteral("Ctrl+G, S");
+    shortcuts[Shortcut::LocationListDock] = QStringLiteral("Ctrl+G, C");
+    shortcuts[Shortcut::HistoryDock] = QStringLiteral("");
+    shortcuts[Shortcut::TagDock] = QStringLiteral("");
+    shortcuts[Shortcut::ConsoleDock] = QStringLiteral("");
+    shortcuts[Shortcut::Search] = QStringLiteral("Ctrl+Alt+F");
+    shortcuts[Shortcut::NavigationMode] = QStringLiteral("Ctrl+G, W");
+    shortcuts[Shortcut::LocateNode] = QStringLiteral("Ctrl+G, D");
+    shortcuts[Shortcut::VerticalSplit] = QStringLiteral("Ctrl+G, \\");
+    shortcuts[Shortcut::HorizontalSplit] = QStringLiteral("Ctrl+G, -");
+    shortcuts[Shortcut::MaximizeSplit] = QStringLiteral("Ctrl+G, Shift+\\");
+    shortcuts[Shortcut::DistributeSplits] = QStringLiteral("Ctrl+G, =");
+    shortcuts[Shortcut::RemoveSplitAndWorkspace] = QStringLiteral("Ctrl+G, R");
+    shortcuts[Shortcut::NewWorkspace] = QStringLiteral("");
+    shortcuts[Shortcut::Export] = QStringLiteral("Ctrl+G, T");
+    shortcuts[Shortcut::Quit] = QStringLiteral("Ctrl+Q");
+    shortcuts[Shortcut::QuickAccess] = QStringLiteral("Ctrl+Alt+I");
+    shortcuts[Shortcut::ActivateTab1] = QStringLiteral("Ctrl+G, 1");
+    shortcuts[Shortcut::ActivateTab2] = QStringLiteral("Ctrl+G, 2");
+    shortcuts[Shortcut::ActivateTab3] = QStringLiteral("Ctrl+G, 3");
+    shortcuts[Shortcut::ActivateTab4] = QStringLiteral("Ctrl+G, 4");
+    shortcuts[Shortcut::ActivateTab5] = QStringLiteral("Ctrl+G, 5");
+    shortcuts[Shortcut::ActivateTab6] = QStringLiteral("Ctrl+G, 6");
+    shortcuts[Shortcut::ActivateTab7] = QStringLiteral("Ctrl+G, 7");
+    shortcuts[Shortcut::ActivateTab8] = QStringLiteral("Ctrl+G, 8");
+    shortcuts[Shortcut::ActivateTab9] = QStringLiteral("Ctrl+G, 9");
+    shortcuts[Shortcut::AlternateTab] = QStringLiteral("Ctrl+G, 0");
+    shortcuts[Shortcut::ActivateNextTab] = QStringLiteral("Ctrl+G, N");
+    shortcuts[Shortcut::ActivatePreviousTab] = QStringLiteral("Ctrl+G, P");
+    shortcuts[Shortcut::FocusContentArea] = QStringLiteral("Ctrl+G, Y");
+    shortcuts[Shortcut::OpenWithDefaultProgram] = QStringLiteral("F9");
+    shortcuts[Shortcut::OneSplitLeft] = QStringLiteral("Ctrl+G, H");
+    shortcuts[Shortcut::OneSplitDown] = QStringLiteral("Ctrl+G, J");
+    shortcuts[Shortcut::OneSplitUp] = QStringLiteral("Ctrl+G, K");
+    shortcuts[Shortcut::OneSplitRight] = QStringLiteral("Ctrl+G, L");
+    shortcuts[Shortcut::MoveOneSplitLeft] = QStringLiteral("Ctrl+G, Shift+H");
+    shortcuts[Shortcut::MoveOneSplitDown] = QStringLiteral("Ctrl+G, Shift+J");
+    shortcuts[Shortcut::MoveOneSplitUp] = QStringLiteral("Ctrl+G, Shift+K");
+    shortcuts[Shortcut::MoveOneSplitRight] = QStringLiteral("Ctrl+G, Shift+L");
+    shortcuts[Shortcut::Detach] = QStringLiteral("Ctrl+G, Shift+D");
+    shortcuts[Shortcut::OpenLastClosedFile] = QStringLiteral("Ctrl+Shift+T");
+    shortcuts[Shortcut::UnitedEntry] = QStringLiteral("Ctrl+G, G");
+    shortcuts[Shortcut::Copy] = QStringLiteral("Ctrl+C");
+    shortcuts[Shortcut::Cut] = QStringLiteral("Ctrl+X");
+    shortcuts[Shortcut::Paste] = QStringLiteral("Ctrl+V");
+    shortcuts[Shortcut::Properties] = QStringLiteral("F2");
+    shortcuts[Shortcut::Global_WakeUp] = QStringLiteral("Ctrl+Alt+U");
+    return shortcuts;
+  }();
+  return c_defaults;
 }
 
 bool CoreConfig::isCtrlAltShortcutsAllowed() const { return m_allowCtrlAltShortcuts; }
@@ -382,69 +459,6 @@ QString CoreConfig::viewWindowModeToString(ViewWindowMode p_mode) {
 void CoreConfig::initDefaults() {
   m_shortcutLeaderKey = QStringLiteral("Ctrl+G");
   m_externalNodeExcludePatterns = QStringList{QStringLiteral(".gitignore"), QStringLiteral(".git")};
-
-  m_shortcuts[Shortcut::FullScreen] = QStringLiteral("F11");
-  m_shortcuts[Shortcut::StayOnTop] = QStringLiteral("F10");
-  m_shortcuts[Shortcut::ExpandContentArea] = QStringLiteral("Ctrl+G, E");
-  m_shortcuts[Shortcut::Settings] = QStringLiteral("Ctrl+Alt+P");
-  m_shortcuts[Shortcut::NewNote] = QStringLiteral("Ctrl+Alt+N");
-  m_shortcuts[Shortcut::NewQuickNote] = QStringLiteral("Ctrl+Alt+Q");
-  m_shortcuts[Shortcut::NewFolder] = QStringLiteral("Ctrl+Alt+S");
-  m_shortcuts[Shortcut::CloseFocus] = QStringLiteral("Ctrl+G, X");
-  m_shortcuts[Shortcut::CloseAllTabs] = QStringLiteral("");
-  m_shortcuts[Shortcut::CloseOtherTabs] = QStringLiteral("");
-  m_shortcuts[Shortcut::CloseTabsToTheLeft] = QStringLiteral("");
-  m_shortcuts[Shortcut::CloseTabsToTheRight] = QStringLiteral("");
-  m_shortcuts[Shortcut::NavigationDock] = QStringLiteral("Ctrl+G, A");
-  m_shortcuts[Shortcut::OutlineDock] = QStringLiteral("Ctrl+G, U");
-  m_shortcuts[Shortcut::SearchDock] = QStringLiteral("");
-  m_shortcuts[Shortcut::SnippetDock] = QStringLiteral("Ctrl+G, S");
-  m_shortcuts[Shortcut::LocationListDock] = QStringLiteral("Ctrl+G, C");
-  m_shortcuts[Shortcut::HistoryDock] = QStringLiteral("");
-  m_shortcuts[Shortcut::TagDock] = QStringLiteral("");
-  m_shortcuts[Shortcut::ConsoleDock] = QStringLiteral("");
-  m_shortcuts[Shortcut::Search] = QStringLiteral("Ctrl+Alt+F");
-  m_shortcuts[Shortcut::NavigationMode] = QStringLiteral("Ctrl+G, W");
-  m_shortcuts[Shortcut::LocateNode] = QStringLiteral("Ctrl+G, D");
-  m_shortcuts[Shortcut::VerticalSplit] = QStringLiteral("Ctrl+G, \\");
-  m_shortcuts[Shortcut::HorizontalSplit] = QStringLiteral("Ctrl+G, -");
-  m_shortcuts[Shortcut::MaximizeSplit] = QStringLiteral("Ctrl+G, Shift+\\");
-  m_shortcuts[Shortcut::DistributeSplits] = QStringLiteral("Ctrl+G, =");
-  m_shortcuts[Shortcut::RemoveSplitAndWorkspace] = QStringLiteral("Ctrl+G, R");
-  m_shortcuts[Shortcut::NewWorkspace] = QStringLiteral("");
-  m_shortcuts[Shortcut::Export] = QStringLiteral("Ctrl+G, T");
-  m_shortcuts[Shortcut::Quit] = QStringLiteral("Ctrl+Q");
-  m_shortcuts[Shortcut::QuickAccess] = QStringLiteral("Ctrl+Alt+I");
-  m_shortcuts[Shortcut::ActivateTab1] = QStringLiteral("Ctrl+G, 1");
-  m_shortcuts[Shortcut::ActivateTab2] = QStringLiteral("Ctrl+G, 2");
-  m_shortcuts[Shortcut::ActivateTab3] = QStringLiteral("Ctrl+G, 3");
-  m_shortcuts[Shortcut::ActivateTab4] = QStringLiteral("Ctrl+G, 4");
-  m_shortcuts[Shortcut::ActivateTab5] = QStringLiteral("Ctrl+G, 5");
-  m_shortcuts[Shortcut::ActivateTab6] = QStringLiteral("Ctrl+G, 6");
-  m_shortcuts[Shortcut::ActivateTab7] = QStringLiteral("Ctrl+G, 7");
-  m_shortcuts[Shortcut::ActivateTab8] = QStringLiteral("Ctrl+G, 8");
-  m_shortcuts[Shortcut::ActivateTab9] = QStringLiteral("Ctrl+G, 9");
-  m_shortcuts[Shortcut::AlternateTab] = QStringLiteral("Ctrl+G, 0");
-  m_shortcuts[Shortcut::ActivateNextTab] = QStringLiteral("Ctrl+G, N");
-  m_shortcuts[Shortcut::ActivatePreviousTab] = QStringLiteral("Ctrl+G, P");
-  m_shortcuts[Shortcut::FocusContentArea] = QStringLiteral("Ctrl+G, Y");
-  m_shortcuts[Shortcut::OpenWithDefaultProgram] = QStringLiteral("F9");
-  m_shortcuts[Shortcut::OneSplitLeft] = QStringLiteral("Ctrl+G, H");
-  m_shortcuts[Shortcut::OneSplitDown] = QStringLiteral("Ctrl+G, J");
-  m_shortcuts[Shortcut::OneSplitUp] = QStringLiteral("Ctrl+G, K");
-  m_shortcuts[Shortcut::OneSplitRight] = QStringLiteral("Ctrl+G, L");
-  m_shortcuts[Shortcut::MoveOneSplitLeft] = QStringLiteral("Ctrl+G, Shift+H");
-  m_shortcuts[Shortcut::MoveOneSplitDown] = QStringLiteral("Ctrl+G, Shift+J");
-  m_shortcuts[Shortcut::MoveOneSplitUp] = QStringLiteral("Ctrl+G, Shift+K");
-  m_shortcuts[Shortcut::MoveOneSplitRight] = QStringLiteral("Ctrl+G, Shift+L");
-  m_shortcuts[Shortcut::Detach] = QStringLiteral("Ctrl+G, Shift+D");
-  m_shortcuts[Shortcut::OpenLastClosedFile] = QStringLiteral("Ctrl+Shift+T");
-  m_shortcuts[Shortcut::UnitedEntry] = QStringLiteral("Ctrl+G, G");
-  m_shortcuts[Shortcut::Copy] = QStringLiteral("Ctrl+C");
-  m_shortcuts[Shortcut::Cut] = QStringLiteral("Ctrl+X");
-  m_shortcuts[Shortcut::Paste] = QStringLiteral("Ctrl+V");
-  m_shortcuts[Shortcut::Properties] = QStringLiteral("F2");
-  m_shortcuts[Shortcut::Global_WakeUp] = QStringLiteral("Ctrl+Alt+U");
 
   m_unitedEntryAlias = defaultUnitedEntryAliases();
 }

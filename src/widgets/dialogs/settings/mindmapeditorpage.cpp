@@ -138,8 +138,7 @@ void MindMapEditorPage::setupUI() {
     connect(m_separateNodePropertiesPanel, &QCheckBox::stateChanged, this,
             &MindMapEditorPage::pageIsChanged);
   }
-  const auto shortcuts =
-      tr("Keyboard shortcuts can be configured in section [editor.mindMapEditor.shortcuts]");
+  const auto shortcuts = tr("Edit keyboard shortcuts in Settings → Shortcuts");
   auto *description = SettingsPageHelper::createDescription(shortcuts, this);
   description->setContentsMargins(16, 6, 16, 6);
   behavior->addWidget(SettingsPageHelper::createSeparator(this));

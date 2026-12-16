@@ -30,6 +30,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "mindmapshortcuts.h"
 #include <controllers/mindmapviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
@@ -172,62 +173,11 @@ m3::qt::EditorConfig editorConfig(ServiceLocator &p_services, const Buffer2 &p_b
     config.sectionNumberPattern = manager->getEditorConfig().getSectionNumberPattern();
     config.separateNodePropertiesPanel = settings.getSeparateNodePropertiesPanel();
 
-    using Shortcuts = m3::qt::EditorConfig::Shortcuts;
-    static const struct {
-      const char *name;
-      QList<QKeySequence> Shortcuts::*bindings;
-    } overrides[] = {{"undo", &Shortcuts::undo},
-                     {"redo", &Shortcuts::redo},
-                     {"addChild", &Shortcuts::addChild},
-                     {"addSibling", &Shortcuts::addSibling},
-                     {"addSiblingBefore", &Shortcuts::addSiblingBefore},
-                     {"editSelection", &Shortcuts::editSelection},
-                     {"acceptTopic", &Shortcuts::acceptTopic},
-                     {"deleteSelection", &Shortcuts::deleteSelection},
-                     {"toggleExpanded", &Shortcuts::toggleExpanded},
-                     {"moveNode", &Shortcuts::moveNode},
-                     {"moveUp", &Shortcuts::moveUp},
-                     {"moveDown", &Shortcuts::moveDown},
-                     {"selectParent", &Shortcuts::selectParent},
-                     {"selectChild", &Shortcuts::selectChild},
-                     {"previousSibling", &Shortcuts::previousSibling},
-                     {"nextSibling", &Shortcuts::nextSibling},
-                     {"selectRoot", &Shortcuts::selectRoot},
-                     {"clearSelection", &Shortcuts::clearSelection},
-                     {"fit", &Shortcuts::fit},
-                     {"toggleBold", &Shortcuts::toggleBold},
-                     {"toggleItalic", &Shortcuts::toggleItalic},
-                     {"resetStyle", &Shortcuts::resetStyle},
-                     {"textColor", &Shortcuts::textColor},
-                     {"fillColor", &Shortcuts::fillColor},
-                     {"editTags", &Shortcuts::editTags},
-                     {"editIcons", &Shortcuts::editIcons},
-                     {"editNote", &Shortcuts::editNote},
-                     {"editTopic", &Shortcuts::editTopic},
-                     {"showHelp", &Shortcuts::showHelp},
-                     {"toggleProperties", &Shortcuts::toggleProperties}};
-    for (const auto &entry : overrides) {
+    for (const auto &entry : c_mindMapShortcuts) {
       const auto value = settings.getShortcuts().value(QLatin1String(entry.name));
-      if (!value.isArray()) {
-        continue;
+      if (value.isArray()) {
+        config.shortcuts.*(entry.bindings) = MindMapShortcut::parse(value.toArray());
       }
-      QList<QKeySequence> bindings;
-      const auto values = value.toArray();
-      for (const auto &binding : values) {
-        if (!binding.isString()) {
-          continue;
-        }
-        const auto sequence =
-            QKeySequence::fromString(binding.toString(), QKeySequence::PortableText);
-        bool valid = !sequence.isEmpty();
-        for (int i = 0; valid && i < sequence.count(); ++i) {
-          valid = sequence[i].key() != Qt::Key_unknown;
-        }
-        if (valid) {
-          bindings.append(sequence);
-        }
-      }
-      config.shortcuts.*(entry.bindings) = std::move(bindings);
     }
   }
   config.resourceBasePath = p_buffer.getResourceBasePath();

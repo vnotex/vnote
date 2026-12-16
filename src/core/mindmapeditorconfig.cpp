@@ -120,3 +120,9 @@ QString MindMapEditorConfig::layoutDirectionToString(LayoutDirection p_direction
 }
 
 const QJsonObject &MindMapEditorConfig::getShortcuts() const { return m_effectiveShortcuts; }
+
+const QJsonObject &MindMapEditorConfig::getConfiguredShortcuts() const { return m_shortcuts; }
+
+void MindMapEditorConfig::setConfiguredShortcuts(const QJsonObject &p_shortcuts) {
+  updateConfig(m_shortcuts, p_shortcuts, this);
+}

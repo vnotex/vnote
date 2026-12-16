@@ -10,12 +10,17 @@
 #include <QtTest>
 
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QJsonArray>
+#include <QKeySequenceEdit>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTreeWidget>
 
 #include <core/configmgr2.h>
 #include <core/coreconfig.h>
@@ -36,6 +41,7 @@
 #include <widgets/dialogs/settings/notemanagementpage.h>
 #include <widgets/dialogs/settings/quickaccesspage.h>
 #include <widgets/dialogs/settings/richtexteditorpage.h>
+#include <widgets/dialogs/settings/shortcutspage.h>
 
 #include <vxcore/vxcore.h>
 
@@ -58,6 +64,8 @@ private slots:
   void test_quickAccessSnippetPathsRoundTripAndClearEditedUuid();
   void test_reloadKeepsProgramRowsAboveTheAddButton();
   void test_generalPageLoadsAppNameAndRequiresRestartWhenEdited();
+  void test_shortcutRecordingAndRestart();
+  void test_mindMapShortcutAlternativesAndInheritance();
 
   void test_noteManagementLoadsRecycleBinCleanupSettings();
   void test_noteManagementPersistsRecycleBinCleanupSettings();
@@ -76,7 +84,7 @@ private:
   ConfigMgr2 *m_configMgr = nullptr;
   TemplateService *m_templateService = nullptr;
   HookManager *m_hooks = nullptr;
-  QJsonObject m_originalEditorConfig;
+  QJsonObject m_originalMainConfig;
 };
 
 void TestSettingsPersistence::initTestCase() {
@@ -115,7 +123,7 @@ void TestSettingsPersistence::init() {
   m_configMgr = new ConfigMgr2(m_configService);
   m_configMgr->init();
   m_services->registerService<ConfigMgr2>(m_configMgr);
-  m_originalEditorConfig = m_configMgr->getEditorConfig().toJson();
+  m_originalMainConfig = m_configMgr->getConfig().toJson();
 
   // QuickAccessPage embeds a NoteTemplateSelector, which dereferences this
   // service unconditionally while building its combo box.
@@ -124,7 +132,7 @@ void TestSettingsPersistence::init() {
 }
 
 void TestSettingsPersistence::cleanup() {
-  m_configMgr->getEditorConfig().fromJson(m_originalEditorConfig);
+  m_configMgr->getConfig().fromJson(m_originalMainConfig);
   m_configMgr->updateMainConfig(m_configMgr->getConfig().toJson());
   m_configMgr->getCoreConfig().setAppName(QStringLiteral("VNote"));
   m_configMgr->getCoreConfig().setRecycleBinAutoCleanupEnabled(false, 0);
@@ -363,6 +371,165 @@ void TestSettingsPersistence::test_noteManagementPersistsRecycleBinCleanupSettin
   QVERIFY(reloadedEnabled->isChecked());
   QVERIFY(reloadedRetention->isEnabled());
   QCOMPARE(reloadedRetention->value(), 90);
+}
+
+namespace {
+QPushButton *button(QWidget &p_widget, const QString &p_text) {
+  for (auto *candidate : p_widget.findChildren<QPushButton *>()) {
+    if (candidate->text() == p_text) {
+      return candidate;
+    }
+  }
+  return nullptr;
+}
+
+void recordShortcut(ShortcutsPage &p_page, const std::function<void(QDialog &)> &p_record) {
+  auto *edit = button(p_page, QStringLiteral("Edit…"));
+  QVERIFY(edit && edit->isEnabled());
+  QTimer::singleShot(0, &p_page, [&]() {
+    auto *dialog = p_page.findChild<QDialog *>();
+    QVERIFY(dialog);
+    p_record(*dialog);
+    // Also close on a failed assertion inside the recording callback.
+    if (dialog->isVisible()) {
+      dialog->reject();
+    }
+  });
+  edit->click();
+}
+} // namespace
+
+void TestSettingsPersistence::test_shortcutRecordingAndRestart() {
+  auto &core = m_configMgr->getCoreConfig();
+  auto &editor = m_configMgr->getEditorConfig();
+  core.setConfiguredShortcuts(CoreConfig::defaultShortcuts());
+  editor.setConfiguredShortcuts(EditorConfig::defaultShortcuts());
+  core.setCtrlAltShortcutsAllowed(false);
+  m_configMgr->getConfig().fromJson(m_configMgr->getConfig().toJson());
+  QVERIFY(core.getShortcut(CoreConfig::Settings).isEmpty());
+
+  ShortcutsPage page(*m_services);
+  page.load();
+  page.resize(760, 560);
+  page.show();
+  auto *filter = page.findChild<QLineEdit *>();
+  auto *table = page.findChild<QTreeWidget *>();
+  auto *clear = button(page, QStringLiteral("Clear"));
+  auto *restore = button(page, QStringLiteral("Restore Default"));
+  QVERIFY(filter && table && clear && restore);
+  QVERIFY(page.search(QStringLiteral("SearchDock")));
+  filter->setText(QStringLiteral("Open Settings"));
+  QVERIFY(table->currentItem());
+  QCOMPARE(table->currentItem()->text(1),
+           QKeySequence(QStringLiteral("Ctrl+Alt+P")).toString(QKeySequence::NativeText));
+  clear->click();
+  QVERIFY(page.isRestartNeeded());
+  QCOMPARE(core.getConfiguredShortcuts().at(CoreConfig::Settings), QStringLiteral("Ctrl+Alt+P"));
+  page.reset();
+  QVERIFY(!page.isRestartNeeded());
+  QVERIFY(clear->isEnabled());
+
+  filter->setText(QStringLiteral("Global_WakeUp"));
+  recordShortcut(page, [](QDialog &p_dialog) {
+    auto *field = p_dialog.findChild<QKeySequenceEdit *>();
+    QVERIFY(field);
+    QCOMPARE(field->maximumSequenceLength(), 1);
+    QTest::keyClick(field, Qt::Key_F8);
+    p_dialog.reject();
+  });
+  QVERIFY(!page.isRestartNeeded());
+  filter->setText(QStringLiteral("searchdock"));
+  recordShortcut(page, [](QDialog &p_dialog) {
+    auto *field = p_dialog.findChild<QKeySequenceEdit *>();
+    auto *buttons = p_dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(field && buttons);
+    QTest::keyClick(field, Qt::Key_K, Qt::ControlModifier);
+    QTest::keyClick(field, Qt::Key_F);
+    QTRY_VERIFY(buttons->button(QDialogButtonBox::Ok)->isEnabled());
+    buttons->button(QDialogButtonBox::Ok)->click();
+  });
+  QVERIFY(page.isRestartNeeded());
+  QVERIFY(core.getConfiguredShortcuts().at(CoreConfig::SearchDock).isEmpty());
+  filter->setText(QStringLiteral("TypeBold"));
+  recordShortcut(page, [](QDialog &p_dialog) {
+    auto *field = p_dialog.findChild<QKeySequenceEdit *>();
+    QVERIFY(field);
+    for (const auto &sequence : {QStringLiteral("Ctrl+K"), QStringLiteral("Ctrl+K, F")}) {
+      field->setKeySequence(QKeySequence(sequence));
+      bool warned = false;
+      for (auto *label : p_dialog.findChildren<QLabel *>()) {
+        warned |= label->isVisible() && label->text().contains(QStringLiteral("Search Dock"));
+      }
+      QVERIFY(warned);
+    }
+    p_dialog.reject();
+  });
+  clear->click();
+  QVERIFY(page.save());
+  QCOMPARE(editor.getShortcut(EditorConfig::TypeBold), QStringLiteral("Ctrl+B"));
+  QVERIFY(core.getShortcut(CoreConfig::SearchDock).isEmpty());
+  const auto persisted = [&]() {
+    return m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"))
+        .value(QStringLiteral("core"))
+        .toObject()
+        .value(QStringLiteral("shortcuts"))
+        .toObject()
+        .value(QStringLiteral("SearchDock"))
+        .toString();
+  };
+  QTRY_COMPARE(persisted(), QStringLiteral("Ctrl+K, F"));
+  ConfigMgr2 fresh(m_configService);
+  fresh.init();
+  QCOMPARE(fresh.getCoreConfig().getShortcut(CoreConfig::SearchDock), QStringLiteral("Ctrl+K, F"));
+  QVERIFY(fresh.getEditorConfig().getShortcut(EditorConfig::TypeBold).isEmpty());
+  QVERIFY(fresh.getCoreConfig().getShortcut(CoreConfig::Settings).isEmpty());
+  QCOMPARE(fresh.getCoreConfig().getConfiguredShortcuts().at(CoreConfig::Settings),
+           QStringLiteral("Ctrl+Alt+P"));
+  page.load();
+  restore->click();
+  QVERIFY(page.save());
+  QCOMPARE(editor.getConfiguredShortcuts().at(EditorConfig::TypeBold), QStringLiteral("Ctrl+B"));
+}
+
+void TestSettingsPersistence::test_mindMapShortcutAlternativesAndInheritance() {
+  auto &config = m_configMgr->getEditorConfig().getMindMapEditorConfig();
+  const auto child = QStringLiteral("addChild");
+  const QJsonObject original{{child, QJsonArray{QStringLiteral("Ctrl+J")}},
+                             {QStringLiteral("unknown"), QJsonValue::Null},
+                             {QStringLiteral("editTags"), QJsonArray{17, QStringLiteral("bad")}}};
+  config.setConfiguredShortcuts(original);
+  ShortcutsPage page(*m_services);
+  page.load();
+  page.show();
+  auto *filter = page.findChild<QLineEdit *>();
+  auto *clear = button(page, QStringLiteral("Clear"));
+  auto *restore = button(page, QStringLiteral("Restore Default"));
+  QVERIFY(filter && clear && restore);
+  filter->setText(child);
+  recordShortcut(page, [](QDialog &p_dialog) {
+    auto *add = button(p_dialog, QStringLiteral("Add Alternative"));
+    QVERIFY(add);
+    add->click();
+    const auto fields = p_dialog.findChildren<QKeySequenceEdit *>();
+    QCOMPARE(fields.size(), 2);
+    fields.last()->setKeySequence(QKeySequence(Qt::Key_Tab));
+    p_dialog.accept();
+  });
+  QCOMPARE(config.getConfiguredShortcuts(), original);
+  QVERIFY(page.save());
+  auto expected = original;
+  expected[child] = QJsonArray{QStringLiteral("Ctrl+J"), QStringLiteral("Tab")};
+  QCOMPARE(config.getConfiguredShortcuts(), expected);
+  clear->click();
+  QVERIFY(page.save());
+  expected[child] = QJsonArray{};
+  QCOMPARE(config.getConfiguredShortcuts(), expected);
+  page.load();
+  restore->click();
+  QVERIFY(page.save());
+  expected.remove(child);
+  QCOMPARE(config.getConfiguredShortcuts(), expected);
+  QVERIFY(clear->isEnabled());
 }
 
 void TestSettingsPersistence::test_linkPreviewPreferenceRequiresApplyAndPersists() {

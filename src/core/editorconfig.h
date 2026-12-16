@@ -3,11 +3,10 @@
 
 #include "iconfig.h"
 
-#include <bitset>
-
 #include <QObject>
 #include <QScopedPointer>
 #include <QSharedPointer>
+#include <QStringList>
 #include <QVector>
 
 #include "global.h"
@@ -141,6 +140,9 @@ public:
   const QString &getBackupFileExtension() const;
 
   const QString &getShortcut(Shortcut p_shortcut) const;
+  static const QStringList &defaultShortcuts();
+  const QStringList &getConfiguredShortcuts() const;
+  void setConfiguredShortcuts(const QStringList &p_shortcuts);
 
   bool isSpellCheckAutoDetectLanguageEnabled() const;
 
@@ -201,8 +203,8 @@ private:
   // Icon size of editor tool bar.
   int m_toolBarIconSize = 16;
 
-  QString m_shortcuts[Shortcut::MaxShortcut];
-  std::bitset<Shortcut::MaxShortcut> m_filteredShortcuts;
+  QStringList m_shortcuts = defaultShortcuts();
+  QStringList m_effectiveShortcuts = m_shortcuts;
 
   AutoSavePolicy m_autoSavePolicy = AutoSavePolicy::AutoSave;
 

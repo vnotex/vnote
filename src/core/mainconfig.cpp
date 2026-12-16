@@ -55,13 +55,15 @@ void MainConfig::fromJson(const QJsonObject &p_jobj) {
   auto &coreConfig = getCoreConfig();
   if (!coreConfig.isCtrlAltShortcutsAllowed()) {
     // Filter the loaded runtime view, never the bindings serialized by toJson().
-    auto filter = [](auto &p_config) {
-      for (size_t i = 0; i < p_config.m_filteredShortcuts.size(); ++i) {
-        p_config.m_filteredShortcuts[i] = containsCtrlAlt(p_config.m_shortcuts[i]);
+    auto filter = [](QStringList &p_shortcuts) {
+      for (auto &shortcut : p_shortcuts) {
+        if (containsCtrlAlt(shortcut)) {
+          shortcut.clear();
+        }
       }
     };
-    filter(coreConfig);
-    filter(getEditorConfig());
+    filter(coreConfig.m_effectiveShortcuts);
+    filter(getEditorConfig().m_effectiveShortcuts);
     coreConfig.m_shortcutLeaderKeyFiltered = containsCtrlAlt(coreConfig.m_shortcutLeaderKey);
 
     auto &mindMapConfig = getEditorConfig().getMindMapEditorConfig();

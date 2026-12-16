@@ -1926,7 +1926,8 @@ opens embed the panel without changing global config; reattaching follows the cu
 Parentless workspace parking and presentation do not change that hosting state.
 Preserve inline drafts, selection, zoom, dirty state and per-node pixel-size overrides.
 Theme changes still supply the host font/palette; explicit map defaults survive them.
-Shortcuts are JSON-only, loaded on restart. Zoom remains ViewWindow-owned, and resource bases
+Settings → Shortcuts and the adapter share `editors/mindmapshortcuts.h`. Restore Default removes
+the override; Clear stores an empty array. Changes take effect on restart. Zoom remains ViewWindow-owned, and resource bases
 and relative-URL resolution remain buffer/encryption-owned, never user preferences.
 
 
