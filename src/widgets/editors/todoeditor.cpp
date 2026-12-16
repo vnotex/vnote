@@ -99,6 +99,11 @@ QString qualifiedListName(const TodoDocument &p_document, const TodoList &p_list
              : listName(p_list);
 }
 
+bool supportsQuickAdd(const TodoProjection &p_projection) {
+  return p_projection.m_search.isEmpty() && p_projection.m_tag.isEmpty() &&
+         p_projection.m_view != TodoViewKind::All && p_projection.m_view != TodoViewKind::Report;
+}
+
 bool isTasksDestination(const TodoDocument &p_document, const QString &p_key) {
   if (p_key.isEmpty()) {
     return true;
@@ -1614,14 +1619,16 @@ void TodoEditor::refreshSteps(const TodoItem *p_item, bool p_reset) {
   m_steps->setVisible(count > 0);
 }
 
+bool TodoEditor::QuickAddChoice::matches(const TodoProjection &p_projection) const {
+  return m_view == p_projection.m_view && m_listKey == p_projection.m_listKey;
+}
+
 bool TodoEditor::canQuickAdd() const {
   if (!m_controller || !canMutate()) {
     return false;
   }
   const auto &projection = m_controller->getProjection();
-  const bool filtered = !projection.m_search.isEmpty() || !projection.m_tag.isEmpty();
-  if (filtered || projection.m_view == TodoViewKind::Report ||
-      m_addTask->text().trimmed().isEmpty()) {
+  if (!supportsQuickAdd(projection) || m_addTask->text().trimmed().isEmpty()) {
     return false;
   }
   return projection.m_view != TodoViewKind::Planned || m_addDueDate.isValid();
@@ -1629,11 +1636,8 @@ bool TodoEditor::canQuickAdd() const {
 
 void TodoEditor::refreshQuickAdd() {
   const auto *projection = m_controller ? &m_controller->getProjection() : nullptr;
-  const bool filtered =
-      projection && (!projection->m_search.isEmpty() || !projection->m_tag.isEmpty());
-  const bool report = projection && !filtered && projection->m_view == TodoViewKind::Report;
-  const bool hideQuickAdd = filtered || report;
-  const bool planned = projection && !filtered && projection->m_view == TodoViewKind::Planned;
+  const bool hideQuickAdd = projection && !supportsQuickAdd(*projection);
+  const bool planned = projection && !hideQuickAdd && projection->m_view == TodoViewKind::Planned;
   m_quickAddArea->setVisible(!hideQuickAdd);
   m_addTask->setVisible(!hideQuickAdd);
   m_selectList->setVisible(!hideQuickAdd);
@@ -1659,14 +1663,16 @@ void TodoEditor::refreshQuickAdd() {
                             : QString());
 }
 
-QString TodoEditor::quickAddDestination() const {
-  if (m_addDestination) {
-    return *m_addDestination;
-  }
+QString TodoEditor::quickAddDestination() {
   if (m_controller) {
     const auto &projection = m_controller->getProjection();
-    if (projection.m_search.isEmpty() && projection.m_tag.isEmpty() &&
-        projection.m_view == TodoViewKind::List) {
+    if (m_addDestination) {
+      if (m_addDestination->matches(projection)) {
+        return m_addDestination->m_destination;
+      }
+      m_addDestination.reset();
+    }
+    if (projection.m_view == TodoViewKind::List) {
       return projection.m_listKey;
     }
   }
@@ -1678,6 +1684,7 @@ void TodoEditor::showQuickAddListMenu() {
     return;
   }
   const auto token = gesture();
+  const auto &projection = m_controller->getProjection();
   auto *menu = named(new QMenu(this), "todoSelectListMenu", tr("Select List"));
   menu->setAttribute(Qt::WA_DeleteOnClose);
   auto *choices = new QActionGroup(menu);
@@ -1687,9 +1694,11 @@ void TodoEditor::showQuickAddListMenu() {
     action->setCheckable(true);
     action->setChecked(p_checked);
     choices->addAction(action);
-    connect(action, &QAction::triggered, this, [this, token, p_key]() {
-      if (accepts(token)) {
-        m_addDestination = p_key;
+    const QuickAddChoice choice{projection.m_view, projection.m_listKey, p_key};
+    connect(action, &QAction::triggered, this, [this, token, choice]() {
+      if (accepts(token) && choice.matches(m_controller->getProjection()) &&
+          supportsQuickAdd(m_controller->getProjection())) {
+        m_addDestination = choice;
         refreshQuickAdd();
       }
     });
@@ -2195,14 +2204,13 @@ void TodoEditor::addTask() {
     return;
   }
   const auto &projection = m_controller->getProjection();
-  const bool filtered = !projection.m_search.isEmpty() || !projection.m_tag.isEmpty();
   const auto listKey = quickAddDestination();
   TodoTaskFields fields;
   fields.m_title = m_addTask->text().trimmed();
-  if (!filtered && projection.m_view == TodoViewKind::MyDay) {
+  if (projection.m_view == TodoViewKind::MyDay) {
     fields.m_myDay = QDate::currentDate();
   }
-  if (!filtered && projection.m_view == TodoViewKind::Important) {
+  if (projection.m_view == TodoViewKind::Important) {
     fields.m_important = true;
   }
   fields.m_due = m_addDueDate;

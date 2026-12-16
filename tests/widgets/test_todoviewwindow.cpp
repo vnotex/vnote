@@ -1535,11 +1535,23 @@ void TestTodoViewWindow::emptyAndAllTasksQuickAdd() {
   QCOMPARE(lists->rowCount(), 7);
   QCOMPARE(lists->index(3).data(TodoListModel::IncompleteCountRole).toInt(), 2);
   QCOMPARE(lists->index(4).data(TodoListModel::IncompleteCountRole).toInt(), 1);
+  auto *quickAddArea = control<QWidget>(window, "todoQuickAddArea");
+  auto *due = control<QToolButton>(window, "todoAddDueDate");
+  QVERIFY(quickAddArea && due);
+  QVERIFY(typeText(add, QStringLiteral("Pending task")));
+  const auto before = window->getLatestContent();
   QVERIFY(selectView(window, TodoViewKind::All));
   QCOMPARE(control<QLabel>(window, "todoViewTitle")->text(), QStringLiteral("All Tasks"));
+  QVERIFY(quickAddArea->isHidden());
+  QVERIFY(!add->isEnabled() && !destination->isEnabled() && !due->isEnabled());
+  add->returnPressed();
+  QCOMPARE(window->getLatestContent(), before);
   QVERIFY(taskTitles(window).contains(QStringLiteral("First task")));
   QVERIFY(taskTitles(window).contains(QStringLiteral("From Tasks")));
   QVERIFY(selectView(window, TodoViewKind::List, destinationKey));
+  QVERIFY(add->isVisible() && destination->isVisible() && due->isVisible());
+  QVERIFY(add->isEnabled() && destination->isEnabled() && due->isEnabled());
+  QCOMPARE(add->text(), QStringLiteral("Pending task"));
   QVERIFY(taskTitles(window).contains(QStringLiteral("From Tasks")));
   QVERIFY(window->save());
   QVERIFY(window->reload());
@@ -1767,9 +1779,9 @@ void TestTodoViewWindow::quickAddDestination_data() {
   QTest::newRow("search-retains-explicit-list") << QStringLiteral("search") << 1;
   QTest::newRow("tag-retains-explicit-list") << QStringLiteral("tag") << 1;
   QTest::newRow("explicit-list-in-tasks") << QStringLiteral("tasks") << 1;
-  QTest::newRow("explicit-list-survives-list-change") << QStringLiteral("work") << 1;
-  QTest::newRow("pending-default-survives-list-change") << QStringLiteral("work") << 0;
-  QTest::newRow("pending-default-survives-smart-change") << QStringLiteral("myday") << 0;
+  QTest::newRow("smart-to-list-resets-explicit-list") << QStringLiteral("work") << 1;
+  QTest::newRow("list-to-list-resets-explicit-tasks") << QStringLiteral("work") << 0;
+  QTest::newRow("smart-to-smart-resets-explicit-list") << QStringLiteral("myday") << 1;
 }
 
 void TestTodoViewWindow::quickAddDestination() {
@@ -1791,21 +1803,27 @@ void TestTodoViewWindow::quickAddDestination() {
                .data(TodoListModel::TitleRole)
                .toString(),
            QStringLiteral("Tasks"));
+  const bool filtered = projection == QLatin1String("search") || projection == QLatin1String("tag");
+  if (filtered)
+    QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  else if (choice == 0)
+    QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:personal")));
   if (choice >= 0)
     QVERIFY(chooseQuickAddList(window, choice == 0 ? QString() : QStringLiteral("id:personal")));
   const auto title = QStringLiteral("Destination draft");
   QVERIFY(typeText(input, title));
   if (projection == QLatin1String("myday")) {
     QVERIFY(selectView(window, TodoViewKind::MyDay));
-  } else if (projection != QLatin1String("tasks")) {
+  } else if (projection == QLatin1String("work")) {
     QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  } else if (filtered) {
     if (projection == QLatin1String("search"))
       QVERIFY(typeText(control<QLineEdit>(window, "todoSearch"), QStringLiteral("a")));
     else if (projection == QLatin1String("tag"))
       controller->setTagFilter(QStringLiteral("work"));
   }
   QCOMPARE(input->text(), title);
-  if (projection == QLatin1String("search") || projection == QLatin1String("tag")) {
+  if (filtered) {
     auto *due = control<QToolButton>(window, "todoAddDueDate");
     QVERIFY(due);
     QVERIFY(!control<QPushButton>(window, "todoAddButton"));
@@ -1821,9 +1839,9 @@ void TestTodoViewWindow::quickAddDestination() {
       projection == QLatin1String("myday") || projection == QLatin1String("tasks")
           ? QString()
           : QStringLiteral("id:work");
-  const auto expected = choice < 0    ? following
-                        : choice == 0 ? QString()
-                                      : QStringLiteral("id:personal");
+  const auto expected = choice == 1 && (filtered || projection == QLatin1String("tasks"))
+                            ? QStringLiteral("id:personal")
+                            : following;
   const auto expectedName = expected.isEmpty()
                                 ? QStringLiteral("Tasks")
                                 : controller->getDocument().findList(expected)->m_title;

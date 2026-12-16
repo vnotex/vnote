@@ -28,6 +28,8 @@ class ServiceLocator;
 class SimpleMarkdownEditor;
 class TodoTaskView;
 class TodoViewWindowController;
+enum class TodoViewKind;
+struct TodoProjection;
 struct NavigationTarget;
 
 class TodoEditor : public QWidget {
@@ -79,6 +81,14 @@ private:
     QString m_groupSelection;
   };
 
+  struct QuickAddChoice {
+    TodoViewKind m_view;
+    QString m_listKey;
+    QString m_destination;
+
+    bool matches(const TodoProjection &p_projection) const;
+  };
+
   void createUi();
   void createDetails();
   void ensureNoteEditor();
@@ -92,7 +102,7 @@ private:
   void pickDueDate();
   bool canQuickAdd() const;
   void refreshQuickAdd();
-  QString quickAddDestination() const;
+  QString quickAddDestination();
   void showQuickAddListMenu();
   void showQuickAddDueMenu();
   void pickQuickAddDueDate();
@@ -198,7 +208,7 @@ private:
   QLabel *m_createdDate = nullptr;
   QToolButton *m_deleteTask = nullptr;
   QString m_detailsKey;
-  std::optional<QString> m_addDestination;
+  std::optional<QuickAddChoice> m_addDestination;
   QDate m_addDueDate;
   QPointer<QWidget> m_typingField;
   quint64 m_generation = 0;
