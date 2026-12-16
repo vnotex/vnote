@@ -225,6 +225,14 @@ Boundary, selection, undo, wrapping, and parent-shortcut coverage: `test_plainte
 field, in both embedded and separated panels. Inline topic editors remain unchanged.
 `test_mindmapeditor::noteEditorShortcuts` covers deferred initialization, policy and persistence.
 
+### Rich text colors
+
+`RichTextViewWindow` uses `m3::qt::createColorMenu()` for Text Color and Background Color.
+The menus show the current character brush, including theme colors. Choose a swatch or type
+its row and column; Auto (`11`) clears only that brush. With no selection, the choice applies
+to subsequent typing. Background Color follows Mark's inline-code restriction. These are
+document formats, not preferences; no configuration migration is needed.
+
 ### Embedded Markdown source
 
 Use `SimpleMarkdownEditor` (`editors/simplemarkdowneditor.{h,cpp}`) to display or edit

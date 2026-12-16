@@ -16,6 +16,7 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QtTest>
@@ -66,6 +67,7 @@ private slots:
   void testStatusBarViModeTransitionsAndDestruction();
   void testResourceDenialAndBufferReplacementIsolation();
   void testToolBarOrderAndCheckedTaskList();
+  void testToolBarColors();
   void testKeystrokesAndFormattingMarkWindowModified();
   void testRichTextConfigAppliesOnLoadRefreshAndThemeChange();
   void testOutlineSourceSnapshotEditAndPairedUndoRedo();
@@ -229,6 +231,16 @@ void TestRichTextViewWindow::testReadOnlyBufferRefusesEdits() {
   auto *editor = win.findChild<RichTextEditor *>();
   QVERIFY(editor != nullptr);
   QVERIFY(editor->isReadOnly());
+
+  auto *toolbar = win.findChild<QToolBar *>();
+  QVERIFY(toolbar);
+  for (auto *action : toolbar->actions()) {
+    const auto icon = action->property("iconName").toString();
+    if (icon == QStringLiteral("text_color_editor.svg") ||
+        icon == QStringLiteral("fill_color_editor.svg")) {
+      QVERIFY(!action->isEnabled());
+    }
+  }
 
   const QString before = win.getLatestContent();
   editor->toggleBold();
@@ -399,6 +411,93 @@ void TestRichTextViewWindow::testToolBarOrderAndCheckedTaskList() {
   QVERIFY(tableBtn != nullptr);
   QCOMPARE(tableBtn->popupMode(), QToolButton::InstantPopup);
   QVERIFY(tableBtn->property(PropertyDefs::c_toolButtonWithoutMenuIndicator).toBool());
+}
+
+void TestRichTextViewWindow::testToolBarColors() {
+  TestEnv env;
+  QVERIFY(env.init());
+  const QString path = QStringLiteral("colors.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.setContentRaw(QByteArray("<p>one two</p>")));
+  QVERIFY(buf.save());
+  RichTextViewWindow win(env.services, buf);
+  win.resize(1200, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  auto *editor = win.findChild<RichTextEditor *>();
+  auto *toolbar = win.findChild<QToolBar *>();
+  QVERIFY(editor && toolbar);
+  auto buttonFor = [toolbar](const QString &p_icon) -> QToolButton * {
+    for (auto *action : toolbar->actions()) {
+      if (action->property("iconName").toString() == p_icon) {
+        return qobject_cast<QToolButton *>(toolbar->widgetForAction(action));
+      }
+    }
+    return nullptr;
+  };
+  auto *text = buttonFor(QStringLiteral("text_color_editor.svg"));
+  auto *background = buttonFor(QStringLiteral("fill_color_editor.svg"));
+  QVERIFY(text && background);
+  auto *edit = editor->getTextEdit();
+  edit->setFocus();
+  QTextCursor cursor(editor->document());
+  cursor.setPosition(3, QTextCursor::KeepAnchor);
+  edit->setTextCursor(cursor);
+
+  auto choose = [](QToolButton *p_button, const QString &p_code) {
+    auto *menu = p_button->defaultAction()->menu();
+    QVERIFY(menu);
+    QVERIFY(p_button->isVisible() && p_button->isEnabled());
+    QTimer::singleShot(0, menu, [menu, p_code]() {
+      QTest::keyClicks(menu, p_code);
+      const bool closed = !menu->isVisible();
+      menu->hide();
+      QVERIFY(closed);
+    });
+    p_button->showMenu();
+  };
+  choose(text, QStringLiteral("22")); // Red.
+  QVERIFY(win.isModified());
+  auto *menu = background->defaultAction()->menu();
+  QVERIFY(menu);
+  menu->popup(background->mapToGlobal(background->rect().bottomLeft()));
+  auto *mint = menu->findChild<QToolButton *>(QStringLiteral("nodeColor_a8e6cf"));
+  QVERIFY(mint && mint->isVisibleTo(menu));
+  QTest::mouseClick(mint, Qt::LeftButton);
+  QVERIFY(!menu->isVisible());
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("one"));
+  QCOMPARE(editor->formatState().m_textColor, QColor("#e74c3c"));
+  QCOMPARE(editor->formatState().m_backgroundColor, QColor("#a8e6cf"));
+  QVERIFY(win.save());
+  auto doc = vte::VRichTextEditor::documentFromHtml(QString::fromUtf8(buf.getContentRaw()));
+  QVERIFY(doc);
+  QTextCursor saved(doc.data());
+  saved.setPosition(1);
+  QCOMPARE(saved.charFormat().foreground().color(), QColor("#e74c3c"));
+  QCOMPARE(saved.charFormat().background().color(), QColor("#a8e6cf"));
+  saved.movePosition(QTextCursor::End);
+  QCOMPARE(saved.charFormat().background().style(), Qt::NoBrush);
+
+  choose(text, QStringLiteral("11")); // Auto affects only the requested brush.
+  QVERIFY(!editor->formatState().m_textColor.isValid());
+  QCOMPARE(editor->formatState().m_backgroundColor, QColor("#a8e6cf"));
+  choose(background, QStringLiteral("11"));
+  QVERIFY(!editor->formatState().m_backgroundColor.isValid());
+  editor->toggleInlineCode();
+  QTRY_VERIFY(!background->isEnabled());
+  QVERIFY(text->isEnabled());
+  choose(text, QStringLiteral("22"));
+  QVERIFY(editor->formatState().m_inlineCode);
+  QCOMPARE(editor->formatState().m_textColor, QColor("#e74c3c"));
+
+  edit->moveCursor(QTextCursor::End);
+  QTRY_VERIFY(background->isEnabled());
+  choose(background, QStringLiteral("45")); // Mint for subsequent typing.
+  QTest::keyClicks(edit, QStringLiteral("!"));
+  QCOMPARE(edit->textCursor().charFormat().background().color(), QColor("#a8e6cf"));
+  edit->undo();
+  QCOMPARE(edit->toPlainText(), QStringLiteral("one two"));
 }
 
 void TestRichTextViewWindow::testKeystrokesAndFormattingMarkWindowModified() {

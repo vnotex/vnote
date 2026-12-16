@@ -28,6 +28,7 @@
 
 #include <stdexcept>
 
+#include <m3/qt/editor.h>
 #include <vtextedit/textblockdata.h>
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
@@ -292,6 +293,45 @@ void RichTextViewWindow::setupToolBar() {
     m_editor->setBackgroundColor(st.m_backgroundColor.isValid() ? QColor() : QColor(255, 243, 160));
   });
 
+  auto addColorAction = [this, toolBar](const QString &p_label, const QString &p_icon,
+                                        bool p_background) {
+    auto *action =
+        toolBar->addAction(ViewWindowToolBarHelper2::generateIcon(getServices(), p_icon), p_label);
+    action->setProperty("iconName", p_icon);
+    action->setMenu(m3::qt::createColorMenu(
+        toolBar, p_background ? tr("Clear background color") : tr("Clear text color"),
+        [this, p_background]() {
+          m_colorMenuEpoch = m_operationEpoch;
+          const auto format = m_editor->getTextEdit()->currentCharFormat();
+          const auto brush = p_background ? format.background() : format.foreground();
+          return brush.style() == Qt::NoBrush ? QColor() : brush.color();
+        },
+        [this, p_background](const QColor &p_color) {
+          if (m_colorMenuEpoch != m_operationEpoch || !canFormatText() ||
+              (p_background && m_editor->formatState().m_inlineCode)) {
+            return;
+          }
+          const QPointer<RichTextEditor> editor(m_editor);
+          if (p_background) {
+            editor->setBackgroundColor(p_color);
+          } else {
+            editor->setTextColor(p_color);
+          }
+          if (editor && editor->window()->isActiveWindow()) {
+            editor->getTextEdit()->setFocus();
+          }
+        }));
+    if (auto *button = qobject_cast<QToolButton *>(toolBar->widgetForAction(action))) {
+      button->setPopupMode(QToolButton::InstantPopup);
+      button->setProperty(PropertyDefs::c_toolButtonWithoutMenuIndicator, true);
+    }
+    return action;
+  };
+  m_textColorAction =
+      addColorAction(tr("Text Color"), QStringLiteral("text_color_editor.svg"), false);
+  m_backgroundColorAction =
+      addColorAction(tr("Background Color"), QStringLiteral("fill_color_editor.svg"), true);
+
   toolBar->addSeparator();
 
   m_unorderedListAction = addFmt(ViewWindowToolBarHelper2::TypeUnorderedList, true,
@@ -515,12 +555,16 @@ void RichTextViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId)
   rebindResourceLoader();
 }
 
+bool RichTextViewWindow::canFormatText() const {
+  return m_sourceAvailable && m_editor && !m_editor->isReadOnly() && getBuffer().isValid() &&
+         !getBuffer().isReadOnly();
+}
+
 void RichTextViewWindow::syncToolBarState() {
   if (!m_editor) {
     return;
   }
-  const bool editable = m_sourceAvailable && !m_editor->isReadOnly() && getBuffer().isValid() &&
-                        !getBuffer().isReadOnly();
+  const bool editable = canFormatText();
   const auto st = m_editor->formatState();
 
   auto setAction = [editable](QAction *p_act, bool p_checked = false) {
@@ -551,6 +595,12 @@ void RichTextViewWindow::syncToolBarState() {
     m_markAction->setEnabled(markEnabled);
     m_markAction->setChecked(markEnabled && st.m_backgroundColor.isValid());
   }
+  if (m_textColorAction) {
+    m_textColorAction->setEnabled(editable);
+  }
+  if (m_backgroundColorAction) {
+    m_backgroundColorAction->setEnabled(editable && !st.m_inlineCode);
+  }
   const bool isTask = st.m_taskList || st.m_checkedTaskList;
   setAction(m_unorderedListAction, !isTask && st.m_listStyle == QTextListFormat::ListDisc);
   setAction(m_orderedListAction, !isTask && st.m_listStyle == QTextListFormat::ListDecimal);
@@ -566,8 +616,7 @@ void RichTextViewWindow::syncToolBarState() {
 }
 
 bool RichTextViewWindow::canMutateForEpoch(quint64 p_epoch) const {
-  return m_operationEpoch == p_epoch && m_sourceAvailable && m_editor && !m_editor->isReadOnly() &&
-         getBuffer().isValid() && !getBuffer().isReadOnly() && !getBuffer().isEncrypted();
+  return m_operationEpoch == p_epoch && canFormatText() && !getBuffer().isEncrypted();
 }
 
 RichTextViewWindowController::InsertionIdentity

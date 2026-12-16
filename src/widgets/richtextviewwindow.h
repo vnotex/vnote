@@ -144,6 +144,7 @@ private:
   void connectEditorSignals();
   void updateEditorFromConfig();
   void rebindResourceLoader();
+  bool canFormatText() const;
   void syncToolBarState();
   void handleTypeLink();
   void handleTypeImage();
@@ -206,6 +207,9 @@ private:
   QAction *m_underlineAction = nullptr;
   QAction *m_strikeAction = nullptr;
   QAction *m_markAction = nullptr;
+  QAction *m_textColorAction = nullptr;
+  QAction *m_backgroundColorAction = nullptr;
+  quint64 m_colorMenuEpoch = 0;
   QAction *m_unorderedListAction = nullptr;
   QAction *m_orderedListAction = nullptr;
   QAction *m_taskListAction = nullptr;
