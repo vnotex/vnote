@@ -38,7 +38,7 @@ bool matchesView(const TodoItem &p_item, const TodoList &p_list, TodoViewKind p_
   return false;
 }
 
-bool matchesFilters(const TodoItem &p_item, const TodoList &p_list, bool p_groupMatches,
+bool matchesFilters(const TodoItem &p_item, bool p_ownerMatches,
                     const TodoProjection &p_projection) {
   const auto &fields = p_item.m_fields;
   if (p_projection.m_dueDate.isValid() && fields.m_due != p_projection.m_dueDate) {
@@ -50,8 +50,7 @@ bool matchesFilters(const TodoItem &p_item, const TodoList &p_list, bool p_group
   }
 
   const auto &search = p_projection.m_search;
-  if (search.isEmpty() || p_groupMatches || p_list.m_title.contains(search, Qt::CaseInsensitive) ||
-      fields.m_title.contains(search, Qt::CaseInsensitive) ||
+  if (search.isEmpty() || p_ownerMatches || fields.m_title.contains(search, Qt::CaseInsensitive) ||
       fields.m_note.contains(search, Qt::CaseInsensitive)) {
     return true;
   }
@@ -81,11 +80,6 @@ QString groupTitle(const TodoGroup &p_group) {
                                                           : p_group.m_title;
 }
 
-QString listTitle(const TodoList &p_list) {
-  return QStringView(p_list.m_title).trimmed().isEmpty() ? TodoListModel::tr("Untitled list")
-                                                         : p_list.m_title;
-}
-
 QString itemTitle(const TodoItem &p_item) {
   return QStringView(p_item.m_fields.m_title).trimmed().isEmpty()
              ? TodoTaskModel::tr("Untitled task")
@@ -101,6 +95,19 @@ bool readBoolean(const QVariant &p_value, bool *p_result) {
 }
 
 } // namespace
+
+bool TodoProjection::matchesListTitle(const TodoList &p_list, bool p_isDefault) const {
+  return !m_search.isEmpty() &&
+         (p_list.m_title.contains(m_search, Qt::CaseInsensitive) ||
+          (p_isDefault && TodoListModel::tr("Tasks").contains(m_search, Qt::CaseInsensitive)));
+}
+
+QString TodoListModel::displayTitle(const TodoList &p_list, bool p_isDefault) {
+  if (p_isDefault) {
+    return tr("Tasks");
+  }
+  return QStringView(p_list.m_title).trimmed().isEmpty() ? tr("Untitled list") : p_list.m_title;
+}
 
 TodoListModel::TodoListModel(ServiceLocator &p_services, QObject *p_parent)
     : QAbstractListModel(p_parent) {
@@ -178,7 +185,7 @@ QVariant TodoListModel::data(const QModelIndex &p_index, int p_role) const {
   QString title;
   switch (row.m_view) {
   case TodoViewKind::List:
-    title = listTitle(*list);
+    title = displayTitle(*list, false);
     break;
   case TodoViewKind::MyDay:
     title = tr("My Day");
@@ -275,8 +282,9 @@ void TodoListModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
           ++m_rows[groupRow].m_listCount;
         }
         Row row{TodoViewKind::List, listIndex, p_groupIndex, 0, expanded};
+        const bool ownerMatches = groupMatches || p_projection.matchesListTitle(list, isDefault);
         for (const auto &item : list.m_items) {
-          if (item.m_fields.m_checked || !matchesFilters(item, list, groupMatches, p_projection)) {
+          if (item.m_fields.m_checked || !matchesFilters(item, ownerMatches, p_projection)) {
             continue;
           }
           ++row.m_incompleteCount;
@@ -657,7 +665,7 @@ QVariant TodoTaskModel::data(const QModelIndex &p_index, int p_role) const {
   case SourceListIdRole:
     return list.m_key;
   case SourceListNameRole:
-    return listTitle(list);
+    return TodoListModel::displayTitle(list, row.m_list == m_defaultListIndex);
   case SourceGroupIdRole:
     return m_document.m_groups.at(list.m_groupIndex).m_key;
   case SourceGroupNameRole:
@@ -669,7 +677,8 @@ QVariant TodoTaskModel::data(const QModelIndex &p_index, int p_role) const {
     if (!group.m_isDefault) {
       parts.append(tr("Group: %1").arg(groupTitle(group)));
     }
-    parts.append(tr("List: %1").arg(listTitle(list)));
+    parts.append(
+        tr("List: %1").arg(TodoListModel::displayTitle(list, row.m_list == m_defaultListIndex)));
     if (fields.m_important) {
       parts.append(tr("Important"));
     }
@@ -809,6 +818,7 @@ void TodoTaskModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
   m_projection = p_projection;
   m_editable = p_editable && m_document.isValid();
   const auto *defaultList = m_document.defaultTaskList();
+  m_defaultListIndex = defaultList ? int(defaultList - m_document.m_lists.constData()) : -1;
   m_reorderingListKey.clear();
   if (m_editable && m_projection.m_sort == TodoSortOrder::Manual && !hasFilters(m_projection)) {
     const auto *list = m_projection.m_view == TodoViewKind::Tasks ? defaultList
@@ -892,11 +902,13 @@ void TodoTaskModel::setSnapshot(const TodoDocument &p_document, const TodoProjec
       const bool groupMatches =
           !group.m_isDefault && !m_projection.m_search.isEmpty() &&
           groupTitle(group).contains(m_projection.m_search, Qt::CaseInsensitive);
+      const bool ownerMatches =
+          groupMatches || m_projection.matchesListTitle(list, &list == defaultList);
       for (int itemIndex = 0; itemIndex < list.m_items.size(); ++itemIndex) {
         const auto &item = list.m_items.at(itemIndex);
         if ((!filtered && !matchesView(item, list, m_projection.m_view, m_projection.m_listKey,
                                        m_projection.m_today, defaultList)) ||
-            !matchesFilters(item, list, groupMatches, m_projection)) {
+            !matchesFilters(item, ownerMatches, m_projection)) {
           continue;
         }
         if (item.m_fields.m_checked) {

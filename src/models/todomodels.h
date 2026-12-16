@@ -31,6 +31,8 @@ struct TodoProjection {
   bool m_reportLast7DaysExpanded = true;
   // Optional exact due-date filter; an invalid date leaves due dates unrestricted.
   QDate m_dueDate;
+
+  bool matchesListTitle(const TodoList &p_list, bool p_isDefault) const;
 };
 
 // Smart views, then custom groups and children, then always-expanded Default-owned root lists.
@@ -54,6 +56,8 @@ public:
   };
 
   explicit TodoListModel(ServiceLocator &p_services, QObject *p_parent = nullptr);
+
+  static QString displayTitle(const TodoList &p_list, bool p_isDefault);
 
   QModelIndex index(int p_row, int p_column = 0,
                     const QModelIndex &p_parent = QModelIndex()) const override;
@@ -222,6 +226,7 @@ private:
   quint64 m_dragSnapshot = 0;
   int m_activeCount = 0;
   int m_completedCount = 0;
+  int m_defaultListIndex = -1;
   int m_revision = -1;
   bool m_editable = false;
   QString m_reorderingListKey;

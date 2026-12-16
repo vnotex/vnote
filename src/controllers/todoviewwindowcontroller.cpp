@@ -225,10 +225,6 @@ QString taskBlock(const TodoTaskFields &p_fields, const QString &p_id) {
   }
   return block;
 }
-QString exportListTitle(const TodoList &p_list) {
-  return p_list.m_title.trimmed().isEmpty() ? TodoViewWindowController::tr("Untitled list")
-                                            : p_list.m_title;
-}
 
 QString exportItemTitle(const TodoItem &p_item) {
   return p_item.m_fields.m_title.trimmed().isEmpty() ? TodoViewWindowController::tr("Untitled task")
@@ -329,7 +325,7 @@ bool exportMatchesView(const TodoItem &p_item, const TodoList &p_list, TodoViewK
   return false;
 }
 
-bool exportMatchesFilters(const TodoItem &p_item, const TodoList &p_list, bool p_groupMatches,
+bool exportMatchesFilters(const TodoItem &p_item, bool p_ownerMatches,
                           const TodoProjection &p_projection) {
   const auto &fields = p_item.m_fields;
   if (p_projection.m_dueDate.isValid() && fields.m_due != p_projection.m_dueDate) {
@@ -340,8 +336,7 @@ bool exportMatchesFilters(const TodoItem &p_item, const TodoList &p_list, bool p
     return false;
   }
   const auto &search = p_projection.m_search;
-  if (search.isEmpty() || p_groupMatches || p_list.m_title.contains(search, Qt::CaseInsensitive) ||
-      fields.m_title.contains(search, Qt::CaseInsensitive) ||
+  if (search.isEmpty() || p_ownerMatches || fields.m_title.contains(search, Qt::CaseInsensitive) ||
       fields.m_note.contains(search, Qt::CaseInsensitive)) {
     return true;
   }
@@ -974,7 +969,7 @@ void TodoViewWindowController::setReportSectionExpanded(TodoTaskModel::ReportSec
 QString TodoViewWindowController::exportViewTitle(const QString &p_listKey) const {
   if (!p_listKey.isEmpty()) {
     if (const auto *list = m_snapshot.findList(p_listKey)) {
-      return exportListTitle(*list);
+      return TodoListModel::displayTitle(*list, list == m_snapshot.defaultTaskList());
     }
     return tr("Untitled list");
   }
@@ -986,7 +981,7 @@ QString TodoViewWindowController::exportViewTitle(const QString &p_listKey) cons
   switch (m_projection.m_view) {
   case TodoViewKind::List:
     if (const auto *list = m_snapshot.findList(m_projection.m_listKey)) {
-      return exportListTitle(*list);
+      return TodoListModel::displayTitle(*list, list == m_snapshot.defaultTaskList());
     }
     return tr("Untitled list");
   case TodoViewKind::MyDay:
@@ -1128,15 +1123,16 @@ QString TodoViewWindowController::exportCurrentView(const QString &p_listKey,
     const QString groupTitleText = group.m_isDefault                   ? QString()
                                    : group.m_title.trimmed().isEmpty() ? tr("Untitled group")
                                                                        : group.m_title;
-    const bool groupMatches = !explicitList && !group.m_isDefault &&
-                              !m_projection.m_search.isEmpty() &&
-                              groupTitleText.contains(m_projection.m_search, Qt::CaseInsensitive);
+    const bool ownerMatches =
+        !explicitList && ((!group.m_isDefault && !m_projection.m_search.isEmpty() &&
+                           groupTitleText.contains(m_projection.m_search, Qt::CaseInsensitive)) ||
+                          m_projection.matchesListTitle(list, &list == defaultList));
     for (const auto &item : list.m_items) {
       if (!explicitList) {
         if ((!filtered &&
              !exportMatchesView(item, list, m_projection.m_view, m_projection.m_listKey,
                                 m_projection.m_today, defaultList)) ||
-            !exportMatchesFilters(item, list, groupMatches, m_projection)) {
+            !exportMatchesFilters(item, ownerMatches, m_projection)) {
           continue;
         }
       }
@@ -1866,7 +1862,7 @@ void TodoViewWindowController::insertTaskBlock(Change &p_change, const TodoList 
     position = p_before ? p_before->m_range.m_start : p_list->m_taskInsertion;
   } else {
     ensureDefaultGroup(p_change, &position);
-    const auto heading = listBlock(tr("Tasks"), newId(), true);
+    const auto heading = listBlock(QStringLiteral("Tasks"), newId(), true);
     if (heading.isNull()) {
       p_block = QString();
     } else {

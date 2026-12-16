@@ -1940,9 +1940,10 @@ if(WIN32)
 endif()
 target_compile_definitions(test_todoviewwindow PRIVATE
   VNOTE_SRC_DIR="${CMAKE_SOURCE_DIR}/src"
+  VNOTE_TRANSLATIONS_DIR="${CMAKE_BINARY_DIR}/src/translations"
   VNOTE_TEST_EXTRA_RCC="${_markdown_job_resource_dir}/vnote_extra.rcc"
 )
-add_dependencies(test_todoviewwindow VX_EXTRA_RESOURCE)
+add_dependencies(test_todoviewwindow VX_EXTRA_RESOURCE lrelease)
 set_tests_properties(test_todoviewwindow PROPERTIES TIMEOUT 900)
 set_property(TEST test_todoviewwindow PROPERTY ENVIRONMENT
   "QT_QPA_PLATFORM=${_markdown_window_platform}"

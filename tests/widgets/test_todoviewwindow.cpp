@@ -68,6 +68,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTranslator>
 #include <QWheelEvent>
 #include <QWindow>
 
@@ -862,6 +863,7 @@ private slots:
   void externalDispatchPrecedence();
   void newNoteDialogCreatesTodo();
   void emptyAndAllTasksQuickAdd();
+  void defaultTasksAcrossLanguages();
   void dedicatedTasksSidebar();
   void userNamedTasksDoesNotBecomeDefault();
   void smartQuickAdd_data();
@@ -1547,6 +1549,49 @@ void TestTodoViewWindow::emptyAndAllTasksQuickAdd() {
   QVERIFY(controller->getDocument().defaultTaskList());
   QCOMPARE(lists->rowForKey(controller->getDocument().defaultTaskList()->m_key),
            lists->rowForView(TodoViewKind::Tasks));
+}
+
+void TestTodoViewWindow::defaultTasksAcrossLanguages() {
+  QTranslator translator;
+  QVERIFY(translator.load(QStringLiteral(VNOTE_TRANSLATIONS_DIR "/vnote_zh_CN.qm")));
+  QVERIFY(QCoreApplication::installTranslator(&translator));
+  auto cleanup = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+  const auto translated = QStringLiteral("任务");
+  createArea();
+  const auto name = QStringLiteral("languages.todo");
+  QVERIFY(openNote(name, {}).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::Tasks));
+  QVERIFY(quickAdd(window, QStringLiteral("First")));
+  auto *controller = window->getController();
+  const auto *list = controller->getDocument().defaultTaskList();
+  QVERIFY(list);
+  const auto key = list->m_key;
+  QCOMPARE(list->m_title, QStringLiteral("Tasks"));
+  auto *heading = control<QLabel>(window, "todoViewTitle");
+  QVERIFY(heading);
+  QCOMPARE(heading->text(), translated);
+  QCOMPARE(controller->getTaskModel()->index(0).data(TodoTaskModel::SourceListNameRole).toString(),
+           translated);
+  QCOMPARE(controller->exportViewTitle(key), translated);
+  controller->setSearch(translated);
+  QCOMPARE(taskTitles(window), QStringList{QStringLiteral("First")});
+  QVERIFY(controller->exportCurrentViewAsPlainText().contains(QStringLiteral("First")));
+  controller->setSearch({});
+  QVERIFY(window->save());
+  QVERIFY(readBytes(absolute(name)).contains("## Tasks"));
+
+  QVERIFY(QCoreApplication::removeTranslator(&translator));
+  cleanup.dismiss();
+  QVERIFY(window->reload());
+  QVERIFY(selectView(window, TodoViewKind::Tasks));
+  QCOMPARE(heading->text(), QStringLiteral("Tasks"));
+  QVERIFY(quickAdd(window, QStringLiteral("Second")));
+  const auto &document = controller->getDocument();
+  QCOMPARE(document.m_lists.size(), 1);
+  QVERIFY(document.defaultTaskList());
+  QCOMPARE(document.defaultTaskList()->m_key, key);
+  QCOMPARE(taskTitles(window), QStringList({QStringLiteral("First"), QStringLiteral("Second")}));
 }
 
 void TestTodoViewWindow::dedicatedTasksSidebar() {
@@ -8072,6 +8117,7 @@ void TestTodoViewWindow::stickerNotebookResolution() {
     const auto document = TodoDocument::parse(QString::fromUtf8(bytes));
     QVERIFY(document.isValid());
     QCOMPARE(document.m_lists.size(), 1);
+    QCOMPARE(document.defaultTaskList(), &document.m_lists.first());
     QCOMPARE(document.m_lists.first().m_title, QStringLiteral("Tasks"));
   }
   controller.refresh();

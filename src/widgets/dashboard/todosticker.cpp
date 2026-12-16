@@ -355,8 +355,9 @@ void TodoSticker::updateState() {
     if (dueDate.isValid()) {
       ++titleCounts[dueDateLabel];
     }
+    const auto *defaultList = document.defaultTaskList();
     for (const auto &list : document.m_lists) {
-      ++titleCounts[list.m_title];
+      ++titleCounts[TodoListModel::displayTitle(list, &list == defaultList)];
     }
     int row = 0;
     const auto appendEntry = [&](const QString &p_label, TodoViewKind p_view,
@@ -384,9 +385,9 @@ void TodoSticker::updateState() {
       appendEntry(dueDateLabel, TodoViewKind::All);
     }
     for (const auto &list : document.m_lists) {
-      QString label = list.m_title.isEmpty() ? tr("Untitled list") : list.m_title;
+      QString label = TodoListModel::displayTitle(list, &list == defaultList);
       const auto *group = document.groupForList(list);
-      if (group && (!group->m_isDefault || titleCounts.value(list.m_title) > 1)) {
+      if (group && (!group->m_isDefault || titleCounts.value(label) > 1)) {
         const QString groupTitle =
             group->m_isDefault ? tr("Default")
                                : (group->m_title.isEmpty() ? tr("Untitled group") : group->m_title);
