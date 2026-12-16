@@ -5,6 +5,8 @@
 #include <QHash>
 #include <m3/qt/editor.h>
 
+#include <optional>
+
 #include "viewwindow2.h"
 
 class QActionGroup;
@@ -37,6 +39,8 @@ public:
   QWidget *getToolsPanel() override;
   void setMode(ViewWindowMode p_mode) override;
   void applyFileOpenSettings(const FileOpenSettings &p_settings) override;
+  QJsonObject capturePersistentViewStates() const override;
+  void restorePersistentViewStates(const QJsonObject &p_states) override;
   void handleNodeRetargeted(const NodeIdentifier &p_newNodeId) override;
   bool isOutlineSourceEditBusy() const override;
   void setOutlineSourceEditHandler(m3::qt::SourceEditHandler p_handler,
@@ -66,10 +70,6 @@ protected slots:
   void handleFindAndReplaceWidgetOpened() override;
 
 protected:
-  bool eventFilter(QObject *p_obj, QEvent *p_event) override;
-  void showEvent(QShowEvent *p_event) override;
-  void resizeEvent(QResizeEvent *p_event) override;
-  void changeEvent(QEvent *p_event) override;
   void paintEvent(QPaintEvent *p_event) override;
   void releaseBufferResources() override;
   void bindBufferResources() override;
@@ -107,6 +107,7 @@ private:
   void findText(const QString &p_text, FindOptions p_options, bool p_incremental);
   void finalizeBufferNoteLinks();
   bool isLastWindowForBuffer() const;
+  void cancelPendingCameraRestore();
   void clearPendingAnchor();
   void schedulePendingAnchor();
   void applyPendingAnchor();
@@ -130,8 +131,14 @@ private:
   QString m_lastEditorError;
   quint64 m_generation = 0;
   quint64 m_outlineGeneration = 0;
-  QString m_pendingAnchor;
-  quint64 m_pendingAnchorGeneration = 0;
+
+  struct PendingAnchor {
+    QString nodeId;
+    // Only a saved position has a center. Explicit anchors reveal and focus instead.
+    std::optional<QPointF> center;
+    quint64 generation;
+  };
+  std::optional<PendingAnchor> m_pendingAnchor;
   bool m_pendingAnchorScheduled = false;
   bool m_propagateEditorToBuffer = true;
   bool m_contentLoaded = false;

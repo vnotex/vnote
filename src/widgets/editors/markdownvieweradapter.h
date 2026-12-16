@@ -101,6 +101,8 @@ public:
 
   int getTopLineNumber() const;
 
+  void restorePersistentLine(int p_lineNumber);
+
   const QVector<MarkdownViewerAdapter::Heading> &getHeadings() const;
   int getCurrentHeadingIndex() const;
 
@@ -149,8 +151,8 @@ public slots:
 
   void setImageViewState(quint64 p_id, bool p_opened);
 
-  // The line number at the top.
-  void setTopLineNumber(int p_lineNumber);
+  // Scroll events can outlive a document on a reused page.
+  void setTopLineNumber(int p_lineNumber, const QString &p_generation);
 
   // Set the headings.
   void setHeadings(const QJsonArray &p_headings, bool p_hasSectionNumber);
@@ -202,6 +204,8 @@ signals:
 
   // Current editor line number is updated.
   void editLineNumberUpdated(int p_lineNumber);
+
+  void persistentLineRequested(const QString &p_generation, int p_lineNumber);
 
   void anchorScrollRequested(const QString &p_anchor);
 

@@ -155,6 +155,16 @@ class PdfViewerCore extends VXCore {
         // outline and comment bridges, so both are recorded unconditionally.
         this.viewerApp = null;
         this.viewerAdapter = null;
+        // The file URL carries a fresh token on every navigation, even when
+        // the WebChannel object and PDF file are both reused.
+        const file = window.location && new URLSearchParams(window.location.search).get('file');
+        this.viewerToken = file ? file.slice(file.lastIndexOf('/') + 1) : '';
+        this.initializedDocument = null;
+        this.loadedPagesDocument = null;
+        this.viewerViewport = null;
+        this.viewerInteracted = false;
+        this.applyingReplay = false;
+        this.replayComplete = false;
         // The single normalized object pushed upward. C++ re-validates every
         // field (it crosses the QWebChannel and is therefore untrusted there),
         // so this is a convenience shape, not a trust boundary.
@@ -275,6 +285,7 @@ class PdfViewerCore extends VXCore {
             return;
         }
 
+        this.viewerInteracted = true;
         var app = window.PDFViewerApplication;
         if (p_focus !== false) {
             return app.pdfLinkService.goToDestination(dest);
@@ -408,6 +419,7 @@ class PdfViewerCore extends VXCore {
 
     setViewerAdapter(p_adapter) {
         this.viewerAdapter = p_adapter;
+        p_adapter.viewerReplayRequested.connect(state => this.replayViewerState(state));
         // Publish whatever is already known: the adapter may arrive long after
         // 'documentloaded', and no event fires again for that document.
         this.pushViewerState();
@@ -416,10 +428,13 @@ class PdfViewerCore extends VXCore {
     // Push the CURRENT normalized state. One call per accepted event, so a
     // caller can assert "one event -> one push".
     pushViewerState() {
-        if (!this.viewerAdapter) {
+        if (!this.viewerAdapter || this.applyingReplay) {
             return false;
         }
         this.viewerAdapter.setViewerState({
+            documentToken: this.viewerToken,
+            viewport: this.viewerViewport,
+            replayComplete: this.replayComplete,
             page: this.viewerState.page,
             pageCount: this.viewerState.pageCount,
             scale: this.viewerState.scale,
@@ -430,6 +445,9 @@ class PdfViewerCore extends VXCore {
             cursorTool: this.viewerState.cursorTool,
             sidebarOpen: this.viewerState.sidebarOpen
         });
+        if (this.viewerViewport) {
+            this.replayComplete = false;
+        }
         return true;
     }
 
@@ -473,6 +491,71 @@ class PdfViewerCore extends VXCore {
         }
     }
 
+    // documentloaded is the byte download, not layout readiness. documentinit
+    // installs pdf.js's own initial view; pagesloaded supplies the page sizes.
+    // Either can arrive first. Only a real visible area after both can be saved.
+    viewportReady() {
+        const doc = this.viewerApp && this.viewerApp.pdfDocument;
+        return doc && doc === this.initializedDocument && doc === this.loadedPagesDocument;
+    }
+
+    // Measure the first visible page, not necessarily the toolbar's current
+    // (most visible) page. Using its rotated CSS box avoids PDF point rounding
+    // at high magnification and makes the offset independent of fit zoom.
+    viewportBox(p_page) {
+        const viewer = this.viewerApp.pdfViewer;
+        const view = viewer.getPageView(p_page - 1);
+        const container = viewer.container;
+        if (!view || !view.div.clientWidth || !view.div.clientHeight ||
+            !container.clientWidth || !container.clientHeight) {
+            return null;
+        }
+        const outer = container.getBoundingClientRect();
+        const page = view.div.getBoundingClientRect();
+        return {
+            x: outer.left + container.clientLeft - page.left - view.div.clientLeft,
+            y: outer.top + container.clientTop - page.top - view.div.clientTop,
+            width: view.div.clientWidth,
+            height: view.div.clientHeight
+        };
+    }
+
+    replayViewerState(p_state) {
+        if (!this.viewportReady() || p_state.documentToken !== this.viewerToken) {
+            return;
+        }
+        const viewer = this.viewerApp.pdfViewer;
+        // No queued frame or promise: navigation cannot interleave the layout
+        // changes. Suppress their intermediate pushes, then acknowledge even
+        // a cancelled replay so native capture resumes at the user's location.
+        this.applyingReplay = true;
+        try {
+            if (!this.viewerInteracted) {
+                const page = Math.max(1, Math.min(this.viewerApp.pagesCount, p_state.page));
+                viewer.pagesRotation = p_state.rotation;
+                viewer.scrollMode = p_state.scrollMode;
+                viewer.spreadMode = p_state.spreadMode;
+                if (p_state.cursorTool !== undefined) {
+                    this.setCursorTool(p_state.cursorTool);
+                }
+                // A fit preset depends on the target page size. Changing the
+                // scale can itself scroll back to the previous location.
+                viewer.currentPageNumber = page;
+                viewer.currentScaleValue = p_state.zoom;
+                viewer.currentPageNumber = page;
+                const box = this.viewportBox(page);
+                if (box) {
+                    viewer.container.scrollLeft += p_state.offsetX * box.width - box.x;
+                    viewer.container.scrollTop += p_state.offsetY * box.height - box.y;
+                }
+            }
+        } finally {
+            this.applyingReplay = false;
+            this.replayComplete = true;
+            viewer.update();
+        }
+    }
+
     attachViewerBridge(p_app) {
         var self = this;
         this.viewerApp = p_app;
@@ -481,9 +564,55 @@ class PdfViewerCore extends VXCore {
             return false;
         }
 
+        const interact = () => { this.viewerInteracted = true; };
+        for (const event of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
+            document.addEventListener(event, interact, {capture: true, passive: true, once: true});
+        }
+        const updateWhenReady = () => {
+            if (this.viewportReady()) {
+                p_app.pdfViewer.update();
+            }
+        };
+        p_app.eventBus.on('documentinit', () => {
+            this.initializedDocument = p_app.pdfDocument;
+            updateWhenReady();
+        });
+        p_app.eventBus.on('pagesloaded', () => {
+            this.loadedPagesDocument = p_app.pdfDocument;
+            updateWhenReady();
+        });
+        const resetViewport = () => {
+            this.initializedDocument = this.loadedPagesDocument = null;
+            this.viewerViewport = null;
+            this.viewerState.pageCount = 0;
+            if (this.viewerAdapter) {
+                this.viewerAdapter.setViewerState({documentToken: this.viewerToken, unloaded: true});
+            }
+        };
+        p_app.eventBus.on('pagesdestroy', resetViewport);
+        p_app.eventBus.on('documenterror', resetViewport);
+        p_app.eventBus.on('updateviewarea', event => {
+            if (!this.viewportReady() || !event || !event.location || this.applyingReplay) {
+                return;
+            }
+            const page = event.location.pageNumber;
+            const box = this.viewportBox(page);
+            if (!box) {
+                return;
+            }
+            this.viewerViewport = {
+                page: page,
+                offsetX: Math.max(0, Math.min(1, box.x / box.width)),
+                offsetY: Math.max(0, Math.min(1, box.y / box.height))
+            };
+            this.syncViewerStateFromApp();
+            this.pushViewerState();
+        });
+
         p_app.eventBus.on('pagechanging', function(p_evt) {
             if (p_evt && typeof p_evt.pageNumber === 'number') {
                 self.viewerState.page = p_evt.pageNumber;
+                self.viewerViewport = null;
             }
             self.pushViewerState();
         });
@@ -588,6 +717,7 @@ class PdfViewerCore extends VXCore {
             // side too, and the two caps are independent by design.
             page = Math.min(Math.max(page, 1), count > 0 ? count : 1);
         }
+        this.viewerInteracted = true;
         return this.viewerDispatch('pagenumberchanged', { value: String(page) });
     }
 
@@ -609,12 +739,19 @@ class PdfViewerCore extends VXCore {
                 return false;
             }
         }
+        this.viewerInteracted = true;
         return this.viewerDispatch('scalechanged', { value: p_value });
     }
 
-    zoomIn() { return this.viewerDispatch('zoomin', {}); }
+    zoomIn() {
+        this.viewerInteracted = true;
+        return this.viewerDispatch('zoomin', {});
+    }
 
-    zoomOut() { return this.viewerDispatch('zoomout', {}); }
+    zoomOut() {
+        this.viewerInteracted = true;
+        return this.viewerDispatch('zoomout', {});
+    }
 
     setRotation(p_deg) {
         var deg = Number(p_deg);
@@ -629,6 +766,7 @@ class PdfViewerCore extends VXCore {
         if (!app || !app.pdfViewer) {
             return false;
         }
+        this.viewerInteracted = true;
         app.pdfViewer.pagesRotation = deg;
         return true;
     }
@@ -648,6 +786,7 @@ class PdfViewerCore extends VXCore {
         if (!isFinite(mode) || mode < 0 || mode > 3 || Math.round(mode) !== mode) {
             return false;
         }
+        this.viewerInteracted = true;
         return this.viewerDispatch('switchscrollmode', { mode: mode });
     }
 
@@ -656,6 +795,7 @@ class PdfViewerCore extends VXCore {
         if (!isFinite(mode) || mode < 0 || mode > 2 || Math.round(mode) !== mode) {
             return false;
         }
+        this.viewerInteracted = true;
         return this.viewerDispatch('switchspreadmode', { mode: mode });
     }
 
@@ -753,6 +893,7 @@ class PdfViewerCore extends VXCore {
             return this.clearFind();
         }
 
+        this.viewerInteracted = true;
         var signature = PdfViewerCore.findSignature(texts, options);
         var again = (signature === this.findSignature);
         this.findQuery = texts;
@@ -2642,6 +2783,7 @@ class PdfViewerCore extends VXCore {
             if (typeof page === 'number' && page >= 0) {
                 // pdf.js page numbers are 1-based; anchors are 0-based. Works
                 // for every anchor type that carries a page, not just quads.
+                this.viewerInteracted = true;
                 app.pdfViewer.currentPageNumber = page + 1;
             }
             this.setSelectedComment(p_id);

@@ -30,6 +30,7 @@
 #include <core/iviewwindowcontent.h>
 #include <core/logging.h>
 #include <core/servicelocator.h>
+#include <core/services/activityservice.h>
 #include <core/services/buffer2.h>
 #include <core/services/bufferservice.h>
 #include <core/services/hookmanager.h>
@@ -51,6 +52,33 @@
 using namespace vnotex;
 
 namespace {
+bool canRememberPosition(const ViewWindow2 *p_window) {
+  const auto &buffer = p_window->getBuffer();
+  return !p_window->isContentProtected() && !p_window->isOutlineMindMapPreview() &&
+         !buffer.nodeId().isVirtual() && buffer.isValid() && buffer.isFileBacked();
+}
+
+QJsonObject versionedStates(const QJsonObject &p_states) {
+  QJsonObject result;
+  for (auto it = p_states.begin(); it != p_states.end(); ++it) {
+    result.insert(it.key(), QJsonObject{{QLatin1String(vxcore::kJsonKeyVersion), 1},
+                                        {QLatin1String(vxcore::kJsonKeyState), it.value()}});
+  }
+  return result;
+}
+
+QJsonObject supportedStates(const QJsonObject &p_records) {
+  QJsonObject states;
+  for (auto it = p_records.begin(); it != p_records.end(); ++it) {
+    const auto record = it.value().toObject();
+    const auto state = record.value(QLatin1String(vxcore::kJsonKeyState)).toObject();
+    if (record.value(QLatin1String(vxcore::kJsonKeyVersion)).toInt() == 1 && !state.isEmpty()) {
+      states.insert(it.key(), state);
+    }
+  }
+  return states;
+}
+
 // Session tabs retain visible metadata only until explicit authentication.
 class LockedNoteView final : public ViewWindow2 {
   Q_DECLARE_TR_FUNCTIONS(LockedNoteView)
@@ -99,6 +127,43 @@ private:
 };
 } // namespace
 
+// Native editors and WebEngine both deliver input to descendants, not the view itself.
+// One filter per area also covers dynamically created children and detached windows.
+class ViewArea2::PositionFilter final : public QObject {
+public:
+  explicit PositionFilter(ViewArea2 *p_area) : QObject(p_area) { qApp->installEventFilter(this); }
+
+  bool eventFilter(QObject *p_object, QEvent *p_event) override {
+    switch (p_event->type()) {
+    case QEvent::Show:
+      if (auto *view = qobject_cast<ViewWindow2 *>(p_object); view && view->m_restoreOnShow) {
+        view->m_restoreOnShow = false;
+        if (view->m_persistentRestoreAllowed) {
+          const QPointer<ViewWindow2> guard(view);
+          view->restorePersistentViewStates(view->m_viewStates);
+          return guard.isNull();
+        }
+      }
+      break;
+    case QEvent::Wheel:
+    case QEvent::MouseButtonPress:
+    case QEvent::TouchBegin:
+    case QEvent::KeyPress:
+    case QEvent::Shortcut:
+      for (auto *obj = p_object; obj; obj = obj->parent()) {
+        if (auto *view = qobject_cast<ViewWindow2 *>(obj)) {
+          view->m_persistentRestoreAllowed = false;
+          break;
+        }
+      }
+      break;
+    default:
+      break;
+    }
+    return false;
+  }
+};
+
 ViewArea2::ViewArea2(ServiceLocator &p_services, QWidget *p_parent)
     : QWidget(p_parent),
       NavigationMode(NavigationMode::Type::DoubleKeys, this, p_services.get<ThemeService>()),
@@ -120,6 +185,16 @@ ViewArea2::ViewArea2(ServiceLocator &p_services, QWidget *p_parent)
   outerLayout->addWidget(m_contentsWidget);
 
   setupController();
+  new PositionFilter(this);
+  if (auto *activity = m_services.get<ActivityService>()) {
+    connect(activity, &ActivityService::aboutToFlush, this, [this]() {
+      for (auto *view : std::as_const(m_windows)) {
+        if (view->m_lastActiveForBuffer && view->isVisible()) {
+          captureViewStates(view, true);
+        }
+      }
+    });
+  }
   setupShortcuts();
 }
 
@@ -842,6 +917,99 @@ void ViewArea2::loadLayoutFromSession(const QJsonObject &p_layout) {
   }
 }
 
+void ViewArea2::activatePositionOwner(ViewWindow2 *p_window) {
+  if (p_window->m_lastActiveForBuffer || !canRememberPosition(p_window)) {
+    return;
+  }
+  const auto *owner = owningSplitForWindow(p_window->getViewWindowId());
+  if (!owner || owner->isPreview()) {
+    return;
+  }
+  // A background split closed later must not overwrite the last active tab's snapshot.
+  const auto bufferId = p_window->getBuffer().id();
+  for (auto *view : std::as_const(m_windows)) {
+    if (view->m_lastActiveForBuffer && view->getBuffer().id() == bufferId) {
+      // The other split may be leaving a different surface of the same file.
+      captureViewStates(view, true);
+      view->m_lastActiveForBuffer = false;
+      break;
+    }
+  }
+  p_window->m_lastActiveForBuffer = true;
+}
+
+bool ViewArea2::captureViewStates(ViewWindow2 *p_window, bool p_onlyChanges) {
+  if (!canRememberPosition(p_window) || p_window->m_restoreOnShow) {
+    return false;
+  }
+  const auto *split = owningSplitForWindow(p_window->getViewWindowId());
+  if (split && split->isPreview()) {
+    return false;
+  }
+  const auto current = p_window->capturePersistentViewStates();
+  if (current.isEmpty()) {
+    return false;
+  }
+  bool changed = false;
+  for (auto it = current.begin(); it != current.end(); ++it) {
+    if (p_window->m_viewStates.value(it.key()) != it.value()) {
+      p_window->m_viewStates.insert(it.key(), it.value());
+      changed = true;
+    }
+  }
+  if (!p_window->m_lastActiveForBuffer || (p_onlyChanges && !changed)) {
+    return false;
+  }
+  auto *activity = m_services.get<ActivityService>();
+  return activity && activity->setViewStates(p_window->getNodeId(), versionedStates(current));
+}
+
+void ViewArea2::restoreViewStates(ViewWindow2 *p_window, const FileOpenSettings &p_settings) {
+  if (p_settings.m_newFile || p_settings.hasNavigationTarget() || !canRememberPosition(p_window)) {
+    return;
+  }
+  const auto *split = owningSplitForWindow(p_window->getViewWindowId());
+  if (!split || split->isPreview()) {
+    return;
+  }
+  auto states = supportedStates(p_settings.m_workspaceViewStates);
+  if (states.isEmpty()) {
+    if (auto *activity = m_services.get<ActivityService>()) {
+      states = supportedStates(activity->getViewStates(p_window->getNodeId()));
+    }
+  }
+  if (states.isEmpty()) {
+    return;
+  }
+  p_window->m_viewStates = states;
+  p_window->m_persistentRestoreAllowed = true;
+  // Hidden tabs have no meaningful scrollbar range until their first layout.
+  p_window->m_restoreOnShow = !p_window->isVisible();
+  if (!p_window->m_restoreOnShow) {
+    p_window->restorePersistentViewStates(states);
+  }
+}
+
+void ViewArea2::saveWindowMetadata(const QString &p_workspaceId, ViewWindow2 *p_window) {
+  auto *workspaces = m_services.get<WorkspaceCoreService>();
+  const auto bufferId = p_window->getBuffer().id();
+  auto metadata = workspaces->getBufferMetadata(p_workspaceId, bufferId);
+  metadata[QStringLiteral("mode")] =
+      p_window->getMode() == ViewWindowMode::Edit ? QStringLiteral("Edit") : QStringLiteral("Read");
+  metadata[QLatin1String(vxcore::kJsonKeyReadOnly)] = p_window->getBuffer().isReadOnly();
+  metadata[QStringLiteral("pinned")] = p_window->isPinned();
+  metadata.remove(QStringLiteral("cursorPosition"));
+  metadata.remove(QStringLiteral("scrollPosition"));
+  metadata.remove(QStringLiteral("viewStates"));
+  if (canRememberPosition(p_window)) {
+    captureViewStates(p_window);
+    if (!p_window->m_viewStates.isEmpty()) {
+      metadata[QStringLiteral("viewStates")] = versionedStates(p_window->m_viewStates);
+    }
+  }
+  workspaces->setBufferMetadata(p_workspaceId, bufferId, metadata);
+}
+
 void ViewArea2::saveSession() {
   qCDebug(lcWorkspace) << "ViewArea2::saveSession: syncing buffer order and persisting session";
 
@@ -873,17 +1041,7 @@ void ViewArea2::saveSession() {
           continue;
         }
         bufferIds.append(bufferId);
-
-        // Persist per-buffer metadata (mode, positions, read-only state).
-        QJsonObject bufMeta;
-        ViewWindowMode mode = win->getMode();
-        bufMeta[QStringLiteral("mode")] =
-            (mode == ViewWindowMode::Edit) ? QStringLiteral("Edit") : QStringLiteral("Read");
-        bufMeta[QStringLiteral("cursorPosition")] = win->getCursorPosition();
-        bufMeta[QStringLiteral("scrollPosition")] = win->getScrollPosition();
-        bufMeta[QLatin1String(vxcore::kJsonKeyReadOnly)] = win->getBuffer().isReadOnly();
-        bufMeta[QStringLiteral("pinned")] = win->isPinned();
-        wsSvc->setBufferMetadata(it.key(), bufferId, bufMeta);
+        saveWindowMetadata(it.key(), win);
       }
       wsSvc->setBufferOrder(it.key(), bufferIds);
 
@@ -1390,6 +1548,19 @@ void ViewArea2::registerViewWindow(ID p_windowId, ViewWindow2 *p_window) {
   m_windows[p_windowId] = p_window;
   p_window->setViewWindowId(p_windowId);
   wireGraphSignals(p_window);
+  connect(p_window, &ViewWindow2::focused, this, [this](ViewWindow2 *p_view) {
+    if (m_controller->shouldPropagateToCore() && windowForId(p_view->getViewWindowId()) == p_view) {
+      activatePositionOwner(p_view);
+    }
+  });
+  connect(p_window, &ViewWindow2::persistentViewStateRequested, this, [this, p_window]() {
+    if (!p_window->m_bufferReplacementInProgress &&
+        windowForId(p_window->getViewWindowId()) == p_window) {
+      captureViewStates(p_window);
+      p_window->m_persistentRestoreAllowed = false;
+      p_window->m_restoreOnShow = false;
+    }
+  });
   connect(p_window, &QObject::destroyed, this, [this, p_windowId](QObject *p_object) {
     // Hidden owners may delete directly; an old view must not erase its replacement.
     const auto entry = m_windows.constFind(p_windowId);
@@ -1486,6 +1657,9 @@ void ViewArea2::wireSplitSignals(ViewSplit2 *p_split) {
     QString bufferId;
     if (w) {
       bufferId = w->getBuffer().id();
+      if (m_controller->shouldPropagateToCore() && w == getCurrentViewWindow()) {
+        activatePositionOwner(w);
+      }
     }
     qCDebug(lcWorkspace) << "ViewArea2: split currentViewWindowChanged, win:" << w
                          << "bufferId:" << bufferId;
@@ -1893,6 +2067,9 @@ void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
 
   // Apply file open settings (scroll to line, search highlight).
   win->applyFileOpenSettings(p_settings);
+  if (win && windowForId(id) == win && win->getBuffer().id() == p_buffer.id()) {
+    restoreViewStates(win, p_settings);
+  }
   perf.checkpoint("open_settings_done");
 
   // The Home dashboard is a placeholder for an empty view area: once a real
@@ -1924,7 +2101,10 @@ bool ViewArea2::replaceViewWindowBuffer(ID p_windowId, const Buffer2 &p_buffer,
   if (!owner) {
     return false;
   }
-  const ClosedTabRecord record{window->getNodeId(), window->getMode(), window->getCursorPosition()};
+  const bool remembered = captureViewStates(window);
+  const ClosedTabRecord record{
+      window->getNodeId(), window->getMode(),
+      remembered || window->isContentProtected() ? -1 : window->getCursorPosition()};
   clearNavigation();
   // Preserve internal mode/action updates, but do not publish split focus/current
   // changes while the controller still owns both workspace memberships.
@@ -1940,6 +2120,13 @@ bool ViewArea2::replaceViewWindowBuffer(ID p_windowId, const Buffer2 &p_buffer,
   }
   if (p_closedTab) {
     *p_closedTab = record;
+  }
+  if (p_settings.m_focus) {
+    activatePositionOwner(window);
+  }
+  restoreViewStates(window, p_settings);
+  if (!window) {
+    return false;
   }
   const auto generation = window->getBufferGeneration();
   QTimer::singleShot(0, this, [window, generation]() {
@@ -1981,6 +2168,10 @@ void ViewArea2::openWidgetContent(IViewWindowContent *p_content, const Buffer2 &
 
 void ViewArea2::applyFileOpenSettings(ID p_windowId, const FileOpenSettings &p_settings) {
   QPointer<ViewWindow2> win(windowForId(p_windowId));
+  if (win && (p_settings.hasNavigationTarget() || p_settings.m_forceMode)) {
+    win->m_persistentRestoreAllowed = false;
+    win->m_restoreOnShow = false;
+  }
   if (win && p_settings.m_forceMode) {
     // Keep each viewer's supported modes and existing save/discard flow authoritative.
     win->setMode(p_settings.m_mode);
@@ -2110,6 +2301,7 @@ bool ViewArea2::closeViewWindow(ID p_windowId, bool p_force) {
     return false;
   }
 
+  const bool remembered = m_controller->shouldPropagateToCore() && captureViewStates(win);
   if (!win->aboutToClose(p_force)) {
     return false;
   }
@@ -2178,7 +2370,9 @@ bool ViewArea2::closeViewWindow(ID p_windowId, bool p_force) {
   ClosedTabRecord closedTab;
   closedTab.nodeId = win->getNodeId();
   closedTab.mode = win->getMode();
-  closedTab.cursorPosition = win->getCursorPosition();
+  if (!remembered && !win->isContentProtected()) {
+    closedTab.cursorPosition = win->getCursorPosition();
+  }
 
   m_windows.remove(p_windowId);
   // Use deleteLater() instead of delete: closeViewWindow may be reached
@@ -2314,6 +2508,7 @@ bool ViewArea2::promotePreviewViewWindow(ID p_windowId, const QString &p_preview
   }
   // Ownership, not the callback result, decides: a hook may have closed a stale ID.
   if (!duplicateRemains) {
+    activatePositionOwner(incoming);
     return true;
   }
   {
@@ -2722,13 +2917,9 @@ QVector<QObject *> ViewArea2::takeViewWindowsFromSplit(const QString &p_workspac
       for (auto *win : split->getAllViewWindows()) {
         const QString bufferId = win->getBuffer().id();
         bufferIds.append(bufferId);
-        if (!bufferSvc || !bufferSvc->isVirtualBuffer(bufferId)) {
-          // Hidden workspaces are not visited by saveSession(). Preserve their
-          // existing view metadata while recording the shared buffer state.
-          auto metadata = wsSvc->getBufferMetadata(p_workspaceId, bufferId);
-          metadata[QLatin1String(vxcore::kJsonKeyReadOnly)] = win->getBuffer().isReadOnly();
-          metadata[QStringLiteral("pinned")] = win->isPinned();
-          wsSvc->setBufferMetadata(p_workspaceId, bufferId, metadata);
+        if (!win->getBuffer().isMemoryBacked() &&
+            (!bufferSvc || !bufferSvc->isVirtualBuffer(bufferId))) {
+          saveWindowMetadata(p_workspaceId, win);
         }
       }
       qCDebug(lcWorkspace) << "  Syncing buffer order before hide:" << bufferIds;
@@ -2842,6 +3033,7 @@ void ViewArea2::setCurrentBuffer(const QString &p_workspaceId, const QString &p_
           << "ViewArea2::setCurrentBuffer: after setCurrentViewWindow, currentWidget:"
           << split->currentWidget();
       if (p_focus) {
+        activatePositionOwner(win);
         if (detached || split->isPreview()) {
           auto *host = split->window();
           if (host->isMinimized()) {

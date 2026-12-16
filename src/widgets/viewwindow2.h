@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QFrame>
 #include <QIcon>
+#include <QJsonObject>
 #include <QPair>
 #include <QPixmap>
 #include <QPointer>
@@ -229,8 +230,10 @@ public:
     int m_scrollValue = -1;
     int m_scrollMax = -1;
     int m_topLineNumber = -1;
-    int m_cursorLine = -1;            // Block number, -1 = not captured.
-    int m_cursorPositionInBlock = -1; // UTF-16 offset in the block, NOT a visual column.
+    int m_cursorLine = -1;             // Block number, -1 = not captured.
+    int m_cursorPositionInBlock = -1;  // UTF-16 offset in the block, NOT a visual column.
+    bool m_proportionalScroll = false; // Reopen may have a different viewport; reload keeps pixels.
+    bool m_cursorVisible = false;
 
     bool hasScroll() const { return m_scrollValue >= 0 || m_topLineNumber >= 0; }
     bool hasCursor() const { return m_cursorLine >= 0; }
@@ -244,6 +247,11 @@ public:
   // Restore a previously captured caret + scroll position after a reload.
   // Default is a no-op; subclasses override to apply the policy.
   virtual void restorePositionState(const ViewPositionState &p_state);
+
+  // Persistent positions are keyed by surface, not by widget or tab. Views return only
+  // loaded surfaces; an absent surface must not reset an earlier position.
+  virtual QJsonObject capturePersistentViewStates() const { return {}; }
+  virtual void restorePersistentViewStates(const QJsonObject &) {}
 
   // Navigate a canonical source range without changing mode or editability.
   // True means applied or accepted for source/generation-guarded deferred navigation.
@@ -374,6 +382,9 @@ public slots:
   void reinterpretWithEncoding(const QString &p_codecName);
 
 signals:
+  // Capture the outgoing surface before changing mode or rebinding the buffer.
+  void persistentViewStateRequested();
+
   void graphRequested();
   void outlineMindMapRequested();
   void outlineMindMapNodeRequested(const QString &p_nodeId);
@@ -434,6 +445,9 @@ protected:
   virtual void releaseBufferResources() {}
   virtual void bindBufferResources() {}
   quint64 getBufferGeneration() const { return m_bufferGeneration; }
+  static QJsonObject encodePosition(const ViewPositionState &p_state);
+  static ViewPositionState decodePosition(const QJsonObject &p_state);
+  bool persistentRestoreAllowed() const { return m_persistentRestoreAllowed; }
 
   // Defined INLINE on purpose: several tests link a hand-written stub of
   // viewwindow2.cpp rather than compiling it, so an out-of-line default would
@@ -799,6 +813,10 @@ private:
   QString m_fileType;
   bool m_bufferReplacementInProgress = false;
   quint64 m_bufferGeneration = 0;
+  bool m_persistentRestoreAllowed = false;
+  bool m_restoreOnShow = false;
+  bool m_lastActiveForBuffer = false;
+  QJsonObject m_viewStates;
   // Installed only while this source owns a preview; normal close remains cancellable.
   std::function<bool()> m_closeLinkPreview;
   std::function<bool()> m_closeGeneratedPreviews;

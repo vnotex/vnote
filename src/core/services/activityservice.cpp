@@ -1,10 +1,12 @@
 #include "activityservice.h"
 
 #include <QGuiApplication>
+#include <QJsonDocument>
 #include <QTimer>
 
 #include "core/hookevents.h"
 #include "core/hooknames.h"
+#include "core/nodeidentifier.h"
 #include "core/services/hookmanager.h"
 
 #include <vxcore/vxcore.h>
@@ -37,10 +39,10 @@ ActivityService::ActivityService(VxCoreContextHandle p_context, HookManager *p_h
                                       p_event.filePath.toUtf8().constData());
         });
 
-    // Flush pending focus delta when the main window is closing.
+    // Run after ViewArea2 snapshots and closes the windows (priority 10).
     m_mainWindowBeforeCloseHookId = m_hookManager->addAction(
-        HookNames::MainWindowBeforeClose,
-        [this](HookContext &, const QVariantMap &) { flush(); });
+        HookNames::MainWindowBeforeClose, [this](HookContext &, const QVariantMap &) { flush(); },
+        90);
   }
 
   // Seed focus state from the current application state so time spent focused
@@ -92,6 +94,7 @@ void ActivityService::flushFocusDelta() {
   if (!m_context) {
     return;
   }
+  emit aboutToFlush();
   // Push the focused-time delta (accumulated in vxcore memory) ...
   if (m_focused && m_elapsed.isValid()) {
     // restart() returns ms since last start/restart and resets the baseline.
@@ -107,5 +110,26 @@ void ActivityService::flushFocusDelta() {
 }
 
 void ActivityService::flush() { flushFocusDelta(); }
+
+QJsonObject ActivityService::getViewStates(const NodeIdentifier &p_node) const {
+  char *json = nullptr;
+  if (!m_context ||
+      vxcore_activity_get_view_states(m_context, p_node.notebookId.toUtf8(),
+                                      p_node.relativePath.toUtf8(), &json) != VXCORE_OK ||
+      !json) {
+    return {};
+  }
+  const auto states =
+      QJsonDocument::fromJson(QByteArray::fromRawData(json, qstrlen(json))).object();
+  vxcore_string_free(json);
+  return states;
+}
+
+bool ActivityService::setViewStates(const NodeIdentifier &p_node, const QJsonObject &p_states) {
+  return m_context && !p_states.isEmpty() &&
+         vxcore_activity_set_view_states(
+             m_context, p_node.notebookId.toUtf8(), p_node.relativePath.toUtf8(),
+             QJsonDocument(p_states).toJson(QJsonDocument::Compact)) == VXCORE_OK;
+}
 
 } // namespace vnotex

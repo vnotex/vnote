@@ -9,6 +9,7 @@
 #include <QTextDocumentFragment>
 #include <QUuid>
 #include <algorithm>
+#include <iterator>
 #include <utility>
 
 #include <cmark.h>
@@ -26,6 +27,18 @@ using namespace vnotex;
 namespace {
 QString newId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 QString runtimeKey(const QString &p_id) { return QStringLiteral("id:") + p_id; }
+
+// Stable names, independent of sidebar order, translations and enum values.
+const struct {
+  TodoViewKind m_kind;
+  QString m_name;
+} c_persistentViews[] = {{TodoViewKind::List, QStringLiteral("list")},
+                         {TodoViewKind::MyDay, QStringLiteral("myDay")},
+                         {TodoViewKind::Important, QStringLiteral("important")},
+                         {TodoViewKind::Planned, QStringLiteral("planned")},
+                         {TodoViewKind::All, QStringLiteral("all")},
+                         {TodoViewKind::Tasks, QStringLiteral("tasks")},
+                         {TodoViewKind::Report, QStringLiteral("report")}};
 
 using TitleContext = vte::MarkdownText::Context;
 
@@ -813,6 +826,99 @@ bool TodoViewWindowController::revealTask(const QString &p_anchor) {
     setCompletedExpanded(true);
   }
   setSelectedItemKey(itemKey);
+  return true;
+}
+
+QJsonObject TodoViewWindowController::captureViewPosition() const {
+  if (!snapshotIsCurrent() || !m_snapshot.isValid()) {
+    return {};
+  }
+  QJsonObject position;
+  for (const auto &view : c_persistentViews) {
+    if (view.m_kind == m_projection.m_view) {
+      position.insert(QStringLiteral("view"), view.m_name);
+      break;
+    }
+  }
+  // Search results span all lists. Remember the underlying view, not a hit in another list.
+  const bool filtered = !m_projection.m_search.isEmpty() || !m_projection.m_tag.isEmpty();
+  const auto &key = filtered ? m_unfilteredSelection : m_selectedItemKey;
+  const auto *item = filtered ? nullptr : m_taskModel->itemAt(m_taskModel->rowForKey(key));
+  if (!item && !key.isEmpty()) {
+    // The details pane can retain a selection under a collapsed Completed header.
+    item = m_snapshot.findItem(key);
+  }
+  if (m_projection.m_view == TodoViewKind::List) {
+    const auto *list = m_snapshot.findList(m_projection.m_listKey);
+    if (!list) {
+      return {};
+    }
+    if (item && item->m_listKey != list->m_key) {
+      item = nullptr;
+    }
+    if (!list->m_id.isEmpty()) {
+      position.insert(QStringLiteral("listId"), list->m_id);
+    } else if (!item) {
+      // An owner without metadata is addressable only through a validated task anchor.
+      return {};
+    }
+  }
+  if (item) {
+    position.insert(QStringLiteral("taskAnchor"), TodoDocument::taskLinkAnchor(m_snapshot, *item));
+  }
+  return position;
+}
+
+bool TodoViewWindowController::restoreViewPosition(const QJsonObject &p_position) {
+  if (!snapshotIsCurrent() || !m_snapshot.isValid() || !m_projection.m_search.isEmpty() ||
+      !m_projection.m_tag.isEmpty() || m_projection.m_dueDate.isValid()) {
+    return false;
+  }
+  const auto name = p_position.value(QStringLiteral("view")).toString();
+  const auto view = std::find_if(std::begin(c_persistentViews), std::end(c_persistentViews),
+                                 [&name](const auto &p_view) { return p_view.m_name == name; });
+  if (view == std::end(c_persistentViews)) {
+    return false;
+  }
+
+  const auto anchor = p_position.value(QStringLiteral("taskAnchor")).toString();
+  const TodoList *owner = nullptr;
+  // findItemByAnchor also accepts bare source keys for live navigation, never for persistence.
+  const auto *item =
+      anchor.startsWith(QLatin1String("id:")) ||
+              (anchor.startsWith(QLatin1String("source:")) && anchor.count(QLatin1Char(':')) == 2)
+          ? m_snapshot.findItemByAnchor(anchor, &owner)
+          : nullptr;
+  QString listKey;
+  if (view->m_kind == TodoViewKind::List) {
+    const auto id = p_position.value(QStringLiteral("listId")).toString();
+    const auto *list = id.isEmpty() ? owner : m_snapshot.findList(runtimeKey(id));
+    if (!list) {
+      return false;
+    }
+    listKey = list->m_key;
+  }
+  // Model resets notify the editor synchronously; don't carry snapshot pointers across them.
+  const QString itemKey = item ? item->m_key : QString();
+  const bool revealCompleted =
+      item && item->m_fields.m_checked &&
+      exportMatchesView(*item, *owner, view->m_kind, listKey, m_projection.m_today,
+                        m_snapshot.defaultTaskList());
+  setView(view->m_kind, listKey);
+  if (!itemKey.isEmpty()) {
+    if (view->m_kind == TodoViewKind::Report) {
+      const int section = m_taskModel->reportSectionForKey(itemKey);
+      if (section >= 0) {
+        setReportSectionExpanded(static_cast<TodoTaskModel::ReportSection>(section), true);
+      }
+    } else if (revealCompleted) {
+      setCompletedExpanded(true);
+    }
+    // A smart view may no longer include this task (e.g. My Day after midnight).
+    if (m_taskModel->rowForKey(itemKey) >= 0) {
+      setSelectedItemKey(itemKey);
+    }
+  }
   return true;
 }
 

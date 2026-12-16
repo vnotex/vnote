@@ -215,6 +215,12 @@ private:
   void registerViewWindow(ID p_windowId, ViewWindow2 *p_window);
   ViewWindow2 *windowForId(ID p_windowId) const;
 
+  class PositionFilter;
+  void activatePositionOwner(ViewWindow2 *p_window);
+  bool captureViewStates(ViewWindow2 *p_window, bool p_onlyChanges = false);
+  void restoreViewStates(ViewWindow2 *p_window, const FileOpenSettings &p_settings);
+  void saveWindowMetadata(const QString &p_workspaceId, ViewWindow2 *p_window);
+
   // Resolve the ViewSplit2 hosted by the DetachedWindow for p_workspaceId, or
   // nullptr if no detached window hosts that workspace.
   ViewSplit2 *detachedSplitForWorkspace(const QString &p_workspaceId) const;

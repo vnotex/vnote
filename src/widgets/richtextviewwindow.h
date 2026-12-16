@@ -63,6 +63,8 @@ public:
   ViewPositionState capturePositionState() const override;
 
   void restorePositionState(const ViewPositionState &p_state) override;
+  QJsonObject capturePersistentViewStates() const override;
+  void restorePersistentViewStates(const QJsonObject &p_states) override;
 
   void handleNodeRetargeted(const NodeIdentifier &p_newNodeId) override;
 

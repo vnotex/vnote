@@ -11,6 +11,7 @@
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QHideEvent>
+#include <QJsonObject>
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
@@ -764,6 +765,9 @@ TypstViewWindow::InsertionResult TypstViewWindow::insertFromMimeData(const QMime
 }
 
 bool TypstViewWindow::eventFilter(QObject *p_watched, QEvent *p_event) {
+  if (p_watched == m_typstEditor && p_event->type() == QEvent::Show) {
+    applyPendingPreviewPosition();
+  }
   if (m_editor && (p_watched == m_editor || p_watched == m_editor->getTextEdit()) &&
       (p_event->type() == QEvent::ReadOnlyChange || p_event->type() == QEvent::EnabledChange)) {
     updateOutlineReorderSupport();
@@ -1259,6 +1263,7 @@ TypstViewWindow::TypstViewWindow(ServiceLocator &p_services, const Buffer2 &p_bu
   // Apply the requested host mode after creating the native editor.
   setMode(p_initialMode);
   syncModeFromEditor();
+  m_binding = false;
 }
 
 TypstViewWindow::~TypstViewWindow() {
@@ -1578,6 +1583,7 @@ void TypstViewWindow::connectEditorSignals() {
   connect(source, &vte::VTextEdit::contentsChanged, this, [this] {
     const QPointer<TypstViewWindow> guard(this);
     ++m_outlineContentGeneration;
+    m_pendingPreview = {};
     m_pendingSourcePosition = {};
     clearPendingAnchor();
     if (!m_applyingOutlineSourceEdit)
@@ -1717,11 +1723,21 @@ void TypstViewWindow::connectEditorSignals() {
             }
             if (p_status == vte::VTypstEditor::CompileStatus::Error ||
                 p_status == vte::VTypstEditor::CompileStatus::Unavailable) {
+              m_pendingPreview = {};
               m_pendingSourcePosition = {};
               clearPendingAnchor();
             }
             reconcileOutlineSourceEdit(false);
           });
+  connect(m_typstEditor, &vte::VTypstEditor::visibleSurfacesAboutToChange, this, [this] {
+    if (!m_binding && m_sourceAvailable) {
+      const QPointer<TypstViewWindow> guard(this);
+      const auto generation = getBufferGeneration();
+      emit persistentViewStateRequested();
+      if (guard && generation == getBufferGeneration())
+        m_pendingPreview = {};
+    }
+  });
   connect(m_typstEditor, &vte::VTypstEditor::modeChanged, this,
           [this](vte::VTypstEditor::Mode) { syncModeFromEditor(); });
   connect(m_typstEditor, &vte::VTypstEditor::livePreviewEnabledChanged, this,
@@ -1745,6 +1761,8 @@ void TypstViewWindow::connectEditorSignals() {
           });
   connect(m_typstEditor, &vte::VTypstEditor::pdfNavigationChanged, this,
           &TypstViewWindow::updatePresentationActions);
+  connect(m_typstEditor, &vte::VTypstEditor::pdfNavigationChanged, this,
+          &TypstViewWindow::applyPendingPreviewPosition);
   connect(m_typstEditor, &vte::VTypstEditor::pdfZoomChanged, this,
           [this](qreal p_zoom, vte::VTypstEditor::PdfZoomMode p_mode) {
             using ZoomMode = vte::VTypstEditor::PdfZoomMode;
@@ -1770,6 +1788,7 @@ void TypstViewWindow::prepareBufferReplacement() {
 }
 
 void TypstViewWindow::releaseBufferResources() {
+  m_pendingPreview = {};
   m_pendingSourcePosition = {};
   clearPendingAnchor();
   const QPointer<TypstViewWindow> alive(this);
@@ -1793,6 +1812,7 @@ void TypstViewWindow::releaseBufferResources() {
 }
 
 void TypstViewWindow::bindBufferResources() {
+  m_binding = true;
   m_loadErrorBanner->hide();
   // syncEditorFromBuffer validates the new controller/project identity before reading
   // source or showing the retained widget. Failed loads leave it hidden and unsaveable.
@@ -1801,6 +1821,7 @@ void TypstViewWindow::bindBufferResources() {
 }
 
 void TypstViewWindow::syncEditorFromBuffer() {
+  m_pendingPreview = {};
   m_pendingSourcePosition = {};
   clearPendingAnchor();
   const QPointer<TypstViewWindow> insertionGuard(this);
@@ -1895,6 +1916,7 @@ void TypstViewWindow::applyProjectIdentity() {
 }
 
 void TypstViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
+  m_pendingPreview = {};
   const QPointer<TypstViewWindow> insertionGuard(this);
   invalidateOutlineSourceEdits();
   if (!insertionGuard)
@@ -1941,6 +1963,7 @@ bool TypstViewWindow::aboutToClose(bool p_force) {
   }
   const bool accepted = ViewWindow2::aboutToClose(p_force);
   if (accepted && guard && guard->getBufferGeneration() == generation && controller) {
+    m_pendingPreview = {};
     m_pendingSourcePosition = {};
     finalizeBufferImages();
     finalizeBufferNoteLinks();
@@ -2608,6 +2631,7 @@ bool TypstViewWindow::navigateToHeading(int p_index, bool p_focus) {
   if (!m_sourceAvailable || !isEnabled() || p_index < 0 || p_index >= m_outlineHeadings.size()) {
     return false;
   }
+  m_pendingPreview = {};
   // Both mode changes and opening another buffer can synchronously invalidate the outline.
   const auto target = m_outlineHeadings.at(p_index);
   if (m_typstEditor && m_typstEditor->mode() == vte::VTypstEditor::Mode::Read) {
@@ -2705,6 +2729,77 @@ ViewWindow2::ViewPositionState TypstViewWindow::capturePositionState() const {
 void TypstViewWindow::restorePositionState(const ViewPositionState &p_state) {
   if (m_editor) {
     applyEditorPositionState(m_editor->getTextEdit(), p_state);
+  }
+}
+
+QJsonObject TypstViewWindow::capturePersistentViewStates() const {
+  if (!m_sourceAvailable || !m_typstEditor) {
+    return {};
+  }
+  QJsonObject states;
+  if (m_mode == ViewWindowMode::Edit) {
+    states.insert(QStringLiteral("typst.edit"), encodePosition(capturePositionState()));
+  }
+  if (m_pendingPreview.position.m_page < 0 || !persistentRestoreAllowed()) {
+    const auto preview = m_typstEditor->pdfPosition();
+    if (preview.m_page >= 0) {
+      states.insert(QStringLiteral("typst.preview"),
+                    QJsonObject{{QStringLiteral("page"), preview.m_page},
+                                {QStringLiteral("x"), preview.m_center.x()},
+                                {QStringLiteral("y"), preview.m_center.y()}});
+    }
+  }
+  return states;
+}
+
+void TypstViewWindow::restorePersistentViewStates(const QJsonObject &p_states) {
+  m_pendingPreview = {};
+  if (!m_sourceAvailable || !m_typstEditor || !persistentRestoreAllowed()) {
+    return;
+  }
+  const auto generation = getBufferGeneration();
+  const auto source = decodePosition(p_states.value(QStringLiteral("typst.edit")).toObject());
+  if (source.hasCursor() || source.m_scrollValue >= 0) {
+    const QPointer<TypstViewWindow> guard(this);
+    restorePositionState(source);
+    if (!guard || generation != getBufferGeneration() || !m_sourceAvailable ||
+        !persistentRestoreAllowed()) {
+      return;
+    }
+    m_typstEditor->adoptSourcePosition();
+  }
+
+  const auto preview = p_states.value(QStringLiteral("typst.preview")).toObject();
+  const int page = preview.value(QStringLiteral("page")).toInt(-1);
+  const double x = preview.value(QStringLiteral("x")).toDouble(-1);
+  const double y = preview.value(QStringLiteral("y")).toDouble(-1);
+  if (page >= 0 && x >= 0 && x <= 1 && y >= 0 && y <= 1 &&
+      (m_mode == ViewWindowMode::Read || m_typstEditor->isLivePreviewEnabled())) {
+    m_pendingPreview = {{page, QPointF(x, y)},
+                        generation,
+                        m_typstEditor->compilationEpoch(),
+                        m_typstEditor->compilationGeneration()};
+    applyPendingPreviewPosition();
+  }
+}
+
+void TypstViewWindow::applyPendingPreviewPosition() {
+  if (m_pendingPreview.position.m_page < 0) {
+    return;
+  }
+  if (!m_sourceAvailable || !persistentRestoreAllowed() ||
+      m_pendingPreview.bufferGeneration != getBufferGeneration() ||
+      m_pendingPreview.epoch != m_typstEditor->compilationEpoch() ||
+      m_pendingPreview.generation != m_typstEditor->compilationGeneration()) {
+    m_pendingPreview = {};
+    return;
+  }
+  // Ready precedes PDF publication. A background tab may also wait for its
+  // first Show. Consume before scrolling, which can emit pdfNavigationChanged.
+  if (m_typstEditor->isVisible() && m_typstEditor->pdfPosition().m_page >= 0) {
+    const auto position = m_pendingPreview.position;
+    m_pendingPreview = {};
+    m_typstEditor->restorePdfPosition(position);
   }
 }
 
@@ -2951,6 +3046,7 @@ bool TypstViewWindow::navigateToSourcePosition(const SourcePosition &p_position)
   if (cursor.isNull()) {
     return false;
   }
+  m_pendingPreview = {};
   m_pendingSourcePosition = {};
   if (getMode() != ViewWindowMode::Read) {
     return applySourcePosition(m_editor->getTextEdit(), p_position);
@@ -3030,6 +3126,7 @@ void TypstViewWindow::requestAnchorNavigation(const QString &p_anchor, bool p_fo
   if (!m_sourceAvailable || !isEnabled() || p_anchor.isEmpty() || !m_typstEditor) {
     return;
   }
+  m_pendingPreview = {};
   clearPendingAnchor();
   if (isOutlinePublishedForCurrentCompile()) {
     navigateToAnchor(p_anchor, p_focus);
@@ -3065,6 +3162,10 @@ void TypstViewWindow::applyPendingAnchor() {
 void TypstViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
   const QPointer<TypstViewWindow> guard(this);
   const auto generation = getBufferGeneration();
+  const auto finishBinding = qScopeGuard([guard, generation] {
+    if (guard && guard->getBufferGeneration() == generation)
+      guard->m_binding = false;
+  });
   const auto isCurrent = [&guard, generation]() {
     return guard && guard->getBufferGeneration() == generation && guard->m_sourceAvailable;
   };
@@ -3082,6 +3183,7 @@ void TypstViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) 
   m_pendingSourcePosition = {};
   if (!p_settings.m_anchor.isEmpty() || p_settings.m_lineNumber >= 0 ||
       p_settings.m_cursorOffset >= 0 || p_settings.m_searchHighlight.m_isValid) {
+    m_pendingPreview = {};
     clearPendingAnchor();
   }
   if (p_settings.m_cursorOffset >= 0 || p_settings.m_searchHighlight.m_isValid) {

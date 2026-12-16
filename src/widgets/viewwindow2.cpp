@@ -294,6 +294,10 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     return false;
   }
 
+  m_persistentRestoreAllowed = false;
+  m_restoreOnShow = false;
+  m_lastActiveForBuffer = false;
+  m_viewStates = {};
   hideFindAndReplaceWidget();
   clearHighlights();
   if (m_findAndReplace) {
@@ -437,6 +441,41 @@ ViewWindow2::ViewPositionState ViewWindow2::capturePositionState() const { retur
 
 void ViewWindow2::restorePositionState(const ViewPositionState &p_state) { Q_UNUSED(p_state) }
 
+QJsonObject ViewWindow2::encodePosition(const ViewPositionState &p_state) {
+  QJsonObject state;
+  if (p_state.hasCursor()) {
+    state[QStringLiteral("cursorLine")] = p_state.m_cursorLine;
+    state[QStringLiteral("cursorOffset")] = p_state.m_cursorPositionInBlock;
+    state[QStringLiteral("cursorVisible")] = p_state.m_cursorVisible;
+  }
+  if (p_state.m_scrollValue >= 0) {
+    state[QStringLiteral("scrollValue")] = p_state.m_scrollValue;
+    state[QStringLiteral("scrollMax")] = p_state.m_scrollMax;
+  }
+  if (p_state.m_topLineNumber >= 0) {
+    state[QStringLiteral("topLine")] = p_state.m_topLineNumber;
+  }
+  return state;
+}
+
+ViewWindow2::ViewPositionState ViewWindow2::decodePosition(const QJsonObject &p_state) {
+  ViewPositionState state;
+  state.m_cursorLine = p_state.value(QStringLiteral("cursorLine")).toInt(-1);
+  state.m_cursorPositionInBlock = p_state.value(QStringLiteral("cursorOffset")).toInt(-1);
+  if (state.m_cursorPositionInBlock < 0) {
+    state.m_cursorLine = -1;
+  }
+  state.m_scrollValue = p_state.value(QStringLiteral("scrollValue")).toInt(-1);
+  state.m_scrollMax = p_state.value(QStringLiteral("scrollMax")).toInt(-1);
+  state.m_proportionalScroll = true;
+  state.m_cursorVisible = p_state.value(QStringLiteral("cursorVisible")).toBool();
+  if (state.m_scrollMax <= 0 || state.m_scrollValue > state.m_scrollMax) {
+    state.m_scrollValue = -1;
+  }
+  state.m_topLineNumber = p_state.value(QStringLiteral("topLine")).toInt(-1);
+  return state;
+}
+
 QTextCursor ViewWindow2::sourcePositionCursor(QTextDocument *p_document,
                                               const SourcePosition &p_position) {
   if (!p_document || !p_position.isValid()) {
@@ -495,6 +534,7 @@ ViewWindow2::ViewPositionState ViewWindow2::captureEditorPositionState(const QTe
   const auto cursor = captureTextCursorPosition(p_edit);
   s.m_cursorLine = cursor.m_line;
   s.m_cursorPositionInBlock = cursor.m_positionInBlock;
+  s.m_cursorVisible = p_edit->viewport()->rect().intersects(p_edit->cursorRect());
 
   if (auto *vbar = p_edit->verticalScrollBar()) {
     s.m_scrollValue = vbar->value();
@@ -515,9 +555,18 @@ void ViewWindow2::applyEditorPositionState(QTextEdit *p_edit, const ViewPosition
     return;
   }
   if (auto *vbar = p_edit->verticalScrollBar()) {
-    const int target = ScrollPreservationPolicy::computeRestoredScrollValue(
-        p_state.m_scrollValue, p_state.m_scrollMax, vbar->maximum());
+    const int target =
+        p_state.m_proportionalScroll && p_state.m_scrollMax > 0
+            ? qRound(qreal(p_state.m_scrollValue) * vbar->maximum() / p_state.m_scrollMax)
+            : ScrollPreservationPolicy::computeRestoredScrollValue(
+                  p_state.m_scrollValue, p_state.m_scrollMax, vbar->maximum());
     vbar->setValue(target);
+    // A changed window height or new line wrapping can put a formerly visible caret
+    // below the fold. Don't move a reader who intentionally scrolled away from it.
+    if (p_state.m_proportionalScroll && p_state.m_cursorVisible && p_state.hasCursor() &&
+        !p_edit->viewport()->rect().contains(p_edit->cursorRect())) {
+      p_edit->ensureCursorVisible();
+    }
   }
 }
 

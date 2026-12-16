@@ -1,6 +1,7 @@
 #ifndef FILEOPENSETTINGS_H
 #define FILEOPENSETTINGS_H
 
+#include <QJsonObject>
 #include <QStringList>
 #include <QVariantMap>
 
@@ -125,6 +126,14 @@ struct FileOpenSettings {
 
   // Search highlight context for in-page highlighting after open.
   SearchHighlightContext m_searchHighlight;
+
+  bool hasNavigationTarget() const {
+    return m_sourcePosition.isValid() || m_lineNumber >= 0 || m_cursorOffset >= 0 ||
+           !m_anchor.isEmpty() || m_searchHighlight.m_isValid;
+  }
+
+  // Internal workspace restore only. Never supplied by file-open hooks.
+  QJsonObject m_workspaceViewStates;
 
   // Serialize all fields into a flat QVariantMap suitable for hook arguments.
   QVariantMap toVariantMap() const {

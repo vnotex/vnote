@@ -5246,19 +5246,17 @@ void ViewAreaController::restoreSession(const QStringList &p_layoutWorkspaceIds)
       if (bufferId.isEmpty()) {
         continue;
       }
-      // Resolve saved view mode and cursor position from per-buffer metadata.
+      // Visible tabs in legacy sessions without mode metadata open in Read mode.
       ViewWindowMode mode = ViewWindowMode::Read;
-      int lineNumber = -1;
       QJsonObject bufMeta = bufferMetadata.value(bufferId).toObject();
       QString modeStr = bufMeta.value(QStringLiteral("mode")).toString();
       if (modeStr == QStringLiteral("Edit")) {
         mode = ViewWindowMode::Edit;
       }
-      lineNumber = bufMeta.value(QStringLiteral("cursorPosition")).toInt(-1);
       qCDebug(lcWorkspace) << "    Opening buffer" << bufferId
                            << (bufferId == currentBufferId ? "(current)" : "(non-current)")
-                           << "mode:" << modeStr << "cursor:" << lineNumber;
-      if (!openRestoredBuffer(bufferSvc, wsId, bufferId, false, mode, lineNumber) &&
+                           << "mode:" << modeStr;
+      if (!openRestoredBuffer(bufferSvc, wsId, bufferId, false, mode) &&
           bufferId == currentBufferId) {
         // No window exists for it; activating it would only warn.
         currentBufferId.clear();
@@ -5318,7 +5316,7 @@ void ViewAreaController::restoreSession(const QStringList &p_layoutWorkspaceIds)
 
 bool ViewAreaController::openRestoredBuffer(BufferService *p_bufferSvc,
                                             const QString &p_workspaceId, const QString &p_bufferId,
-                                            bool p_focus, ViewWindowMode p_mode, int p_lineNumber) {
+                                            bool p_focus, ViewWindowMode p_mode) {
   auto *wsSvc = m_services.get<WorkspaceCoreService>();
   const auto metadata = wsSvc ? wsSvc->getBufferMetadata(p_workspaceId, p_bufferId) : QJsonObject();
   const bool readOnly = metadata.value(QLatin1String(vxcore::kJsonKeyReadOnly)).toBool();
@@ -5343,7 +5341,6 @@ bool ViewAreaController::openRestoredBuffer(BufferService *p_bufferSvc,
     settings.m_alwaysNewWindow = true;
     settings.m_focus = p_focus;
     settings.m_mode = p_mode;
-    settings.m_lineNumber = p_lineNumber;
     if (m_view) {
       m_view->openBuffer(buf, QString(), p_workspaceId, settings);
       if (pinned) {
@@ -5392,13 +5389,19 @@ bool ViewAreaController::openRestoredBuffer(BufferService *p_bufferSvc,
   qCDebug(lcWorkspace) << "    Opening restored buffer: buffer:" << p_bufferId
                        << "path:" << buf.nodeId().relativePath << "type:" << fileType
                        << "workspace:" << p_workspaceId << "focus:" << p_focus
-                       << "mode:" << static_cast<int>(p_mode) << "lineNumber:" << p_lineNumber;
+                       << "mode:" << static_cast<int>(p_mode);
 
   FileOpenSettings settings;
   settings.m_alwaysNewWindow = true;
   settings.m_focus = p_focus;
   settings.m_mode = p_mode;
-  settings.m_lineNumber = p_lineNumber;
+  if (!buf.isEncrypted()) {
+    settings.m_workspaceViewStates = metadata.value(QStringLiteral("viewStates")).toObject();
+    if (settings.m_workspaceViewStates.isEmpty()) {
+      // Sessions written before versioned per-tab snapshots stored just the line.
+      settings.m_lineNumber = metadata.value(QStringLiteral("cursorPosition")).toInt(-1);
+    }
+  }
 
   if (m_view) {
     m_view->openBuffer(buf, fileType, p_workspaceId, settings);

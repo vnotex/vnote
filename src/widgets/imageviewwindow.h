@@ -1,10 +1,10 @@
 #ifndef IMAGEVIEWWINDOW_H
 #define IMAGEVIEWWINDOW_H
 
+#include "imageviewer.h"
 #include "viewwindow2.h"
 
 namespace vnotex {
-class ImageViewer;
 
 // Read-only, first-frame image viewer. The camera never modifies the buffer.
 class ImageViewWindow : public ViewWindow2 {
@@ -18,8 +18,11 @@ public:
   bool isSaveSupported() const override { return false; }
   bool supportsBufferReplacement() const override { return true; }
   void handleThemeChanged() override;
+  QJsonObject capturePersistentViewStates() const override;
+  void restorePersistentViewStates(const QJsonObject &p_states) override;
 
 protected:
+  void releaseBufferResources() override;
   void syncEditorFromBuffer() override;
   void setModified(bool p_modified) override;
   void scrollUp() override;
@@ -29,6 +32,8 @@ protected:
   bool isPrintSupported() const override { return false; }
 
 private:
+  void applyPendingCamera();
+  std::optional<ImageViewer::Camera> m_pendingCamera;
   ImageViewer *m_viewer = nullptr;
 };
 

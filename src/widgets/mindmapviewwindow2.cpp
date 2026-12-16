@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QGraphicsView>
+#include <QJsonObject>
 #include <QKeySequence>
 #include <QMenu>
 #include <QMessageBox>
@@ -187,18 +188,53 @@ void MindMapViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_setting
   if (p_settings.m_anchor.isEmpty()) {
     return;
   }
-  m_pendingAnchor = p_settings.m_anchor;
-  m_pendingAnchorGeneration = m_generation;
+  m_pendingAnchor = PendingAnchor{p_settings.m_anchor, std::nullopt, m_generation};
   schedulePendingAnchor();
 }
 
-void MindMapViewWindow2::clearPendingAnchor() {
-  m_pendingAnchor.clear();
-  m_pendingAnchorGeneration = 0;
+QJsonObject MindMapViewWindow2::capturePersistentViewStates() const {
+  if (!m_contentLoaded || isOutlineMindMapPreview() ||
+      (m_pendingAnchor && (!m_pendingAnchor->center || persistentRestoreAllowed()))) {
+    return {};
+  }
+  const auto center = m_editor->cameraCenter();
+  if (!center) {
+    return {};
+  }
+  const QJsonObject state{{QStringLiteral("centerX"), center->x()},
+                          {QStringLiteral("centerY"), center->y()},
+                          {QStringLiteral("nodeId"), m_editor->selectedNodeId()}};
+  return {{QStringLiteral("mindmap"), state}};
+}
+
+void MindMapViewWindow2::restorePersistentViewStates(const QJsonObject &p_states) {
+  if (!m_contentLoaded || isOutlineMindMapPreview() ||
+      (m_pendingAnchor && !m_pendingAnchor->center)) {
+    return;
+  }
+  const auto state = p_states.value(QStringLiteral("mindmap")).toObject();
+  const auto x = state.value(QStringLiteral("centerX"));
+  const auto y = state.value(QStringLiteral("centerY"));
+  const auto nodeId = state.value(QStringLiteral("nodeId"));
+  if (!x.isDouble() || !y.isDouble() || !qIsFinite(x.toDouble()) || !qIsFinite(y.toDouble()) ||
+      !nodeId.isString()) {
+    return;
+  }
+  m_pendingAnchor =
+      PendingAnchor{nodeId.toString(), QPointF(x.toDouble(), y.toDouble()), m_generation};
+  schedulePendingAnchor();
+}
+
+void MindMapViewWindow2::clearPendingAnchor() { m_pendingAnchor.reset(); }
+
+void MindMapViewWindow2::cancelPendingCameraRestore() {
+  if (m_pendingAnchor && m_pendingAnchor->center) {
+    clearPendingAnchor();
+  }
 }
 
 void MindMapViewWindow2::schedulePendingAnchor() {
-  if (m_pendingAnchor.isEmpty() || m_pendingAnchorScheduled) {
+  if (!m_pendingAnchor || m_pendingAnchorScheduled) {
     return;
   }
   m_pendingAnchorScheduled = true;
@@ -213,44 +249,44 @@ void MindMapViewWindow2::schedulePendingAnchor() {
 }
 
 void MindMapViewWindow2::applyPendingAnchor() {
-  if (m_pendingAnchor.isEmpty()) {
+  if (!m_pendingAnchor) {
     return;
   }
-  const auto generation = m_pendingAnchorGeneration;
+  const auto generation = m_pendingAnchor->generation;
   const auto *buffers = getServices().get<BufferService>();
   if (generation != m_generation || !m_contentLoaded || !getBuffer().isValid() || !buffers ||
-      buffers->isProtectedLocking()) {
+      buffers->isProtectedLocking() ||
+      (m_pendingAnchor->center && (!persistentRestoreAllowed() || m_editor->hasPendingEdit()))) {
     clearPendingAnchor();
     return;
   }
-  const auto canvasReady = [](const MindMapViewWindow2 *p_win) {
-    if (!p_win || !p_win->isVisible() || !p_win->isEnabled() || !p_win->m_editor ||
-        !p_win->m_editor->isVisible() || !p_win->m_editor->isEnabled()) {
-      return false;
-    }
-    auto *view = p_win->m_editor->findChild<QGraphicsView *>();
-    if (!view || !view->isVisible() || !view->isEnabled()) {
-      return false;
-    }
-    auto *viewport = view->viewport();
-    return viewport && viewport->isVisible() && viewport->isEnabled() && viewport->width() > 4 &&
-           viewport->height() > 4;
-  };
-  if (!canvasReady(this)) {
+  if (!m_editor->isCameraReady()) {
     return;
   }
   const QPointer<MindMapViewWindow2> guard(this);
-  const QString nodeId = m_pendingAnchor;
+  const auto anchor = std::move(*m_pendingAnchor);
   clearPendingAnchor();
-  // Finish the current camera policy on the laid-out viewport. This consumes
-  // pending initial fit/centering, so a late native callback cannot undo reveal.
+  if (anchor.center) {
+    // selectNode may scroll; pan last. Never reveal a folded or missing node.
+    if (anchor.nodeId.isEmpty()) {
+      m_editor->clearSelection();
+    } else if (m_editor->isNodeVisible(anchor.nodeId) &&
+               m_editor->selectedNodeId() != anchor.nodeId) {
+      m_editor->selectNode(anchor.nodeId);
+    }
+    if (guard && generation == m_generation && !m_pendingAnchor && persistentRestoreAllowed()) {
+      m_editor->setCameraCenter(*anchor.center);
+    }
+    return;
+  }
+  // Explicit navigation uses the current zoom policy on the laid-out viewport.
   applyZoom(zoomChoice());
   const auto *currentBuffers = guard ? guard->getServices().get<BufferService>() : nullptr;
   if (guard && generation == guard->m_generation && guard->m_contentLoaded &&
-      guard->getBuffer().isValid() && canvasReady(guard.data()) && currentBuffers &&
+      guard->getBuffer().isValid() && guard->m_editor->isCameraReady() && currentBuffers &&
       !currentBuffers->isProtectedLocking()) {
     // Programmatic selection never emits nodeClicked or navigates the source.
-    guard->m_editor->focusNode(nodeId);
+    guard->m_editor->focusNode(anchor.nodeId);
   }
 }
 
@@ -258,13 +294,6 @@ void MindMapViewWindow2::setupUI() {
   m_editor = new MindMapEditor(getServices(), getBuffer(), this);
   m_editor->setViewWindow(this);
   setCentralWidget(m_editor);
-  m_editor->installEventFilter(this);
-  if (auto *view = m_editor->findChild<QGraphicsView *>()) {
-    view->installEventFilter(this);
-    if (auto *viewport = view->viewport()) {
-      viewport->installEventFilter(this);
-    }
-  }
   connectEditorSignals();
   setupToolBar();
   // Find results and native diagnostics use the existing ViewWindow2 message surface.
@@ -279,6 +308,8 @@ void MindMapViewWindow2::setupUI() {
 }
 
 void MindMapViewWindow2::connectEditorSignals() {
+  connect(m_editor, &m3::qt::MindMapEditor::cameraReady, this,
+          &MindMapViewWindow2::schedulePendingAnchor);
   connect(m_editor, &MindMapEditor::headingNavigationRequested, this,
           &ViewWindow2::outlineMindMapNodeRequested);
   connect(m_editor, &m3::qt::MindMapEditor::nodePropertiesPanelAboutToChange, this,
@@ -335,6 +366,7 @@ void MindMapViewWindow2::connectEditorSignals() {
   });
   connect(m_editor, &m3::qt::MindMapEditor::documentChanged, this, [this]() {
     if (m_propagateEditorToBuffer && m_contentLoaded) {
+      cancelPendingCameraRestore();
       const QPointer<MindMapViewWindow2> guard(this);
       refreshOutline();
       if (guard && isOutlineMindMapPreview()) {
@@ -344,7 +376,10 @@ void MindMapViewWindow2::connectEditorSignals() {
     }
   });
   connect(m_editor, &m3::qt::MindMapEditor::selectionChanged, this,
-          [this](const QString &, const QString &) { updateCurrentHeading(); });
+          [this](const QString &, const QString &) {
+            cancelPendingCameraRestore();
+            updateCurrentHeading();
+          });
   connect(m_editor, &MindMapEditor::insertionAvailabilityChanged, this,
           &MindMapViewWindow2::syncInsertionActions);
   connect(m_editor, &m3::qt::MindMapEditor::backgroundContextMenuRequested, this,
@@ -929,43 +964,6 @@ void MindMapViewWindow2::handleThemeChanged() {
   }
 }
 
-bool MindMapViewWindow2::eventFilter(QObject *p_obj, QEvent *p_event) {
-  const bool handled = ViewWindow2::eventFilter(p_obj, p_event);
-  if (!m_pendingAnchor.isEmpty() && p_event) {
-    switch (p_event->type()) {
-    case QEvent::Show:
-    case QEvent::Resize:
-    case QEvent::EnabledChange:
-      schedulePendingAnchor();
-      break;
-    default:
-      break;
-    }
-  }
-  return handled;
-}
-
-void MindMapViewWindow2::showEvent(QShowEvent *p_event) {
-  ViewWindow2::showEvent(p_event);
-  if (!m_pendingAnchor.isEmpty()) {
-    schedulePendingAnchor();
-  }
-}
-
-void MindMapViewWindow2::resizeEvent(QResizeEvent *p_event) {
-  ViewWindow2::resizeEvent(p_event);
-  if (!m_pendingAnchor.isEmpty()) {
-    schedulePendingAnchor();
-  }
-}
-
-void MindMapViewWindow2::changeEvent(QEvent *p_event) {
-  ViewWindow2::changeEvent(p_event);
-  if (!m_pendingAnchor.isEmpty() && p_event && p_event->type() == QEvent::EnabledChange) {
-    schedulePendingAnchor();
-  }
-}
-
 void MindMapViewWindow2::paintEvent(QPaintEvent *p_event) {
   ViewWindow2::paintEvent(p_event);
   if (isViewFullScreen()) {
@@ -1041,6 +1039,7 @@ void MindMapViewWindow2::setupOutlineProvider() {
     if (!m_contentLoaded || p_index < 0 || p_index >= m_outlineNodeIds.size()) {
       return;
     }
+    cancelPendingCameraRestore();
     // Copy across revealNode(): committing a draft can synchronously rebuild the outline.
     const QString nodeId = m_outlineNodeIds.at(p_index);
     m_editor->revealNode(nodeId);
@@ -1202,6 +1201,7 @@ void MindMapViewWindow2::findText(const QString &p_text, FindOptions p_options,
   const auto generation = m_generation;
   m3::qt::FindResult result;
   if (m_contentLoaded) {
+    cancelPendingCameraRestore();
     result = m_editor->findText(p_text,
                                 p_options.testFlag(FindOption::CaseSensitive) ? Qt::CaseSensitive
                                                                               : Qt::CaseInsensitive,

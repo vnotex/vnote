@@ -5,6 +5,8 @@
 #include <QSizeF>
 #include <QWidget>
 
+#include <optional>
+
 class QAction;
 class QGraphicsPixmapItem;
 class QGraphicsView;
@@ -23,9 +25,17 @@ class ImageViewer : public QWidget {
 
 public:
   enum class Mode { Embedded, Overlay };
+  struct Camera {
+    QPointF center{0.5, 0.5}; // Normalized image coordinates.
+    qreal scale = 1.0;
+    bool fit = true;
+  };
   explicit ImageViewer(ServiceLocator &p_services, QWidget *p_parent = nullptr,
                        Mode p_mode = Mode::Embedded);
   void setImage(const QImage &p_image);
+  std::optional<Camera> getCamera() const;
+  // False until the viewport has completed its initial layout and fit.
+  bool restoreCamera(const Camera &p_camera);
   void zoom(bool p_zoomIn);
   void resetZoom();
   void scrollUp();
@@ -38,12 +48,14 @@ public:
 
 signals:
   void closeRequested();
+  void cameraReady();
 
 protected:
   bool eventFilter(QObject *p_obj, QEvent *p_event) override;
 
 private:
   qreal fitScale() const;
+  void setScale(qreal p_scale, const QPointF &p_center);
   void fitImage();
   void scheduleFit();
   void updateControls();

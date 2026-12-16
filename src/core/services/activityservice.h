@@ -2,6 +2,7 @@
 #define ACTIVITYSERVICE_H
 
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QObject>
 
 #include "core/noncopyable.h"
@@ -13,6 +14,7 @@ class QTimer;
 namespace vnotex {
 
 class HookManager;
+struct NodeIdentifier;
 
 // Qt-side activity tracker.
 //
@@ -26,7 +28,7 @@ class HookManager;
 // focus-lost / close flushes accumulated focused milliseconds, so a crash loses
 // at most one flush interval of active time.
 //
-// Main-thread only. All vxcore_activity_* calls are cheap single-row UPSERTs.
+// Main-thread only. View state is independent of the daily activity counters.
 class ActivityService : public QObject, private Noncopyable {
   Q_OBJECT
 
@@ -40,6 +42,12 @@ public:
   // Flush any pending focused-time delta into vxcore immediately. Safe to call
   // from aboutToQuit. Idempotent.
   void flush();
+  // Versioned per-surface snapshots. Writes merge only the supplied surfaces.
+  QJsonObject getViewStates(const NodeIdentifier &p_node) const;
+  bool setViewStates(const NodeIdentifier &p_node, const QJsonObject &p_states);
+
+signals:
+  void aboutToFlush();
 
 private:
   // Called when the application activation state changes.

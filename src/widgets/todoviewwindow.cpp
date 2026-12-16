@@ -21,6 +21,7 @@
 #include <QUrl>
 
 #include <stdexcept>
+#include <utility>
 
 #include <controllers/notelinkcontroller.h>
 #include <controllers/todoviewwindowcontroller.h>
@@ -49,10 +50,6 @@ QString normalizedSource(QString p_source) {
   vte::TextUtils::transformLineEnding(p_source, vte::LineEnding::CRLF, vte::LineEnding::LF);
   vte::TextUtils::transformLineEnding(p_source, vte::LineEnding::CR, vte::LineEnding::LF);
   return p_source;
-}
-
-QListView *taskView(TodoEditor *p_editor) {
-  return p_editor->findChild<QListView *>(QStringLiteral("todoTasks"));
 }
 } // namespace
 
@@ -110,11 +107,14 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
     }
   });
   connect(m_controller, &TodoViewWindowController::documentChanged, this, [this]() {
+    m_pendingTaskScroll = {};
     if (!m_loading) {
       updateDiagnostics();
       updateEditability();
     }
   });
+  connect(m_controller, &TodoViewWindowController::selectionChanged, this,
+          [this]() { m_pendingTaskScroll = {}; });
   connect(m_controller, &TodoViewWindowController::operationRejected, this,
           [this](const QString &p_message) { showMessage(p_message); });
   connect(m_controller, &TodoViewWindowController::tasksArchived, this,
@@ -450,6 +450,9 @@ void TodoViewWindow::setModified(bool p_modified) {
 
 void TodoViewWindow::setMode(ViewWindowMode p_mode) {
   const bool changed = m_mode != p_mode;
+  if (changed && !m_bindingBuffer && !m_loading) {
+    emit persistentViewStateRequested();
+  }
   m_mode = p_mode;
   m_controller->endCoalescing();
   updateEditability();
@@ -509,6 +512,7 @@ void TodoViewWindow::updateToday() {
 void TodoViewWindow::showEvent(QShowEvent *p_event) {
   ViewWindow2::showEvent(p_event);
   updateToday();
+  scheduleTaskScroll();
   m_dayTimer->start();
 }
 
@@ -608,16 +612,14 @@ int TodoViewWindow::getCursorPosition() const {
 }
 
 int TodoViewWindow::getScrollPosition() const {
-  const auto *tasks = taskView(m_todoEditor);
-  return tasks ? tasks->verticalScrollBar()->value() : -1;
+  return m_todoEditor->getTaskView()->verticalScrollBar()->value();
 }
 
 ViewWindow2::ViewPositionState TodoViewWindow::capturePositionState() const {
   ViewPositionState state;
-  if (const auto *tasks = taskView(m_todoEditor)) {
-    state.m_scrollValue = tasks->verticalScrollBar()->value();
-    state.m_scrollMax = tasks->verticalScrollBar()->maximum();
-  }
+  const auto *bar = m_todoEditor->getTaskView()->verticalScrollBar();
+  state.m_scrollValue = bar->value();
+  state.m_scrollMax = bar->maximum();
   state.m_cursorLine = getCursorPosition();
   state.m_cursorPositionInBlock = 0;
   return state;
@@ -628,14 +630,82 @@ void TodoViewWindow::restorePositionState(const ViewPositionState &p_state) {
     m_pendingAnchorApplied = false;
     return;
   }
-  if (auto *tasks = taskView(m_todoEditor); tasks && p_state.m_scrollValue >= 0) {
-    auto *bar = tasks->verticalScrollBar();
+  if (p_state.m_scrollValue >= 0) {
+    auto *bar = m_todoEditor->getTaskView()->verticalScrollBar();
     const int value =
         p_state.m_scrollMax > 0
             ? qRound(qreal(p_state.m_scrollValue) * bar->maximum() / p_state.m_scrollMax)
             : p_state.m_scrollValue;
     bar->setValue(value);
   }
+}
+
+QJsonObject TodoViewWindow::capturePersistentViewStates() const {
+  if (m_loading || m_waitingForSource || !reconcileBufferRevision()) {
+    return {};
+  }
+  auto position = m_controller->captureViewPosition();
+  if (position.isEmpty()) {
+    return {};
+  }
+  const auto &projection = m_controller->getProjection();
+  if (projection.m_search.isEmpty() && projection.m_tag.isEmpty() &&
+      !projection.m_dueDate.isValid()) {
+    // An unopened background tab still has its saved geometry, not a laid-out viewport.
+    const bool pending = m_pendingTaskScroll.hasScroll() && persistentRestoreAllowed();
+    const auto *bar = m_todoEditor->getTaskView()->verticalScrollBar();
+    position.insert(QStringLiteral("scrollValue"),
+                    pending ? m_pendingTaskScroll.m_scrollValue : bar->value());
+    position.insert(QStringLiteral("scrollMax"),
+                    pending ? m_pendingTaskScroll.m_scrollMax : bar->maximum());
+  }
+  return {{QStringLiteral("todo"), position}};
+}
+
+void TodoViewWindow::restorePersistentViewStates(const QJsonObject &p_states) {
+  const auto position = p_states.value(QStringLiteral("todo")).toObject();
+  if (position.isEmpty() || !m_pendingAnchor.isEmpty() || !m_buffers) {
+    return;
+  }
+  if (m_waitingForSource || !reconcileBufferRevision()) {
+    if (m_buffers->snapshotPublication(m_boundBufferId, m_snapshotWriterToken).live) {
+      m_pendingPersistentPosition = position;
+      requestSourceRefresh();
+    }
+    return;
+  }
+  applyPersistentPosition(position);
+}
+
+bool TodoViewWindow::applyPersistentPosition(const QJsonObject &p_position) {
+  if (!m_controller->restoreViewPosition(p_position)) {
+    return false;
+  }
+  const int value = p_position.value(QStringLiteral("scrollValue")).toInt(-1);
+  const int maximum = p_position.value(QStringLiteral("scrollMax")).toInt(-1);
+  if (value >= 0 && maximum > 0 && value <= maximum) {
+    m_pendingTaskScroll.m_scrollValue = value;
+    m_pendingTaskScroll.m_scrollMax = maximum;
+    scheduleTaskScroll();
+  }
+  return true;
+}
+
+void TodoViewWindow::scheduleTaskScroll() {
+  if (!isVisible() || !m_pendingTaskScroll.hasScroll()) {
+    return;
+  }
+  // QListView defers word-wrapped row layout after model resets and tab activation.
+  QTimer::singleShot(0, this, [this, generation = getBufferGeneration()]() {
+    if (generation != getBufferGeneration() || !isVisible() || !m_pendingTaskScroll.hasScroll()) {
+      return;
+    }
+    const auto scroll = std::exchange(m_pendingTaskScroll, {});
+    if (persistentRestoreAllowed() && reconcileBufferRevision()) {
+      m_todoEditor->getTaskView()->doItemsLayout();
+      restorePositionState(scroll);
+    }
+  });
 }
 
 bool TodoViewWindow::navigateToSourcePosition(const SourcePosition &p_position) {
@@ -812,6 +882,8 @@ void TodoViewWindow::bindBufferResources() {
 }
 
 void TodoViewWindow::clearPendingAnchor() {
+  m_pendingPersistentPosition = {};
+  m_pendingTaskScroll = {};
   m_pendingAnchor.clear();
   m_pendingAnchorBufferId.clear();
   m_pendingAnchorGeneration = 0;
@@ -819,6 +891,11 @@ void TodoViewWindow::clearPendingAnchor() {
 }
 
 bool TodoViewWindow::applyPendingAnchor() {
+  if (m_pendingAnchor.isEmpty() && !m_pendingPersistentPosition.isEmpty()) {
+    const auto position = std::exchange(m_pendingPersistentPosition, {});
+    return m_sourceAvailable && persistentRestoreAllowed() &&
+           m_boundGeneration == getBufferGeneration() && applyPersistentPosition(position);
+  }
   if (m_pendingAnchor.isEmpty() || !m_sourceAvailable ||
       m_pendingAnchorBufferId != m_boundBufferId ||
       m_pendingAnchorGeneration != getBufferGeneration()) {

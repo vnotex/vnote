@@ -402,6 +402,23 @@ local renderer-shell origin for bundled scripts but an `about:blank` document ba
 cannot resolve relative images against the template directory. See the
 [memory-buffer service contract](../core/services/AGENTS.md#memory-document-buffers).
 
+#### Persistent document positions
+
+`ViewWindow2` subclasses capture only loaded surfaces as `{surface: payload}` and validate
+their own payloads on restore. Text positions use zero-based blocks and UTF-16 offsets;
+Markdown reading and Typst output have separate keys from their source editors. Use stable
+task anchors, visible map node IDs and document-relative camera coordinates, not widget IDs,
+selected text, or rendered content. Keep existing global zoom choices in `SessionConfig`.
+
+`ViewArea2` wraps each payload with its own version. An explicit navigation target wins over
+workspace metadata (including legacy cursor lines), then the last active view in local
+`activity.db`. Each workspace keeps its own snapshot even when another split owns the same
+buffer. Capture before switching surfaces, rebinding, hiding a workspace, closing and quitting;
+`ActivityService` also samples changed visible positions before its periodic flush. Never
+persist protected, memory, virtual or transient preview documents. Deferred restores must
+check input cancellation, document identity and renderer readiness, without taking focus or
+creating edits. The additive database migration does not change application preferences.
+
 Markdown Edit-to-Read transitions must adopt the revision from their successful `syncNow()`
 before exposing/focusing the reader. A delayed native focus gain otherwise misclassifies that
 own write as an external edit and cancels a pending presentation. Real foreign revisions still

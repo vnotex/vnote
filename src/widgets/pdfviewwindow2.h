@@ -41,6 +41,9 @@ public:
 
   QString getLatestContent() const Q_DECL_OVERRIDE;
 
+  QJsonObject capturePersistentViewStates() const override;
+  void restorePersistentViewStates(const QJsonObject &p_states) override;
+
   void setMode(ViewWindowMode p_mode) Q_DECL_OVERRIDE;
 
   QSharedPointer<OutlineProvider> getOutlineProvider() const Q_DECL_OVERRIDE;
@@ -134,6 +137,8 @@ private:
   // diverge.
   void syncViewerToolBarState();
 
+  void tryRestorePosition();
+
   // Presentation mode, driven from Qt rather than through pdf.js's own
   // HTML5-fullscreen one (which Chromium refuses without a renderer user
   // gesture). See the comment above togglePresentationMode() in the .cpp.
@@ -214,6 +219,10 @@ private:
   QMetaObject::Connection m_documentResetConnection;
 
   quint64 m_contextMenuGeneration = 0;
+
+  // Lives above the adapter: a rebind retires the outgoing renderer via a
+  // blank document and resets the adapter a second time after navigation.
+  QJsonObject m_pendingPosition;
 
   QSharedPointer<OutlineProvider> m_outlineProvider;
 

@@ -3749,6 +3749,8 @@ void TodoEditor::scroll(bool p_up) {
                           : QAbstractSlider::SliderPageStepAdd);
 }
 
+QListView *TodoEditor::getTaskView() const { return m_tasks; }
+
 QString TodoEditor::selectedText() const {
   auto *focused = QApplication::focusWidget();
   if (!focused || !isAncestorOf(focused)) {

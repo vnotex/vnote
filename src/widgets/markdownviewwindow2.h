@@ -88,6 +88,9 @@ public:
 
   void restorePositionState(const ViewPositionState &p_state) override;
 
+  QJsonObject capturePersistentViewStates() const override;
+  void restorePersistentViewStates(const QJsonObject &p_states) override;
+
   QSharedPointer<OutlineProvider> getOutlineProvider() const Q_DECL_OVERRIDE;
 
   OutlineSourceSnapshot outlineSourceSnapshot() const override;
@@ -198,6 +201,8 @@ private:
   void renderNativeDocument(const QSharedPointer<const vte::MarkdownDocument> &p_document);
   bool nativeRenderSourceIsCurrent() const;
   bool pendingSourcePositionIsCurrent() const;
+  bool readerDocumentCurrent() const;
+  void applyPendingPersistentLine();
 
   void updateJobRenderContext();
 
@@ -396,6 +401,7 @@ private:
   bool m_preparingPresentation = false;
   quint64 m_presentationGeneration = 0;
   QString m_pendingAnchor;
+  int m_pendingPersistentLine = -1;
   SourcePosition m_pendingSourcePosition;
   quint64 m_sourcePositionBufferGeneration = 0;
   int m_sourcePositionBufferRevision = -1;

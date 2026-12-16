@@ -275,6 +275,19 @@ void TextViewWindow2::restorePositionState(const ViewPositionState &p_state) {
   applyEditorPositionState(m_editor->getTextEdit(), p_state);
 }
 
+QJsonObject TextViewWindow2::capturePersistentViewStates() const {
+  return m_sourceAvailable
+             ? QJsonObject{{QStringLiteral("text"), encodePosition(capturePositionState())}}
+             : QJsonObject{};
+}
+
+void TextViewWindow2::restorePersistentViewStates(const QJsonObject &p_states) {
+  const auto state = decodePosition(p_states.value(QStringLiteral("text")).toObject());
+  if (m_sourceAvailable && state.hasCursor()) {
+    restorePositionState(state);
+  }
+}
+
 void TextViewWindow2::handleEditorConfigChange() {
   // Always update layout mode (WidgetConfig changes don't affect editor config revision).
   ViewWindow2::handleEditorConfigChange();

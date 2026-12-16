@@ -3,6 +3,7 @@
 
 #include "viewwindow2.h"
 
+#include <QJsonObject>
 #include <vtextedit/global.h>
 
 class QAction;
@@ -42,6 +43,8 @@ public:
   int getScrollPosition() const override;
   ViewPositionState capturePositionState() const override;
   void restorePositionState(const ViewPositionState &p_state) override;
+  QJsonObject capturePersistentViewStates() const override;
+  void restorePersistentViewStates(const QJsonObject &p_states) override;
 
 public slots:
   void undo();
@@ -91,6 +94,8 @@ private:
   void updateToolBarState();
   void clearPendingAnchor();
   bool applyPendingAnchor();
+  bool applyPersistentPosition(const QJsonObject &p_position);
+  void scheduleTaskScroll();
   void finalizeBufferNoteLinks();
   bool isLastWindowForBuffer() const;
 
@@ -111,6 +116,8 @@ private:
   QString m_pendingAnchorBufferId;
   quint64 m_pendingAnchorGeneration = 0;
   bool m_pendingAnchorApplied = false;
+  QJsonObject m_pendingPersistentPosition;
+  ViewPositionState m_pendingTaskScroll;
   QString m_originalSource;
   QString m_originalNormalizedSource;
   quint64 m_snapshotWriterToken = 0;

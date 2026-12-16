@@ -41,6 +41,8 @@ public:
   void setSelectedItemKey(const QString &p_key);
   // Reveal a task by persisted key ("id:<id>") or validated anchor ("source:<offset>:<sha256>").
   bool revealTask(const QString &p_anchor);
+  QJsonObject captureViewPosition() const;
+  bool restoreViewPosition(const QJsonObject &p_position);
   const TodoProjection &getProjection() const { return m_projection; }
   int getSnapshotRevision() const { return m_revision; }
   void setView(TodoViewKind p_view, const QString &p_listKey = {});

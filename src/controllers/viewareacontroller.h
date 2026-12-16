@@ -547,7 +547,7 @@ private:
   // file type that has no viewer on this build); callers must then not try to activate it.
   bool openRestoredBuffer(BufferService *p_bufferSvc, const QString &p_workspaceId,
                           const QString &p_bufferId, bool p_focus,
-                          ViewWindowMode p_mode = ViewWindowMode::Invalid, int p_lineNumber = -1);
+                          ViewWindowMode p_mode = ViewWindowMode::Invalid);
 
   // Buffer IDs collected during NotebookBeforeClose for use in NotebookAfterClose.
   QStringList m_pendingNotebookCloseBufferIds;

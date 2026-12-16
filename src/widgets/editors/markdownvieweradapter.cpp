@@ -338,6 +338,7 @@ void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString 
   m_finishedGeneration.clear();
   m_settledGeneration.clear();
   m_installedGeneration.clear();
+  m_topLineNumber = -1;
   m_pendingHtml = p_html;
   m_source = p_source;
   m_pendingLineNumber = p_lineNumber;
@@ -423,12 +424,21 @@ void MarkdownViewerAdapter::scrollToLine(int p_lineNumber) {
   }
 }
 
-void MarkdownViewerAdapter::setTopLineNumber(int p_lineNumber) {
-  if (m_topLineNumber == p_lineNumber) {
+void MarkdownViewerAdapter::setTopLineNumber(int p_lineNumber, const QString &p_generation) {
+  if (!isReady() || p_generation.isEmpty() || p_generation != m_generation ||
+      p_generation != m_installedGeneration || p_lineNumber < 0 || p_lineNumber > m_source.size()) {
     return;
   }
-
   m_topLineNumber = p_lineNumber;
+}
+
+void MarkdownViewerAdapter::restorePersistentLine(int p_lineNumber) {
+  if (p_lineNumber < 0 || !isDocumentReady()) {
+    return;
+  }
+  // Do not save the provisional first viewport while Chromium maps the saved source line.
+  m_topLineNumber = -1;
+  emit persistentLineRequested(m_generation, p_lineNumber);
 }
 
 void MarkdownViewerAdapter::scrollToPosition(const Position &p_pos) {

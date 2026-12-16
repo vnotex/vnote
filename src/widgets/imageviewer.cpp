@@ -190,6 +190,43 @@ void ImageViewer::setImage(const QImage &p_image) {
   updateControls();
   scheduleFit();
 }
+
+std::optional<ImageViewer::Camera> ImageViewer::getCamera() const {
+  if (m_imageSize.isEmpty() || m_view->viewport()->size().isEmpty()) {
+    return std::nullopt;
+  }
+  if (m_fitMode) {
+    return Camera{};
+  }
+  const auto viewport = QRectF(m_view->viewport()->rect());
+  const auto center = m_view->viewportTransform().inverted().map(viewport.center());
+  // Pixel rounding on a centered, undersized axis is not a pan offset.
+  const auto normalized = [this](qreal p_center, qreal p_size, qreal p_extent) {
+    return p_size * m_scale <= p_extent ? 0.5 : qBound(0.0, p_center / p_size, 1.0);
+  };
+  return Camera{{normalized(center.x(), m_imageSize.width(), viewport.width()),
+                 normalized(center.y(), m_imageSize.height(), viewport.height())},
+                m_scale,
+                false};
+}
+
+bool ImageViewer::restoreCamera(const Camera &p_camera) {
+  if (m_imageSize.isEmpty() || m_fitPending || !m_view->isVisible() ||
+      m_view->viewport()->size().isEmpty()) {
+    return false;
+  }
+  if (p_camera.fit) {
+    if (!m_fitMode) {
+      m_fitMode = true;
+      fitImage();
+    }
+  } else {
+    setScale(p_camera.scale, {p_camera.center.x() * m_imageSize.width(),
+                              p_camera.center.y() * m_imageSize.height()});
+  }
+  return true;
+}
+
 qreal ImageViewer::fitScale() const {
   if (m_imageSize.isEmpty() || m_view->viewport()->size().isEmpty()) {
     return 1.0;
@@ -220,6 +257,9 @@ void ImageViewer::scheduleFit() {
     positionOverlay();
     fitImage();
     updateControls();
+    if (!m_imageSize.isEmpty() && m_view->isVisible() && !m_view->viewport()->size().isEmpty()) {
+      emit cameraReady();
+    }
   });
 }
 
@@ -227,13 +267,16 @@ void ImageViewer::zoom(bool p_zoomIn) {
   if (m_imageSize.isEmpty()) {
     return;
   }
-  const auto center = m_view->mapToScene(m_view->viewport()->rect().center());
+  setScale(p_zoomIn ? m_scale * 1.25 : m_scale / 1.25,
+           m_view->mapToScene(m_view->viewport()->rect().center()));
+}
+
+void ImageViewer::setScale(qreal p_scale, const QPointF &p_center) {
   m_fitMode = false;
-  m_scale = qBound(qMin(qreal(0.05), fitScale()), p_zoomIn ? m_scale * 1.25 : m_scale / 1.25,
-                   qreal(16.0));
+  m_scale = qBound(qMin(qreal(0.05), fitScale()), p_scale, qreal(16.0));
   m_view->setTransform(QTransform::fromScale(m_scale, m_scale));
   // The scene rectangle bounds the hidden scrollbars; undersized axes stay centered.
-  m_view->centerOn(center);
+  m_view->centerOn(p_center);
   updateControls();
 }
 

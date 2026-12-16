@@ -1,6 +1,7 @@
 #include "pdfviewwindow2.h"
 
 #include <stdexcept>
+#include <utility>
 
 #include <QActionGroup>
 #include <QDesktopServices>
@@ -191,7 +192,9 @@ void PdfViewWindow2::setupViewerToolBarActions(QToolBar *p_toolBar) {
         }
         a->setScrollMode(m_prePresentationScrollMode);
       }
-      m_prePresentationZoom.clear();
+      // Exit commands cross the WebChannel. Keep checkpointing the ordinary
+      // settings until both have actually returned, including on immediate close.
+      syncViewerToolBarState();
     }
   });
 
@@ -302,6 +305,13 @@ void PdfViewWindow2::syncViewerToolBarState() {
     return;
   }
   auto *a = adapter();
+  if (a && !isViewFullScreen() && !m_prePresentationZoom.isEmpty()) {
+    const auto &state = a->getViewerState();
+    if (state.m_valid && state.m_scaleValue == m_prePresentationZoom &&
+        state.m_scrollMode == m_prePresentationScrollMode) {
+      m_prePresentationZoom.clear();
+    }
+  }
   m_viewerToolBar->syncState(a ? a->getViewerState() : PdfViewerAdapter::ViewerState());
 }
 
@@ -746,6 +756,9 @@ void PdfViewWindow2::setupViewer() {
       },
       themeService->paletteColor(QStringLiteral("base#normal#border")));
   m_viewer->installEventFilter(this);
+  connect(pdfAdapter, &PdfViewerAdapter::viewerStateChanged, this,
+          &PdfViewWindow2::tryRestorePosition);
+  connect(pdfAdapter, &PdfViewerAdapter::ready, this, &PdfViewWindow2::tryRestorePosition);
   connect(m_viewer, &WebViewer::localFileOpenRequested, this, [this](const QUrl &p_url) {
     if (getBuffer().isFileBacked()) {
       QDesktopServices::openUrl(QUrl::fromLocalFile(p_url.toLocalFile()));
@@ -796,6 +809,43 @@ void PdfViewWindow2::setupViewer() {
 bool PdfViewWindow2::isPrintSupported() const { return false; }
 
 QString PdfViewWindow2::getLatestContent() const { return QString(); }
+
+QJsonObject PdfViewWindow2::capturePersistentViewStates() const {
+  auto *a = adapter();
+  if (!a || m_documentResetPending || m_documentToken.isEmpty() || !m_pendingPosition.isEmpty()) {
+    return {};
+  }
+  auto state = a->capturePersistentViewState();
+  if (state.isEmpty()) {
+    return {};
+  }
+  if (!m_prePresentationZoom.isEmpty()) {
+    state.insert(QStringLiteral("zoom"), m_prePresentationZoom);
+    state.insert(QStringLiteral("scrollMode"), m_prePresentationScrollMode);
+  }
+  return {{QStringLiteral("pdf"), state}};
+}
+
+void PdfViewWindow2::restorePersistentViewStates(const QJsonObject &p_states) {
+  m_pendingPosition = p_states.value(QStringLiteral("pdf")).toObject();
+  tryRestorePosition();
+}
+
+void PdfViewWindow2::tryRestorePosition() {
+  if (m_pendingPosition.isEmpty() || m_documentResetPending) {
+    return;
+  }
+  auto *a = adapter();
+  if (!a || !persistentRestoreAllowed() || isViewFullScreen() || a->isViewerReplayPending()) {
+    m_pendingPosition = {};
+    return;
+  }
+  if (m_documentToken.isEmpty() || !a->isReady() || !a->getViewerState().m_valid) {
+    return;
+  }
+  const auto position = std::exchange(m_pendingPosition, QJsonObject());
+  a->restorePersistentViewState(position);
+}
 
 void PdfViewWindow2::setMode(ViewWindowMode p_mode) {
   Q_UNUSED(p_mode);
@@ -851,6 +901,7 @@ void PdfViewWindow2::handleThemeChanged() {
 void PdfViewWindow2::setModified(bool p_modified) { Q_UNUSED(p_modified); }
 
 void PdfViewWindow2::releaseBufferResources() {
+  m_pendingPosition = {};
   setPresentationMode(false);
   m_presentationFitTimer.stop();
   m_presentationFitOnEntry = false;
@@ -944,6 +995,9 @@ void PdfViewWindow2::syncEditorFromBuffer() {
   // setReady(true) would otherwise be a no-op and nothing queued would ever be
   // republished to the replacement page through the retained QWebChannel.
   if (auto *pdfAdapter = adapter()) {
+    // Invalidate the retired URL even if registering the next document fails. A pdf.js
+    // pagesdestroy within a live URL, by contrast, does not retire its token.
+    pdfAdapter->setViewerDocumentToken({});
     pdfAdapter->clearOutline();
     pdfAdapter->clearComments();
     // Drops the DOCUMENT-dependent viewer state (page count, validity) and ARMS
@@ -985,6 +1039,7 @@ void PdfViewWindow2::syncEditorFromBuffer() {
       }
       auto urlState = PdfViewWindowController::preparePdfUrl(m_documentToken);
       if (urlState.valid) {
+        adapter()->setViewerDocumentToken(m_documentToken);
         m_viewer->load(urlState.templateUrl);
       } else {
         m_viewer->setHtml(QString());
@@ -1084,6 +1139,7 @@ void PdfViewWindow2::setPresentationMode(bool p_on) {
     m_prePresentationScrollMode = a->getViewerState().m_scrollMode;
 
     if (!setViewFullScreen(true)) {
+      m_prePresentationZoom.clear();
       return;
     }
     m_presentationFitOnEntry = true;

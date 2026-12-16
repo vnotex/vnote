@@ -276,6 +276,9 @@ class NodeLineMapper {
             'scroll',
             (p_event) => {
                 if (this.adapter.isScrollMuted()) {
+                    // Programmatic scrolling mutes heading feedback for a second. The reader
+                    // position must still follow manual scrolling right up to tab close.
+                    this.updateTopLineNumber();
                     return;
                 }
 
@@ -285,6 +288,12 @@ class NodeLineMapper {
 
         this.adapter.on('basicMarkdownRendered', () => {
             this.updateHeadingNodes();
+        });
+        this.adapter.on('fullMarkdownRendered', () => this.updateTopLineNumber());
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                this.updateTopLineNumber();
+            }
         });
     }
 
@@ -365,9 +374,9 @@ class NodeLineMapper {
         }
     }
 
-    scrollToLine(p_lineNumber) {
+    scrollToLine(p_lineNumber, p_deferred = true) {
         if (p_lineNumber == 0) {
-            this.scrollToY(0, false, true);
+            this.scrollToY(0, false, p_deferred);
             return;
         }
 
@@ -376,9 +385,9 @@ class NodeLineMapper {
         // Binary search the last node with line number not larger than @p_lineNumber.
         let targetNode = this.binarySearchNodeForLineNumber(this.nodesWithSourceLine, p_lineNumber);
         if (targetNode) {
-            this.scrollToNode(targetNode, false, true);
+            this.scrollToNode(targetNode, false, p_deferred);
         } else {
-            this.scrollToY(0, false, true);
+            this.scrollToY(0, false, p_deferred);
         }
     }
 

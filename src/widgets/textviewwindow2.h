@@ -44,6 +44,8 @@ public:
   ViewPositionState capturePositionState() const override;
 
   void restorePositionState(const ViewPositionState &p_state) override;
+  QJsonObject capturePersistentViewStates() const override;
+  void restorePersistentViewStates(const QJsonObject &p_states) override;
 
 public slots:
   void handleEditorConfigChange() Q_DECL_OVERRIDE;

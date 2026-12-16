@@ -53,6 +53,11 @@ class MarkdownViewerCore extends VXCore {
         this.originalBodyPadding = bodyStyle.padding;
 
         this.nodeLineMapper = new NodeLineMapper(this, this.contentContainer);
+        // Input can reach Chromium after the native readiness check but before the signal.
+        for (const event of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+            window.addEventListener(event, () => { this.readerInteracted = true; },
+                                    {capture: true, passive: true});
+        }
         this.setHeadingFoldingEnabled(window.vxOptions.headingFoldingEnabled);
 
         this.crossCopyer = new CrossCopy(this);
@@ -255,6 +260,7 @@ class MarkdownViewerCore extends VXCore {
             return;
         }
         this.documentGeneration = p_generation;
+        this.readerInteracted = false;
         this.roundOutcome = null;
         this.pendingData.document = null;
         this.ongoingWorkers = new Set(this.workers.keys());
@@ -410,6 +416,21 @@ class MarkdownViewerCore extends VXCore {
         return this.nodeLineMapper.navigateToSourcePosition(p_sourcepos, p_lineNumber);
     }
 
+    restorePersistentLine(p_generation, p_lineNumber) {
+        if (!this.initialized || !p_generation || p_generation !== this.documentGeneration
+            || this.numOfOngoingWorkers > 0 || this.pendingData.document !== null
+            || this.roundOutcome || document.hidden || !this.contentContainer.getClientRects().length
+            || !Number.isInteger(p_lineNumber) || p_lineNumber < 0) {
+            return;
+        }
+        if (!this.readerInteracted) {
+            // The native request already waited for the final render. Do not leave another
+            // deferred scroll behind that could overtake user input or an explicit jump.
+            this.nodeLineMapper.scrollToLine(p_lineNumber, false);
+        }
+        this.nodeLineMapper.updateTopLineNumber();
+    }
+
     scrollToLine(p_lineNumber) {
         if (p_lineNumber < 0) {
             return;
@@ -465,7 +486,12 @@ class MarkdownViewerCore extends VXCore {
     }
 
     setTopLineNumber(p_lineNumber) {
-        window.vxMarkdownAdapter.setTopLineNumber(p_lineNumber);
+        if (this.documentGeneration && !this.roundOutcome && this.numOfOngoingWorkers === 0
+            && this.pendingData.document === null && !document.hidden
+            && this.contentContainer.getClientRects().length && Number.isInteger(p_lineNumber)
+            && p_lineNumber >= 0) {
+            window.vxMarkdownAdapter.setTopLineNumber(p_lineNumber, this.documentGeneration);
+        }
     }
 
     setHeadings(p_headings, p_hasSectionNumber) {

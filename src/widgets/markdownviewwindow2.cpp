@@ -216,6 +216,7 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
 
 void MarkdownViewWindow2::showEvent(QShowEvent *p_event) {
   ViewWindow2::showEvent(p_event);
+  applyPendingPersistentLine();
   QTimer::singleShot(0, this, &MarkdownViewWindow2::checkNoteLinksOnForeground);
   if (!getServices()
            .get<ConfigMgr2>()
@@ -607,6 +608,7 @@ void MarkdownViewWindow2::retireReader() {
 
 void MarkdownViewWindow2::releaseBufferResources() {
   m_rebindingBuffer = true;
+  m_pendingPersistentLine = -1;
   m_pendingSourcePosition = {};
   if (auto *links = getServices().get<NoteLinkService>()) {
     links->unregisterDraftHistory(getBuffer().id(), this);
@@ -959,6 +961,7 @@ void MarkdownViewWindow2::setPresentationMode(bool p_on) {
   if (m_presentationRequested || m_switchingMode || !isEnabled() || !isVisible()) {
     return;
   }
+  m_pendingPersistentLine = -1;
   m_presentationRequested = true;
   ++m_presentationGeneration;
   // The fullscreen host owns Escape once promoted; cover the pending page/deck too.
@@ -1791,7 +1794,8 @@ void MarkdownViewWindow2::connectViewerSignals() {
                 m_printer.reset();
               }
             }
-            if (m_restoreReaderStatePending) {
+            if (m_restoreReaderStatePending || m_inactiveReaderFileOpenSettings) {
+              const bool restoreInactive = m_restoreReaderStatePending;
               m_restoreReaderStatePending = false;
               auto settings = std::move(m_inactiveReaderFileOpenSettings);
               m_inactiveReaderFileOpenSettings.reset();
@@ -1804,7 +1808,7 @@ void MarkdownViewWindow2::connectViewerSignals() {
               if (settings) {
                 applyFileOpenSettings(*settings);
               }
-              if (!explicitPosition && m_pendingAnchor.isEmpty() &&
+              if (restoreInactive && !explicitPosition && m_pendingAnchor.isEmpty() &&
                   m_inactiveReaderState.m_topLineNumber >= 0) {
                 adapter()->scrollToPosition(MarkdownViewerAdapter::Position(
                     m_inactiveReaderState.m_topLineNumber, QString()));
@@ -1822,6 +1826,7 @@ void MarkdownViewWindow2::connectViewerSignals() {
               adapter()->scrollToPosition(MarkdownViewerAdapter::Position(-1, m_pendingAnchor));
               m_pendingAnchor.clear();
             }
+            applyPendingPersistentLine();
           });
 
   // Task list checkbox toggle from the preview.
@@ -2110,6 +2115,7 @@ void MarkdownViewWindow2::setupOutlineProvider() {
 
   // When the outline heading is clicked, scroll the active view to that heading.
   connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this, [this](int p_idx) {
+    m_pendingPersistentLine = -1;
     switch (m_mode) {
     case ViewWindowMode::Read:
       if (adapter()) {
@@ -3135,6 +3141,13 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
     m_lastKnownRevision = getBuffer().getRevision();
   }
 
+  if (!m_rebindingBuffer && m_mode != ViewWindowMode::Invalid) {
+    emit persistentViewStateRequested();
+    if (!guard || generation != getBufferGeneration()) {
+      return;
+    }
+  }
+  m_pendingPersistentLine = -1;
   m_previousMode = m_mode;
   m_mode = p_mode;
 
@@ -3700,6 +3713,7 @@ void MarkdownViewWindow2::syncEditorPositionToPreview() {
 
 // ViewWindow2 pure virtual override.
 void MarkdownViewWindow2::syncEditorFromBuffer() {
+  m_pendingPersistentLine = -1;
   cancelEditorImageView();
   setPresentationMode(false);
   VxCoreError error = VXCORE_OK;
@@ -3754,6 +3768,7 @@ void MarkdownViewWindow2::setModified(bool p_modified) {
 // ============ Scroll / Zoom ============
 
 void MarkdownViewWindow2::scrollUp() {
+  m_pendingPersistentLine = -1;
   if (isReadMode()) {
     if (adapter()) {
       adapter()->scroll(true);
@@ -3767,6 +3782,7 @@ void MarkdownViewWindow2::scrollUp() {
 }
 
 void MarkdownViewWindow2::scrollDown() {
+  m_pendingPersistentLine = -1;
   if (isReadMode()) {
     if (adapter()) {
       adapter()->scroll(false);
@@ -4248,6 +4264,7 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
   }
   bool modeChanged = false;
   if (m_editViewMode != p_mode) {
+    m_pendingPersistentLine = -1;
     m_editViewMode = p_mode;
     modeChanged = true;
     if (m_protectedView) {
@@ -4324,6 +4341,7 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
 void MarkdownViewWindow2::handleFindTextChanged(const QString &p_text, FindOptions p_options) {
   if (isReadMode()) {
     if (p_options & FindOption::IncrementalSearch) {
+      m_pendingPersistentLine = -1;
       if (isVisible() && m_readerResourcesSuspended) {
         resumeInactiveReader();
       }
@@ -4339,6 +4357,7 @@ void MarkdownViewWindow2::handleFindTextChanged(const QString &p_text, FindOptio
 }
 
 void MarkdownViewWindow2::handleFindNext(const QStringList &p_texts, FindOptions p_options) {
+  m_pendingPersistentLine = -1;
   if (isReadMode()) {
     if (isVisible() && m_readerResourcesSuspended) {
       resumeInactiveReader();
@@ -4504,6 +4523,7 @@ bool MarkdownViewWindow2::navigateToSourcePosition(const SourcePosition &p_posit
       m_readerLifecycleClosing || m_nativeLocking || !isEnabled() || !getBuffer().isValid()) {
     return false;
   }
+  m_pendingPersistentLine = -1;
   m_pendingAnchor.clear();
   m_inactiveReaderFileOpenSettings.reset();
   m_pendingSourcePosition = {};
@@ -4543,8 +4563,10 @@ void MarkdownViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_settin
     return;
   }
   m_pendingSourcePosition = {};
+  m_pendingPersistentLine = -1;
 
-  if ((isReadMode() && !m_viewer) || m_restoreReaderStatePending) {
+  // A ready WebChannel shell can still contain the previous document or no HTML at all.
+  if ((isReadMode() && !readerDocumentCurrent()) || m_restoreReaderStatePending) {
     m_inactiveReaderFileOpenSettings = p_settings;
     if (isVisible() && m_readerResourcesSuspended) {
       resumeInactiveReader();
@@ -4566,14 +4588,7 @@ void MarkdownViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_settin
   // Anchor takes precedence over lineNumber when both are set.
   if (!p_settings.m_anchor.isEmpty()) {
     if (isReadMode()) {
-      if (m_viewerReady) {
-        if (adapter()) {
-          adapter()->scrollToPosition(MarkdownViewerAdapter::Position(-1, p_settings.m_anchor));
-        }
-      } else {
-        // Viewer not ready (new file loading) — defer until workFinished.
-        m_pendingAnchor = p_settings.m_anchor;
-      }
+      adapter()->scrollToPosition(MarkdownViewerAdapter::Position(-1, p_settings.m_anchor));
     } else if (m_editor) {
       const bool headingsReady = m_outlinePublishedRevision >= 0 &&
                                  m_outlinePublishedGeneration == m_outlineContentGeneration;
@@ -5382,6 +5397,7 @@ ViewWindow2::ViewPositionState MarkdownViewWindow2::capturePositionState() const
 }
 
 void MarkdownViewWindow2::restorePositionState(const ViewPositionState &p_state) {
+  m_pendingPersistentLine = -1;
   if (pendingSourcePositionIsCurrent()) {
     return;
   }
@@ -5400,6 +5416,83 @@ void MarkdownViewWindow2::restorePositionState(const ViewPositionState &p_state)
       }
     }
   }
+}
+
+bool MarkdownViewWindow2::readerDocumentCurrent() const {
+  if (!m_viewer || !m_viewerReady || m_readerResourcesSuspended || m_readerLifecycleClosing ||
+      m_nativeLocking || m_rebindingBuffer || !m_sourceAvailable || !getBuffer().isValid() ||
+      !adapter()->isDocumentReady() || m_waitingNativeDocument) {
+    return false;
+  }
+  // EditOnly retires native work but a return to Read can reuse unchanged, installed HTML.
+  if (m_nativeRenderToken.isEmpty()) {
+    return m_viewerBufferRevision == getBuffer().getRevision();
+  }
+  return adapter()->documentGeneration() == m_nativeRenderToken &&
+         m_nativeRender->isCurrent(m_nativeRenderToken) && nativeRenderSourceIsCurrent();
+}
+
+QJsonObject MarkdownViewWindow2::capturePersistentViewStates() const {
+  if (m_rebindingBuffer || !m_sourceAvailable || m_readerLifecycleClosing || !isEnabled() ||
+      !getBuffer().isValid() || getBuffer().isEncrypted()) {
+    return {};
+  }
+  if (m_mode == ViewWindowMode::Edit && m_editor && !m_resetTextEditorForNewBuffer) {
+    return {{QStringLiteral("markdown.edit"), encodePosition(capturePositionState())}};
+  }
+  if (!isReadMode() || m_pendingPersistentLine >= 0 || m_restoreReaderStatePending ||
+      m_inactiveReaderFileOpenSettings || pendingSourcePositionIsCurrent() ||
+      !m_pendingAnchor.isEmpty() || m_presentationRequested || !readerDocumentCurrent() ||
+      m_viewer->isHidden() || adapter()->getTopLineNumber() < 0) {
+    return {};
+  }
+  return {{QStringLiteral("markdown.read"), encodePosition(capturePositionState())}};
+}
+
+void MarkdownViewWindow2::restorePersistentViewStates(const QJsonObject &p_states) {
+  m_pendingPersistentLine = -1;
+  if (m_rebindingBuffer || !m_sourceAvailable || m_readerLifecycleClosing || !isEnabled() ||
+      !getBuffer().isValid() || getBuffer().isEncrypted() || pendingSourcePositionIsCurrent() ||
+      !m_pendingAnchor.isEmpty() || m_inactiveReaderFileOpenSettings) {
+    return;
+  }
+  if (m_mode == ViewWindowMode::Edit && m_editor && !m_resetTextEditorForNewBuffer) {
+    const auto state = decodePosition(p_states.value(QStringLiteral("markdown.edit")).toObject());
+    if (!state.hasCursor()) {
+      return;
+    }
+    applyEditorPositionState(m_editor->getTextEdit(), state);
+    if (m_editViewMode != MarkdownEditorConfig::EditViewMode::EditPreview || !m_viewer) {
+      return;
+    }
+    // A live preview follows the restored source, never a previous Read-mode snapshot.
+    m_pendingPersistentLine = m_editor->getTopLine();
+  } else if (isReadMode() && m_viewer) {
+    m_pendingPersistentLine = p_states.value(QStringLiteral("markdown.read"))
+                                  .toObject()
+                                  .value(QStringLiteral("topLine"))
+                                  .toInt(-1);
+  }
+  applyPendingPersistentLine();
+}
+
+void MarkdownViewWindow2::applyPendingPersistentLine() {
+  if (m_pendingPersistentLine < 0) {
+    return;
+  }
+  if (!persistentRestoreAllowed() || m_presentationRequested || m_editorImageRequest ||
+      pendingSourcePositionIsCurrent() || !m_pendingAnchor.isEmpty() ||
+      m_inactiveReaderFileOpenSettings) {
+    m_pendingPersistentLine = -1;
+    return;
+  }
+  if (m_restoreReaderStatePending || !readerDocumentCurrent() || !m_viewer->isVisible() ||
+      !isEnabled()) {
+    return;
+  }
+  const int line = isReadMode() ? m_pendingPersistentLine : m_editor->getTopLine();
+  m_pendingPersistentLine = -1;
+  adapter()->restorePersistentLine(line);
 }
 
 void MarkdownViewWindow2::updateImageHostMenu() {

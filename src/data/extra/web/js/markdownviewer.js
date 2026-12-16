@@ -124,6 +124,12 @@ new QWebChannel(qt.webChannelTransport,
             window.vxcore.scrollToLine(p_lineNumber);
         });
 
+        if (adapter.persistentLineRequested) {
+            adapter.persistentLineRequested.connect(function(p_generation, p_lineNumber) {
+                window.vxcore.restorePersistentLine(p_generation, p_lineNumber);
+            });
+        }
+
         adapter.anchorScrollRequested.connect(function(p_anchor) {
             window.vxcore.scrollToAnchor(p_anchor);
         });

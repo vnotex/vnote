@@ -29,8 +29,13 @@ namespace {
 // exercise one rejection at a time.
 QJsonObject goodState(int p_page = 1, int p_pageCount = 10) {
   QJsonObject obj;
+  obj.insert(QStringLiteral("documentToken"), QStringLiteral(""));
   obj.insert(QStringLiteral("page"), p_page);
   obj.insert(QStringLiteral("pageCount"), p_pageCount);
+  obj.insert(QStringLiteral("viewport"),
+             QJsonObject{{QStringLiteral("page"), qBound(1, p_page, qMax(1, p_pageCount))},
+                         {QStringLiteral("offsetX"), 0.25},
+                         {QStringLiteral("offsetY"), 0.75}});
   obj.insert(QStringLiteral("scale"), 1.0);
   obj.insert(QStringLiteral("scaleValue"), QStringLiteral("auto"));
   obj.insert(QStringLiteral("rotation"), 0);
@@ -55,6 +60,8 @@ private slots:
   void anUnknownZoomValueIsRejected();
   void aMissingOrWrongTypedFieldIsRejected();
   void aStateWithNoDocumentIsNotAccepted();
+  void persistedPositionWaitsForTheCurrentRenderer();
+  void malformedPositionsAreRejected();
 
   void aFreshAdapterHasNoReplayValue();
   void aNewDocumentDoesNotInheritReplay_data();
@@ -85,6 +92,9 @@ void TestPdfViewerAdapterViewer::aValidStateIsAccepted() {
   QVERIFY(s.m_valid);
   QCOMPARE(s.m_page, 7);
   QCOMPARE(s.m_pageCount, 20);
+  QCOMPARE(s.m_viewportPage, 7);
+  QCOMPARE(s.m_offsetX, 0.25);
+  QCOMPARE(s.m_offsetY, 0.75);
   QCOMPARE(s.m_scale, 1.5);
   QCOMPARE(s.m_scaleValue, QStringLiteral("1.5"));
   QCOMPARE(s.m_rotation, 90);
@@ -255,6 +265,99 @@ void TestPdfViewerAdapterViewer::aStateWithNoDocumentIsNotAccepted() {
   QCOMPARE(spy.count(), 0);
 }
 
+void TestPdfViewerAdapterViewer::persistedPositionWaitsForTheCurrentRenderer() {
+  PdfViewerAdapter adapter;
+  QSignalSpy replays(&adapter, &PdfViewerAdapter::viewerReplayRequested);
+  adapter.setViewerDocumentToken(QStringLiteral("current"));
+  adapter.setReady(true);
+  auto live = goodState(1, 4);
+  live.insert(QStringLiteral("documentToken"), QStringLiteral("retired"));
+  adapter.setViewerState(live);
+  QVERIFY(!adapter.getViewerState().m_valid);
+  live.insert(QStringLiteral("documentToken"), QStringLiteral("current"));
+  auto early = live;
+  early.insert(QStringLiteral("viewport"), QJsonValue::Null);
+  adapter.setViewerState(early);
+  QVERIFY(adapter.capturePersistentViewState().isEmpty());
+  adapter.setViewerState(live);
+  auto saved = adapter.capturePersistentViewState();
+  QCOMPARE(saved.size(), 7);
+  QVERIFY(!saved.contains(QStringLiteral("cursorTool")));
+  QVERIFY(!saved.contains(QStringLiteral("sidebarOpen")));
+  QVERIFY(!saved.contains(QStringLiteral("documentToken")));
+  saved.insert(QStringLiteral("page"), 12);
+  saved.insert(QStringLiteral("zoom"), QStringLiteral("page-width"));
+  adapter.restorePersistentViewState(saved);
+  QCOMPARE(replays.count(), 1);
+  const auto request = replays.first().first().toJsonObject();
+  QCOMPARE(request.value(QStringLiteral("page")).toInt(), 4);
+  QCOMPARE(request.value(QStringLiteral("zoom")).toString(), QStringLiteral("page-width"));
+  QCOMPARE(request.value(QStringLiteral("documentToken")).toString(), QStringLiteral("current"));
+  QVERIFY(!request.contains(QStringLiteral("cursorTool")));
+  adapter.setViewerState(live); // Another queued startup push cannot commit page one.
+  QVERIFY(adapter.isViewerReplayPending());
+  QVERIFY(adapter.capturePersistentViewState().isEmpty());
+  auto acknowledged = goodState(4, 4);
+  acknowledged.insert(QStringLiteral("replayComplete"), true);
+  acknowledged.insert(QStringLiteral("documentToken"), QStringLiteral("retired"));
+  adapter.setViewerState(acknowledged);
+  QVERIFY(adapter.isViewerReplayPending());
+  acknowledged.insert(QStringLiteral("documentToken"), QStringLiteral("current"));
+  adapter.setViewerState(acknowledged);
+  QVERIFY(!adapter.isViewerReplayPending());
+  QCOMPARE(adapter.capturePersistentViewState().value(QStringLiteral("page")).toInt(), 4);
+  QSignalSpy changed(&adapter, &PdfViewerAdapter::viewerStateChanged);
+  auto viewport = acknowledged.value(QStringLiteral("viewport")).toObject();
+  viewport.insert(QStringLiteral("page"), 3);
+  viewport.insert(QStringLiteral("offsetY"), 0.95);
+  acknowledged.insert(QStringLiteral("viewport"), viewport);
+  adapter.setViewerState(acknowledged);
+  QCOMPARE(adapter.getViewerState().m_page, 4);
+  QCOMPARE(adapter.capturePersistentViewState().value(QStringLiteral("page")).toInt(), 3);
+  QCOMPARE(adapter.capturePersistentViewState().value(QStringLiteral("offsetY")).toDouble(), 0.95);
+  QCOMPARE(changed.count(), 0);
+  adapter.setViewerState({{QStringLiteral("documentToken"), QStringLiteral("current")},
+                          {QStringLiteral("unloaded"), true}});
+  QVERIFY(adapter.capturePersistentViewState().isEmpty());
+  // pdf.js may recreate pages without changing the document URL or WebChannel.
+  adapter.setViewerState(live);
+  QCOMPARE(replays.count(), 2);
+  adapter.setViewerState(acknowledged);
+  QCOMPARE(adapter.capturePersistentViewState().value(QStringLiteral("page")).toInt(), 3);
+  adapter.resetForNewDocument();
+  adapter.setViewerState(live);
+  QVERIFY(!adapter.getViewerState().m_valid);
+}
+
+void TestPdfViewerAdapterViewer::malformedPositionsAreRejected() {
+  PdfViewerAdapter adapter;
+  adapter.setReady(true);
+  adapter.setViewerState(goodState(3));
+  const auto saved = adapter.capturePersistentViewState();
+  QVERIFY(PdfViewerAdapter::isValidPersistentViewState(saved));
+  QSignalSpy replays(&adapter, &PdfViewerAdapter::viewerReplayRequested);
+  const QJsonObject invalid{
+      {QStringLiteral("page"), 0},      {QStringLiteral("offsetX"), -0.1},
+      {QStringLiteral("offsetY"), 1.1}, {QStringLiteral("zoom"), QStringLiteral("nan")},
+      {QStringLiteral("rotation"), 45}, {QStringLiteral("scrollMode"), 0.5},
+      {QStringLiteral("spreadMode"), 3}};
+  for (auto it = invalid.begin(); it != invalid.end(); ++it) {
+    auto damaged = saved;
+    damaged.remove(it.key());
+    QVERIFY(!PdfViewerAdapter::isValidPersistentViewState(damaged));
+    damaged.insert(it.key(), it.value());
+    QVERIFY(!PdfViewerAdapter::isValidPersistentViewState(damaged));
+    adapter.restorePersistentViewState(damaged);
+  }
+  QCOMPARE(replays.count(), 0);
+  auto bad = goodState(5);
+  bad.insert(QStringLiteral("viewport"), invalid);
+  QTest::ignoreMessage(QtWarningMsg,
+                       QRegularExpression(QStringLiteral("rejected viewer state viewport")));
+  adapter.setViewerState(bad);
+  QCOMPARE(adapter.capturePersistentViewState(), saved);
+}
+
 // A newly opened window must come up at pdf.js's defaults, not at whatever the
 // previous document in that process happened to be showing.
 void TestPdfViewerAdapterViewer::aFreshAdapterHasNoReplayValue() {
@@ -263,6 +366,7 @@ void TestPdfViewerAdapterViewer::aFreshAdapterHasNoReplayValue() {
 
   QSignalSpy pageSpy(&adapter, &PdfViewerAdapter::pageRequested);
   QSignalSpy zoomSpy(&adapter, &PdfViewerAdapter::zoomRequested);
+  QSignalSpy replays(&adapter, &PdfViewerAdapter::viewerReplayRequested);
 
   adapter.clearViewerState();
   QVERIFY(!adapter.isViewerReplayPending());
@@ -270,6 +374,7 @@ void TestPdfViewerAdapterViewer::aFreshAdapterHasNoReplayValue() {
   adapter.setViewerState(goodState(1, 10));
   QCOMPARE(pageSpy.count(), 0);
   QCOMPARE(zoomSpy.count(), 0);
+  QCOMPARE(replays.count(), 0);
 }
 
 void TestPdfViewerAdapterViewer::aNewDocumentDoesNotInheritReplay_data() {
@@ -323,6 +428,7 @@ void TestPdfViewerAdapterViewer::aNewDocumentDoesNotInheritReplay() {
   QSignalSpy scrolls(&adapter, &PdfViewerAdapter::scrollModeRequested);
   QSignalSpy spreads(&adapter, &PdfViewerAdapter::spreadModeRequested);
   QSignalSpy cursors(&adapter, &PdfViewerAdapter::cursorToolRequested);
+  QSignalSpy replays(&adapter, &PdfViewerAdapter::viewerReplayRequested);
   QSignalSpy outlines(&adapter, &PdfViewerAdapter::outlineItemScrollRequested);
   QSignalSpy commentScrolls(&adapter, &PdfViewerAdapter::commentScrollRequested);
   QSignalSpy finds(&adapter, &PdfViewerAdapter::findTextRequested);
@@ -376,6 +482,7 @@ void TestPdfViewerAdapterViewer::aNewDocumentDoesNotInheritReplay() {
   QCOMPARE(scrolls.count(), 0);
   QCOMPARE(spreads.count(), 0);
   QCOMPARE(cursors.count(), 0);
+  QCOMPARE(replays.count(), 0);
   QCOMPARE(outlines.count(), 0);
   QCOMPARE(commentScrolls.count(), 0);
   QCOMPARE(finds.count(), 0);
@@ -397,18 +504,14 @@ void TestPdfViewerAdapterViewer::aNewDocumentDoesNotInheritReplay() {
   adapter.setReady(false);
   adapter.setReady(true);
   adapter.setViewerState(goodState(1, 6));
-  QCOMPARE(pages.count(), 1);
-  QCOMPARE(pages.at(0).at(0).toInt(), 3);
-  QCOMPARE(zooms.count(), 1);
-  QCOMPARE(zooms.at(0).at(0).toString(), QStringLiteral("1.25"));
-  QCOMPARE(rotations.count(), 1);
-  QCOMPARE(rotations.at(0).at(0).toInt(), 270);
-  QCOMPARE(scrolls.count(), 1);
-  QCOMPARE(scrolls.at(0).at(0).toInt(), 2);
-  QCOMPARE(spreads.count(), 1);
-  QCOMPARE(spreads.at(0).at(0).toInt(), 1);
-  QCOMPARE(cursors.count(), 1);
-  QCOMPARE(cursors.at(0).at(0).toInt(), 0);
+  QCOMPARE(replays.count(), 1);
+  const auto replay = replays.first().first().toJsonObject();
+  QCOMPARE(replay.value(QStringLiteral("page")).toInt(), 3);
+  QCOMPARE(replay.value(QStringLiteral("zoom")).toString(), QStringLiteral("1.25"));
+  QCOMPARE(replay.value(QStringLiteral("rotation")).toInt(), 270);
+  QCOMPARE(replay.value(QStringLiteral("scrollMode")).toInt(), 2);
+  QCOMPARE(replay.value(QStringLiteral("spreadMode")).toInt(), 1);
+  QCOMPARE(replay.value(QStringLiteral("cursorTool")).toInt(-1), 0);
 }
 
 // The replay is refreshed by every ACCEPTED state push, NOT only by a toolbar
@@ -432,19 +535,21 @@ void TestPdfViewerAdapterViewer::aPageReachedByScrollingIsReplayed() {
   adapter.setReady(false);
   adapter.setReady(true);
 
-  QSignalSpy pageSpy(&adapter, &PdfViewerAdapter::pageRequested);
-  QSignalSpy zoomSpy(&adapter, &PdfViewerAdapter::zoomRequested);
-  QSignalSpy rotationSpy(&adapter, &PdfViewerAdapter::rotationRequested);
+  QSignalSpy replays(&adapter, &PdfViewerAdapter::viewerReplayRequested);
 
   // The replacement document reports its own page-1 / default-zoom state.
   adapter.setViewerState(goodState(1, 20));
 
-  QCOMPARE(pageSpy.count(), 1);
-  QCOMPARE(pageSpy.at(0).at(0).toInt(), 7);
-  QCOMPARE(zoomSpy.count(), 1);
-  QCOMPARE(zoomSpy.at(0).at(0).toString(), QStringLiteral("1.5"));
-  QCOMPARE(rotationSpy.count(), 1);
-  QCOMPARE(rotationSpy.at(0).at(0).toInt(), 90);
+  QCOMPARE(replays.count(), 1);
+  const auto replay = replays.first().first().toJsonObject();
+  QCOMPARE(replay.value(QStringLiteral("page")).toInt(), 7);
+  QCOMPARE(replay.value(QStringLiteral("zoom")).toString(), QStringLiteral("1.5"));
+  QCOMPARE(replay.value(QStringLiteral("rotation")).toInt(), 90);
+  QCOMPARE(replay.value(QStringLiteral("offsetX")).toDouble(), 0.25);
+  QCOMPARE(replay.value(QStringLiteral("offsetY")).toDouble(), 0.75);
+  QVERIFY(adapter.isViewerReplayPending());
+  scrolled.insert(QStringLiteral("replayComplete"), true);
+  adapter.setViewerState(scrolled);
   QVERIFY(!adapter.isViewerReplayPending());
 }
 
@@ -463,17 +568,19 @@ void TestPdfViewerAdapterViewer::theReplayBeatsTheReplacementDocumentsOwnDefault
   adapter.setViewerState(goodState(1, 20));
 
   // The page then honours the replay and reports page 7 back.
-  adapter.setViewerState(goodState(7, 20));
+  auto restored = goodState(7, 20);
+  restored.insert(QStringLiteral("replayComplete"), true);
+  adapter.setViewerState(restored);
 
   // Second reload: page 7 must still be what comes back.
   adapter.clearViewerState();
   adapter.setReady(false);
   adapter.setReady(true);
 
-  QSignalSpy pageSpy(&adapter, &PdfViewerAdapter::pageRequested);
+  QSignalSpy replays(&adapter, &PdfViewerAdapter::viewerReplayRequested);
   adapter.setViewerState(goodState(1, 20));
-  QCOMPARE(pageSpy.count(), 1);
-  QCOMPARE(pageSpy.at(0).at(0).toInt(), 7);
+  QCOMPARE(replays.count(), 1);
+  QCOMPARE(replays.first().first().toJsonObject().value(QStringLiteral("page")).toInt(), 7);
 }
 
 // The OTHER initialization order, and the one that loses the replay silently if
@@ -492,16 +599,19 @@ void TestPdfViewerAdapterViewer::aStateArrivingBeforeReadinessStillReplays() {
   adapter.setReady(false);
   QVERIFY(adapter.isViewerReplayPending());
 
-  QSignalSpy pageSpy(&adapter, &PdfViewerAdapter::pageRequested);
+  QSignalSpy replays(&adapter, &PdfViewerAdapter::viewerReplayRequested);
 
   // The replacement document reports its state BEFORE the bridge is ready.
   adapter.setViewerState(goodState(1, 20));
-  QCOMPARE(pageSpy.count(), 0);
+  QCOMPARE(replays.count(), 0);
   QVERIFY(adapter.isViewerReplayPending());
 
   adapter.setReady(true);
-  QCOMPARE(pageSpy.count(), 1);
-  QCOMPARE(pageSpy.at(0).at(0).toInt(), 7);
+  QCOMPARE(replays.count(), 1);
+  QCOMPARE(replays.first().first().toJsonObject().value(QStringLiteral("page")).toInt(), 7);
+  auto restored = goodState(7, 20);
+  restored.insert(QStringLiteral("replayComplete"), true);
+  adapter.setViewerState(restored);
   QVERIFY(!adapter.isViewerReplayPending());
 }
 
@@ -537,6 +647,7 @@ void TestPdfViewerAdapterViewer::commandsAreDroppedWhileThePageIsNotReady() {
   // Never ready: there is no live page to command.
   QSignalSpy pageSpy(&adapter, &PdfViewerAdapter::pageRequested);
   QSignalSpy propsSpy(&adapter, &PdfViewerAdapter::documentPropertiesRequested);
+  QSignalSpy replays(&adapter, &PdfViewerAdapter::viewerReplayRequested);
 
   adapter.gotoPage(3);
   adapter.showDocumentProperties();
@@ -550,8 +661,14 @@ void TestPdfViewerAdapterViewer::commandsAreDroppedWhileThePageIsNotReady() {
   QVERIFY(adapter.isViewerReplayPending());
   adapter.setReady(true);
   adapter.setViewerState(goodState(1, 10));
+  QCOMPARE(replays.count(), 1);
+  QCOMPARE(replays.first().first().toJsonObject().value(QStringLiteral("page")).toInt(), 3);
+  auto restored = goodState(3);
+  restored.insert(QStringLiteral("replayComplete"), true);
+  adapter.setViewerState(restored);
+  adapter.gotoPage(4);
   QCOMPARE(pageSpy.count(), 1);
-  QCOMPARE(pageSpy.at(0).at(0).toInt(), 3);
+  QCOMPARE(pageSpy.first().first().toInt(), 4);
 }
 
 } // namespace tests

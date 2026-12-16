@@ -49,6 +49,8 @@ public:
   int getScrollPosition() const override;
   ViewPositionState capturePositionState() const override;
   void restorePositionState(const ViewPositionState &p_state) override;
+  QJsonObject capturePersistentViewStates() const override;
+  void restorePersistentViewStates(const QJsonObject &p_states) override;
   void handleNodeRetargeted(const NodeIdentifier &p_newNodeId) override;
   bool aboutToClose(bool p_force) override;
 
@@ -172,6 +174,7 @@ private:
   void revealSource();
   void applyProjectIdentity();
   void applyPendingSourcePosition();
+  void applyPendingPreviewPosition();
   void showSourceError(const QString &p_error);
   void finalizeBufferImages();
   void finalizeBufferNoteLinks();
@@ -239,6 +242,13 @@ private:
 
   bool m_propagateEditorToBuffer = false;
   bool m_sourceAvailable = false;
+  bool m_binding = true;
+  struct PendingPreviewPosition {
+    vte::VTypstEditor::PdfPosition position;
+    quint64 bufferGeneration = 0;
+    quint64 epoch = 0;
+    quint64 generation = 0;
+  } m_pendingPreview;
   SourcePosition m_pendingSourcePosition;
   quint64 m_sourcePositionBufferGeneration = 0;
   int m_sourcePositionBufferRevision = -1;

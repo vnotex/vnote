@@ -2327,6 +2327,19 @@ void RichTextViewWindow::restorePositionState(const ViewPositionState &p_state) 
   applyEditorPositionState(m_editor->getTextEdit(), p_state);
 }
 
+QJsonObject RichTextViewWindow::capturePersistentViewStates() const {
+  return m_sourceAvailable
+             ? QJsonObject{{QStringLiteral("richtext"), encodePosition(capturePositionState())}}
+             : QJsonObject{};
+}
+
+void RichTextViewWindow::restorePersistentViewStates(const QJsonObject &p_states) {
+  const auto state = decodePosition(p_states.value(QStringLiteral("richtext")).toObject());
+  if (m_sourceAvailable && state.hasCursor()) {
+    restorePositionState(state);
+  }
+}
+
 void RichTextViewWindow::handleEditorConfigChange() {
   ViewWindow2::handleEditorConfigChange();
 

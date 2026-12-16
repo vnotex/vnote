@@ -61,6 +61,7 @@
 #include <controllers/markdownwebjobcontroller.h>
 #include <controllers/mindmapviewwindowcontroller.h>
 #include <controllers/notebooknodecontroller.h>
+#include <controllers/todoviewwindowcontroller.h>
 #include <controllers/viewareacontroller.h>
 #include <core/configmgr2.h>
 #include <core/coreconfig.h>
@@ -72,6 +73,7 @@
 #include <core/markdowneditorconfig.h>
 #include <core/mindmapeditorconfig.h>
 #include <core/servicelocator.h>
+#include <core/services/activityservice.h>
 #include <core/services/buffercoreservice.h>
 #include <core/services/bufferservice.h>
 #include <core/services/commentservice.h>
@@ -841,6 +843,7 @@ struct Fixture {
   std::unique_ptr<ConfigCoreService> configCore;
   std::unique_ptr<ConfigMgr2> config;
   std::unique_ptr<HookManager> hooks;
+  std::unique_ptr<ActivityService> activity;
   std::unique_ptr<NotebookIoGate> gate;
   std::unique_ptr<SyncWorkQueueManager> queues;
   std::unique_ptr<NotebookCoreService> notebooks;
@@ -895,6 +898,8 @@ struct Fixture {
     markdown.setMathRenderer(QStringLiteral("katex"));
     markdown.setFetchImagesInParseAndPaste(false);
     hooks = std::make_unique<HookManager>();
+    activity = std::make_unique<ActivityService>(context, hooks.get());
+    services.registerService(activity.get());
     gate = std::make_unique<NotebookIoGate>();
     queues = std::make_unique<SyncWorkQueueManager>();
     notebooks = std::make_unique<NotebookCoreService>(context);
@@ -993,6 +998,7 @@ struct Fixture {
     if (buffers)
       buffers->cancelProtectedLocking();
     buffers.reset();
+    activity.reset();
     notebooks.reset();
     queues.reset();
     gate.reset();
@@ -1225,6 +1231,12 @@ private slots:
   void typstCompilerAndUnavailableSource();
   void typstSessionPosition_data();
   void typstSessionPosition();
+  void persistentTypstPreview();
+  void persistentCaret_data();
+  void persistentCaret();
+  void persistentReaderAndEditor();
+  void persistentSplitPositions();
+  void persistentTaskAndMap();
   void imageAndPdfDocuments();
   void dirtyReplacement_data();
   void dirtyReplacement();
@@ -11367,6 +11379,179 @@ void TestViewAreaTabReuse::nativeTextAndMindMap() {
   QCOMPARE(readBytes(f->absolute(QStringLiteral("bad.emind"))), QByteArray("{ broken map"));
 }
 
+void TestViewAreaTabReuse::persistentCaret_data() {
+  QTest::addColumn<QString>("suffix");
+  for (const auto *suffix : {"txt", "md", "vhtml", "typst"}) {
+    QTest::newRow(suffix) << QString::fromLatin1(suffix);
+  }
+}
+
+void TestViewAreaTabReuse::persistentCaret() {
+  QFETCH(QString, suffix);
+  f->reuse();
+  const QString first = QStringLiteral("first.") + suffix;
+  const QString second = QStringLiteral("second.") + suffix;
+  const QByteArray content = suffix == QLatin1String("vhtml")
+                                 ? "<p>First</p><p>Second line</p><p>Last</p>"
+                                 : "First\nSecond line\nLast\n";
+  QVERIFY(f->create(first, content));
+  QVERIFY(f->create(second, content));
+  QVERIFY(f->open(first).isValid());
+  auto *view = f->current();
+  auto *edit = view->findChild<vte::VTextEdit *>();
+  QVERIFY(edit);
+  auto cursor = edit->textCursor();
+  cursor.setPosition(edit->document()->findBlockByNumber(1).position() + 4);
+  edit->setTextCursor(cursor);
+  QVERIFY(f->open(second).isValid());
+  QCOMPARE(f->current(), view);
+  QCOMPARE(edit->textCursor().position(), 0);
+  // Immediate reopen reads pending writes, before the activity timer fires.
+  QVERIFY(f->open(first).isValid());
+  QCOMPARE(f->current(), view);
+  QCOMPARE(edit->textCursor().blockNumber(), 1);
+  QCOMPARE(edit->textCursor().positionInBlock(), 4);
+  QVERIFY(!view->isModified());
+  QVERIFY(!edit->document()->isUndoAvailable());
+  QVERIFY(f->controller()->closeViewWindow(view->getViewWindowId(), true));
+  f->activity->flush();
+  f->controller()->openLastClosedFile();
+  QVERIFY(f->current());
+  QCOMPARE(f->current()->getNodeId(), f->node(first));
+  QCOMPARE(f->current()->getCursorLineAndColumn(), qMakePair(2, 5));
+  QVERIFY(f->controller()->closeViewWindow(f->current()->getViewWindowId(), true));
+  FileOpenSettings target;
+  target.m_mode = ViewWindowMode::Edit;
+  target.m_cursorOffset = 2;
+  QVERIFY(f->buffers->openBuffer(f->node(first), target).isValid());
+  QCOMPARE(f->current()->getCursorLineAndColumn(), qMakePair(1, 3));
+}
+
+void TestViewAreaTabReuse::persistentReaderAndEditor() {
+  const QString name = QStringLiteral("positions.md");
+  QVERIFY(f->create(name, QByteArray("A long paragraph of text.\n\n").repeated(180)));
+  QVERIFY(f->open(name).isValid());
+  auto *edit = f->current()->findChild<MarkdownEditor *>();
+  QVERIFY(edit);
+  auto cursor = edit->getTextEdit()->textCursor();
+  cursor.setPosition(7);
+  edit->getTextEdit()->setTextCursor(cursor);
+  f->current()->setMode(ViewWindowMode::Read);
+  auto *reader = f->current()->findChild<MarkdownViewer *>();
+  QVERIFY(waitForRender(reader, QStringLiteral("A long paragraph")));
+  evaluate(reader->page(), QStringLiteral("window.scrollTo(0, document.body.scrollHeight / 2)"));
+  QTRY_VERIFY_WITH_TIMEOUT(reader->adapter()->getTopLineNumber() > 50, 10000);
+  const int top = reader->adapter()->getTopLineNumber();
+  QVERIFY(f->controller()->closeViewWindow(f->current()->getViewWindowId(), true));
+  FileOpenSettings read;
+  read.m_mode = ViewWindowMode::Read;
+  QVERIFY(f->buffers->openBuffer(f->node(name), read).isValid());
+  reader = f->current()->findChild<MarkdownViewer *>();
+  QVERIFY(waitForRender(reader, QStringLiteral("A long paragraph")));
+  QTRY_VERIFY_WITH_TIMEOUT(qAbs(reader->adapter()->getTopLineNumber() - top) <= 2, 10000);
+  QVERIFY(evaluate(reader->page(), QStringLiteral("window.scrollY > 500")).toBool());
+  QVERIFY(f->controller()->closeViewWindow(f->current()->getViewWindowId(), true));
+  QVERIFY(f->open(name).isValid());
+  QCOMPARE(f->current()->getCursorLineAndColumn(), qMakePair(1, 8));
+}
+
+void TestViewAreaTabReuse::persistentSplitPositions() {
+  const auto name = QStringLiteral("split.txt");
+  QVERIFY(f->create(name, "First line\nSecond line\nThird line\n"));
+  const auto buffer = f->open(name);
+  QVERIFY(buffer.isValid());
+  const auto first = f->workspace();
+  auto place = [](ViewWindow2 *view, int position) {
+    auto *edit = view->findChild<TextEditor *>()->getTextEdit();
+    auto cursor = edit->textCursor();
+    cursor.setPosition(position);
+    edit->setTextCursor(cursor);
+  };
+  place(f->current(), 3);
+  auto *original = f->current();
+  f->controller()->splitViewSplit(first, Direction::Right, true);
+  const auto second = f->workspace();
+  QVERIFY(second != first);
+  // The new top-level splitter is shown by the layout on the next event turn.
+  QTRY_VERIFY(f->current() && f->current() != original && f->current()->isVisible());
+  place(f->current(), 15);
+  QCOMPARE(original->getCursorLineAndColumn(), qMakePair(1, 4));
+  QCOMPARE(f->current()->getCursorLineAndColumn(), qMakePair(2, 5));
+  const auto layout = f->area->saveLayout();
+  const auto notebook = f->notebook;
+  f->area->saveSession();
+  f->activity->flush();
+  QCOMPARE(vxcore_prepare_shutdown(f->context), VXCORE_OK);
+  f.reset();
+  f = std::make_unique<Fixture>(directory->path());
+  QVERIFY2(f->initialize(notebook), qPrintable(f->error));
+  f->area->loadLayoutFromSession(layout);
+  f->area->restoreSession();
+  f->controller()->setShouldPropagateToCore(true);
+  QTRY_VERIFY(f->current() && f->current()->isVisible());
+  QCOMPARE(f->workspace(), second);
+  QCOMPARE(f->current()->getCursorLineAndColumn(), qMakePair(2, 5));
+  f->controller()->setCurrentViewSplit(first, true);
+  QTRY_VERIFY(f->current() && f->current()->isVisible());
+  QCOMPARE(f->current()->getCursorLineAndColumn(), qMakePair(1, 4));
+}
+
+void TestViewAreaTabReuse::persistentTaskAndMap() {
+  const auto task = QStringLiteral("reading.todo");
+  const auto map = QStringLiteral("reading.emind");
+  QVERIFY(f->create(task, "<!-- todo: {\"version\":1} -->\n\n## Work\n"
+                          "<!-- todo-list: {\"id\":\"work\"} -->\n\n- [ ] One\n"
+                          "  <!-- todo-item: {\"id\":\"one\"} -->\n- [ ] Two\n"
+                          "  <!-- todo-item: {\"id\":\"two\"} -->\n"));
+  QVERIFY(f->open(task).isValid());
+  auto *tasks = f->current()->findChild<TodoViewWindowController *>();
+  QVERIFY(tasks && tasks->revealTask(QStringLiteral("id:two")));
+  QVERIFY(f->controller()->closeViewWindow(f->current()->getViewWindowId(), true));
+  QVERIFY(f->open(task).isValid());
+  tasks = f->current()->findChild<TodoViewWindowController *>();
+  QVERIFY(tasks);
+  QTRY_COMPARE(tasks->getSelectedItemKey(), QStringLiteral("id:two"));
+  QVERIFY(!f->current()->isModified());
+
+  QVERIFY(f->create(map, mindMapBytes(QStringLiteral("Root"))));
+  QVERIFY(f->open(map).isValid());
+  auto *editor = f->current()->findChild<MindMapEditor *>();
+  QVERIFY(editor);
+  const auto node = editor->addNode(QStringLiteral("r"), QStringLiteral("Child"));
+  QVERIFY(!node.isEmpty() && editor->selectNode(node));
+  QVERIFY(f->current()->save());
+  QTRY_VERIFY(!f->current()->isModified());
+  QVERIFY(f->controller()->closeViewWindow(f->current()->getViewWindowId(), true));
+  QVERIFY(f->open(map).isValid());
+  editor = f->current()->findChild<MindMapEditor *>();
+  QVERIFY(editor);
+  QTRY_COMPARE(editor->selectedNodeId(), node);
+  QVERIFY(!editor->canUndo());
+  QVERIFY(!f->current()->isModified());
+}
+
+void TestViewAreaTabReuse::persistentTypstPreview() {
+  const auto name = QStringLiteral("preview.typst");
+  QVERIFY(f->create(name, "#set page(width: 500pt, height: 900pt)\n"
+                          "First\n#pagebreak()\nSecond\n#pagebreak()\nThird\n"));
+  FileOpenSettings read;
+  read.m_mode = ViewWindowMode::Read;
+  QVERIFY(f->buffers->openBuffer(f->node(name), read).isValid());
+  auto *editor = f->current()->findChild<vte::VTypstEditor *>();
+  QVERIFY(editor);
+  QTRY_COMPARE_WITH_TIMEOUT(editor->pdfPageCount(), 3, 30000);
+  editor->goToPdfPage(1);
+  const auto position = editor->pdfPosition();
+  QCOMPARE(position.m_page, 1);
+  QVERIFY(position.m_center.y() > 0.1);
+  QVERIFY(f->controller()->closeViewWindow(f->current()->getViewWindowId(), true));
+  QVERIFY(f->buffers->openBuffer(f->node(name), read).isValid());
+  editor = f->current()->findChild<vte::VTypstEditor *>();
+  QVERIFY(editor);
+  QTRY_COMPARE_WITH_TIMEOUT(editor->currentPdfPage(), 1, 30000);
+  QTRY_VERIFY(qAbs(editor->pdfPosition().m_center.y() - position.m_center.y()) < 0.01);
+}
+
 void TestViewAreaTabReuse::typstSessionPosition_data() {
   QTest::addColumn<bool>("reuse");
   QTest::newRow("new-tabs") << false;
@@ -11512,6 +11697,8 @@ void TestViewAreaTabReuse::imageAndPdfDocuments() {
   QCOMPARE(image->findChild<QGraphicsView *>(), canvas);
   QCOMPARE(pixel(), QColor(Qt::blue));
   QTRY_VERIFY(canvas->transform() != oldCamera);
+  QVERIFY(f->open(QStringLiteral("a.png")).isValid());
+  QTRY_COMPARE(canvas->transform().m11(), oldCamera.m11());
   QVERIFY(f->open(QStringLiteral("bad.png")).isValid());
   QCOMPARE(f->current(), window);
   QVERIFY(!pixel().isValid());
@@ -11571,6 +11758,10 @@ void TestViewAreaTabReuse::imageAndPdfDocuments() {
   QTRY_VERIFY_WITH_TIMEOUT(adapter->getViewerState().m_valid && !adapter->isViewerReplayPending(),
                            30000);
   QTRY_COMPARE_WITH_TIMEOUT(adapter->getViewerState().m_page, 2, 30000);
+  QVERIFY(f->open(QStringLiteral("a.pdf")).isValid());
+  QTRY_COMPARE_WITH_TIMEOUT(adapter->getViewerState().m_rotation, 90, 30000);
+  QTRY_COMPARE_WITH_TIMEOUT(adapter->getViewerState().m_page, 3, 30000);
+  QCOMPARE(adapter->getViewerState().m_scale, 1.5);
 }
 
 void TestViewAreaTabReuse::dirtyReplacement_data() {

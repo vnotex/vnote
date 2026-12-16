@@ -207,11 +207,34 @@ window.__makeViewerAdapter = function() {
     return {
         states: [],
         finds: [],
+        viewerReplayRequested: { connect: function(fn) { window.__replay = fn; } },
         setViewerState: function(s) { this.states.push(s); },
         setFindText: function(t, total, index) {
             this.finds.push({ texts: t, total: total, index: index });
         }
     };
+};
+
+// Model the page border and a scrolling viewport in separate coordinate spaces.
+window.__positionApp = function() {
+    var app = window.__makeViewerApp();
+    var viewer = app.pdfViewer;
+    var container = viewer.container = {
+        clientWidth: 500, clientHeight: 400, clientLeft: 1, clientTop: 2,
+        scrollLeft: 250, scrollTop: 600,
+        getBoundingClientRect: function() { return {left: 10, top: 20}; }
+    };
+    var page = viewer.__page = {
+        clientWidth: 1000, clientHeight: 800, clientLeft: 3, clientTop: 4,
+        getBoundingClientRect: function() {
+            return {left: 8 - container.scrollLeft, top: 18 - container.scrollTop};
+        }
+    };
+    viewer.getPageView = function(index) { return {div: page}; };
+    viewer.update = function() {
+        app.eventBus.fire('updateviewarea', {location: {pageNumber: viewer.currentPageNumber}});
+    };
+    return app;
 };
 
 window.__dispatchedNames = function(p_app) {
@@ -311,6 +334,7 @@ window.__fakeAdapter = {
     toolOptionsChanged:         { connect: function() {} },
     toolChanged:                { connect: function() {} },
     pageRequested:              window.__connectViewer('page'),
+    viewerReplayRequested:      window.__connectViewer('replay'),
     zoomRequested:              window.__connectViewer('zoom'),
     zoomStepRequested:          window.__connectViewer('zoomStep'),
     rotationRequested:          window.__connectViewer('rotation'),
@@ -427,6 +451,8 @@ private slots:
   // The viewer-control bridge behind the native toolbar.
   void viewerBridgeRegistersItsListeners();
   void eachViewerEventProducesExactlyOneStatePush();
+  void viewportWaitsForInitialLayoutAndReplaysAtNewSize();
+  void viewportReplayYieldsToInputAndRetiredDocuments();
   void modeStateComesFromTheChangedEventNotTheSwitchCommand();
   void toggleSidebarReachesViewsManager();
   void gotoPageClampsAndRejectsGarbage();
@@ -2950,6 +2976,7 @@ void TestPdfViewerCoreJs::viewerBridgeRegistersItsListeners() {
 
   for (const auto &name :
        {QStringLiteral("pagechanging"), QStringLiteral("pagesloaded"),
+        QStringLiteral("documentinit"), QStringLiteral("updateviewarea"),
         QStringLiteral("documentloaded"), QStringLiteral("scalechanging"),
         QStringLiteral("rotationchanging"), QStringLiteral("scrollmodechanged"),
         QStringLiteral("spreadmodechanged"), QStringLiteral("cursortoolchanged"),
@@ -3014,6 +3041,77 @@ void TestPdfViewerCoreJs::eachViewerEventProducesExactlyOneStatePush() {
   QCOMPARE(eval(engine, QStringLiteral("window.__adapter.states[7].pageCount")).toInt(), 42);
   QCOMPARE(eval(engine, QStringLiteral("window.__adapter.states[7].page")).toInt(), 3);
   QCOMPARE(eval(engine, QStringLiteral("window.__adapter.states.length")).toInt(), 8);
+}
+
+void TestPdfViewerCoreJs::viewportWaitsForInitialLayoutAndReplaysAtNewSize() {
+  for (const bool pagesFirst : {false, true}) {
+    QJSEngine engine;
+    loadCore(engine);
+    const auto setup = eval(engine, QStringLiteral(R"JS(
+      var app = __positionApp(), viewer = app.pdfViewer, adapter = __makeViewerAdapter();
+      vxcore.attachViewerBridge(app);
+      vxcore.setViewerAdapter(adapter);
+      function last() { return adapter.states[adapter.states.length - 1]; }
+      app.eventBus.fire('documentloaded');
+      app.eventBus.fire('%1');
+      viewer.update();
+    )JS")
+                                        .arg(pagesFirst ? QStringLiteral("pagesloaded")
+                                                        : QStringLiteral("documentinit")));
+    QVERIFY2(!setup.isError(), qPrintable(setup.toString()));
+    QVERIFY(eval(engine, QStringLiteral("last().viewport")).isNull());
+    eval(engine, pagesFirst ? QStringLiteral("app.eventBus.fire('documentinit')")
+                            : QStringLiteral("app.eventBus.fire('pagesloaded')"));
+    QCOMPARE(eval(engine, QStringLiteral("last().viewport.offsetX")).toNumber(), 0.25);
+    QCOMPARE(eval(engine, QStringLiteral("last().viewport.offsetY")).toNumber(), 0.75);
+    const auto result = eval(engine, QStringLiteral(R"JS(
+      viewer.__page.clientWidth = 2000;
+      viewer.__page.clientHeight = 1600;
+      adapter.states = [];
+      __replay({documentToken: '', page: 40, offsetX: 0.25, offsetY: 0.75,
+                zoom: 'page-width', rotation: 90, scrollMode: 2, spreadMode: 1});
+    )JS"));
+    QVERIFY2(!result.isError(), qPrintable(result.toString()));
+    QCOMPARE(eval(engine, QStringLiteral("adapter.states.length")).toInt(), 1);
+    QVERIFY(eval(engine, QStringLiteral("last().replayComplete")).toBool());
+    QCOMPARE(eval(engine, QStringLiteral("last().viewport.page")).toInt(), 20);
+    QCOMPARE(eval(engine, QStringLiteral("viewer.container.scrollLeft")).toInt(), 500);
+    QCOMPARE(eval(engine, QStringLiteral("viewer.container.scrollTop")).toInt(), 1200);
+    QCOMPARE(eval(engine, QStringLiteral("last().rotation")).toInt(), 90);
+    QCOMPARE(eval(engine, QStringLiteral("last().scrollMode")).toInt(), 2);
+    QCOMPARE(eval(engine, QStringLiteral("last().spreadMode")).toInt(), 1);
+    QCOMPARE(eval(engine, QStringLiteral("last().scaleValue")).toString(),
+             QStringLiteral("page-width"));
+    eval(engine, QStringLiteral("viewer.container.scrollTop = 400; viewer.update();"));
+    QVERIFY(!eval(engine, QStringLiteral("last().replayComplete")).toBool());
+    QCOMPARE(eval(engine, QStringLiteral("last().viewport.offsetY")).toNumber(), 0.25);
+  }
+}
+
+void TestPdfViewerCoreJs::viewportReplayYieldsToInputAndRetiredDocuments() {
+  QJSEngine engine;
+  loadCore(engine);
+  const auto result = eval(engine, QStringLiteral(R"JS(
+    var app = __positionApp(), adapter = __makeViewerAdapter();
+    vxcore.attachViewerBridge(app);
+    app.eventBus.fire('documentinit');
+    app.eventBus.fire('pagesloaded');
+    vxcore.setViewerAdapter(adapter);
+    var request = {documentToken: 'retired', page: 7, offsetX: 0, offsetY: 0,
+                   zoom: '2', rotation: 180, scrollMode: 1, spreadMode: 0};
+    __replay(request);
+  )JS"));
+  QVERIFY2(!result.isError(), qPrintable(result.toString()));
+  QCOMPARE(eval(engine, QStringLiteral("adapter.states.length")).toInt(), 1);
+  QCOMPARE(eval(engine, QStringLiteral("adapter.states[0].viewport.page")).toInt(), 1);
+  eval(engine,
+       QStringLiteral("request.documentToken = ''; __listeners.wheel(); __replay(request);"));
+  QCOMPARE(eval(engine, QStringLiteral("app.pdfViewer.currentPageNumber")).toInt(), 1);
+  QCOMPARE(eval(engine, QStringLiteral("app.pdfViewer.container.scrollTop")).toInt(), 600);
+  QVERIFY(eval(engine, QStringLiteral("adapter.states[1].replayComplete")).toBool());
+  eval(engine, QStringLiteral("app.eventBus.fire('pagesdestroy'); __replay(request);"));
+  QCOMPARE(eval(engine, QStringLiteral("adapter.states.length")).toInt(), 3);
+  QVERIFY(eval(engine, QStringLiteral("adapter.states[2].unloaded")).toBool());
 }
 
 // Fails against a bridge wired to 'switchscrollmode' / 'switchspreadmode' --
@@ -3421,9 +3519,9 @@ void TestPdfViewerCoreJs::glueWiresTheViewerControlSignals() {
   QVERIFY2(!res.isError(), qPrintable(res.toString()));
 
   for (const auto &name :
-       {QStringLiteral("page"), QStringLiteral("zoom"), QStringLiteral("zoomStep"),
-        QStringLiteral("rotation"), QStringLiteral("scrollMode"), QStringLiteral("spreadMode"),
-        QStringLiteral("cursorTool"), QStringLiteral("sidebar"),
+       {QStringLiteral("page"), QStringLiteral("replay"), QStringLiteral("zoom"),
+        QStringLiteral("zoomStep"), QStringLiteral("rotation"), QStringLiteral("scrollMode"),
+        QStringLiteral("spreadMode"), QStringLiteral("cursorTool"), QStringLiteral("sidebar"),
         QStringLiteral("documentProperties"), QStringLiteral("find"),
         QStringLiteral("findCleared")}) {
     QVERIFY2(eval(engine,

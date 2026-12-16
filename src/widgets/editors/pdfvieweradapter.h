@@ -150,6 +150,12 @@ public:
 
     int m_pageCount = 0;
 
+    // pdf.js chooses the most visible page for the toolbar. The top-left
+    // corner can still be on the previous page, including within a spread.
+    int m_viewportPage = 0;
+    double m_offsetX = 0;
+    double m_offsetY = 0;
+
     // The numeric zoom factor actually in effect (1.0 == 100%).
     double m_scale = 1.0;
 
@@ -178,6 +184,13 @@ public:
 
   const ViewerState &getViewerState() const;
 
+  static bool isValidPersistentViewState(const QJsonObject &p_state);
+  QJsonObject capturePersistentViewState() const;
+  void restorePersistentViewState(const QJsonObject &p_state);
+
+  // Bind state pushes to the vxpdf URL of this renderer, even on a theme reload.
+  void setViewerDocumentToken(const QString &p_token);
+
   // Drop the DOCUMENT-dependent viewer state (page count, validity, find
   // query) across a reload, and ARM the replay of the page/zoom/rotation/mode
   // the user was looking at. Deliberately does NOT clear the replay values --
@@ -189,8 +202,7 @@ public:
   // defaults. Retains user tool options, but retires all document state/intents.
   void resetForNewDocument();
 
-  // Whether a replay is armed and still waiting for the replacement document.
-  // Exposed for the gate; production code never branches on it.
+  // Includes the round trip until the replacement renderer confirms its camera.
   bool isViewerReplayPending() const;
 
   // ---- Replayed commands ----
@@ -319,6 +331,8 @@ signals:
   void toolOptionsChanged(const QString &p_tool, const QJsonObject &p_options);
 
   // ---- Viewer control commands ----
+  void viewerReplayRequested(const QJsonObject &p_state);
+
   void pageRequested(int p_page);
 
   void zoomRequested(const QString &p_value);
@@ -414,21 +428,9 @@ private:
   // survive the reload too.
   //
   // Deliberately distinct from m_viewerState, which clearViewerState() blanks.
-  int m_replayPage = 0;
-
-  QString m_replayZoom;
-
-  int m_replayRotation = 0;
-
-  int m_replayScrollMode = 0;
-
-  int m_replaySpreadMode = 0;
-
-  int m_replayCursorTool = 0;
-
-  // A freshly constructed adapter has NO replay value, so a new window opens at
-  // pdf.js's own defaults.
-  bool m_replayValid = false;
+  ViewerState m_replay;
+  QString m_viewerDocumentToken;
+  bool m_awaitingReplay = false;
 
   // Armed by clearViewerState(). While set, incoming states do NOT refresh the
   // replay values -- otherwise the replacement document's own initial
@@ -436,11 +438,8 @@ private:
   // replayed.
   bool m_replayPending = false;
 
-  // Emits the replay commands once, and disarms.
-  void replayViewerState();
-
-  // Copies the accepted state into the replay slots.
-  void captureViewerReplay();
+  // Restore the camera in one renderer turn, without replaying the sidebar.
+  void replayViewerState(bool p_persistent = false);
 };
 } // namespace vnotex
 

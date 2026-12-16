@@ -47,6 +47,7 @@ public:
   QString selectedGroupKey() const;
   void closeDetails();
   void scroll(bool p_up);
+  QListView *getTaskView() const;
   QString selectedText() const;
   void invalidateGestures();
   void resetForBuffer();

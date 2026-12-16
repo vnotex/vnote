@@ -68,6 +68,37 @@ bool isValidZoomValue(const QString &p_value) {
   const double scale = p_value.toDouble(&ok);
   return ok && qIsFinite(scale) && scale >= c_minViewerScale && scale <= c_maxViewerScale;
 }
+
+bool readViewport(PdfViewerAdapter::ViewerState &p_state, const QJsonObject &p_viewport,
+                  int p_pageCount) {
+  p_state.m_viewportPage = p_viewport.value(QStringLiteral("page")).toInt(-1);
+  p_state.m_offsetX = p_viewport.value(QStringLiteral("offsetX")).toDouble(-1);
+  p_state.m_offsetY = p_viewport.value(QStringLiteral("offsetY")).toDouble(-1);
+  return p_state.m_viewportPage >= 1 && p_state.m_viewportPage <= p_pageCount &&
+         p_state.m_offsetX >= 0 && p_state.m_offsetX <= 1 && p_state.m_offsetY >= 0 &&
+         p_state.m_offsetY <= 1;
+}
+
+bool readPosition(PdfViewerAdapter::ViewerState &p_state, const QJsonObject &p_position) {
+  p_state.m_scaleValue = p_position.value(QStringLiteral("zoom")).toString();
+  p_state.m_rotation = p_position.value(QStringLiteral("rotation")).toInt(-1);
+  p_state.m_scrollMode = p_position.value(QStringLiteral("scrollMode")).toInt(-1);
+  p_state.m_spreadMode = p_position.value(QStringLiteral("spreadMode")).toInt(-1);
+  return readViewport(p_state, p_position, c_maxDocumentPages) &&
+         isValidZoomValue(p_state.m_scaleValue) && p_state.m_rotation >= 0 &&
+         p_state.m_rotation <= 270 && p_state.m_rotation % 90 == 0 && p_state.m_scrollMode >= 0 &&
+         p_state.m_scrollMode <= 3 && p_state.m_spreadMode >= 0 && p_state.m_spreadMode <= 2;
+}
+
+QJsonObject position(const PdfViewerAdapter::ViewerState &p_state) {
+  return {{QStringLiteral("page"), p_state.m_viewportPage},
+          {QStringLiteral("offsetX"), p_state.m_offsetX},
+          {QStringLiteral("offsetY"), p_state.m_offsetY},
+          {QStringLiteral("zoom"), p_state.m_scaleValue},
+          {QStringLiteral("rotation"), p_state.m_rotation},
+          {QStringLiteral("scrollMode"), p_state.m_scrollMode},
+          {QStringLiteral("spreadMode"), p_state.m_spreadMode}};
+}
 } // namespace
 
 PdfViewerAdapter::Heading::Heading(const QString &p_name, int p_level)
@@ -479,32 +510,53 @@ const PdfViewerAdapter::ViewerState &PdfViewerAdapter::getViewerState() const {
   return m_viewerState;
 }
 
-bool PdfViewerAdapter::isViewerReplayPending() const { return m_replayPending; }
+bool PdfViewerAdapter::isViewerReplayPending() const { return m_replayPending || m_awaitingReplay; }
+
+void PdfViewerAdapter::setViewerDocumentToken(const QString &p_token) {
+  m_viewerDocumentToken = p_token;
+}
+
+bool PdfViewerAdapter::isValidPersistentViewState(const QJsonObject &p_state) {
+  ViewerState state;
+  return readPosition(state, p_state);
+}
+
+QJsonObject PdfViewerAdapter::capturePersistentViewState() const {
+  if (!isReady() || !m_viewerState.m_valid || isViewerReplayPending()) {
+    return {};
+  }
+  return position(m_viewerState);
+}
+
+void PdfViewerAdapter::restorePersistentViewState(const QJsonObject &p_state) {
+  if (!isReady() || !m_viewerState.m_valid || isViewerReplayPending()) {
+    return;
+  }
+  auto state = m_viewerState;
+  if (!readPosition(state, p_state)) {
+    return;
+  }
+  m_replay = state;
+  replayViewerState(true);
+}
 
 void PdfViewerAdapter::clearViewerState() {
   // DOCUMENT-dependent state only. The replay values survive on purpose: this
   // runs on every reload, and a theme switch is a reload.
   m_viewerState = ViewerState();
-  if (m_replayValid) {
-    m_replayPending = true;
-  }
+  m_awaitingReplay = false;
+  m_replayPending = m_replay.m_valid;
   emit viewerStateChanged();
 }
 
 void PdfViewerAdapter::resetForNewDocument() {
   ++m_documentGeneration;
+  m_viewerDocumentToken.clear();
   m_pendingDocumentActions.clear();
   clearFind();
   setReady(false);
 
-  m_replayValid = false;
-  m_replayPending = false;
-  m_replayPage = 0;
-  m_replayZoom.clear();
-  m_replayRotation = 0;
-  m_replayScrollMode = 0;
-  m_replaySpreadMode = 0;
-  m_replayCursorTool = 0;
+  m_replay = ViewerState();
   m_tool = Tool::None;
   m_commentsEditable = false;
 
@@ -514,6 +566,17 @@ void PdfViewerAdapter::resetForNewDocument() {
 }
 
 void PdfViewerAdapter::setViewerState(const QJsonObject &p_state) {
+  const auto token = p_state.value(QStringLiteral("documentToken"));
+  if (!token.isString() || token.toString() != m_viewerDocumentToken) {
+    return;
+  }
+  if (p_state.value(QStringLiteral("unloaded")).toBool()) {
+    clearViewerState();
+    return;
+  }
+  if (m_awaitingReplay && !p_state.value(QStringLiteral("replayComplete")).toBool()) {
+    return;
+  }
   // Every field arrives from the page and is therefore hostile input. The
   // payload is validated WHOLE and dropped whole: a partially applied state
   // would show a mix of two documents in the toolbar.
@@ -542,6 +605,17 @@ void PdfViewerAdapter::setViewerState(const QJsonObject &p_state) {
     return;
   }
   state.m_pageCount = pageCount;
+
+  const auto viewport = p_state.value(QStringLiteral("viewport"));
+  if (viewport.isNull()) {
+    // The file is known, but pdf.js has not finished installing its initial
+    // view, or the page just changed and updateviewarea has not run yet.
+    return;
+  }
+  if (!readViewport(state, viewport.toObject(), pageCount)) {
+    qWarning() << "PdfViewerAdapter: rejected viewer state viewport";
+    return;
+  }
 
   const auto pageValue = p_state.value(QStringLiteral("page"));
   const int page = pageValue.toInt(0);
@@ -609,6 +683,18 @@ void PdfViewerAdapter::setViewerState(const QJsonObject &p_state) {
   state.m_sidebarOpen = sidebarValue.toBool();
   state.m_valid = true;
 
+  // updateviewarea runs for every scroll frame. Updating the checkpoint must
+  // not also rebuild the native toolbar when only the in-page offset changed.
+  const bool repaint =
+      !m_viewerState.m_valid || m_awaitingReplay || state.m_page != m_viewerState.m_page ||
+      state.m_pageCount != m_viewerState.m_pageCount || state.m_scale != m_viewerState.m_scale ||
+      state.m_scaleValue != m_viewerState.m_scaleValue ||
+      state.m_rotation != m_viewerState.m_rotation ||
+      state.m_scrollMode != m_viewerState.m_scrollMode ||
+      state.m_spreadMode != m_viewerState.m_spreadMode ||
+      state.m_cursorTool != m_viewerState.m_cursorTool ||
+      state.m_sidebarOpen != m_viewerState.m_sidebarOpen;
+  m_awaitingReplay = false;
   m_viewerState = state;
 
   // The replacement document has finished loading: replay ONCE, and do NOT let
@@ -623,44 +709,28 @@ void PdfViewerAdapter::setViewerState(const QJsonObject &p_state) {
   if (m_replayPending) {
     replayViewerState();
   } else {
-    captureViewerReplay();
+    m_replay = state;
   }
 
-  emit viewerStateChanged();
+  if (repaint) {
+    emit viewerStateChanged();
+  }
 }
 
-void PdfViewerAdapter::captureViewerReplay() {
-  m_replayPage = m_viewerState.m_page;
-  m_replayZoom = m_viewerState.m_scaleValue;
-  m_replayRotation = m_viewerState.m_rotation;
-  m_replayScrollMode = m_viewerState.m_scrollMode;
-  m_replaySpreadMode = m_viewerState.m_spreadMode;
-  m_replayCursorTool = m_viewerState.m_cursorTool;
-  m_replayValid = true;
-}
-
-void PdfViewerAdapter::replayViewerState() {
-  m_replayPending = false;
+void PdfViewerAdapter::replayViewerState(bool p_persistent) {
   if (!isReady()) {
-    // Cannot happen in practice (a state push implies a live bridge), but the
-    // emitters below are all no-ops when not ready and silently losing the
-    // replay would be a page-1 jump nobody could explain.
-    m_replayPending = true;
     return;
   }
 
-  // Rotation and the modes first, then page and zoom: rotating or switching to
-  // page-scroll re-lays-out the document and would move the current page.
-  emit rotationRequested(m_replayRotation);
-  emit scrollModeRequested(m_replayScrollMode);
-  emit spreadModeRequested(m_replaySpreadMode);
-  emit cursorToolRequested(m_replayCursorTool);
-  if (!m_replayZoom.isEmpty()) {
-    emit zoomRequested(m_replayZoom);
+  m_replayPending = false;
+  m_awaitingReplay = true;
+  m_replay.m_viewportPage = qBound(1, m_replay.m_viewportPage, m_viewerState.m_pageCount);
+  auto request = position(m_replay);
+  request.insert(QStringLiteral("documentToken"), m_viewerDocumentToken);
+  if (!p_persistent) {
+    request.insert(QStringLiteral("cursorTool"), m_replay.m_cursorTool);
   }
-  if (m_replayPage > 0) {
-    emit pageRequested(m_replayPage);
-  }
+  emit viewerReplayRequested(request);
 }
 
 void PdfViewerAdapter::gotoPage(int p_page) {
@@ -668,9 +738,12 @@ void PdfViewerAdapter::gotoPage(int p_page) {
   if (p_page < 1 || (ceiling > 0 && p_page > ceiling)) {
     return;
   }
-  m_replayPage = p_page;
-  m_replayValid = true;
-  if (isReady()) {
+  m_replay.m_viewportPage = p_page;
+  m_replay.m_offsetX = m_replay.m_offsetY = 0;
+  m_replay.m_valid = true;
+  if (!isReady() || !m_viewerState.m_valid) {
+    m_replayPending = true;
+  } else {
     emit pageRequested(p_page);
   }
 }
@@ -679,8 +752,8 @@ void PdfViewerAdapter::setZoom(const QString &p_value) {
   if (!isValidZoomValue(p_value)) {
     return;
   }
-  m_replayZoom = p_value;
-  m_replayValid = true;
+  m_replay.m_scaleValue = p_value;
+  m_replay.m_valid = true;
   if (isReady()) {
     emit zoomRequested(p_value);
   }
@@ -699,8 +772,8 @@ void PdfViewerAdapter::setRotation(int p_degrees) {
   if (rotation % 90 != 0) {
     return;
   }
-  m_replayRotation = rotation;
-  m_replayValid = true;
+  m_replay.m_rotation = rotation;
+  m_replay.m_valid = true;
   if (isReady()) {
     emit rotationRequested(rotation);
   }
@@ -710,8 +783,8 @@ void PdfViewerAdapter::setScrollMode(int p_mode) {
   if (p_mode < 0 || p_mode > 3) {
     return;
   }
-  m_replayScrollMode = p_mode;
-  m_replayValid = true;
+  m_replay.m_scrollMode = p_mode;
+  m_replay.m_valid = true;
   if (isReady()) {
     emit scrollModeRequested(p_mode);
   }
@@ -721,8 +794,8 @@ void PdfViewerAdapter::setSpreadMode(int p_mode) {
   if (p_mode < 0 || p_mode > 2) {
     return;
   }
-  m_replaySpreadMode = p_mode;
-  m_replayValid = true;
+  m_replay.m_spreadMode = p_mode;
+  m_replay.m_valid = true;
   if (isReady()) {
     emit spreadModeRequested(p_mode);
   }
@@ -732,8 +805,8 @@ void PdfViewerAdapter::setCursorTool(int p_tool) {
   if (p_tool < 0 || p_tool > 1) {
     return;
   }
-  m_replayCursorTool = p_tool;
-  m_replayValid = true;
+  m_replay.m_cursorTool = p_tool;
+  m_replay.m_valid = true;
   if (isReady()) {
     emit cursorToolRequested(p_tool);
   }
