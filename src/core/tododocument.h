@@ -72,6 +72,8 @@ struct TodoItem {
 };
 
 struct TodoGroup {
+  static QString defaultTitle() { return QStringLiteral("Default"); }
+
   QString m_key;
   QString m_id;
   QString m_title;

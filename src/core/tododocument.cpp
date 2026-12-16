@@ -556,7 +556,7 @@ private:
     if (m_document.m_groups.isEmpty()) {
       TodoGroup group;
       group.m_key = QStringLiteral("default:");
-      group.m_title = diagnosticText("Default");
+      group.m_title = TodoGroup::defaultTitle();
       group.m_range = {list.m_range.m_start, -1};
       group.m_implicit = true;
       group.m_isDefault = true;

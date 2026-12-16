@@ -863,6 +863,7 @@ private slots:
   void externalDispatchPrecedence();
   void newNoteDialogCreatesTodo();
   void emptyAndAllTasksQuickAdd();
+  void defaultTasksAcrossLanguages_data();
   void defaultTasksAcrossLanguages();
   void dedicatedTasksSidebar();
   void userNamedTasksDoesNotBecomeDefault();
@@ -1551,7 +1552,19 @@ void TestTodoViewWindow::emptyAndAllTasksQuickAdd() {
            lists->rowForView(TodoViewKind::Tasks));
 }
 
+void TestTodoViewWindow::defaultTasksAcrossLanguages_data() {
+  QTest::addColumn<QByteArray>("source");
+  QTest::addColumn<bool>("ungroup");
+  const QByteArray tasks = "## Tasks\n<!-- todo-list: {\"id\":\"tasks\",\"default\":true} -->\n";
+  QTest::newRow("empty") << QByteArray() << false;
+  QTest::newRow("implicit-group") << tasks << false;
+  QTest::newRow("ungroup") << ("# Work\n<!-- todo-group: {\"id\":\"work\"} -->\n\n" + tasks)
+                           << true;
+}
+
 void TestTodoViewWindow::defaultTasksAcrossLanguages() {
+  QFETCH(QByteArray, source);
+  QFETCH(bool, ungroup);
   QTranslator translator;
   QVERIFY(translator.load(QStringLiteral(VNOTE_TRANSLATIONS_DIR "/vnote_zh_CN.qm")));
   QVERIFY(QCoreApplication::installTranslator(&translator));
@@ -1559,11 +1572,23 @@ void TestTodoViewWindow::defaultTasksAcrossLanguages() {
   const auto translated = QStringLiteral("任务");
   createArea();
   const auto name = QStringLiteral("languages.todo");
-  QVERIFY(openNote(name, {}).isValid());
+  QVERIFY(openNote(name, source).isValid());
   auto *window = current();
-  QVERIFY(window && selectView(window, TodoViewKind::Tasks));
-  QVERIFY(quickAdd(window, QStringLiteral("First")));
+  QVERIFY(window);
   auto *controller = window->getController();
+  if (ungroup) {
+    QVERIFY(controller->ungroupLists(QStringLiteral("id:work")));
+  } else if (!source.isEmpty()) {
+    const auto *implicit = controller->getDocument().defaultGroup();
+    QVERIFY(implicit && implicit->m_implicit);
+    QCOMPARE(implicit->m_title, QStringLiteral("Default"));
+  }
+  QVERIFY(selectView(window, TodoViewKind::Tasks));
+  QVERIFY(quickAdd(window, QStringLiteral("First")));
+  const auto *group = controller->getDocument().defaultGroup();
+  QVERIFY(group && !group->m_implicit);
+  QCOMPARE(group->m_title, QStringLiteral("Default"));
+  const auto groupKey = group->m_key;
   const auto *list = controller->getDocument().defaultTaskList();
   QVERIFY(list);
   const auto key = list->m_key;
@@ -1579,7 +1604,9 @@ void TestTodoViewWindow::defaultTasksAcrossLanguages() {
   QVERIFY(controller->exportCurrentViewAsPlainText().contains(QStringLiteral("First")));
   controller->setSearch({});
   QVERIFY(window->save());
-  QVERIFY(readBytes(absolute(name)).contains("## Tasks"));
+  const auto saved = readBytes(absolute(name));
+  QVERIFY(saved.contains("# Default"));
+  QVERIFY(saved.contains("## Tasks"));
 
   QVERIFY(QCoreApplication::removeTranslator(&translator));
   cleanup.dismiss();
@@ -1588,6 +1615,9 @@ void TestTodoViewWindow::defaultTasksAcrossLanguages() {
   QCOMPARE(heading->text(), QStringLiteral("Tasks"));
   QVERIFY(quickAdd(window, QStringLiteral("Second")));
   const auto &document = controller->getDocument();
+  QCOMPARE(document.m_groups.size(), 1);
+  QVERIFY(document.defaultGroup());
+  QCOMPARE(document.defaultGroup()->m_key, groupKey);
   QCOMPARE(document.m_lists.size(), 1);
   QVERIFY(document.defaultTaskList());
   QCOMPARE(document.defaultTaskList()->m_key, key);

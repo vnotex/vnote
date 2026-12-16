@@ -1,6 +1,5 @@
 #include "todoviewwindowcontroller.h"
 
-#include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QHash>
@@ -1303,7 +1302,7 @@ QString TodoViewWindowController::ensureDefaultGroup(Change &p_change, int *p_in
   }
   *p_insertion = int(m_snapshot.m_source.size());
   const auto id = newId();
-  const auto title = QCoreApplication::translate("TodoDocument", "Default");
+  const auto title = TodoGroup::defaultTitle();
   p_change.m_edits.append(insertBlock(m_snapshot, *p_insertion, groupBlock(title, id, true)));
   return runtimeKey(id);
 }
@@ -1517,8 +1516,7 @@ bool TodoViewWindowController::ungroupLists(const QString &p_groupKey) {
     } else {
       // Replace the entire heading (including a Setext underline), not the
       // children: their synthetic identities remain offset-remappable.
-      const auto block =
-          groupBlock(QCoreApplication::translate("TodoDocument", "Default"), newId(), true);
+      const auto block = groupBlock(TodoGroup::defaultTitle(), newId(), true);
       if (block.isNull()) {
         return reject(tr("A new group needs a nonempty, single-line title."));
       }
