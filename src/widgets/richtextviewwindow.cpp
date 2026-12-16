@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QFontDialog>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -276,6 +277,12 @@ void RichTextViewWindow::setupToolBar() {
       }
     }
   }
+
+  const auto fontsIcon = QStringLiteral("textbox_editor.svg");
+  m_fontsAction = toolBar->addAction(
+      ViewWindowToolBarHelper2::generateIcon(getServices(), fontsIcon), tr("Fonts"));
+  m_fontsAction->setProperty("iconName", fontsIcon);
+  connect(m_fontsAction, &QAction::triggered, this, &RichTextViewWindow::handleFonts);
 
   m_boldAction =
       addFmt(ViewWindowToolBarHelper2::TypeBold, true, [this]() { m_editor->toggleBold(); });
@@ -589,6 +596,7 @@ void RichTextViewWindow::syncToolBarState() {
     sub->setChecked(editable && sub->data().toInt() == st.m_headingLevel);
   }
 
+  m_fontsAction->setEnabled(editable);
   setAction(m_boldAction, st.m_bold);
   setAction(m_italicAction, st.m_italic);
   setAction(m_underlineAction, st.m_underline);
@@ -617,6 +625,64 @@ void RichTextViewWindow::syncToolBarState() {
   setAction(m_imageAction);
   setAction(m_tableAction);
   setAction(m_horizontalRuleAction);
+}
+
+void RichTextViewWindow::handleFonts() {
+  if (!canFormatText() || QApplication::activeModalWidget()) {
+    return;
+  }
+
+  auto *edit = m_editor->getTextEdit();
+  edit->setFocus();
+  auto *dialog = new QFontDialog(this);
+  dialog->setOption(QFontDialog::DontUseNativeDialog);
+  dialog->setCurrentFont(edit->currentFont());
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowTitle(tr("Fonts"));
+  // Compare with the chooser's normalized font, not the possibly zoomed or fractional source.
+  const auto initial = dialog->currentFont();
+  connect(dialog, &QFontDialog::fontSelected, this,
+          [this, edit, initial, epoch = m_operationEpoch](const QFont &p_font) {
+            if (epoch != m_operationEpoch || !canFormatText()) {
+              return;
+            }
+
+            // Preserve mixed formatting for every attribute the user left alone.
+            QTextCharFormat format;
+            if (p_font.family() != initial.family()) {
+              format.setFontFamilies({p_font.family()});
+            }
+            if (p_font.weight() != initial.weight()) {
+              format.setFontWeight(p_font.weight());
+            }
+            if (p_font.italic() != initial.italic()) {
+              format.setFontItalic(p_font.italic());
+            }
+            if (p_font.underline() != initial.underline()) {
+              format.setFontUnderline(p_font.underline());
+            }
+            if (p_font.strikeOut() != initial.strikeOut()) {
+              format.setFontStrikeOut(p_font.strikeOut());
+            }
+
+            const bool resize = p_font.pointSize() > 0 && p_font.pointSize() != initial.pointSize();
+            auto cursor = edit->textCursor();
+            const bool group = cursor.hasSelection() && resize && format.propertyCount() > 0;
+            if (group) {
+              cursor.beginEditBlock();
+            }
+            if (format.propertyCount() > 0) {
+              edit->mergeCurrentCharFormat(format);
+            }
+            if (resize) {
+              // Use the editor's explicit-size marker so the size survives zoom and save.
+              m_editor->setFontPointSize(p_font.pointSize());
+            }
+            if (group) {
+              cursor.endEditBlock();
+            }
+          });
+  dialog->open();
 }
 
 bool RichTextViewWindow::canMutateForEpoch(quint64 p_epoch) const {

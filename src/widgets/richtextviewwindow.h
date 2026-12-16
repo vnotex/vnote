@@ -146,6 +146,7 @@ private:
   void rebindResourceLoader();
   bool canFormatText() const;
   void syncToolBarState();
+  void handleFonts();
   void handleTypeLink();
   void handleTypeImage();
   enum class MimeOrigin { Clipboard, Drop };
@@ -202,6 +203,7 @@ private:
 
   QAction *m_headingAction = nullptr;
   QVector<QAction *> m_headingLevelActions;
+  QAction *m_fontsAction = nullptr;
   QAction *m_boldAction = nullptr;
   QAction *m_italicAction = nullptr;
   QAction *m_underlineAction = nullptr;

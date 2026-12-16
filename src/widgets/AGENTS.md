@@ -225,7 +225,11 @@ Boundary, selection, undo, wrapping, and parent-shortcut coverage: `test_plainte
 field, in both embedded and separated panels. Inline topic editors remain unchanged.
 `test_mindmapeditor::noteEditorShortcuts` covers deferred initialization, policy and persistence.
 
-### Rich text colors
+### Rich text fonts and colors
+
+**Fonts** applies only changed font attributes to the selection in one undo step, or to
+subsequent typing at the caret. Use `VRichTextEditor::setFontPointSize()` for authored sizes
+so they remain distinct from the editor's zoomed default when saved.
 
 `RichTextViewWindow` uses `m3::qt::createColorMenu()` for Text Color and Background Color.
 The menus show the current character brush, including theme colors. Choose a swatch or type

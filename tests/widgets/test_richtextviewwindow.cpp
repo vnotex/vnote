@@ -6,6 +6,8 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <QFontDatabase>
+#include <QFontDialog>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -67,6 +69,7 @@ private slots:
   void testStatusBarViModeTransitionsAndDestruction();
   void testResourceDenialAndBufferReplacementIsolation();
   void testToolBarOrderAndCheckedTaskList();
+  void testToolBarFonts();
   void testToolBarColors();
   void testKeystrokesAndFormattingMarkWindowModified();
   void testRichTextConfigAppliesOnLoadRefreshAndThemeChange();
@@ -236,7 +239,8 @@ void TestRichTextViewWindow::testReadOnlyBufferRefusesEdits() {
   QVERIFY(toolbar);
   for (auto *action : toolbar->actions()) {
     const auto icon = action->property("iconName").toString();
-    if (icon == QStringLiteral("text_color_editor.svg") ||
+    if (icon == QStringLiteral("textbox_editor.svg") ||
+        icon == QStringLiteral("text_color_editor.svg") ||
         icon == QStringLiteral("fill_color_editor.svg")) {
       QVERIFY(!action->isEnabled());
     }
@@ -411,6 +415,112 @@ void TestRichTextViewWindow::testToolBarOrderAndCheckedTaskList() {
   QVERIFY(tableBtn != nullptr);
   QCOMPARE(tableBtn->popupMode(), QToolButton::InstantPopup);
   QVERIFY(tableBtn->property(PropertyDefs::c_toolButtonWithoutMenuIndicator).toBool());
+}
+
+void TestRichTextViewWindow::testToolBarFonts() {
+  TestEnv env;
+  QVERIFY(env.init());
+  const QString path = QStringLiteral("fonts.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.setContentRaw(QByteArray("<p><b>o</b>ne two</p>")));
+  QVERIFY(buf.save());
+  RichTextViewWindow win(env.services, buf);
+  win.resize(1200, 480);
+  win.show();
+  win.activateWindow();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  auto *editor = win.findChild<RichTextEditor *>();
+  auto *toolbar = win.findChild<QToolBar *>();
+  QVERIFY(editor && toolbar);
+  QToolButton *button = nullptr;
+  for (auto *action : toolbar->actions()) {
+    if (action->property("iconName") == QStringLiteral("textbox_editor.svg")) {
+      button = qobject_cast<QToolButton *>(toolbar->widgetForAction(action));
+      break;
+    }
+  }
+  QVERIFY(button && button->isVisible() && button->isEnabled());
+  auto openFonts = [button]() {
+    QTest::mouseClick(button, Qt::LeftButton);
+    return qobject_cast<QFontDialog *>(QApplication::activeModalWidget());
+  };
+  auto *edit = editor->getTextEdit();
+  QTextCursor cursor(editor->document());
+  cursor.setPosition(1);
+  const auto firstFormat = cursor.charFormat();
+  cursor.setPosition(0);
+  cursor.setPosition(3, QTextCursor::KeepAnchor);
+  edit->setTextCursor(cursor);
+  const auto lastFormat = cursor.charFormat();
+  const auto before = win.getLatestContent();
+  auto *dialog = openFonts();
+  QVERIFY(dialog && dialog->isVisible());
+  dialog->accept();
+  QVERIFY(!win.isModified());
+  QCOMPARE(win.getLatestContent(), before);
+
+  dialog = openFonts();
+  QVERIFY(dialog);
+  auto font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  font.setPointSize(24);
+  font.setUnderline(true);
+  dialog->setCurrentFont(font);
+  const auto family = dialog->currentFont().family();
+  dialog->accept();
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("one"));
+  QVERIFY(win.isModified());
+  edit->undo();
+  cursor.setPosition(1);
+  QCOMPARE(cursor.charFormat(), firstFormat);
+  cursor.setPosition(3);
+  QCOMPARE(cursor.charFormat(), lastFormat);
+  edit->redo();
+  QVERIFY(win.save());
+  auto doc = vte::VRichTextEditor::documentFromHtml(QString::fromUtf8(buf.getContentRaw()));
+  QVERIFY(doc);
+  QTextCursor saved(doc.data());
+  saved.setPosition(1);
+  QCOMPARE(saved.charFormat().font().family(), family);
+  QCOMPARE(saved.charFormat().fontPointSize(), 24);
+  QVERIFY(saved.charFormat().fontUnderline());
+  QVERIFY(saved.charFormat().font().bold());
+  saved.setPosition(3);
+  QVERIFY(!saved.charFormat().font().bold());
+  QVERIFY(saved.charFormat().fontUnderline());
+  saved.movePosition(QTextCursor::End);
+  QVERIFY(!saved.charFormat().fontUnderline());
+
+  edit->moveCursor(QTextCursor::End);
+  dialog = openFonts();
+  QVERIFY(dialog);
+  dialog->setCurrentFont(font);
+  dialog->reject();
+  QVERIFY(!edit->currentFont().underline());
+  dialog = openFonts();
+  QVERIFY(dialog);
+  dialog->setCurrentFont(font);
+  dialog->accept();
+  QTRY_VERIFY(edit->hasFocus());
+  QTest::keyClicks(edit, QStringLiteral("!"));
+  QCOMPARE(edit->toPlainText(), QStringLiteral("one two!"));
+  QCOMPARE(edit->currentFont().pointSize(), 24);
+  QVERIFY(edit->currentFont().underline());
+  QVERIFY(win.save());
+
+  edit->selectAll();
+  dialog = openFonts();
+  QVERIFY(dialog);
+  font.setStrikeOut(true);
+  dialog->setCurrentFont(font);
+  const auto other = QStringLiteral("other.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), other).isEmpty());
+  Buffer2 replacement = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, other});
+  QVERIFY(replacement.setContentRaw(QByteArray("<p>other</p>")));
+  QVERIFY(win.replaceBuffer(replacement, FileOpenSettings()));
+  edit->selectAll();
+  dialog->accept();
+  QVERIFY(!edit->currentFont().strikeOut());
 }
 
 void TestRichTextViewWindow::testToolBarColors() {
