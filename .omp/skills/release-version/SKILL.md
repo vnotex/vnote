@@ -1,6 +1,6 @@
 ---
 name: release-version
-description: Steps to cut a VNote version release (e.g. v4.3.0) — bump the version with scripts/update_version.py, refresh and fill zh_CN/ja translations via lupdate, write the changes.md changelog, and trigger the CI [Release] build. Use when asked to "release", "cut a release", "bump the version", or "prepare vX.Y.Z".
+description: Steps to cut a VNote version release (e.g. v4.3.0) — bump the version with scripts/update_version.py, refresh every VX_TS_FILES catalog via lupdate, write the changes.md changelog, and trigger the CI [Release] build. Use when asked to "release", "cut a release", "bump the version", or "prepare vX.Y.Z".
 ---
 
 # VNote Version Release
@@ -42,10 +42,11 @@ it just tracks the release version.
 
 Verify: `git diff --stat` should show exactly the files listed above.
 
-## 2. Update translations (extract, then fill, both locales)
+## 2. Update translations for every shipped locale
 
-The two maintained catalogs are `src/data/core/translations/vnote_zh_CN.ts`
-(Simplified Chinese) and `vnote_ja.ts` (Japanese).
+Use `VX_TS_FILES` in `src/CMakeLists.txt` as the source of truth, not the previous
+changelog. It currently includes Simplified Chinese (`zh_CN`), Japanese (`ja`)
+and Korean (`ko`). Keep the same PowerShell session throughout this section.
 
 ### 2a. Extract new/changed strings with lupdate
 
@@ -63,31 +64,37 @@ $lupdate   # e.g. C:\Qt\6.10.3\msvc2022_64\bin\lupdate.exe
 ```
 
 ```pwsh
-& $lupdate -no-obsolete -locations relative src `
-  -ts src/data/core/translations/vnote_zh_CN.ts src/data/core/translations/vnote_ja.ts
+if (-not $lupdate) { throw 'Select a Qt kit with Linguist Tools' }
+$lrelease = Join-Path (Split-Path $lupdate) 'lrelease.exe'
+$cmake = (Get-Content -Raw src/CMakeLists.txt) -replace '(?m)#.*$', ''
+$entries = [regex]::Match($cmake, '(?s)\bset\s*\(\s*VX_TS_FILES\s+([^)]+)\)').Groups[1].Value
+$catalogs = @(foreach ($entry in ($entries.Trim() -split '[;\s]+')) {
+  $path = 'src/' + $entry.Trim('"')
+  if ($path -notmatch '\.ts$' -or !(Test-Path -LiteralPath $path -PathType Leaf)) {
+    throw "Cannot resolve VX_TS_FILES entry: $entry"
+  }
+  $path
+})
+if (!$catalogs.Count) { throw 'No VX_TS_FILES catalogs found' }
+$catalogs
+& $lupdate -no-obsolete -locations relative src -ts @catalogs
+if ($LASTEXITCODE) { throw 'VNote extraction failed' }
 ```
 
 - `-no-obsolete` drops entries no longer in the source (keeps the catalog lean).
 - Harmless `pdf.js` JS parse errors are expected — lupdate still finishes.
-- The summary reports "N new" strings; those become `type="unfinished"`.
+- Review every `type="unfinished"` entry, including non-empty guesses from Qt.
 
 ### 2b. Fill in the unfinished translations
 
-Every `type="unfinished"` entry must be translated for BOTH locales. Count them:
+For each catalog, translate all unfinished messages in context. Remove the
+`type="unfinished"` attribute only after reviewing the translation. Do not
+replace existing finished translations just because the source text matches
+in another context.
 
-```pwsh
-(Select-String -Path "src/data/core/translations/vnote_zh_CN.ts" -Pattern 'type="unfinished"').Count
-(Select-String -Path "src/data/core/translations/vnote_ja.ts" -Pattern 'type="unfinished"').Count
-```
-
-Extract the source strings needing translation, then for each `<message>` whose
-`<translation type="unfinished">` is empty, provide the localized text and drop
-the `type="unfinished"` attribute (`<translation>...</translation>`).
-
-Practical approach: script it. Build a `source -> translation` map per locale and
-rewrite each unfinished `<message>` block, escaping `&`/`<`/`>` in the output and
-preserving `%1`/`%2` placeholders, `&`-accelerators (e.g. `&View` -> `查看(&V)` /
-`表示(&V)`), and literal newlines. Re-run the count above; both must reach `0`.
+If scripting, key by context, source, disambiguation (`<comment>`) and numerus.
+Escape XML, preserve rich text, placeholder multiplicity (`%1`, `%2`, `%n`),
+`&`-accelerators (e.g. `&View` → `查看(&V)` / `表示(&V)` / `보기(&V)`) and newlines.
 
 Two traps when scripting the rewrite:
 
@@ -101,43 +108,81 @@ Two traps when scripting the rewrite:
   Fill the `<numerusform>` rather than replacing the element body, so the plural
   structure and indentation survive.
 
-Then VERIFY against the pre-edit file — an over-matching regex leaves the counts
-looking fine while having eaten unrelated entries:
+### 2c. Verify every catalog against fresh extraction and HEAD
+
+Zero unfinished entries alone cannot detect a skipped locale or a deleted context.
+Generate an independent inventory and require exact key parity. Review all obsolete
+removals against source changes since the previous release. All current locales
+use one plural form; check Qt's plural rules when adding a language.
 
 ```pwsh
-foreach ($l in 'zh_CN','ja') {
-  git show "HEAD:src/data/core/translations/vnote_$l.ts" > "$env:TEMP\old_$l.ts"
-  $o = [xml](Get-Content -Raw "$env:TEMP\old_$l.ts")
-  $n = [xml](Get-Content -Raw "src/data/core/translations/vnote_$l.ts")
-  # NOTE: PowerShell's XML adapter returns a bare string for <translation> once
-  # the type attribute is gone, so .InnerText is $null — normalize first.
-  function Tr($m) { $t = $m.translation; if ($null -eq $t) { '' } elseif ($t -is [string]) { $t } else { $t.InnerText } }
-  $old = @{}; foreach ($c in $o.TS.context) { foreach ($m in $c.message) { $old["$($c.name)|$($m.source)"] = (Tr $m) } }
-  $changed = 0; $bad = 0
-  foreach ($c in $n.TS.context) { foreach ($m in $c.message) {
-    $k = "$($c.name)|$($m.source)"; $tr = (Tr $m)
-    if ($old.ContainsKey($k)) { if ($old[$k] -ne $tr) { $changed++; "CHANGED $k" }; continue }
-    $ps = @([regex]::Matches($m.source, '%\d|%n') | ForEach-Object { $_.Value } | Sort-Object -Unique)
-    $pt = @([regex]::Matches($tr,        '%\d|%n') | ForEach-Object { $_.Value } | Sort-Object -Unique)
-    if (($ps -join ',') -ne ($pt -join ',')) { $bad++; "PLACEHOLDER $k" }
-  } }
-  "$l changed_existing=$changed placeholder_mismatch=$bad"
+$tmp = New-TemporaryFile
+try {
+  $inventory = "$tmp.ts"
+  & $lupdate -no-obsolete -locations none src -ts $inventory
+  if ($LASTEXITCODE) { throw 'Source extraction failed' }
+  @'
+import re, subprocess, sys, xml.etree.ElementTree as ET
+from collections import Counter
+
+def messages(root):
+    result = {}
+    for context in root.findall('context'):
+        for m in context.findall('message'):
+            key = (context.findtext('name'), m.findtext('source'), m.findtext('comment'), m.get('numerus'))
+            if key in result:
+                sys.exit(f'Duplicate: {key}')
+            result[key] = m.find('translation')
+    return result
+
+def placeholders(text):
+    return Counter(re.findall(r'%L?(?:\d+|n)', text))
+
+expected = messages(ET.parse(sys.argv[1]))
+for path in sys.argv[2:]:
+    old = messages(ET.fromstring(subprocess.check_output(['git', 'show', 'HEAD:' + path])))
+    current = messages(ET.parse(path))
+    if not expected or current.keys() != expected.keys():
+        sys.exit(f'{path}: missing {expected.keys() - current.keys()}, extra {current.keys() - expected.keys()}')
+    for key in old.keys() - current.keys():
+        print(path, 'removed:', key)
+    for key, t in current.items():
+        if t is None or t.get('type') or len(t.findall('numerusform')) != int(key[3] == 'yes'):
+            sys.exit(f'{path}: unfinished or invalid plural structure: {key}')
+        for form in t.findall('numerusform') or [t]:
+            if not (form.text or '').strip() or placeholders(form.text) != placeholders(key[1]):
+                sys.exit(f'{path}: empty or wrong placeholders: {key}')
+        prior = old.get(key)
+        if prior is not None and not prior.get('type') and list(prior.itertext()) != list(t.itertext()):
+            sys.exit(f'{path}: existing translation changed: {key}')
+    print(path, len(current), 'verified')
+'@ | python - $inventory @catalogs
+  if ($LASTEXITCODE) { throw 'Catalog verification failed' }
+  foreach ($ts in $catalogs) {
+    & $lrelease $ts -qm "$tmp.qm"
+    if ($LASTEXITCODE) { throw "Compilation failed: $ts" }
+  }
+} finally {
+  Remove-Item -LiteralPath $tmp.FullName,"$tmp.ts","$tmp.qm" -ErrorAction SilentlyContinue
 }
 ```
 
-`changed_existing` MUST be 0 (only lupdate's own obsolete removals may drop keys —
-cross-check them against `git log` / the source tree) and `placeholder_mismatch`
-MUST be 0. Finally, compile both catalogs; each must report `0 unfinished`:
+Require the verified count of finished translations and zero unfinished for
+each `lrelease` run. Do **not** commit VNote's build-generated `.qm` files.
 
-```pwsh
-foreach ($l in 'zh_CN','ja') {
-  & ($lupdate -replace 'lupdate\.exe$','lrelease.exe') "src/data/core/translations/vnote_$l.ts" -qm "$env:TEMP\$l.qm"
-}
-Remove-Item "$env:TEMP\zh_CN.qm","$env:TEMP\ja.qm"
-```
+### 2d. Check the bundled editor translations
 
-The `.qm` binaries are generated at build time by the `lrelease` CMake target
-(see `src/CMakeLists.txt`), so you do NOT commit `.qm` files.
+Compare `libs/vtextedit` and `libs/m3` with their pins at the previous tag.
+If translatable sources changed, refresh the affected catalogs with
+`cmake --build <builddir> --target update_translations` (VTextEdit) or
+`m3_update_translations` (m3). Fill and verify every locale against that
+editor's source inventory, using the inputs in its CMake target.
+
+Unlike VNote, both editors ship **prebuilt** catalogs (`VX_PREBUILT_QM_FILES`).
+Run `lrelease <catalog>.ts -qm <catalog>.qm` beside each updated catalog in
+`libs/vtextedit/src/data/translations/` or `libs/m3/src/qt/translations/`.
+Commit and push changed `.ts` **and** `.qm` files in the submodule first,
+then update the parent pin. A VNote build alone does not refresh these files.
 
 ## 3. Write the changelog
 
@@ -149,7 +194,8 @@ Prepend a new `## vX.Y.Z` section at the TOP of `changes.md` (right under the
 - Lead with a one-line summary sentence "… on top of VNote <prev>:".
 - If an `## Unreleased` section exists, FOLD it into the new `## vX.Y.Z` section
   (it is not a separate release) rather than leaving both.
-- Always end with a **Translations** bullet noting zh_CN + ja were updated.
+- End with a **Translations** bullet naming every locale in `$catalogs` and
+  distinguishing updates from catalogs verified unchanged.
 
 ### Refresh the bundled release notes (required in the release commit)
 
@@ -202,20 +248,26 @@ A green release run is not test-suite evidence; use a non-release run for that.
 ## 6. Once CI is green, assemble the draft release
 
 The `[Release]` commit makes CI create a **draft** GitHub release for tag `vX.Y.Z`.
-Wait until ALL platform jobs are green, then make sure the draft carries the four
+Wait until ALL platform jobs are green, then make sure the draft carries the six
 platform packages before publishing. The `ncipollo/release-action` step in each
-`ci-*.yml` uploads its own platform's asset directly, but confirm all four are
+`ci-*.yml` uploads its own platform's asset directly, but confirm all required files are
 present (and if any job's upload was skipped/failed, download that job's build
 artifact and attach it manually).
 
-The four required platform packages (additional installers/update assets may also be present):
+The six required platform packages:
 
 | Platform | Artifact file | Produced by |
 |----------|---------------|-------------|
-| Linux | `VNote-X.Y.Z-linux-x64.AppImage` | `ci-linux.yml` |
+| Linux x64 | `VNote-X.Y.Z-linux-x64.AppImage` | `ci-linux.yml` |
+| Linux ARM64 | `VNote-X.Y.Z-linux-arm64.AppImage` | `ci-linux.yml` |
 | macOS 13+ (Qt 6.10.3) | `VNote-X.Y.Z-mac-universal.dmg` | `ci-macos.yml` (suffix `""`) |
 | macOS 12.1+ (Qt 6.9.3) | `VNote-X.Y.Z-mac-universal-macos12.dmg` | `ci-macos.yml` (suffix `-macos12`) |
-| Win64 (Qt 6) | `VNote-X.Y.Z-win64.zip` | `ci-win.yml` |
+| Windows x64 | `VNote-X.Y.Z-win64.zip` | `ci-win.yml` |
+| Windows ARM64 | `VNote-X.Y.Z-win64-arm64.zip` | `ci-win.yml` |
+
+Also require `VNote-X.Y.Z-win64.manifest.json` and its signature
+`VNote-X.Y.Z-win64.manifest.json.minisig`. `VNote-X.Y.Z-win64.delta.zip` is
+optional. Windows ARM64 is ZIP-only.
 
 Both macOS packages are universal (`x86_64` + `arm64`) and built on
 `macos-latest`. The `-macos12` suffix describes the deployment target, not the
@@ -276,7 +328,7 @@ with `gh release view vX.Y.Z` that English is followed by the Chinese translatio
 for the same version, with links, code spans and technical identifiers preserved.
 
 `ncipollo/release-action` REPLACES the body and the name on every update unless
-told not to, and all four platform jobs target the same draft with
+told not to, and all platform jobs target the same draft with
 `allowUpdates: true`. Before 4.4.2 that silently blanked the notes: whichever job
 finished last wiped them, `gh release view` then showed an empty body, and the
 Gitee mirror — which copies the GitHub body — fell back to the bare tag name. The
@@ -287,8 +339,8 @@ before re-typing the notes.
 
 ### Publish
 
-Only when the draft `vX.Y.Z` release shows all **4** platform packages (linux /
-macos / macos12 / win64) AND its body contains the target `changes.md` section
+Only when the draft `vX.Y.Z` release shows all **six platform packages** plus
+the Windows x64 manifest and signature AND its body contains the target `changes.md` section
 followed by its complete `docs/changes_zh_CN.md` translation
 do you publish it:
 
@@ -301,17 +353,10 @@ gh release edit vX.Y.Z --draft=false
 | Step | Command / File |
 |------|----------------|
 | Version bump | `python scripts/update_version.py X.Y.Z` |
-| Extract strings | `lupdate -no-obsolete -locations relative src -ts <zh_CN.ts> <ja.ts>` |
-| Fill translations | edit `vnote_zh_CN.ts`, `vnote_ja.ts` until 0 `unfinished` |
+| Extract strings | Discover `VX_TS_FILES` in §2a and run `lupdate -no-obsolete -locations relative src -ts @catalogs` |
+| Fill translations | Verify every locale against fresh extraction, compile with `lrelease` and check editor catalogs (§2b–2d) |
 | Changelog | prepend `## vX.Y.Z` to `changes.md` |
 | Bundled notes | replace `docs/changes.md` with that section, translate `docs/changes_zh_CN.md`, include both in the version-bump commit |
 | Release trigger | commit on `master` with message starting `[Release]` |
 | Set description | `gh release edit vX.Y.Z --notes-file notes.md` (English `changes.md` version section, then `docs/changes_zh_CN.md` translation) |
-| Assemble release | wait for green CI, ensure draft `vX.Y.Z` has all 4 platform packages + both English and Chinese notes, then `gh release edit vX.Y.Z --draft=false` |
-
-## Release artifacts (must all be present before publishing)
-
-1. `VNote-X.Y.Z-linux-x64.AppImage` (linux)
-2. `VNote-X.Y.Z-mac-universal.dmg` (macOS 13+, Qt 6.10.3, universal)
-3. `VNote-X.Y.Z-mac-universal-macos12.dmg` (macOS 12.1+, Qt 6.9.3, universal)
-4. `VNote-X.Y.Z-win64.zip` (win64, Qt 6)
+| Assemble release | Wait for green CI, verify all six packages, manifest, signature and bilingual notes (§6), then `gh release edit vX.Y.Z --draft=false` |
