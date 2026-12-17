@@ -1,25 +1,26 @@
-## v4.18.0
-A feature release with heading-anchor link search and navigation across Markdown, Typst and Mind Map notes, WebDAV collection takeover and TLS opt-out, notebook path variable expansion, Windows export-tool downloads, and editor and TODO refinements on top of VNote 4.17.1:
+## v4.19.0
+A feature release with native Rich Text notes, customizable shortcuts, pinned tabs, restored reading positions and a Windows ARM64 package on top of VNote 4.18.0:
 
-* **Link insertion and anchor navigation**
-    * Support heading search (`#` for the current note and `<file>#` for a selected file) in the Insert Link dialog
-    * Support `#slug` heading anchor navigation and Copy Link in Typst notes, and navigate the compiled PDF preview in Read mode when clicking Typst outline items
-    * Match Markdown `#nodeid` anchor navigation and Copy Link in Mind Map notes
-    * Defer Markdown edit-mode anchor jumps until headings are published so navigation lands reliably on freshly opened notes
-* **Markdown editing and reading**
-    * Add virtual bottom space to Markdown read mode
-    * Support line-number click and drag selection, tagless PHP fenced code block highlighting, moderate concealment end-insertion fixes, and updated table menu translations via vtextedit
-    * Respect concealment presets in `SimpleMarkdownEditor` and restore Prism-like code block padding and margin in Markdown reading view
-* **TODO planner and dashboard**
-    * Word-wrap long task titles in `TodoTaskView`
-    * Align bottom control bar heights across TODO editor columns and align the TODO sticker add-task input with the list combobox
-    * Notify when the TODOs dashboard sticker locates its default backing file
-* **Sync and notebooks**
-    * Add explicit opt-in WebDAV takeover for unmanaged remote collections and a WebDAV-only ignore-TLS-errors option with safety confirmation and clone support ([#2809](https://github.com/vnotex/vnote/pull/2809))
-    * Expand leading `~` and environment variables (`%VAR%`, `$VAR`, `${VAR}`) in typed notebook root folder paths while keeping OS folder-picker paths literal ([#626](https://github.com/vnotex/vnote/issues/626))
-    * Use cancellable read-only file search and vxcore search optimizations for raw notebooks
-* **Export, external programs and build**
-    * Add Windows Download buttons and helper script to download and extract `wkhtmltopdf` and Pandoc next to VNote, hiding the `wkhtmltopdf` Download button when a path is already set
-    * Pass current line (`%2`) and column (`%3`) alongside file path (`%1`) to external programs and tasks ([#414](https://github.com/vnotex/vnote/issues/414))
-    * Replace deprecated `ld.gold` with automatic `mold`/`lld` linker detection on Linux (`VNOTE_USE_FAST_LINKER`) ([#2811](https://github.com/vnotex/vnote/issues/2811))
+* **Rich Text notes**
+    * Create and edit `.vhtml` notes with fonts, text and background colors, task lists, tables, resizable images and code blocks
+    * Adjust line spacing, image width and code wrapping in Settings, and switch themes without saving theme colors into the note
+    * Insert images and links by pasting or dragging, edit links in place, and use `Ctrl+Click` to preview a link
+    * Navigate headings in the outline or outline mind map, explore connections in the links graph, and export to Markdown, HTML, PDF or custom formats
+* **Shortcuts and navigation**
+    * Search Settings → Shortcuts to record, clear or restore bindings and check for conflicts. Apply changes and restart VNote to use them
+    * Open the text color palette with `Ctrl+Shift+C` and the background or fill palette with `Ctrl+Shift+B` in Rich Text notes and mind maps
+    * Pin tabs to keep them together and protect them from bulk closing or reuse. VNote remembers pinned tabs per workspace and resumes file positions across editors and splits
+    * Open notes with `Shift+Enter` without moving focus out of the explorer or file list
+    * List current-folder candidates before typing a query with the `f` alias in United Entry, and enable `list_all` for other search aliases
+* **TODO and mind maps**
+    * Duplicate tasks, copy task titles and copy entire lists as plain text
+    * Match task destinations to the lists explorer, reset the quick-add destination when navigating and hide quick add in All Tasks
+    * Keep generated list and group headings consistent across UI languages
+    * Copy a mind map subtree as Markdown and choose from existing tags when tagging nodes
+* **Editing and rendering fixes**
+    * Preserve literal text when copying tables, mind maps and TODO content as Markdown, and use GitHub-style numbering for repeated footnote references
+    * Improve selection around hidden Markdown markers, fix Vi editing and command replay, and prevent clipping of multi-digit list numbers in presentations
+    * Keep pending heading jumps when the Typst compiler restarts and fix formatting and insertion shortcuts reaching the wrong editor action
+* **Security**: Parse WaveDrom diagrams as JSON5 instead of executing them as code, and strengthen diagram rendering safeguards (GHSA-7c6h-3qw2-4m6w)
+* **Windows ARM64**: Add a native ZIP package for manual installation and updates ([#2812](https://github.com/vnotex/vnote/pull/2812)). Update Now remains available only on Windows x64
 * **Translations**: Simplified Chinese (zh_CN) and Japanese (ja) catalogs updated
