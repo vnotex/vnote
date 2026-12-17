@@ -206,7 +206,13 @@ function Start-FixtureProcess {
     $info.RedirectStandardError = $true
     $process = New-Object Diagnostics.Process
     $process.StartInfo = $info
-    Assert-Fixture ($process.Start()) "Could not start $Label"
+    # .NET Framework creates and flushes the stdin writer during Start(). A
+    # UTF-8 console preamble would become part of the first Read-Host answer.
+    $encoding = [Console]::InputEncoding
+    $omitBom = $encoding.CodePage -eq 65001 -and $encoding.GetPreamble().Length -gt 0
+    if ($omitBom) { [Console]::InputEncoding = $script:Utf8 }
+    try { Assert-Fixture ($process.Start()) "Could not start $Label" }
+    finally { if ($omitBom) { [Console]::InputEncoding = $encoding } }
     $child = [pscustomobject]@{
         Process = $process; Label = $Label
         Output = $process.StandardOutput.ReadToEndAsync()
@@ -690,6 +696,12 @@ public static class Fixture__GENERATION__ {
 
 try {
     Write-Host "Fixture root: $script:Root"
+    # Overlap the HTTP child's cold start with independent key and package generation.
+    $httpReady = Join-Path $script:Root 'http ready.json'
+    $script:HttpLog = Join-Path $script:Root 'http requests.txt'
+    Write-FixtureJson $script:RoutesPath @{}
+    $server = Start-FixtureMode Http @{ Routes = $script:RoutesPath; Ready = $httpReady; Log = $script:HttpLog } 'http'
+
     $script:Outside = New-FixtureDirectory 'outside extraction'
     Write-FixtureText (Join-Path $script:Outside 'sentinel') 'outside destination must remain unchanged'
     $script:OutsideSnapshot = Get-FixtureSnapshot $script:Outside
@@ -754,10 +766,6 @@ try {
     $script:VNoteInstallRoot = $script:Package.Tree
     $deltaManifest = Read-FixtureManifest $script:DeltaPackage
     Assert-Fixture ($deltaManifest.delta.baseVersion -ceq '9.0.0' -and $deltaManifest.delta.size -lt $deltaManifest.fullPackage.size) 'Generator did not produce an eligible smaller signed delta'
-    $httpReady = Join-Path $script:Root 'http ready.json'
-    $script:HttpLog = Join-Path $script:Root 'http requests.txt'
-    Write-FixtureJson $script:RoutesPath @{}
-    $server = Start-FixtureMode Http @{ Routes = $script:RoutesPath; Ready = $httpReady; Log = $httpLog } 'http'
     $null = Wait-FixtureFile $httpReady $server
     $port = [int](Read-FixtureJson $httpReady).Port
     $script:BaseUrl = 'http://127.0.0.1:' + $port
@@ -1222,7 +1230,9 @@ public static class VNoteMappedImageFixture {
 '@
     $mappedInstall = New-FixtureInstall
     $mappedExe = Join-Path $mappedInstall 'mapped-image.exe'
-    [IO.File]::Copy($MinisignPath, $mappedExe)
+    # The bundled x64 minisign can run emulated, but cannot be mapped into
+    # native ARM64 PowerShell. Use a copy of the host's own executable instead.
+    [IO.File]::Copy($script:PowerShell, $mappedExe)
     $mappedBefore = Get-FixtureSnapshot $mappedInstall
     $module = [VNoteMappedImageFixture]::LoadLibraryEx($mappedExe, [IntPtr]::Zero, 1)
     Assert-Fixture ($module -ne [IntPtr]::Zero) 'Could not create a real mapped-image fixture'
@@ -1424,7 +1434,7 @@ public static class VNoteMappedImageFixture {
                 $helper.Process.StandardInput.WriteLine('')
                 $helper.Process.StandardInput.Close()
             }
-            $null = Wait-FixtureExit $helper 0 30000
+            $helperOutput = Wait-FixtureExit $helper 0 30000
         } finally {
             if ($null -ne $lock) { $lock.Dispose() }
         }
@@ -1444,7 +1454,7 @@ public static class VNoteMappedImageFixture {
         $savedPath = 'config/local/saved-on-close.bin'
         Assert-Fixture ([IO.File]::ReadAllText((Join-Path $lifecycleInstall $savedPath)) -ceq 'saved after ACCEPTED') 'Clone preceded the final portable save'
         if ($packageKind -eq 'delta') {
-            Assert-Fixture ($backups.Count -eq 0) 'Explicit consent did not delete the completed update backup'
+            Assert-Fixture ($backups.Count -eq 0) "Explicit consent did not delete the completed update backup`n$helperOutput"
             Assert-FixtureOverlay $lifecycleInstall $stoppedExpected $stoppedSnapshot $valid.Manifest
         } else {
             Assert-Fixture ($backups.Count -eq 1) "$packageKind update did not retain exactly one recovery backup"
@@ -1501,9 +1511,9 @@ public static class VNoteMappedImageFixture {
         $child = Start-FixtureMode Backup @{
             Updater = $script:UpdaterScript; InstallDir = $install; BackupPath = $backup
         } ('backup-' + $case.Name) -InputLines $case.Lines
-        $null = Wait-FixtureExit $child 0
+        $backupOutput = Wait-FixtureExit $child 0
         if ($case.Delete) {
-            Assert-Fixture (-not [IO.Directory]::Exists($backup)) 'Explicit consent did not remove the selected backup'
+            Assert-Fixture (-not [IO.Directory]::Exists($backup)) "Explicit consent did not remove the selected backup`n$backupOutput"
         } else {
             Assert-FixtureSnapshot $backup $before 'Backup without explicit consent'
         }

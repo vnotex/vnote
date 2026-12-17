@@ -257,7 +257,6 @@ private:
   QString m_pendingAnchor;
   quint64 m_pendingAnchorBufferGeneration = 0;
   int m_pendingAnchorBufferRevision = -1;
-  quint64 m_pendingAnchorCompilationEpoch = 0;
   quint64 m_pendingAnchorCompilationGeneration = 0;
 };
 } // namespace vnotex

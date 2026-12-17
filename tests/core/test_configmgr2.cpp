@@ -46,6 +46,8 @@ class TestConfigMgr2 : public QObject {
 private slots:
   void initTestCase();
   void cleanupTestCase();
+  void init();
+  void cleanup();
 
   void testConstruction();
   void testInitialization();
@@ -191,18 +193,24 @@ void TestConfigMgr2::initTestCase() {
   QVERIFY(m_context != nullptr);
 
   m_configService = new ConfigCoreService(m_context);
-
-  m_configMgr = new ConfigMgr2(m_configService);
 }
 
 void TestConfigMgr2::cleanupTestCase() {
-  delete m_configMgr;
   delete m_configService;
 
   if (m_context) {
     vxcore_context_destroy(m_context);
     m_context = nullptr;
   }
+}
+
+// A migration can queue a debounced write through this manager. Flush it at the
+// end of its own data row, before the next case seeds a new on-disk version.
+void TestConfigMgr2::init() { m_configMgr = new ConfigMgr2(m_configService); }
+
+void TestConfigMgr2::cleanup() {
+  delete m_configMgr;
+  m_configMgr = nullptr;
 }
 
 void TestConfigMgr2::testConstruction() { QVERIFY(m_configMgr != nullptr); }

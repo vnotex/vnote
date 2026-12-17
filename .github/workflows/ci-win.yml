@@ -198,12 +198,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "HTTP API tests are not fully registered" }
         working-directory: ${{runner.workspace}}/build
 
-      # windows-11-arm animates combo popups, which swallows the GUI tests' synthetic clicks.
-      - name: Disable combo box animation
+      # First-run setup can cover even topmost test windows on windows-11-arm.
+      - name: Prepare Windows ARM64 desktop for GUI tests
         if: ${{ matrix.config.artifact_suffix && !startsWith(github.event.head_commit.message, '[Release]') }}
         shell: pwsh
         run: |
-          Add-Type -Namespace Win32 -Name Spi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);'
+          Add-Type -Namespace Win32 -Name Spi -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+          [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+          [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+          [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+          '@
+          $setup = [Win32.Spi]::FindWindow('UserOOBEWindowClass', [NullString]::Value)
+          if ($setup -ne [IntPtr]::Zero) {
+            # The account prompt and its full-screen backdrop are separate top-level windows.
+            $account = [Win32.Spi]::FindWindow('Windows.UI.Core.CoreWindow', 'Microsoft account')
+            foreach ($window in @($account, $setup)) {
+              if (-not [Win32.Spi]::IsWindowVisible($window)) { continue }
+              [void][Win32.Spi]::ShowWindowAsync($window, 6) # SW_MINIMIZE
+              $clock = [Diagnostics.Stopwatch]::StartNew()
+              while ([Win32.Spi]::IsWindowVisible($window) -and -not [Win32.Spi]::IsIconic($window)) {
+                if ($clock.ElapsedMilliseconds -ge 5000) { throw 'First-run setup still covers the test desktop' }
+                Start-Sleep -Milliseconds 50
+              }
+            }
+          }
+          # Animated combo popups swallow synthetic clicks.
           # SPI_SETCOMBOBOXANIMATION = 0x1005, SPIF_SENDCHANGE = 0x2
           if (-not [Win32.Spi]::SystemParametersInfo(0x1005, 0, [IntPtr]::Zero, 2)) { throw 'SystemParametersInfo failed' }
 

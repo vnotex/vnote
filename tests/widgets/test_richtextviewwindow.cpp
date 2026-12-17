@@ -95,18 +95,21 @@ struct TestEnv {
   BufferCoreService *bufferCore = nullptr;
   BufferService *bufferSvc = nullptr;
   ThemeService *themeSvc = nullptr;
-  QByteArray oldTmp;
-  QByteArray oldTemp;
+  QList<QPair<QByteArray, QByteArray>> savedEnvironment;
   QString notebookId;
 
   bool init() {
     if (!tempDir.isValid()) {
       return false;
     }
-    oldTmp = qgetenv("TMP");
-    oldTemp = qgetenv("TEMP");
-    qputenv("TMP", tempDir.path().toUtf8());
-    qputenv("TEMP", tempDir.path().toUtf8());
+    // vxcore uses std::filesystem::temp_directory_path(), which prefers TMPDIR on Unix.
+    const auto root = QFile::encodeName(tempDir.path());
+    for (const char *name : {"TMP", "TEMP", "TMPDIR"}) {
+      savedEnvironment.append({QByteArray(name), qgetenv(name)});
+      if (!qputenv(name, root)) {
+        return false;
+      }
+    }
     vxcore_set_test_mode(1);
     if (vxcore_context_create(nullptr, &ctx) != VXCORE_OK || !ctx) {
       return false;
@@ -154,15 +157,12 @@ struct TestEnv {
     if (ctx) {
       vxcore_context_destroy(ctx);
     }
-    if (oldTmp.isNull()) {
-      qunsetenv("TMP");
-    } else {
-      qputenv("TMP", oldTmp);
-    }
-    if (oldTemp.isNull()) {
-      qunsetenv("TEMP");
-    } else {
-      qputenv("TEMP", oldTemp);
+    for (const auto &entry : savedEnvironment) {
+      if (entry.second.isNull()) {
+        qunsetenv(entry.first.constData());
+      } else {
+        qputenv(entry.first.constData(), entry.second);
+      }
     }
   }
 };
@@ -501,6 +501,9 @@ void TestRichTextViewWindow::testToolBarFonts() {
   QVERIFY(dialog);
   dialog->setCurrentFont(font);
   dialog->accept();
+  QVERIFY(!QApplication::activeModalWidget());
+  // Offscreen has no window manager to reactivate the parent. Let Qt restore its focus child.
+  win.activateWindow();
   QTRY_VERIFY(edit->hasFocus());
   QTest::keyClicks(edit, QStringLiteral("!"));
   QCOMPARE(edit->toPlainText(), QStringLiteral("one two!"));

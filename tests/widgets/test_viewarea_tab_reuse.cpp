@@ -411,17 +411,30 @@ bool activateNativeHost(QWidget *p_target) {
   if (!QTest::qWaitFor(surfaceExposed))
     return false;
 #ifdef Q_OS_WIN
-  // Qt activation can succeed internally while another desktop window still covers
-  // this process. Keep only this owned test host above it; retain real hit testing.
-  if (QGuiApplication::platformName() == QLatin1String("windows") &&
-      !SetWindowPos(reinterpret_cast<HWND>(host->winId()), HWND_TOPMOST, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
-    return false;
+  // Only the current test host should be topmost. The old dashboard can otherwise
+  // intercept clicks intended for a newly detached window, even after activation.
+  static QPointer<QWidget> promotedHost;
+  constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+  if (promotedHost && promotedHost != host) {
+    const auto previous = reinterpret_cast<HWND>(promotedHost->internalWinId());
+    if (previous && !promotedHost->windowFlags().testFlag(Qt::WindowStaysOnTopHint)) {
+      SetWindowPos(previous, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+    }
+    promotedHost.clear();
+  }
 #endif
   host->raise();
   host->activateWindow();
   // Xvfb need not have a window manager to update Qt's active QWidget.
   QApplication::setActiveWindow(host);
+#ifdef Q_OS_WIN
+  if (QGuiApplication::platformName() == QLatin1String("windows")) {
+    if (!host || !host->windowHandle() ||
+        !SetWindowPos(reinterpret_cast<HWND>(host->winId()), HWND_TOPMOST, 0, 0, 0, 0, flags))
+      return false;
+    promotedHost = host;
+  }
+#endif
   return QTest::qWaitFor([&] {
     auto *nativeHost = host ? host->windowHandle() : nullptr;
     auto *focusWindow = QGuiApplication::focusWindow();

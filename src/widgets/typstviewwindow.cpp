@@ -3098,7 +3098,6 @@ void TypstViewWindow::clearPendingAnchor() {
   m_pendingAnchor.clear();
   m_pendingAnchorBufferGeneration = 0;
   m_pendingAnchorBufferRevision = -1;
-  m_pendingAnchorCompilationEpoch = 0;
   m_pendingAnchorCompilationGeneration = 0;
 }
 
@@ -3138,7 +3137,6 @@ void TypstViewWindow::requestAnchorNavigation(const QString &p_anchor, bool p_fo
     m_pendingAnchor = p_anchor;
     m_pendingAnchorBufferGeneration = getBufferGeneration();
     m_pendingAnchorBufferRevision = getBuffer().getRevision();
-    m_pendingAnchorCompilationEpoch = m_typstEditor->compilationEpoch();
     m_pendingAnchorCompilationGeneration = m_typstEditor->compilationGeneration();
   }
 }
@@ -3148,10 +3146,11 @@ void TypstViewWindow::applyPendingAnchor() {
     return;
   }
   const QString anchor = m_pendingAnchor;
+  // A retry can advance the compiler session epoch after the link was clicked, without
+  // changing the input generation. Resolve only against the live epoch's published outline.
   const bool matches =
       m_pendingAnchorBufferGeneration == getBufferGeneration() &&
       m_pendingAnchorBufferRevision == getBuffer().getRevision() &&
-      m_pendingAnchorCompilationEpoch == m_typstEditor->compilationEpoch() &&
       m_pendingAnchorCompilationGeneration == m_typstEditor->compilationGeneration();
   clearPendingAnchor();
   if (matches) {

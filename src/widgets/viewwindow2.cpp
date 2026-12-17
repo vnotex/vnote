@@ -953,15 +953,27 @@ void ViewWindow2::addAdditionalRightToolBarActions(QToolBar *p_toolBar) { Q_UNUS
 
 void ViewWindow2::handlePrint() {}
 
-// Convert a ViewWindowToolBarHelper2::Action (TypeBold..TypeTable) to the
-// corresponding TypeAction ID used by handleTypeAction().
-// Helper TypeBold=6 -> TypeAction TypeBold=10, offset = 4.
-static int helperActionToTypeActionId(ViewWindowToolBarHelper2::Action p_action) {
-  return 4 + static_cast<int>(p_action);
-}
-
 QAction *ViewWindow2::addAction(QToolBar *p_toolBar, ViewWindowToolBarHelper2::Action p_action) {
   auto *act = ViewWindowToolBarHelper2::addAction(p_toolBar, p_action, getServices(), this);
+
+  // The toolbar also has rich-text-only actions, so its enum order differs from TypeAction.
+  const auto wireTypeAction = [this, act](TypeAction p_typeAction) {
+    act->setVisible(false);
+    connect(act, &QAction::triggered, this,
+            [this, p_typeAction]() { handleTypeAction(p_typeAction); });
+    // Formatting is visible only in Edit mode and requires a writable buffer.
+    connect(this, &ViewWindow2::modeChanged, this, [act, this]() {
+      const bool inEdit = (m_mode == ViewWindowMode::Edit);
+      act->setVisible(inEdit);
+      const auto &buf = getBuffer();
+      const bool readOnly = buf.isValid() && buf.isReadOnly();
+      act->setEnabled(inEdit && !readOnly);
+    });
+    if (getBuffer().isValid() && getBuffer().isReadOnly()) {
+      act->setEnabled(false);
+      act->setToolTip(tr("Read-only \u2014 cannot edit"));
+    }
+  };
 
   switch (p_action) {
   case ViewWindowToolBarHelper2::MindMap: {
@@ -1071,26 +1083,7 @@ QAction *ViewWindow2::addAction(QToolBar *p_toolBar, ViewWindowToolBarHelper2::A
   }
 
   case ViewWindowToolBarHelper2::TypeHeading: {
-    act->setVisible(false);
-    // T27: combine visibility (Edit-mode only) with enabled-state (writable
-    // notebook only). Re-query isReadOnly() each refresh per the "do not
-    // cache" rule.
-    connect(this, &ViewWindow2::modeChanged, this, [act, this]() {
-      const bool inEdit = (m_mode == ViewWindowMode::Edit);
-      act->setVisible(inEdit);
-      const auto &buf = getBuffer();
-      const bool readOnly = buf.isValid() && buf.isReadOnly();
-      act->setEnabled(inEdit && !readOnly);
-    });
-    // Initial enabled state mirrors current mode / RO. Default mode is Read so
-    // the action starts hidden; this guards against ever showing it enabled on
-    // a RO buffer if a subclass starts in Edit mode.
-    if (getBuffer().isValid() && getBuffer().isReadOnly()) {
-      act->setEnabled(false);
-      act->setToolTip(tr("Read-only \u2014 cannot edit"));
-    }
-    // Default button click triggers Heading 1.
-    connect(act, &QAction::triggered, this, [this]() { handleTypeAction(TypeHeading1); });
+    wireTypeAction(TypeHeading1);
     // Menu items (H1-H6, Clear) trigger via data().
     connect(act->menu(), &QMenu::triggered, this,
             [this](QAction *p_act) { handleTypeAction(p_act->data().toInt()); });
@@ -1098,43 +1091,53 @@ QAction *ViewWindow2::addAction(QToolBar *p_toolBar, ViewWindowToolBarHelper2::A
   }
 
   case ViewWindowToolBarHelper2::TypeBold:
-  case ViewWindowToolBarHelper2::TypeItalic:
-  case ViewWindowToolBarHelper2::TypeStrikethrough:
-  case ViewWindowToolBarHelper2::TypeMark:
-  case ViewWindowToolBarHelper2::TypeUnorderedList:
-  case ViewWindowToolBarHelper2::TypeOrderedList:
-  case ViewWindowToolBarHelper2::TypeTodoList:
-  case ViewWindowToolBarHelper2::TypeCheckedTodoList:
-  case ViewWindowToolBarHelper2::TypeCode:
-  case ViewWindowToolBarHelper2::TypeCodeBlock:
-  case ViewWindowToolBarHelper2::TypeMath:
-  case ViewWindowToolBarHelper2::TypeMathBlock:
-  case ViewWindowToolBarHelper2::TypeQuote:
-  case ViewWindowToolBarHelper2::TypeLink:
-  case ViewWindowToolBarHelper2::TypeImage:
-  case ViewWindowToolBarHelper2::TypeTable: {
-    int typeActionId = helperActionToTypeActionId(p_action);
-    act->setVisible(false);
-    connect(act, &QAction::triggered, this,
-            [this, typeActionId]() { handleTypeAction(typeActionId); });
-    // T27: combine visibility (Edit-mode only) with enabled-state (writable
-    // buffer only). Every formatting / insert action mutates the buffer, so
-    // they are all disabled when the buffer is read-only.
-    connect(this, &ViewWindow2::modeChanged, this, [act, this]() {
-      const bool inEdit = (m_mode == ViewWindowMode::Edit);
-      act->setVisible(inEdit);
-      const auto &buf = getBuffer();
-      const bool readOnly = buf.isValid() && buf.isReadOnly();
-      act->setEnabled(inEdit && !readOnly);
-    });
-    // Initial enabled state mirrors current mode / RO. Guards against showing
-    // an enabled formatting action on a RO buffer that opens in Edit mode.
-    if (getBuffer().isValid() && getBuffer().isReadOnly()) {
-      act->setEnabled(false);
-      act->setToolTip(tr("Read-only \u2014 cannot edit"));
-    }
+    wireTypeAction(TypeBold);
     break;
-  }
+  case ViewWindowToolBarHelper2::TypeItalic:
+    wireTypeAction(TypeItalic);
+    break;
+  case ViewWindowToolBarHelper2::TypeStrikethrough:
+    wireTypeAction(TypeStrikethrough);
+    break;
+  case ViewWindowToolBarHelper2::TypeMark:
+    wireTypeAction(TypeMark);
+    break;
+  case ViewWindowToolBarHelper2::TypeUnorderedList:
+    wireTypeAction(TypeUnorderedList);
+    break;
+  case ViewWindowToolBarHelper2::TypeOrderedList:
+    wireTypeAction(TypeOrderedList);
+    break;
+  case ViewWindowToolBarHelper2::TypeTodoList:
+    wireTypeAction(TypeTodoList);
+    break;
+  case ViewWindowToolBarHelper2::TypeCheckedTodoList:
+    wireTypeAction(TypeCheckedTodoList);
+    break;
+  case ViewWindowToolBarHelper2::TypeCode:
+    wireTypeAction(TypeCode);
+    break;
+  case ViewWindowToolBarHelper2::TypeCodeBlock:
+    wireTypeAction(TypeCodeBlock);
+    break;
+  case ViewWindowToolBarHelper2::TypeMath:
+    wireTypeAction(TypeMath);
+    break;
+  case ViewWindowToolBarHelper2::TypeMathBlock:
+    wireTypeAction(TypeMathBlock);
+    break;
+  case ViewWindowToolBarHelper2::TypeQuote:
+    wireTypeAction(TypeQuote);
+    break;
+  case ViewWindowToolBarHelper2::TypeLink:
+    wireTypeAction(TypeLink);
+    break;
+  case ViewWindowToolBarHelper2::TypeImage:
+    wireTypeAction(TypeImage);
+    break;
+  case ViewWindowToolBarHelper2::TypeTable:
+    wireTypeAction(TypeTable);
+    break;
 
   case ViewWindowToolBarHelper2::FindAndReplace:
     connect(act, &QAction::triggered, this, [this]() {

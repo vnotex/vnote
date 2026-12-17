@@ -13,6 +13,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QJsonArray>
 #include <QKeySequenceEdit>
 #include <QLabel>
@@ -20,6 +21,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTemporaryDir>
 #include <QTreeWidget>
 
 #include <core/configmgr2.h>
@@ -76,6 +78,8 @@ private slots:
 private:
   void seedQuickAccess(const QStringList &p_paths);
 
+  QTemporaryDir m_tempDir;
+  QList<QPair<QByteArray, QByteArray>> m_savedEnvironment;
   VxCoreContextHandle m_context = nullptr;
   ConfigCoreService *m_configService = nullptr;
   FileTypeCoreService *m_fileTypeService = nullptr;
@@ -88,6 +92,14 @@ private:
 };
 
 void TestSettingsPersistence::initTestCase() {
+  // Keep the on-disk config shared by managers in this suite, but not by other test processes.
+  QVERIFY(m_tempDir.isValid());
+  const auto root = QFile::encodeName(m_tempDir.path());
+  for (const char *name : {"TMP", "TEMP", "TMPDIR"}) {
+    m_savedEnvironment.append({QByteArray(name), qgetenv(name)});
+    QVERIFY(qputenv(name, root));
+  }
+
   // CRITICAL: before any vxcore context is created.
   vxcore_set_test_mode(1);
 
@@ -111,6 +123,13 @@ void TestSettingsPersistence::cleanupTestCase() {
   if (m_context) {
     vxcore_context_destroy(m_context);
     m_context = nullptr;
+  }
+  for (const auto &entry : m_savedEnvironment) {
+    if (entry.second.isNull()) {
+      qunsetenv(entry.first.constData());
+    } else {
+      qputenv(entry.first.constData(), entry.second);
+    }
   }
 }
 

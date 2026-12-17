@@ -1136,24 +1136,31 @@ void TestMindMapViewWindowPrint::colorShortcutsFormatSelectedNode() {
   auto *view = editor->findChild<QGraphicsView *>();
   QVERIFY(view);
   editor->selectNode(QStringLiteral("a"));
-  view->setFocus();
-  QTRY_VERIFY(view->hasFocus());
 
-  auto choose = [editor, view](Qt::Key p_key, const QString &p_action, const QString &p_code) {
+  auto choose = [&window, editor, view](Qt::Key p_key, const QString &p_action,
+                                        const QString &p_code) {
+    // The offscreen platform does not reactivate the host when a popup closes.
+    window.activateWindow();
+    view->setFocus();
+    QTRY_VERIFY(QGuiApplication::focusWindow() == window.windowHandle() && view->hasFocus());
     auto *action = editor->commandAction(p_action);
     QVERIFY(action && action->menu());
     auto *menu = action->menu();
-    QTimer::singleShot(0, menu, [menu, p_code]() {
+    bool closedByChoice = false;
+    QTimer input;
+    input.setSingleShot(true);
+    connect(&input, &QTimer::timeout, menu, [menu, p_code, &closedByChoice]() {
       if (auto *popup = QApplication::activePopupWidget(); popup && popup != menu) {
         popup->hide();
       }
       QVERIFY(menu->isVisible());
       QTest::keyClicks(menu, p_code);
-      const bool closed = !menu->isVisible();
+      closedByChoice = !menu->isVisible();
       menu->hide();
-      QVERIFY(closed);
     });
+    input.start(0);
     QTest::keyClick(view->viewport(), p_key, Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(closedByChoice);
   };
   choose(Qt::Key_C, QStringLiteral("textColorPopup"), QStringLiteral("22"));
   choose(Qt::Key_B, QStringLiteral("fillColorPopup"), QStringLiteral("45"));
