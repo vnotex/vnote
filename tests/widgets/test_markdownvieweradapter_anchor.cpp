@@ -80,12 +80,108 @@ private slots:
   void graphCallbacksFollowDocumentLifetime_data();
   void graphCallbacksFollowDocumentLifetime();
   void contentExtractionRequiresCurrentFinishedGeneration();
+  void commentSelectionsRequireCurrentRequest();
+  void commentActivationRequiresDisplayedGeneration();
   void sourcePositionsMapCanonicalOffsets_data();
   void sourcePositionsMapCanonicalOffsets();
   void sourcePositionsRejectInvalidRanges_data();
   void sourcePositionsRejectInvalidRanges();
   void sourcePositionsRequireCurrentDocument();
 };
+
+void TestMarkdownViewerAdapterAnchor::commentSelectionsRequireCurrentRequest() {
+  MarkdownViewerAdapter adapter;
+  const auto generation = QStringLiteral("reader-1");
+  const auto intent = QStringLiteral("detached-thread");
+  const auto text = QStringLiteral("a\U0001f600");
+  const QJsonArray runs{QJsonArray{0, 0, 3, text},
+                        QJsonArray{0, 5, 10, QStringLiteral("&"), QJsonArray{5, 10}}};
+  QSignalSpy requests(&adapter, &MarkdownViewerAdapter::commentSelectionRequested);
+  QSignalSpy replies(&adapter, &MarkdownViewerAdapter::commentSelectionReady);
+  adapter.setCommentRuns(generation, runs);
+  adapter.setRenderedHtml(generation, QStringLiteral("<p>%1<strong>&amp;</strong></p>").arg(text),
+                          -1, (text + QStringLiteral("**&amp;**")).toUtf8());
+  adapter.setReady(true);
+  adapter.requestCommentSelection(intent);
+  QVERIFY(requests.isEmpty());
+  adapter.setWorkFinished(generation);
+  adapter.requestCommentSelection();
+  adapter.requestCommentSelection(intent);
+  QCOMPARE(requests.size(), 2);
+  const auto current = requests.last().at(1).toString();
+  adapter.reportCommentSelection(generation, requests.first().at(1).toString(), 0, 3);
+  adapter.reportCommentSelection(QStringLiteral("other"), current, 0, 3);
+  QVERIFY(replies.isEmpty());
+  adapter.reportCommentSelection(generation, current, 1, 10);
+  adapter.reportCommentSelection(generation, current, 0, 3);
+  QCOMPARE(replies.size(), 1);
+  QCOMPARE(replies.first(), QVariantList({generation, 1, 10, intent}));
+
+  const QPair<int, int> invalidRanges[] = {{2, 3},  {1, 2},  {3, 5}, {5, 7},
+                                           {6, 10}, {0, 11}, {1, 1}, {-1, -1}};
+  for (const auto &invalid : invalidRanges) {
+    replies.clear();
+    adapter.requestCommentSelection(intent);
+    adapter.reportCommentSelection(generation, requests.last().at(1).toString(), invalid.first,
+                                   invalid.second);
+    QCOMPARE(replies.size(), 1);
+    QCOMPARE(replies.last(), QVariantList({generation, -1, -1, intent}));
+  }
+
+  replies.clear();
+  adapter.requestCommentSelection(intent);
+  const auto oldPage = requests.last().at(1).toString();
+  adapter.reset();
+  adapter.setReady(true);
+  adapter.setCommentRuns(generation, runs);
+  adapter.setRenderedHtml(generation, QStringLiteral("<p>%1</p>").arg(text));
+  adapter.setWorkFinished(generation);
+  adapter.requestCommentSelection();
+  adapter.reportCommentSelection(generation, oldPage, 0, 3);
+  QVERIFY(replies.isEmpty());
+  adapter.reportCommentSelection(generation, requests.last().at(1).toString(), 0, 3);
+  QCOMPARE(replies.size(), 1);
+  QCOMPARE(replies.first(), QVariantList({generation, 0, 3, QString()}));
+}
+
+void TestMarkdownViewerAdapterAnchor::commentActivationRequiresDisplayedGeneration() {
+  MarkdownViewerAdapter adapter;
+  const auto first = QStringLiteral("first");
+  const auto second = QStringLiteral("second");
+  const auto id = QStringLiteral("visible");
+  const QJsonArray runs{QJsonArray{0, 0, 4, QStringLiteral("text")}};
+  const QJsonArray ranges{QJsonObject{
+      {QStringLiteral("id"), id}, {QStringLiteral("start"), 0}, {QStringLiteral("end"), 4}}};
+  QSignalSpy maps(&adapter, &MarkdownViewerAdapter::commentRunsUpdated);
+  QSignalSpy activated(&adapter, &MarkdownViewerAdapter::commentActivated);
+  adapter.setCommentRuns(first, QJsonArray{QJsonArray{0, 0, 3, QStringLiteral("old")}});
+  adapter.setRenderedHtml(first, QStringLiteral("<p>old</p>"));
+  adapter.setCommentRuns(second, runs);
+  adapter.setRenderedHtml(second, QStringLiteral("<p>text</p>"));
+  adapter.setReady(true);
+  adapter.setWorkFinished(first);
+  QVERIFY(maps.isEmpty());
+  adapter.setWorkFinished(second);
+  QCOMPARE(maps.size(), 1);
+  QCOMPARE(maps.first().at(1).toJsonArray(), runs);
+  adapter.activateComment(second, id);
+  adapter.showCommentHighlights(ranges);
+  adapter.activateComment(first, id);
+  adapter.activateComment(second, QStringLiteral("unknown"));
+  QVERIFY(activated.isEmpty());
+  adapter.activateComment(second, id);
+  QCOMPARE(activated.size(), 1);
+  adapter.showCommentHighlights({});
+  adapter.activateComment(second, id);
+  adapter.showCommentHighlights(ranges);
+  adapter.setProtectedView(true);
+  adapter.activateComment(second, id);
+  adapter.setCommentRuns(first, runs);
+  adapter.setRenderedHtml(first, QStringLiteral("<p>private</p>"));
+  adapter.setWorkFinished(first);
+  QCOMPARE(maps.size(), 1);
+  QCOMPARE(activated.size(), 1);
+}
 
 void TestMarkdownViewerAdapterAnchor::sourcePositionsMapCanonicalOffsets_data() {
   QTest::addColumn<QByteArray>("source");

@@ -88,6 +88,11 @@ public:
   const QString &documentGeneration() const { return m_generation; }
   bool isDocumentReady() const;
 
+  // Stage the immutable source map immediately before publishing the matching HTML.
+  void setCommentRuns(const QString &p_generation, const QJsonArray &p_runs);
+  void showCommentHighlights(const QJsonArray &p_ranges, const QString &p_scrollId = {});
+  void requestCommentSelection(const QString &p_reattachId = {});
+
   // Update <base href> on a warm viewer shell before HTML dispatch (ordered via pending actions).
   void setBaseUrl(const QString &p_baseUrl);
 
@@ -139,6 +144,10 @@ public slots:
   QString protectedImageUrl(const QString &p_url);
 
   void activateLink(const QString &p_generation, const QString &p_url);
+
+  void reportCommentSelection(const QString &p_generation, const QString &p_requestId, int p_start,
+                              int p_end);
+  void activateComment(const QString &p_generation, const QString &p_id);
 
   void setWorkFinished(const QString &p_generation);
   void setWorkFailed(const QString &p_generation, const QString &p_error);
@@ -201,6 +210,11 @@ signals:
 
   // A native HTML fragment is ready for the current page.
   void htmlUpdated(const QString &p_html, const QString &p_generation);
+
+  void commentRunsUpdated(const QString &p_generation, const QJsonArray &p_runs);
+  void commentHighlightsUpdated(const QString &p_generation, const QJsonArray &p_ranges,
+                                const QString &p_scrollId);
+  void commentSelectionRequested(const QString &p_generation, const QString &p_requestId);
 
   // Current editor line number is updated.
   void editLineNumberUpdated(int p_lineNumber);
@@ -268,6 +282,10 @@ signals:
 
   void linkRequested(const QString &p_url);
 
+  void commentSelectionReady(const QString &p_generation, int p_start, int p_end,
+                             const QString &p_reattachId);
+  void commentActivated(const QString &p_generation, const QString &p_id);
+
 private:
   struct TypstRequest {
     QString m_id;
@@ -289,6 +307,7 @@ private:
   void retireTypst(const QString &p_scope = QString(), bool p_readersOnly = false);
 
   void dispatchHtml(QString p_generation);
+  void retireComments();
 
   void initializeSyntaxHighlighting();
   void terminateWork(const QString &p_generation, const QString &p_error, bool p_cancelled);
@@ -318,6 +337,14 @@ private:
   bool m_hasPendingHtml = false;
   // Owned by dispatchHtml(), including across reentrant document resets.
   bool m_dispatchingHtml = false;
+
+  QString m_commentGeneration;
+  QJsonArray m_commentRuns;
+  QSet<QString> m_commentIds;
+  // An opaque, single-use request token crosses the channel, never the reattach intent.
+  quint64 m_commentSequence = 0;
+  QString m_commentRequest;
+  QString m_commentReattachId;
 
   // Source line number of the top element node at web side.
   int m_topLineNumber = -1;

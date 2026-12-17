@@ -11,9 +11,8 @@ namespace vnotex {
 // Per-ViewWindow handle onto that window's comments, mirroring OutlineProvider.
 //
 // It exists so the comment dock can be re-pointed at whatever window is current
-// without knowing anything about PDFs — exactly the way MainWindow2 re-points
-// the Outline dock on currentViewWindowChanged. A future Markdown implementation
-// only has to hand back one of these.
+// without knowing the document type, just as MainWindow2 re-points the Outline
+// dock on currentViewWindowChanged.
 //
 // This is a pure DATA + SIGNALS object: it never writes the store, and it holds
 // no service. The dock emits intents into it; CommentController listens and owns
@@ -46,6 +45,10 @@ signals:
 
   void editableChanged();
 
+  // Ask the dock to deliver its debounced edit synchronously while the current
+  // controller is still connected, before a flush, close or tab reuse.
+  void flushPendingTextEditRequested();
+
   // === Intents, emitted BY the view, consumed by CommentController ===
 
   void activateRequested(const QString &p_id);
@@ -55,6 +58,9 @@ signals:
   void colorChangeRequested(const QString &p_id, const QString &p_color);
 
   void deleteRequested(const QString &p_id);
+
+  // The owning window resolves its current document selection, not the dock.
+  void reattachRequested(const QString &p_id);
 
 private:
   CommentSet m_comments;

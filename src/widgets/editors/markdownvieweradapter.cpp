@@ -157,6 +157,7 @@ void MarkdownViewerAdapter::setProtectedView(bool p_protected) {
   m_protectedView = p_protected;
   m_source.clear();
   m_finishedGeneration.clear();
+  retireComments();
   // A protection transition never carries formulas or authorization into another mode.
   const QPointer<MarkdownViewerAdapter> guard(this);
   m_codeHighlightController->setProtectedView(p_protected);
@@ -324,6 +325,93 @@ void MarkdownViewerAdapter::pushSectionNumberOptions() {
   }
 }
 
+void MarkdownViewerAdapter::retireComments() {
+  m_commentGeneration.clear();
+  m_commentRuns = {};
+  m_commentIds.clear();
+  m_commentRequest.clear();
+  m_commentReattachId.clear();
+}
+
+void MarkdownViewerAdapter::setCommentRuns(const QString &p_generation, const QJsonArray &p_runs) {
+  if (p_generation == m_generation)
+    return;
+  retireComments();
+  if (!m_protectedView && !p_generation.isEmpty() && !p_runs.isEmpty()) {
+    m_commentGeneration = p_generation;
+    m_commentRuns = p_runs;
+  }
+}
+
+void MarkdownViewerAdapter::showCommentHighlights(const QJsonArray &p_ranges,
+                                                  const QString &p_scrollId) {
+  if (!isDocumentReady() || m_commentGeneration != m_generation)
+    return;
+  m_commentIds.clear();
+  for (const auto &range : p_ranges)
+    m_commentIds.insert(range.toObject().value(QStringLiteral("id")).toString());
+  const auto generation = m_generation;
+  emit commentHighlightsUpdated(generation, p_ranges, p_scrollId);
+}
+
+void MarkdownViewerAdapter::requestCommentSelection(const QString &p_reattachId) {
+  if (!isDocumentReady() || m_protectedView)
+    return;
+  const auto generation = m_generation;
+  if (m_commentGeneration != generation) {
+    emit commentSelectionReady(generation, -1, -1, p_reattachId);
+    return;
+  }
+  const auto request = QString::number(++m_commentSequence);
+  m_commentRequest = request;
+  m_commentReattachId = p_reattachId;
+  emit commentSelectionRequested(generation, request);
+}
+
+void MarkdownViewerAdapter::reportCommentSelection(const QString &p_generation,
+                                                   const QString &p_requestId, int p_start,
+                                                   int p_end) {
+  if (!isDocumentReady() || p_generation != m_generation || p_generation != m_commentGeneration ||
+      p_requestId.isEmpty() || p_requestId != m_commentRequest)
+    return;
+  m_commentRequest.clear();
+  const auto reattachId = std::exchange(m_commentReattachId, QString());
+  // Treat page coordinates as untrusted. Both endpoints must be authored text boundaries,
+  // not a delimiter, a surrogate midpoint or the middle of an encoded character.
+  bool startValid = false;
+  bool endValid = false;
+  if (p_start >= 0 && p_start < p_end) {
+    for (const auto &value : std::as_const(m_commentRuns)) {
+      const auto run = value.toArray();
+      const auto start = run.at(1).toInt();
+      const auto end = run.at(2).toInt();
+      if (end <= p_start || start >= p_end)
+        continue;
+      const auto boundary = [&](int p_offset) {
+        if (run.at(4).isArray())
+          return run.at(4).toArray().contains(p_offset);
+        const auto text = run.at(3).toString();
+        return p_offset == end || !text.at(p_offset - start).isLowSurrogate();
+      };
+      if (p_start >= start)
+        startValid = boundary(p_start);
+      if (p_end <= end)
+        endValid = boundary(p_end);
+      if (startValid && endValid)
+        break;
+    }
+  }
+  if (!startValid || !endValid)
+    p_start = p_end = -1;
+  emit commentSelectionReady(p_generation, p_start, p_end, reattachId);
+}
+
+void MarkdownViewerAdapter::activateComment(const QString &p_generation, const QString &p_id) {
+  if (isDocumentReady() && p_generation == m_generation && p_generation == m_commentGeneration &&
+      !p_id.isEmpty() && m_commentIds.contains(p_id))
+    emit commentActivated(p_generation, p_id);
+}
+
 void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString &p_html,
                                             int p_lineNumber, const QByteArray &p_source) {
   if (p_generation.isEmpty()) {
@@ -335,6 +423,8 @@ void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString 
   }
   const bool cancelContent = std::exchange(m_contentRequested, false);
   m_generation = p_generation;
+  if (m_commentGeneration != p_generation)
+    retireComments();
   m_finishedGeneration.clear();
   m_settledGeneration.clear();
   m_installedGeneration.clear();
@@ -691,6 +781,14 @@ void MarkdownViewerAdapter::setWorkFinished(const QString &p_generation) {
   }
   m_settledGeneration = p_generation;
   m_finishedGeneration = p_generation;
+  if (m_commentGeneration == p_generation) {
+    const QPointer<MarkdownViewerAdapter> guard(this);
+    const auto generation = p_generation;
+    const auto runs = m_commentRuns;
+    emit commentRunsUpdated(generation, runs);
+    if (!guard || !isDocumentReady() || generation != m_generation)
+      return;
+  }
   emit workFinished();
 }
 
@@ -818,6 +916,7 @@ void MarkdownViewerAdapter::reset() {
   m_installedGeneration.clear();
   m_pendingHtml.clear();
   m_source.clear();
+  retireComments();
   m_pendingLineNumber = -1;
   m_hasPendingHtml = false;
   // Base reset clears pending actions even if the page was already unready.

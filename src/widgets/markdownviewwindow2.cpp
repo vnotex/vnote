@@ -104,6 +104,7 @@
 #include "editors/statusbar.h"
 #include "encodingbutton.h"
 #include "legacyimagemigrationbar.h"
+#include "markdowncomments.h"
 #include "messageboxhelper.h"
 #include "outlinepopup.h"
 #include "outlineprovider.h"
@@ -137,6 +138,7 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
   connect(m_inactiveReaderTimer, &QTimer::timeout, this,
           &MarkdownViewWindow2::unloadInactiveReader);
   m_editorController = new MarkdownEditorController(p_services, this);
+  m_comments = new MarkdownComments(*this);
   m_windowController = new MarkdownViewWindowController(p_services, this);
   m_noteLinkController = new NoteLinkController(p_services, this);
   connect(m_noteLinkController, &NoteLinkController::statusMessage, this,
@@ -162,6 +164,7 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
               }
               return;
             }
+            adapter()->setCommentRuns(p_token, p_result.commentRuns);
             adapter()->setRenderedHtml(p_token, p_result.html, m_nativeRenderLineNumber,
                                        p_result.document->source());
           });
@@ -493,6 +496,7 @@ void MarkdownViewWindow2::confirmMarkdownEditorConcealment() {
 
 MarkdownViewWindow2::~MarkdownViewWindow2() {
   m_readerLifecycleClosing = true;
+  m_comments->unbind();
   if (auto *links = getServices().get<NoteLinkService>()) {
     links->unregisterDraftHistory(getBuffer().id(), this);
   }
@@ -608,6 +612,7 @@ void MarkdownViewWindow2::retireReader() {
 
 void MarkdownViewWindow2::releaseBufferResources() {
   m_rebindingBuffer = true;
+  m_comments->unbind();
   m_pendingPersistentLine = -1;
   m_pendingSourcePosition = {};
   if (auto *links = getServices().get<NoteLinkService>()) {
@@ -867,6 +872,7 @@ void MarkdownViewWindow2::setupToolBar() {
 }
 
 void MarkdownViewWindow2::addAdditionalRightToolBarActions(QToolBar *p_toolBar) {
+  m_comments->addTool(p_toolBar);
   addAction(p_toolBar, ViewWindowToolBarHelper2::MindMap);
   // Keep Outline directly on the toolbar.
   {
@@ -1274,6 +1280,7 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
     return false;
   }
 
+  m_comments->flush();
   m_readerLifecycleClosing = true;
   m_pendingSourcePosition = {};
   invalidateOutlineSourceHistory();
@@ -1612,6 +1619,7 @@ void MarkdownViewWindow2::connectViewerSignals() {
   const auto openTrace = NoteOpenTrace::currentContext();
   const QPointer<MarkdownViewer> viewer(m_viewer);
   auto *adapterObj = adapter();
+  m_comments->connectReader();
   const auto generation = getBufferGeneration();
   const auto current = [this, viewer, generation]() {
     return generation == getBufferGeneration() && !m_readerResourcesSuspended &&
@@ -1784,6 +1792,7 @@ void MarkdownViewWindow2::connectViewerSignals() {
               openTrace.mark("markdown.document_ready");
               reported = true;
             }
+            m_comments->refresh();
             requestPresentationWhenReady();
             if (m_printPending) {
               m_printPending = false;
@@ -2149,6 +2158,18 @@ void MarkdownViewWindow2::setupOutlineProvider() {
 
 QSharedPointer<OutlineProvider> MarkdownViewWindow2::getOutlineProvider() const {
   return m_outlineProvider;
+}
+
+bool MarkdownViewWindow2::isCommentsSupported() const {
+  return m_comments && m_comments->supported();
+}
+
+QSharedPointer<CommentProvider> MarkdownViewWindow2::getCommentProvider() const {
+  return m_comments ? m_comments->provider() : nullptr;
+}
+
+void MarkdownViewWindow2::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
+  m_comments->retarget(p_newNodeId);
 }
 
 bool MarkdownViewWindow2::isOutlineSourceEditBusy() const { return m_applyingOutlineSourceEdit; }
@@ -2725,6 +2746,7 @@ void MarkdownViewWindow2::resumeDeferredPreviewUpdate() {
 }
 
 void MarkdownViewWindow2::connectEditorSignals() {
+  m_comments->connectEditor();
   registerNoteLinkHistory();
   connect(m_editor->document(), &QTextDocument::undoCommandAdded, this, [this]() {
     ++m_noteLinkEditSerial;
@@ -2759,6 +2781,7 @@ void MarkdownViewWindow2::connectEditorSignals() {
             if (reset && previousCharacters == 1) {
               return;
             }
+            m_comments->sourceChanged(p_position, p_removed, p_added);
             ++m_outlineContentGeneration;
             m_pendingSourcePosition = {};
             scheduleNoteLinkHistory();
@@ -3322,6 +3345,7 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
   }
 
   updateEditSectionNumberOptions(true);
+  m_comments->refresh();
   emit modeChanged();
 
   // Legacy image-folder check: deferred off this call stack, at most once per
@@ -3401,6 +3425,7 @@ void MarkdownViewWindow2::syncTextEditorFromBuffer(bool p_syncPositionFromReadMo
   m_textEditorBufferRevision = state.revision;
   m_propagateEditorToBuffer = old;
   updateEditSectionNumberOptions(true);
+  m_comments->syncSource(state.content, state.modified);
 }
 
 void MarkdownViewWindow2::initializeViewerPage() {
@@ -3509,6 +3534,7 @@ void MarkdownViewWindow2::bindWarmViewerToBuffer() {
 
 MarkdownHtmlOptions MarkdownViewWindow2::nativeRenderOptions() const {
   MarkdownHtmlOptions options;
+  options.commentMapping = isCommentsSupported();
   if (getBuffer().isEncrypted()) {
     // Preserve the protected template's fixed grammar, including soft newlines,
     // independently of ordinary preferences and the native renderer's defaults.
@@ -3661,6 +3687,7 @@ void MarkdownViewWindow2::syncViewerFromBuffer(bool p_syncPositionFromEditMode) 
   perf.checkpoint("prepare_buffer_state_done");
   if (!state.valid) {
     m_sourceAvailable = false;
+    m_comments->unbind();
     invalidateNativeRender(true);
     m_viewerReady = false;
     m_viewerPageInitialized = false;
@@ -3668,6 +3695,9 @@ void MarkdownViewWindow2::syncViewerFromBuffer(bool p_syncPositionFromEditMode) 
     m_viewer->hide();
     showMessage(tr("Unable to load note content"));
     return;
+  }
+  if (!m_editor || isReadMode()) {
+    m_comments->syncSource(state.content, state.modified);
   }
   if (!m_viewerPageInitialized) {
     initializeViewerPage();
@@ -4138,6 +4168,7 @@ void MarkdownViewWindow2::handleThemeChanged() {
   }
 
   refreshEditorWebJobs();
+  m_comments->refresh();
   updateEditSectionNumberOptions(true);
 }
 
@@ -5314,12 +5345,13 @@ void MarkdownViewWindow2::onTaskListItemToggleRequested(const QString &p_generat
     }
 
     lines[p_lineNumber] = newLine;
-    if (!buffer.setContentRaw(
-            bufferSvc->encodeContent(buffer.id(), lines.join(QLatin1Char('\n'))))) {
+    const auto updated = lines.join(QLatin1Char('\n'));
+    if (!buffer.setContentRaw(bufferSvc->encodeContent(buffer.id(), updated))) {
       reject(QString());
       return;
     }
     onEditorContentsChanged();
+    m_comments->syncSource(updated, true);
   }
 
   // Do NOT re-render the viewer: the DOM is already correct and a re-render

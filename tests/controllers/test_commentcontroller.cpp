@@ -18,6 +18,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QSignalSpy>
 
 #include <controllers/commentcontroller.h>
@@ -59,6 +60,14 @@ private slots:
   void moveCommentIsRefusedOnAReadOnlyStore();
   void moveCommentIgnoresNonFreeTextAnchors();
   void aMoveToTheSamePointIsANoOp();
+
+  void markdownTracksOverlapsAndUtf16Boundaries();
+  void markdownRestoresUndoGroupsWithoutRevertingMetadata();
+  void markdownMovesTheCutBlockButNotACopy();
+  void markdownDiscardKeepsOnlyDurablePositions();
+  void markdownLateSavePromotesTheWrittenRevision();
+  void markdownReopenIgnoresTheOldSaveReceipt();
+  void markdownRecoveryUsesContextAndPreservesUnknownFields();
 
 private:
   NodeIdentifier externalFile(const QString &p_name) const;
@@ -482,6 +491,256 @@ void TestCommentController::aMoveToTheSamePointIsANoOp() {
 
   QVERIFY2(changed.isEmpty(), "a same-point move must not publish");
   QVERIFY2(!controller.hasUnsavedChanges(), "a same-point move must not schedule a write");
+}
+
+void TestCommentController::markdownTracksOverlapsAndUtf16Boundaries() {
+  CommentController controller(*m_services);
+  controller.setActiveFile(externalFile(QStringLiteral("ranges.md")));
+  controller.initializeMarkdown(QStringLiteral("a\U0001f600bc\ndef"));
+  const auto color = CommentColor::defaultToken();
+  QVERIFY(!controller.addMarkdownHighlight(1, 2, color)); // half a surrogate pair
+  QVERIFY(!controller.addMarkdownHighlight(3, 3, color));
+  QVERIFY(!controller.addMarkdownHighlight(3, 10, color));
+  QVERIFY(controller.addMarkdownHighlight(1, 5, color));
+  QVERIFY(controller.addMarkdownHighlight(3, 7, color));
+  const auto range = [&controller](int p_index) {
+    return controller.getComments().m_comments.at(p_index).m_anchor;
+  };
+
+  QSignalSpy changes(&controller, &CommentController::commentsChanged);
+  controller.updateMarkdown(QStringLiteral("#"), 1, 0, 1, 1, 0, true);
+  controller.updateMarkdown(QStringLiteral("!"), 6, 0, 1, 2, 0, true);
+  QCOMPARE(MarkdownRangeAnchor::start(range(0)), 2);
+  QCOMPARE(MarkdownRangeAnchor::end(range(0)), 6);
+  QCOMPARE(MarkdownRangeAnchor::text(range(1)), QStringLiteral("bc!\nd"));
+
+  controller.updateMarkdown(QStringLiteral("x"), 4, 0, 1, 3, 0, true);
+  QCOMPARE(MarkdownRangeAnchor::text(range(0)), QStringLiteral("\U0001f600xbc"));
+  QCOMPARE(MarkdownRangeAnchor::start(range(1)), 5);
+  controller.updateMarkdown({}, 2, 3, 0, 4, 0, true);
+  QCOMPARE(MarkdownRangeAnchor::text(range(0)), QStringLiteral("bc"));
+  controller.updateMarkdown(QStringLiteral("B"), 2, 2, 1, 6, 0, true);
+  QCOMPARE(MarkdownRangeAnchor::text(range(0)), QStringLiteral("B"));
+  QCOMPARE(MarkdownRangeAnchor::text(range(1)), QStringLiteral("B!\nd"));
+  QVERIFY(changes.isEmpty());
+  QTRY_COMPARE(changes.count(), 1);
+}
+
+void TestCommentController::markdownRestoresUndoGroupsWithoutRevertingMetadata() {
+  CommentController controller(*m_services);
+  controller.setActiveFile(externalFile(QStringLiteral("history.md")));
+  controller.initializeMarkdown(QStringLiteral("tag tag"));
+  QVERIFY(controller.addMarkdownHighlight(4, 7, QStringLiteral("blue")));
+  const auto id = controller.selectedId();
+  const auto range = [&controller]() {
+    return controller.getComments().m_comments.first().m_anchor;
+  };
+
+  // The document already had an undo stack when tracking started. Qt merged
+  // the second deletion into the first; undo inserts the entire group at once.
+  controller.updateMarkdown({}, 4, 1, 0, 23, 0, true);
+  controller.updateMarkdown({}, 4, 2, 0, 23, 0, false);
+  QVERIFY(MarkdownRangeAnchor::isDetached(range()));
+  controller.setCommentText(id, QStringLiteral("keep this"));
+  controller.updateMarkdown(QStringLiteral("tag"), 4, 0, 3, 22, 0, false);
+  QCOMPARE(MarkdownRangeAnchor::start(range()), 4);
+  QCOMPARE(MarkdownRangeAnchor::text(range()), QStringLiteral("tag"));
+  controller.updateMarkdown({}, 4, 3, 0, 23, 0, false);
+  QVERIFY(MarkdownRangeAnchor::isDetached(range()));
+  controller.updateMarkdown(QStringLiteral("tag"), 4, 0, 3, 22, 0, false);
+  QCOMPARE(MarkdownRangeAnchor::start(range()), 4);
+  QCOMPARE(controller.getComments().m_comments.first().m_text, QStringLiteral("keep this"));
+
+  // A new command at the same depth is not a redo.
+  controller.updateMarkdown(QStringLiteral("X"), 0, 0, 1, 23, 0, true);
+  QCOMPARE(MarkdownRangeAnchor::start(range()), 5);
+}
+
+void TestCommentController::markdownMovesTheCutBlockButNotACopy() {
+  CommentController controller(*m_services);
+  controller.setActiveFile(externalFile(QStringLiteral("move.md")));
+  const auto block = QStringLiteral("alpha\ntag\n");
+  const auto other = QStringLiteral("beta\ntag\n");
+  controller.initializeMarkdown(block + other);
+  QVERIFY(controller.addMarkdownHighlight(6, 9, CommentColor::defaultToken()));
+  const auto range = [&controller]() {
+    return controller.getComments().m_comments.first().m_anchor;
+  };
+  controller.updateMarkdown({}, 0, 10, 0, 1, 0, true);
+  QVERIFY(MarkdownRangeAnchor::isDetached(range()));
+  QCOMPARE(MarkdownRangeAnchor::text(range()), QStringLiteral("tag"));
+  controller.updateMarkdown(block, 9, 0, 10, 2, 0, true);
+  QCOMPARE(MarkdownRangeAnchor::start(range()), 15);
+  controller.updateMarkdown(block, 19, 0, 10, 3, 0, true);
+  QCOMPARE(MarkdownRangeAnchor::start(range()), 15);
+  QCOMPARE(controller.getComments().m_comments.size(), 1);
+  controller.updateMarkdown({}, 19, 10, 0, 4, 0, true);
+  controller.updateMarkdown(block + other, 0, 19, 19, 7, 0, true);
+  QCOMPARE(MarkdownRangeAnchor::start(range()), 6);
+}
+
+void TestCommentController::markdownDiscardKeepsOnlyDurablePositions() {
+  CommentController controller(*m_services);
+  const auto file = externalFile(QStringLiteral("discard.md"));
+  const auto original = QStringLiteral("one two");
+  controller.setActiveFile(file);
+  controller.initializeMarkdown(original);
+  QVERIFY(controller.addMarkdownHighlight(4, 7, QStringLiteral("yellow")));
+  const auto existing = controller.selectedId();
+  flushAndSettle(controller);
+  controller.updateMarkdown(QStringLiteral("X "), 0, 0, 2, 1, 0, true);
+  QVERIFY(!controller.hasUnsavedChanges()); // no successful source save
+  QCOMPARE(MarkdownRangeAnchor::start(controller.getComments().m_comments.first().m_anchor), 6);
+
+  // Even a clean controller must pull in an uncommitted dock draft on flush.
+  connect(&controller, &CommentController::flushing, &controller,
+          [&]() { controller.setCommentText(existing, QStringLiteral("draft")); });
+  flushAndSettle(controller);
+  auto saved = m_service->load(file).m_comments;
+  QCOMPARE(saved.m_comments.first().m_text, QStringLiteral("draft"));
+  QCOMPARE(MarkdownRangeAnchor::start(saved.m_comments.first().m_anchor), 4);
+
+  QVERIFY(controller.addMarkdownHighlight(0, 1, QStringLiteral("green")));
+  const auto added = controller.selectedId();
+  controller.setCommentText(added, QStringLiteral("retain"));
+  flushAndSettle(controller);
+  saved = m_service->load(file).m_comments;
+  const auto detached = saved.m_comments.at(saved.indexOfId(added)).m_anchor;
+  QVERIFY(MarkdownRangeAnchor::isDetached(detached));
+  QCOMPARE(MarkdownRangeAnchor::start(detached), -1);
+  QCOMPARE(MarkdownRangeAnchor::text(detached), QStringLiteral("X"));
+
+  controller.resetMarkdown(original, true);
+  const auto &live = controller.getComments().m_comments;
+  QCOMPARE(MarkdownRangeAnchor::start(live.first().m_anchor), 4);
+  QVERIFY(MarkdownRangeAnchor::isDetached(live.last().m_anchor));
+  QVERIFY(controller.addMarkdownHighlight(0, 3, QStringLiteral("blue"), added));
+  QVERIFY(!controller.addMarkdownHighlight(4, 7, QStringLiteral("blue"), added));
+  QCOMPARE(live.last().m_id, added);
+  QCOMPARE(live.last().m_color, QStringLiteral("green"));
+  QCOMPARE(live.last().m_text, QStringLiteral("retain"));
+  QCOMPARE(MarkdownRangeAnchor::text(live.last().m_anchor), QStringLiteral("one"));
+}
+
+void TestCommentController::markdownLateSavePromotesTheWrittenRevision() {
+  CommentController controller(*m_services);
+  const auto file = externalFile(QStringLiteral("async.md"));
+  controller.setActiveFile(file);
+  controller.initializeMarkdown(QStringLiteral("abc"));
+  QVERIFY(controller.addMarkdownHighlight(0, 3, QStringLiteral("yellow")));
+  const auto id = controller.selectedId();
+  controller.updateMarkdown(QStringLiteral("first"), 0, 3, 5, 2, 0, true);
+  const auto pending = controller.markdownSource();
+  controller.updateMarkdown(QStringLiteral("second"), 0, 5, 6, 4, 0, true);
+  controller.updateMarkdown(QStringLiteral("+"), 0, 0, 1, 5, 0, true);
+  controller.setCommentColor(id, QStringLiteral("green"));
+  controller.markdownSaved(pending);
+  flushAndSettle(controller);
+  const auto written = m_service->load(file).m_comments.m_comments.first();
+  QCOMPARE(written.m_color, QStringLiteral("green"));
+  QCOMPARE(MarkdownRangeAnchor::text(written.m_anchor), QStringLiteral("first"));
+  QCOMPARE(MarkdownRangeAnchor::start(written.m_anchor), 0);
+  const auto live = controller.getComments().m_comments.first().m_anchor;
+  QCOMPARE(MarkdownRangeAnchor::text(live), QStringLiteral("second"));
+  QCOMPARE(MarkdownRangeAnchor::start(live), 1);
+  controller.markdownSaved(controller.markdownSource());
+  flushAndSettle(controller);
+  QCOMPARE(m_service->load(file).m_comments.m_comments.first().m_anchor, live);
+  controller.updateMarkdown({}, 1, 6, 0, 6, 0, true);
+  controller.resetMarkdown(QStringLiteral("+second"), true);
+  QCOMPARE(controller.getComments().m_comments.first().m_anchor, live);
+
+  // Replacing a writer's document resets its undo stack. An outstanding save
+  // can still finish afterwards and must project its own (not the new) text.
+  controller.updateMarkdown(QStringLiteral("third"), 1, 6, 5, 1, 0, true);
+  controller.resetMarkdown(QStringLiteral("other"), false);
+  controller.markdownSaved(QStringLiteral("+third"));
+  flushAndSettle(controller);
+  const auto older = m_service->load(file).m_comments.m_comments.first().m_anchor;
+  QCOMPARE(MarkdownRangeAnchor::text(older), QStringLiteral("third"));
+  QCOMPARE(MarkdownRangeAnchor::start(older), 1);
+  QCOMPARE(controller.markdownSource(), QStringLiteral("other"));
+}
+
+void TestCommentController::markdownReopenIgnoresTheOldSaveReceipt() {
+  const auto file = externalFile(QStringLiteral("reopen.md"));
+  const auto text = QStringLiteral("abc");
+  QString id;
+  {
+    CommentController first(*m_services);
+    first.setActiveFile(file);
+    first.initializeMarkdown(text);
+    QVERIFY(first.addMarkdownHighlight(0, 3, QStringLiteral("blue")));
+    id = first.selectedId();
+    const auto flush =
+        m_service->flushAndWaitForIdle(file.notebookId, file.relativePath, false, 5000);
+    QCOMPARE(flush.m_status, CommentService::FlushResult::Status::Succeeded);
+  }
+
+  // The write is durable but its completion is still on the GUI queue. Force
+  // another write for the same path before delivering either completion.
+  CommentController reopened(*m_services);
+  reopened.setActiveFile(file);
+  reopened.initializeMarkdown(text);
+  reopened.setCommentText(id, QStringLiteral("new draft"));
+  bool firstReceipt = true;
+  bool stillDirty = false;
+  connect(m_service, &CommentService::saveFinished, &reopened, [&](const NodeIdentifier &p_node) {
+    if (p_node == file && firstReceipt) {
+      firstReceipt = false;
+      stillDirty = reopened.hasUnsavedChanges();
+    }
+  });
+  reopened.flushPendingSave();
+  QTRY_VERIFY(!reopened.hasUnsavedChanges());
+  QVERIFY(stillDirty);
+  QCOMPARE(m_service->load(file).m_comments.m_comments.first().m_text, QStringLiteral("new draft"));
+}
+
+void TestCommentController::markdownRecoveryUsesContextAndPreservesUnknownFields() {
+  const auto file = externalFile(QStringLiteral("recovery.md"));
+  const auto original = QStringLiteral("alpha TODO\nbeta TODO\n");
+  const QString padding(40, QLatin1Char('.'));
+  const auto uniqueBlock = padding + original + padding;
+  {
+    CommentController controller(*m_services);
+    controller.setActiveFile(file);
+    controller.initializeMarkdown(uniqueBlock);
+    const int pos = static_cast<int>(uniqueBlock.lastIndexOf(QStringLiteral("TODO")));
+    QVERIFY(controller.addMarkdownHighlight(pos, pos + 4, QStringLiteral("pink")));
+    flushAndSettle(controller);
+  }
+  auto set = m_service->load(file).m_comments;
+  set.m_comments.first().m_anchor.insert(QStringLiteral("future"), 17);
+  set.m_comments.first().m_extraKeys.insert(QStringLiteral("extra"), true);
+  set.m_extraKeys.insert(QStringLiteral("document"), QStringLiteral("preserve"));
+  QFile store(file.relativePath + CommentService::siblingSuffix());
+  QVERIFY(store.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  const auto bytes = QJsonDocument(set.toJson()).toJson();
+  QCOMPARE(store.write(bytes), bytes.size());
+  store.close();
+
+  CommentController reopened(*m_services);
+  reopened.setActiveFile(file);
+  const auto shifted = QStringLiteral("header\n") + uniqueBlock;
+  reopened.initializeMarkdown(shifted);
+  const auto id = reopened.getComments().m_comments.first().m_id;
+  QCOMPARE(MarkdownRangeAnchor::start(reopened.getComments().m_comments.first().m_anchor),
+           shifted.lastIndexOf(QStringLiteral("TODO")));
+  // Even if the old offset is an exact match, two identical contexts after a
+  // fingerprint change are ambiguous. Preserve the comment, not a guess.
+  reopened.resetMarkdown(shifted + uniqueBlock, true);
+  QVERIFY(MarkdownRangeAnchor::isDetached(reopened.getComments().m_comments.first().m_anchor));
+  QVERIFY(reopened.addMarkdownHighlight(0, 6, QStringLiteral("yellow"), id));
+  flushAndSettle(reopened);
+  const auto result = m_service->load(file).m_comments;
+  QCOMPARE(result.m_comments.first().m_id, id);
+  QCOMPARE(result.m_comments.first().m_anchor.value(QStringLiteral("future")).toInt(), 17);
+  QCOMPARE(result.m_comments.first().m_anchor.value(QStringLiteral("text")).toString(),
+           QStringLiteral("header"));
+  QVERIFY(result.m_comments.first().m_extraKeys.value(QStringLiteral("extra")).toBool());
+  QCOMPARE(result.m_extraKeys.value(QStringLiteral("document")).toString(),
+           QStringLiteral("preserve"));
 }
 
 } // namespace tests

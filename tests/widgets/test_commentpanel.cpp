@@ -42,6 +42,11 @@ private slots:
   void typingEmitsOneIntentPerBurst();
   void switchingCommentsFlushesTheTypedTextToTheORIGINALComment();
   void switchingProvidersFlushesToTheOriginalProvider();
+  void detachedMarkdownCanBeReattachedOnlyWhenEditable();
+  void anAnchorRefreshDoesNotReplaceTheDraft();
+  void flushingTheDraftDoesNotChangeTheClickedRow();
+  void reusingTheProviderFlushesBeforeRebinding();
+  void closingOrDestroyingThePanelFlushesTheDraft();
   void changingColorFlushesPendingText();
   void deletingDropsThePendingTextForThatComment();
   void aRepaintFromTheProviderDoesNotEchoAnIntent();
@@ -50,6 +55,8 @@ private slots:
 
 private:
   static Comment makeComment(const QString &p_id, int p_page, const QString &p_text);
+
+  static Comment makeMarkdownComment();
 
   static QSharedPointer<CommentProvider> makeProvider(int p_count);
 
@@ -74,6 +81,17 @@ Comment TestCommentPanel::makeComment(const QString &p_id, int p_page, const QSt
                       p_text, CommentColor::defaultToken());
   comment.m_id = p_id;
   return comment;
+}
+
+Comment TestCommentPanel::makeMarkdownComment() {
+  const QJsonObject anchor{{QStringLiteral("type"), MarkdownRangeAnchor::type()},
+                           {QStringLiteral("start"), 0},
+                           {QStringLiteral("end"), 7},
+                           {QStringLiteral("text"), QStringLiteral("one\ntwo")},
+                           {QStringLiteral("prefix"), QString()},
+                           {QStringLiteral("suffix"), QString()},
+                           {QStringLiteral("detached"), false}};
+  return Comment::create(anchor, QString(), CommentColor::defaultToken());
 }
 
 QSharedPointer<CommentProvider> TestCommentPanel::makeProvider(int p_count) {
@@ -101,7 +119,7 @@ QComboBox *TestCommentPanel::colorBoxOf(CommentPanel *p_panel) {
 }
 
 QPushButton *TestCommentPanel::deleteButtonOf(CommentPanel *p_panel) {
-  return p_panel->findChild<QPushButton *>();
+  return p_panel->findChild<QPushButton *>(QStringLiteral("CommentDeleteButton"));
 }
 
 void TestCommentPanel::listsEveryCommentAndFollowsTheSelection() {
@@ -298,6 +316,130 @@ void TestCommentPanel::switchingProvidersFlushesToTheOriginalProvider() {
   QSignalSpy secondEdits(second.data(), &CommentProvider::textEditRequested);
   QTest::qWait(600);
   QCOMPARE(secondEdits.count(), 0);
+}
+
+void TestCommentPanel::detachedMarkdownCanBeReattachedOnlyWhenEditable() {
+  CommentPanel panel(m_services);
+  auto provider = makeProvider(1);
+  auto set = provider->getComments();
+  auto markdown = makeMarkdownComment();
+  set.m_comments.append(markdown);
+  provider->setComments(set);
+  panel.setCommentProvider(provider);
+  auto *button = panel.findChild<QPushButton *>(QStringLiteral("CommentReattachButton"));
+  auto *quote = panel.findChild<QLabel *>(QStringLiteral("CommentAnchorLabel"));
+  QVERIFY(button);
+  QVERIFY(quote);
+  QSignalSpy requests(provider.data(), &CommentProvider::reattachRequested);
+
+  provider->setSelectedId(markdown.m_id);
+  QCOMPARE(listOf(&panel)->item(1)->text(), QStringLiteral("one two"));
+  QVERIFY(quote->text().contains(QStringLiteral("one two")));
+  QVERIFY(button->isHidden());
+  QVERIFY(!button->isEnabled());
+
+  set.m_comments[1].m_anchor.insert(QStringLiteral("detached"), true);
+  set.m_comments[1].m_text = QStringLiteral("keep me");
+  provider->setComments(set);
+  QCOMPARE(listOf(&panel)->item(1)->text(), QStringLiteral("Detached: keep me"));
+  QVERIFY(quote->text().contains(QStringLiteral("Detached")));
+  QVERIFY(quote->text().contains(QStringLiteral("one two")));
+  QVERIFY(!button->isHidden());
+  provider->setEditable(false);
+  QVERIFY(!button->isEnabled());
+  button->click();
+  QCOMPARE(requests.count(), 0);
+
+  provider->setEditable(true);
+  QSignalSpy edits(provider.data(), &CommentProvider::textEditRequested);
+  editorOf(&panel)->setPlainText(QStringLiteral("changed before reattaching"));
+  button->click();
+  QCOMPARE(edits.count(), 1);
+  QCOMPARE(edits.first().at(1).toString(), QStringLiteral("changed before reattaching"));
+  QCOMPARE(requests.count(), 1);
+  QCOMPARE(requests.first().at(0).toString(), markdown.m_id);
+
+  provider->setSelectedId(QStringLiteral("id-0"));
+  QVERIFY(button->isHidden());
+  QVERIFY(!button->isEnabled());
+  QCOMPARE(listOf(&panel)->item(0)->text(), QStringLiteral("p.1 quoted 0"));
+}
+
+void TestCommentPanel::anAnchorRefreshDoesNotReplaceTheDraft() {
+  CommentPanel panel(m_services);
+  auto provider = makeProvider(0);
+  CommentSet set;
+  set.m_comments.append(makeMarkdownComment());
+  provider->setComments(set);
+  panel.setCommentProvider(provider);
+  provider->setSelectedId(set.m_comments.first().m_id);
+  QSignalSpy edits(provider.data(), &CommentProvider::textEditRequested);
+  auto *editor = editorOf(&panel);
+  editor->insertPlainText(QStringLiteral("first"));
+  set.m_comments[0].m_anchor.insert(QStringLiteral("detached"), true);
+  provider->setComments(set);
+  QCOMPARE(edits.count(), 0);
+  editor->insertPlainText(QStringLiteral(" second"));
+  provider->setSelectedId(QString());
+  QCOMPARE(edits.count(), 1);
+  QCOMPARE(edits.first().at(0).toString(), set.m_comments.first().m_id);
+  QCOMPARE(edits.first().at(1).toString(), QStringLiteral("first second"));
+}
+
+void TestCommentPanel::flushingTheDraftDoesNotChangeTheClickedRow() {
+  CommentPanel panel(m_services);
+  auto provider = makeProvider(2);
+  panel.setCommentProvider(provider);
+  provider->setSelectedId(QStringLiteral("id-0"));
+  connect(provider.data(), &CommentProvider::textEditRequested, &panel,
+          [&](const QString &p_id, const QString &p_text) {
+            auto set = provider->getComments();
+            set.m_comments[set.indexOfId(p_id)].m_text = p_text;
+            provider->setComments(set);
+          });
+  connect(provider.data(), &CommentProvider::activateRequested, provider.data(),
+          &CommentProvider::setSelectedId);
+  editorOf(&panel)->setPlainText(QStringLiteral("draft"));
+  listOf(&panel)->setCurrentRow(1);
+  QCOMPARE(provider->getSelectedId(), QStringLiteral("id-1"));
+  QCOMPARE(provider->getComments().m_comments[0].m_text, QStringLiteral("draft"));
+  QVERIFY(editorOf(&panel)->toPlainText().isEmpty());
+}
+
+void TestCommentPanel::reusingTheProviderFlushesBeforeRebinding() {
+  CommentPanel panel(m_services);
+  auto provider = makeProvider(1);
+  panel.setCommentProvider(provider);
+  provider->setSelectedId(QStringLiteral("id-0"));
+  QSignalSpy edits(provider.data(), &CommentProvider::textEditRequested);
+  editorOf(&panel)->setPlainText(QStringLiteral("original document"));
+  emit provider->flushPendingTextEditRequested();
+  QCOMPARE(edits.count(), 1);
+  QCOMPARE(edits.takeFirst().at(1).toString(), QStringLiteral("original document"));
+
+  auto next = provider->getComments();
+  next.m_comments[0].m_text = QStringLiteral("other document");
+  provider->setComments(next);
+  QCOMPARE(editorOf(&panel)->toPlainText(), QStringLiteral("other document"));
+  panel.setCommentProvider(nullptr);
+  QCOMPARE(edits.count(), 0);
+}
+
+void TestCommentPanel::closingOrDestroyingThePanelFlushesTheDraft() {
+  auto provider = makeProvider(1);
+  provider->setSelectedId(QStringLiteral("id-0"));
+  QSignalSpy edits(provider.data(), &CommentProvider::textEditRequested);
+  {
+    CommentPanel panel(m_services);
+    panel.setCommentProvider(provider);
+    editorOf(&panel)->setPlainText(QStringLiteral("before close"));
+    panel.close();
+    QCOMPARE(edits.count(), 1);
+    QCOMPARE(edits.takeFirst().at(1).toString(), QStringLiteral("before close"));
+    editorOf(&panel)->setPlainText(QStringLiteral("before destruction"));
+  }
+  QCOMPARE(edits.count(), 1);
+  QCOMPARE(edits.first().at(1).toString(), QStringLiteral("before destruction"));
 }
 
 // A color change republishes the set, which repaints the editor; without a

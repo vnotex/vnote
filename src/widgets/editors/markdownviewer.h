@@ -9,6 +9,8 @@
 #include <controllers/markdownviewwindowcontroller.h>
 #include <core/editorconfig.h>
 
+class QMenu;
+
 namespace vnotex {
 class MarkdownViewerAdapter;
 class MarkdownViewWindowController;
@@ -47,6 +49,8 @@ public:
   void invalidateNavigationTargets();
 
 signals:
+  void selectionMenuRequested(QMenu *p_menu);
+
   void zoomFactorChanged(qreal p_factor);
 
   void editRequested();

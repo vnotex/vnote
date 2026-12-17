@@ -2,6 +2,7 @@
 #define MARKDOWNHTMLRENDERER_H
 
 #include <QByteArray>
+#include <QJsonArray>
 #include <QMetaType>
 #include <QString>
 #include <QVector>
@@ -14,6 +15,7 @@ struct MarkdownHtmlOptions {
   bool htmlEnabled = true;
   bool autoBreaks = false;
   bool linkify = true;
+  bool commentMapping = false;
 };
 
 struct MarkdownHtmlHeading {
@@ -28,6 +30,7 @@ struct MarkdownHtmlResult {
   QVector<MarkdownHtmlHeading> headings;
   vte::MarkdownDocumentPtr document;
   QString error;
+  QJsonArray commentRuns;
 };
 
 // Pure, worker-safe conversion. A supplied snapshot is never accepted by revision alone.

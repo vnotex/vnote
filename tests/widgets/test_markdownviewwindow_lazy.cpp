@@ -17,6 +17,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPdfDocument>
 #include <QPdfSelection>
@@ -66,10 +67,12 @@
 #include <core/servicelocator.h>
 #include <core/services/buffersavequeue.h>
 #include <core/services/bufferservice.h>
+#include <core/services/commentservice.h>
 #include <core/services/configcoreservice.h>
 #include <core/services/filetypecoreservice.h>
 #include <core/services/hookmanager.h>
 #include <core/services/htmltemplateservice.h>
+#include <core/services/memorybuffersource.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/notelinkservice.h>
@@ -85,6 +88,7 @@
 #include <vtextedit/markdownhighlighter.h>
 #include <vtextedit/vtextedit.h>
 #include <vxcore/vxcore.h>
+#include <widgets/commentprovider.h>
 #include <widgets/dialogs/tableinsertdialog.h>
 #include <widgets/editors/markdowneditor.h>
 #include <widgets/editors/markdownviewer.h>
@@ -317,6 +321,10 @@ private slots:
   void initTestCase();
   void init();
   void cleanup();
+  void highlightInReaderAndEditor();
+  void highlightTracksSavedSource();
+  void highlightDiscardAndReadOnly();
+  void highlightRequiresFile();
   void initialMode_data();
   void initialMode();
   void statusPlacementFollowsMode();
@@ -399,6 +407,7 @@ private:
   std::unique_ptr<SyncWorkQueueManager> m_queues;
   std::unique_ptr<NotebookCoreService> m_notebooks;
   std::unique_ptr<BufferService> m_buffers;
+  std::unique_ptr<CommentService> m_comments;
   std::unique_ptr<NoteLinkService> m_links;
   std::unique_ptr<FileTypeCoreService> m_linkFileTypes;
   std::unique_ptr<ThemeService> m_theme;
@@ -453,6 +462,8 @@ void TestMarkdownViewWindowLazy::init() {
   m_buffers =
       std::make_unique<BufferService>(m_context, m_hooks.get(), m_gate.get(), AutoSavePolicy::None);
   m_buffers->setSyncWorkQueueManager(m_queues.get());
+  m_comments = std::make_unique<CommentService>(m_notebooks.get(), m_gate.get(), m_hooks.get());
+  m_services.registerService(m_comments.get());
   ThemeServiceConfig themeConfig;
   themeConfig.themeName = QStringLiteral("pure");
   themeConfig.locale = QStringLiteral("en_US");
@@ -488,6 +499,8 @@ void TestMarkdownViewWindowLazy::init() {
 
 void TestMarkdownViewWindowLazy::cleanup() {
   m_webService.reset();
+  m_comments.reset();
+  m_services.registerService<CommentService>(nullptr);
   m_profiles.reset();
   m_templates.reset();
   m_theme.reset();
@@ -588,6 +601,240 @@ void TestMarkdownViewWindowLazy::showWindow(Window &p_window) {
     QTRY_VERIFY(editor && editor->getTextEdit()->hasFocus());
   }
   QCoreApplication::processEvents();
+}
+
+void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
+  const auto source = QString::fromUtf8("# Read\n\n前文 😀 same and **same** &amp; [link](x.md)\n");
+  auto crlf = source;
+  crlf.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
+  auto note = openNote(QStringLiteral("reader-comments.md"), (QChar(0xfeff) + crlf).toUtf8());
+  QVERIFY(note.isValid());
+  markdownConfig().setEditViewMode(MarkdownEditorConfig::EditPreview);
+  Window window(m_services, note, nullptr, ViewWindowMode::Read);
+  showWindow(window);
+  auto *reader = window.findChild<MarkdownViewer *>();
+  auto *action = window.findChild<QAction *>(QStringLiteral("markdownHighlightSelection"));
+  const auto provider = window.getCommentProvider();
+  QVERIFY(reader && action && action->isEnabled() && provider && provider->isEditable());
+  QTRY_VERIFY_WITH_TIMEOUT(reader->adapter()->isDocumentReady(), 10000);
+  QVERIFY(!window.findChild<MarkdownEditor *>());
+  QCOMPARE(evaluate(reader->page(), QStringLiteral(R"JS((() => {
+    const node = document.querySelector('#vx-content strong');
+    const range = document.createRange(); range.selectNodeContents(node.firstChild);
+    const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    return selection.toString();
+  })())JS"))
+               .toString(),
+           QStringLiteral("same"));
+  action->trigger();
+  QTRY_COMPARE(provider->getComments().m_comments.size(), 1);
+  const auto comment = provider->getComments().m_comments.first();
+  QCOMPARE(MarkdownRangeAnchor::start(comment.m_anchor),
+           source.lastIndexOf(QStringLiteral("same")));
+  QCOMPARE(MarkdownRangeAnchor::text(comment.m_anchor), QStringLiteral("same"));
+  const auto highlighted = [&]() {
+    return evaluate(reader->page(), QStringLiteral(R"JS((() => {
+      const strong = document.querySelector('#vx-content strong');
+      return [...CSS.highlights.values()].some(h => [...h].some(r =>
+        strong.contains(r.startContainer) && r.toString() === 'same'));
+    })())JS"))
+        .toBool();
+  };
+  QTRY_VERIFY(highlighted());
+  QVERIFY(!window.isModified());
+  emit provider->textEditRequested(comment.m_id, QStringLiteral("review this"));
+  emit provider->colorChangeRequested(comment.m_id, QStringLiteral("green"));
+  window.setMode(ViewWindowMode::Edit);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor && !reader->isHidden());
+  auto *edit = editor->getTextEdit();
+  emit provider->activateRequested(comment.m_id);
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("same"));
+  QCOMPARE(edit->textCursor().selectionStart(),
+           edit->toPlainText().lastIndexOf(QStringLiteral("same")));
+  QTRY_VERIFY(highlighted());
+  QVERIFY(!window.isModified());
+  auto cursor = edit->textCursor();
+  cursor.removeSelectedText();
+  QTRY_VERIFY(MarkdownRangeAnchor::isDetached(provider->getComments().m_comments.first().m_anchor));
+  edit->undo();
+  QTRY_VERIFY(
+      !MarkdownRangeAnchor::isDetached(provider->getComments().m_comments.first().m_anchor));
+  QTRY_VERIFY(highlighted());
+  edit->redo();
+  QTRY_VERIFY(MarkdownRangeAnchor::isDetached(provider->getComments().m_comments.first().m_anchor));
+  edit->setTextCursor(edit->document()->find(QStringLiteral("link")));
+  emit provider->reattachRequested(comment.m_id);
+  QTRY_COMPARE(MarkdownRangeAnchor::text(provider->getComments().m_comments.first().m_anchor),
+               QStringLiteral("link"));
+  QCOMPARE(provider->getComments().m_comments.first().m_text, QStringLiteral("review this"));
+  QCOMPARE(provider->getComments().m_comments.first().m_color, QStringLiteral("green"));
+  emit provider->deleteRequested(comment.m_id);
+  QVERIFY(provider->getComments().m_comments.isEmpty());
+  QTRY_VERIFY(
+      evaluate(reader->page(), QStringLiteral("[...CSS.highlights.values()].every(h => !h.size)"))
+          .toBool());
+}
+
+void TestMarkdownViewWindowLazy::highlightTracksSavedSource() {
+  const auto note =
+      openNote(QStringLiteral("editor-comments.md"), QByteArrayLiteral("first target\n"));
+  QVERIFY(note.isValid());
+  Window window(m_services, note, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  auto *action = window.findChild<QAction *>(QStringLiteral("markdownHighlightSelection"));
+  auto provider = window.getCommentProvider();
+  QVERIFY(editor && action && provider);
+  auto *edit = editor->getTextEdit();
+  auto *doc = edit->document();
+  const auto before = doc->availableUndoSteps();
+  edit->setTextCursor(doc->find(QStringLiteral("target")));
+  action->trigger();
+  QCOMPARE(provider->getComments().m_comments.size(), 1);
+  QCOMPARE(doc->availableUndoSteps(), before);
+  QVERIFY(!window.isModified());
+  edit->setTextCursor(QTextCursor(doc));
+  const auto decorated = [&]() {
+    for (const auto &selection : edit->extraSelections()) {
+      if (selection.cursor.selectedText() == QStringLiteral("target") &&
+          selection.format.background().color().isValid())
+        return true;
+    }
+    return false;
+  };
+  QTRY_VERIFY(decorated());
+  const auto id = provider->getSelectedId();
+  {
+    Window sibling(m_services, note, nullptr, ViewWindowMode::Edit);
+    auto other = sibling.getCommentProvider();
+    QVERIFY(other);
+    emit other->textEditRequested(id, QStringLiteral("shared body"));
+    QCOMPARE(provider->getComments().m_comments.first().m_text, QStringLiteral("shared body"));
+  }
+  window.onFocusGained();
+  QTextCursor(doc).insertText(QStringLiteral("draft "));
+  QTRY_COMPARE(MarkdownRangeAnchor::start(provider->getComments().m_comments.first().m_anchor), 12);
+  const auto flush = [&]() {
+    return m_comments
+               ->flushAndWaitForIdle(note.nodeId().notebookId, note.nodeId().relativePath, false,
+                                     5000)
+               .m_status == CommentService::FlushResult::Status::Succeeded;
+  };
+  QVERIFY(flush());
+  auto saved = m_comments->load(note.nodeId()).m_comments;
+  QCOMPARE(saved.m_comments.size(), 1);
+  QCOMPARE(MarkdownRangeAnchor::start(saved.m_comments.first().m_anchor), 6);
+  QCOMPARE(saved.m_comments.first().m_text, QStringLiteral("shared body"));
+  QVERIFY(window.save());
+  QVERIFY(flush());
+  saved = m_comments->load(note.nodeId()).m_comments;
+  QCOMPARE(MarkdownRangeAnchor::start(saved.m_comments.first().m_anchor), 12);
+  const auto source = doc->toPlainText();
+  bool done = false, success = false;
+  QString error;
+  QVERIFY(m_buffers->editTextSnapshot(
+              note.nodeId(), source,
+              [](const Buffer2 &, const QString &text, QString *replacement, QString *) {
+                *replacement = QStringLiteral("new ") + text;
+                return true;
+              },
+              [&](bool ok, const QString &message) {
+                success = ok;
+                error = message;
+                done = true;
+              }) > 0);
+  QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+  QVERIFY2(success, qPrintable(error));
+  QTRY_COMPARE(MarkdownRangeAnchor::start(provider->getComments().m_comments.first().m_anchor), 16);
+  QVERIFY(flush());
+  saved = m_comments->load(note.nodeId()).m_comments;
+  QCOMPARE(MarkdownRangeAnchor::start(saved.m_comments.first().m_anchor), 16);
+  const auto next = openNote(QStringLiteral("other.md"), QByteArrayLiteral("target\n"));
+  FileOpenSettings settings;
+  settings.m_mode = ViewWindowMode::Edit;
+  QVERIFY(window.replaceBuffer(next, settings));
+  QVERIFY(window.getCommentProvider()->getComments().m_comments.isEmpty());
+  QVERIFY(!provider->isEditable());
+  QVERIFY(window.replaceBuffer(note, settings));
+  provider = window.getCommentProvider();
+  QCOMPARE(provider->getComments().m_comments.size(), 1);
+  QCOMPARE(provider->getComments().m_comments.first().m_id, id);
+  QTRY_VERIFY(decorated());
+}
+
+void TestMarkdownViewWindowLazy::highlightDiscardAndReadOnly() {
+  auto note = openNote(QStringLiteral("discard-comments.md"), QByteArrayLiteral("original\n"));
+  QVERIFY(note.isValid());
+  const auto node = note.nodeId();
+  {
+    Window window(m_services, note, nullptr, ViewWindowMode::Edit);
+    showWindow(window);
+    auto *editor = window.findChild<MarkdownEditor *>();
+    auto *action = window.findChild<QAction *>(QStringLiteral("markdownHighlightSelection"));
+    auto provider = window.getCommentProvider();
+    QVERIFY(editor && action && provider);
+    auto *edit = editor->getTextEdit();
+    edit->setTextCursor(edit->document()->find(QStringLiteral("original")));
+    action->trigger();
+    m_theme->switchTheme(QStringLiteral("vscode-dark"));
+    QVERIFY(!window.isModified());
+    QTextCursor(edit->document()).insertText(QStringLiteral("temporary "));
+    edit->setTextCursor(edit->document()->find(QStringLiteral("temporary")));
+    action->trigger();
+    QCOMPARE(provider->getComments().m_comments.size(), 2);
+    const auto id = provider->getSelectedId();
+    emit provider->textEditRequested(id, QStringLiteral("retain this discussion"));
+    const auto result =
+        m_comments->flushAndWaitForIdle(node.notebookId, node.relativePath, false, 5000);
+    QCOMPARE(result.m_status, CommentService::FlushResult::Status::Succeeded);
+    const auto saved = m_comments->load(node).m_comments;
+    const int index = saved.indexOfId(id);
+    QVERIFY(index >= 0);
+    QVERIFY(MarkdownRangeAnchor::isDetached(saved.m_comments.at(index).m_anchor));
+    QTimer answer;
+    connect(&answer, &QTimer::timeout, &window, []() {
+      if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+        if (auto *button = box->button(QMessageBox::Discard)) {
+          button->click();
+        }
+      }
+    });
+    answer.start(10);
+    QVERIFY(window.reload());
+    answer.stop();
+    QCOMPARE(edit->toPlainText(), QStringLiteral("original\n"));
+    const auto &live = provider->getComments();
+    QCOMPARE(live.m_comments.size(), 2);
+    QVERIFY(MarkdownRangeAnchor::isDetached(live.m_comments.at(live.indexOfId(id)).m_anchor));
+    QCOMPARE(live.m_comments.at(live.indexOfId(id)).m_text,
+             QStringLiteral("retain this discussion"));
+    QCOMPARE(MarkdownRangeAnchor::start(live.m_comments.at(1 - live.indexOfId(id)).m_anchor), 0);
+  }
+  QVERIFY(m_buffers->closeBuffer(note.id()));
+  FileOpenSettings readOnly;
+  readOnly.m_readOnly = true;
+  note = m_buffers->openBuffer(node, readOnly);
+  QVERIFY(note.isReadOnly());
+  Window window(m_services, note, nullptr, ViewWindowMode::Edit);
+  auto provider = window.getCommentProvider();
+  QVERIFY(provider && !provider->isEditable());
+  QCOMPARE(provider->getComments().m_comments.size(), 2);
+  QVERIFY(!window.findChild<QAction *>(QStringLiteral("markdownHighlightSelection"))->isEnabled());
+}
+
+void TestMarkdownViewWindowLazy::highlightRequiresFile() {
+  MemoryBufferSource source;
+  source.address = QStringLiteral("vx://memory/note.md");
+  source.displayName = QStringLiteral("note.md");
+  source.editorType = QStringLiteral("markdown");
+  source.content = QByteArrayLiteral("memory");
+  const auto buffer = m_buffers->openMemoryBuffer(std::move(source));
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  QVERIFY(!window.isCommentsSupported());
+  QVERIFY(!window.getCommentProvider());
+  QVERIFY(!window.findChild<QAction *>(QStringLiteral("markdownHighlightSelection"))->isVisible());
 }
 
 void TestMarkdownViewWindowLazy::sourcePositionRead_data() {
@@ -743,6 +990,17 @@ void TestMarkdownViewWindowLazy::sourcePositionEdit() {
   QVERIFY(!window.navigateToSourcePosition({0, int(canonical.size() + 1)}));
   QCOMPARE(edit->textCursor().selectionStart(), selected.selectionStart());
   QCOMPARE(edit->textCursor().selectionEnd(), selected.selectionEnd());
+
+  if (!readOnly) {
+    edit->selectAll();
+    auto *action = window.findChild<QAction *>(QStringLiteral("markdownHighlightSelection"));
+    QVERIFY(action);
+    action->trigger();
+    const auto &comments = window.getCommentProvider()->getComments().m_comments;
+    QCOMPARE(comments.size(), 1);
+    QCOMPARE(MarkdownRangeAnchor::start(comments.first().m_anchor), 0);
+    QCOMPARE(MarkdownRangeAnchor::text(comments.first().m_anchor), canonical);
+  }
 }
 
 void TestMarkdownViewWindowLazy::sourcePositionRejectsStaleDeferred_data() {
@@ -3009,6 +3267,8 @@ void TestMarkdownViewWindowLazy::protectedLockWithoutReader() {
   const int previousViews = webViewCount();
   Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
   showWindow(window);
+  QVERIFY(!window.isCommentsSupported());
+  QVERIFY(!window.getCommentProvider());
   QPointer<MarkdownEditor> editor = window.findChild<MarkdownEditor *>();
   auto *jobs = window.findChild<MarkdownWebJobController *>();
   auto *host = window.findChild<MarkdownWebJobHost *>();

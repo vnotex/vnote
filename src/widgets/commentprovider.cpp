@@ -36,6 +36,9 @@ void CommentProvider::setEditable(bool p_editable) {
   if (m_editable == p_editable) {
     return;
   }
+  if (!p_editable) {
+    emit flushPendingTextEditRequested();
+  }
   m_editable = p_editable;
   emit editableChanged();
 }

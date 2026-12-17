@@ -113,6 +113,10 @@ public:
   bool isBusy(const QString &p_notebookId, const QString &p_bufferId) const;
 
 signals:
+  // Exact durable ordinary/replacement payload, never a coalesced or protected job.
+  void sourceSaved(const QString &p_bufferId, quint64 p_epoch, const QString &p_text,
+                   const QByteArray &p_bytes, bool p_raw);
+
   // Real attempts/admission failures only. Unlike saveFinished, coalescing
   // never emits this signal and cannot establish durability.
   void snapshotFinished(const QString &p_bufferId, quint64 p_revision, quint64 p_writerToken,

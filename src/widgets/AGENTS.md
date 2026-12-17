@@ -2639,11 +2639,12 @@ private:
 The comment dock is a deliberate clone of the Outline dock's shape, so that adding comments to a
 second file type needs no dock work at all.
 
-- `ViewWindow2::isCommentsSupported()` defaults to false; only `PdfViewWindow2` opts in.
+- `ViewWindow2::isCommentsSupported()` defaults to false. PDF and file-backed, unencrypted
+  Markdown views opt in. Markdown highlights are sidecar data, not `==` markup.
   `getCommentProvider()` returns null by default. `MainWindow2` switches providers before updating
   visibility on `currentViewWindowChanged`, so pending edits flush to the original provider.
   Unsupported views (including no current view) hide Comments and disable its dock/menu toggle.
-  Switching to a PDF shows Comments, except while Expand Content Area hides non-floating,
+  Switching to a supported note shows Comments, except while Expand Content Area hides non-floating,
   non-kept docks. Startup restoration and expand/collapse apply the same capability gate.
   Remembered Comments dimensions are applied only after its dock is shown and laid out;
   unsupported views must not replace them with hidden or pre-layout geometry.
@@ -2657,7 +2658,11 @@ second file type needs no dock work at all.
   before switching providers**, or the edit would be applied to a different file's comment.
 - A comment whose `anchor.type` this build does not implement is listed (with an explanatory
   tooltip) but not rendered on the page. It is still carried through `comments.json` untouched.
-- **The dock is a destination, not an entry point.** Comments are created on the PDF page:
+- **The dock is a destination, not an entry point.** In Markdown, select text in Edit, Read or
+  the split preview and choose **Highlight Selection** on the toolbar or context menu. Use the
+  dock to add a note, change color, delete or navigate. If all the text was deleted or cannot be
+  located reliably, select new text and use **Reattach to Selection** on the detached comment.
+  Comments on a PDF are created on the page:
   select text, right-click, **Highlight ▸ <color>** (`PdfViewer::contextMenuEvent` emits
   `highlightSelectionRequested`, which `PdfViewWindow2` routes to the adapter). Alt+drag is a
   shortcut only. A `pdf-freetext` box is additionally edited **on the page** — its body is

@@ -533,6 +533,9 @@ void MarkdownViewer::contextMenuEvent(QContextMenuEvent *p_event) {
   }
 
   hideUnusedActions();
+  if (hasSelection()) {
+    emit selectionMenuRequested(menu);
+  }
 
   p_event->accept();
 

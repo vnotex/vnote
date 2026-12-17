@@ -84,6 +84,8 @@ MarkdownHtmlResult MarkdownHtmlRenderer::render(const QByteArray &p_source,
     if (result.html.isNull()) {
       result = {};
       result.error = QStringLiteral("Failed to render Markdown document");
+    } else if (p_options.commentMapping) {
+      result.commentRuns = result.document->commentRuns();
     }
   }
   return result;

@@ -611,6 +611,7 @@ add_qt_test(test_commentcontroller
   SOURCES
     test_commentcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/controllers/commentcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/markdowncommentanchortracker.cpp
   LINKS
     core_services
     vxcore

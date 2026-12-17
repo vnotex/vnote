@@ -7877,6 +7877,8 @@ void TestViewAreaTabReuse::previewEditingCommandTargetAndVisibility() {
   QCOMPARE(f->coreCurrent(main), a.id());
   QVERIFY(f->current()->getOutlineProvider());
   QVERIFY(f->current()->getOutlineProvider() != source->getOutlineProvider());
+  QVERIFY(f->current()->getCommentProvider());
+  QVERIFY(f->current()->getCommentProvider() != source->getCommentProvider());
   f->current()->findNext(QStringLiteral("needle"), {});
   QTRY_COMPARE(editor->getTextEdit()->textCursor().position(),
                editor->getText().indexOf(QStringLiteral("needle")));
@@ -7943,8 +7945,7 @@ void TestViewAreaTabReuse::previewEditingCommandTargetAndVisibility() {
   QCOMPARE(sourceEditor->getTextEdit()->textCursor().position(), 3);
   QCOMPARE(source->getLatestContent().toUtf8(), sourceBytes);
 
-  // Comments are supported by PDF views, not Markdown. The same effective editor
-  // selection must expose that preview's real provider and target identity.
+  // Switching to a PDF preview must expose that preview's provider and target identity.
   QVERIFY(f->create(QStringLiteral("comments.pdf"), pdfBytes(QStringLiteral("Preview comments"))));
   const auto pdf = f->preview(source, f->node(QStringLiteral("comments.pdf")));
   QVERIFY(pdf.isValid());

@@ -438,6 +438,8 @@ private slots:
   void testClick_noSourceLineReverts();
   void testReject_revertsCheckbox();
   void testTaskList_nativeSourceMapping();
+  void testComments_selectionProjection();
+  void testComments_liveHighlightsAndExport();
   void testDocument_latestPendingAndCompletion();
   void testCodeHighlight_batchesPreserveText();
   void testCodeHighlight_zeroAndDisabled_data();
@@ -470,6 +472,8 @@ private:
   void setupPresentationPage(QWebEnginePage &p_page);
   void setPresentationActive(QWebEnginePage &p_page, bool p_active, bool p_darkTheme = true);
   void setupNavigationPage(QWebEnginePage &p_page, bool p_protected = false);
+  void setupNavigationChannel(QWebEnginePage &p_page);
+  void setupCommentPage(QWebEnginePage &p_page, const QString &p_source);
   void renderNavigationDocument(QWebEnginePage &p_page, const QString &p_markdown,
                                 const QString &p_generation, bool p_wait = true);
   void waitForDocument(QWebEnginePage &p_page, const QString &p_generation);
@@ -3444,20 +3448,17 @@ void TestMarkdownViewerJs::testReject_revertsCheckbox() {
   QCOMPARE(engine.evaluate(QStringLiteral("window.__reverted.length")).toInt(), 1);
 }
 
-void TestMarkdownViewerJs::testTaskList_nativeSourceMapping() {
-  for (bool protectedView : {false, true}) {
-    QWebEngineProfile profile;
-    QWebEnginePage page(&profile);
-    setupNavigationPage(page, protectedView);
-    QString error;
-    QString script = QStringLiteral(R"JS(
+void TestMarkdownViewerJs::setupNavigationChannel(QWebEnginePage &p_page) {
+  QString error;
+  QString script = QStringLiteral(R"JS(
 function signal() {
   const callbacks = [];
   return {connect(callback) { callbacks.push(callback); }, emit(...args) { callbacks.forEach(callback => callback(...args)); }};
 }
 for (const name of ['htmlUpdated', 'editLineNumberUpdated', 'anchorScrollRequested',
   'sourcePositionRequested', 'scrollRequested', 'crossCopyRequested', 'findTextRequested', 'contentRequested',
-  'graphRenderDataReady', 'taskListToggleRejected', 'presentationModeRequested']) {
+  'graphRenderDataReady', 'taskListToggleRejected', 'presentationModeRequested',
+  'commentRunsUpdated', 'commentHighlightsUpdated', 'commentSelectionRequested']) {
   vxMarkdownAdapter[name] = signal();
 }
 window.__taskToggles = [];
@@ -3469,10 +3470,188 @@ function QWebChannel(transport, callback) { callback({objects: {vxAdapter: vxMar
 vxOptions.protectFromXss = true;
 vxcore.getWorker('document').addLangsToSkipHighlight(['mermaid']);
 )JS");
-    script += readFile(webDir() + QStringLiteral("/js/markdownviewer.js"), &error);
+  script += readFile(webDir() + QStringLiteral("/js/markdownviewer.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QJsonObject result;
+  evaluateNavigation(p_page, script + QStringLiteral("\nreturn {};"), result);
+}
+
+void TestMarkdownViewerJs::setupCommentPage(QWebEnginePage &p_page, const QString &p_source) {
+  setupNavigationPage(p_page);
+  setupNavigationChannel(p_page);
+  vnotex::MarkdownHtmlOptions options;
+  options.commentMapping = true;
+  const auto rendered = vnotex::MarkdownHtmlRenderer::render(p_source.toUtf8(), options);
+  QVERIFY2(rendered.error.isEmpty(), qPrintable(rendered.error));
+  const QJsonObject data{{QStringLiteral("html"), rendered.html},
+                         {QStringLiteral("runs"), rendered.commentRuns},
+                         {QStringLiteral("source"), p_source}};
+  QString script;
+  QString error;
+  for (const auto *name :
+       {"vxworker.js", "sectionnumber.js", "nodelinemapper.js", "mark.js/mark.min.js"}) {
+    script += readFile(webDir() + QStringLiteral("/js/") + QLatin1String(name), &error) +
+              QLatin1Char('\n');
     QVERIFY2(error.isEmpty(), qPrintable(error));
+  }
+  script += QStringLiteral(R"JS(
+window.__document = %1;
+window.__activated = [];
+vxMarkdownAdapter.activateComment = (token, id) => __activated.push([token, id]);
+vxMarkdownAdapter.reportCommentSelection = (token, request, start, end) => {
+  window.__reply = [start, end];
+};
+window.__select = (node, start, other, end) => {
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(other, end);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+  window.__reply = null;
+  vxMarkdownAdapter.commentSelectionRequested.emit('reader', 'request');
+  return __reply;
+};
+vxMarkdownAdapter.setTopLineNumber = function() {};
+vxMarkdownAdapter.setCurrentHeadingAnchor = function() {};
+vxMarkdownAdapter.setHeadings = function() {};
+vxcore.nodeLineMapper = new NodeLineMapper(vxcore, vxcore.contentContainer);
+vxcore.setHeadingFoldingEnabled(true);
+vxMarkdownAdapter.htmlUpdated.emit(__document.html, 'reader');
+return {};
+)JS")
+                .arg(QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
+  QJsonObject result;
+  evaluateNavigation(p_page, script, result);
+  waitForDocument(p_page, QStringLiteral("reader"));
+  evaluateNavigation(p_page, QStringLiteral(R"JS(
+vxMarkdownAdapter.commentRunsUpdated.emit('reader', __document.runs);
+return {};
+)JS"),
+                     result);
+}
+
+void TestMarkdownViewerJs::testComments_selectionProjection() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  const auto source = QStringLiteral("# Heading\n\n[echo](one) **echo** [echo](two) &amp; "
+                                     "\U0001f600\nnext line\n\n| A | B |\n| --- | --- |\n"
+                                     "| cell | cell |\n\n```text\nalpha\n\nbeta\n```\n");
+  setupCommentPage(page, source);
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const [first, second] = document.querySelectorAll('p a');
+const tail = second.nextSibling;
+const amp = tail.data.indexOf('&');
+const smile = tail.data.indexOf('\ud83d');
+const code = document.querySelector('pre code').firstChild;
+const cell = document.querySelectorAll('td')[1];
+const reply = {
+  duplicate: __select(second, 0, second, second.childNodes.length),
+  formatted: __select(first.firstChild, 1, second.firstChild, 3),
+  entity: __select(tail, amp, tail, amp + 1),
+  unicode: __select(tail, smile, tail, smile + 2),
+  split: __select(tail, smile + 1, tail, smile + 2),
+  multiline: __select(second.firstChild, 0, tail, tail.data.indexOf('next') + 4),
+  cell: __select(cell, 0, cell, 1),
+  code: __select(code, 2, code, code.data.indexOf('beta') + 3),
+  collapsed: __select(code, 2, code, 2)
+};
+vxcore.getWorker('sectionnumber').setPushedOptions({enabled:true, pattern:'1.1.'});
+const number = document.querySelector('.vx-section-number');
+reply.generated = __select(number, 0, number, 1);
+reply.mixed = __select(number.firstChild, 0, number.nextSibling, 2);
+second.after(second.cloneNode(true));
+reply.ambiguous = __select(second.firstChild, 0, second.firstChild, 4);
+return reply;
+)JS"),
+                     result);
+  const auto third = source.lastIndexOf(QStringLiteral("echo"));
+  const auto amp = source.indexOf(QStringLiteral("&amp;"));
+  const auto cell = source.lastIndexOf(QStringLiteral("cell"));
+  QCOMPARE(result.value(QStringLiteral("duplicate")).toArray(), QJsonArray({third, third + 4}));
+  QCOMPARE(result.value(QStringLiteral("formatted")).toArray(),
+           QJsonArray({source.indexOf(QStringLiteral("echo")) + 1, third + 3}));
+  QCOMPARE(result.value(QStringLiteral("entity")).toArray(), QJsonArray({amp, amp + 5}));
+  QCOMPARE(result.value(QStringLiteral("unicode")).toArray(), QJsonArray({amp + 6, amp + 8}));
+  QCOMPARE(result.value(QStringLiteral("multiline")).toArray(),
+           QJsonArray({third, source.indexOf(QStringLiteral("next")) + 4}));
+  QCOMPARE(result.value(QStringLiteral("cell")).toArray(), QJsonArray({cell, cell + 4}));
+  QCOMPARE(result.value(QStringLiteral("code")).toArray(),
+           QJsonArray({source.indexOf(QStringLiteral("alpha")) + 2,
+                       source.indexOf(QStringLiteral("beta")) + 3}));
+  for (const auto *key : {"collapsed", "split", "generated", "mixed", "ambiguous"}) {
+    QCOMPARE(result.value(QLatin1String(key)).toArray(), QJsonArray({-1, -1}));
+  }
+}
+
+void TestMarkdownViewerJs::testComments_liveHighlightsAndExport() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  const auto source = QStringLiteral("# Title\n\n[echo](first) **bold** [echo](second) &amp; more");
+  setupCommentPage(page, source);
+  QJsonObject result;
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const root = vxcore.contentContainer;
+const first = __document.source.indexOf('echo');
+const second = __document.source.lastIndexOf('echo');
+const end = __document.source.indexOf('&amp;') + 5;
+const comments = [
+  {id:'focus', start:second, end:second + 4, color:'rgba(0,120,80,0.6)', selected:true},
+  {id:'wide', start:first + 1, end, color:'rgba(255,120,0,0.4)', selected:false}
+];
+root.querySelector('p').style.marginTop = '900px';
+vxMarkdownAdapter.setSavedContent = (...args) => { window.__saved = JSON.stringify(args); };
+vxcore.saveContent('reader');
+const clean = __saved;
+root.querySelector('.vx-heading-fold-toggle').click();
+vxMarkdownAdapter.commentHighlightsUpdated.emit('reader', comments, 'focus');
+vxMarkdownAdapter.commentHighlightsUpdated.emit('obsolete', [], '');
+const target = root.querySelectorAll('p a')[1];
+const rect = target.getBoundingClientRect();
+const visible = rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
+target.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true,
+  clientX:rect.left + rect.width / 2, clientY:rect.top + rect.height / 2}));
+window.__painted = () => Array.from(CSS.highlights.values(), group =>
+  Array.from(group, range => range.toString()).join('')).sort();
+vxcore.saveContent('reader');
+const exported = clean === __saved;
+const painted = __painted();
+new Mark(root).mark('ch', {element:'span', className:'vx-search-match'});
+vxcore.getWorker('sectionnumber').setPushedOptions({enabled:true, pattern:'1.1.'});
+return {visible, activated:__activated, painted, exported};
+)JS"),
+                     result);
+  QVERIFY(result.value(QStringLiteral("visible")).toBool());
+  const QJsonArray activation{QStringLiteral("reader"), QStringLiteral("focus")};
+  QCOMPARE(result.value(QStringLiteral("activated")).toArray(), QJsonArray{QJsonValue(activation)});
+  QVERIFY(result.value(QStringLiteral("exported")).toBool());
+  const auto painted = QJsonArray::fromStringList({"cho bold echo &", "echo"});
+  QCOMPARE(result.value(QStringLiteral("painted")).toArray(), painted);
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const match = document.querySelectorAll('p a .vx-search-match')[1].firstChild;
+const painted = __painted();
+const selection = __select(match, 0, match, 2);
+vxMarkdownAdapter.htmlUpdated.emit(__document.html, 'replacement');
+vxMarkdownAdapter.commentRunsUpdated.emit('reader', __document.runs);
+vxMarkdownAdapter.commentHighlightsUpdated.emit('reader', [{id:'old',start:0,end:20}], '');
+return {painted, selection, replaced:__painted()};
+)JS"),
+                     result);
+  QCOMPARE(result.value(QStringLiteral("painted")).toArray(), painted);
+  const auto second = source.lastIndexOf(QStringLiteral("echo"));
+  QCOMPARE(result.value(QStringLiteral("selection")).toArray(),
+           QJsonArray({second + 1, second + 3}));
+  QVERIFY(result.value(QStringLiteral("replaced")).toArray().isEmpty());
+  waitForDocument(page, QStringLiteral("replacement"));
+}
+
+void TestMarkdownViewerJs::testTaskList_nativeSourceMapping() {
+  for (bool protectedView : {false, true}) {
+    QWebEngineProfile profile;
+    QWebEnginePage page(&profile);
+    setupNavigationPage(page, protectedView);
+    setupNavigationChannel(page);
     QJsonObject result;
-    evaluateNavigation(page, script + QStringLiteral("\nreturn {};"), result);
     renderNavigationDocument(
         page,
         QStringLiteral("- [ ] Parent\n  - [X] Nested\n- [x] Done\n\n```mermaid\nflowchart "

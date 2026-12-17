@@ -35,6 +35,8 @@ class CommentPanel : public QWidget {
 public:
   explicit CommentPanel(ServiceLocator &p_services, QWidget *p_parent = nullptr);
 
+  ~CommentPanel() override;
+
   void setCommentProvider(const QSharedPointer<CommentProvider> &p_provider);
 
   // Theme switch. Takes the RESOLVER (and the themed border), not a
@@ -45,12 +47,13 @@ public:
   // are used.
   void setSwatchResolver(CommentColorSwatch::ColorResolver p_resolve, QString p_borderCss);
 
+protected:
+  void closeEvent(QCloseEvent *p_event) override;
+
 private slots:
   void onCommentsChanged();
 
   void onSelectionChanged();
-
-  void onEditableChanged();
 
   void onRowActivated();
 
@@ -95,7 +98,12 @@ private:
 
   QComboBox *m_colorBox = nullptr;
 
+  QPushButton *m_reattachButton = nullptr;
+
   QPushButton *m_deleteButton = nullptr;
+
+  // A different note with identical text must not inherit the previous undo stack.
+  QString m_editorId;
 
   // Debounces keystrokes into one textEditRequested. The controller debounces
   // the WRITE; this debounces the intent, so a burst of typing does not rebuild

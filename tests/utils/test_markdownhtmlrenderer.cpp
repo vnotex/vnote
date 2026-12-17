@@ -26,6 +26,10 @@ private slots:
   void unusedFootnoteHeadingsDoNotReserveIds_data();
   void unusedFootnoteHeadingsDoNotReserveIds();
   void sourceLinesAndViewerMarkers();
+  void commentRunsMapDecodedText();
+  void commentRunsKeepSourceOrderAndSkipGeneratedText();
+  void commentRunsMapContinuationLines();
+  void commentRunsMapCodeContent();
   void nativeLinksShareUrlPolicy();
   void nativeFeatureCorpus_data();
   void nativeFeatureCorpus();
@@ -250,6 +254,81 @@ void TestMarkdownHtmlRenderer::sourceLinesAndViewerMarkers() {
   QVERIFY(result.html.contains(QStringLiteral("task-list-item-checkbox")));
   QVERIFY(result.html.contains(QStringLiteral("checked")));
   QVERIFY(result.html.contains(QStringLiteral("lang-cpp")));
+}
+
+void TestMarkdownHtmlRenderer::commentRunsMapDecodedText() {
+  const auto source =
+      QByteArrayLiteral("\xef\xbb\xbf# Title\r\n\r"
+                        "\xe6\xbc\xa2\xf0\x9f\x98\x80 \\* &amp; &#x1F600; &fjlig;!");
+  const auto plain = MarkdownHtmlRenderer::render(source, {});
+  QVERIFY(plain.error.isEmpty());
+  QVERIFY(plain.commentRuns.isEmpty());
+  MarkdownHtmlOptions options;
+  options.commentMapping = true;
+  const auto headings = MarkdownHtmlRenderer::render(source, options, plain.document, false);
+  QVERIFY(headings.commentRuns.isEmpty());
+  const auto mapped = MarkdownHtmlRenderer::render(source, options, plain.document);
+  QCOMPARE(mapped.document, plain.document);
+  QCOMPARE(mapped.html, plain.html);
+  // "# Title\n\n" is 9 UTF-16 units. No boundary splits a surrogate or the
+  // two letters decoded from one character reference.
+  const QJsonArray boundaries{9, 10, -1, 12, 13, 15, 16, 21, 22, -1, 31, 32, -1, 39, 40};
+  const QJsonArray expected{
+      QJsonArray{0, 2, 7, QStringLiteral("Title")},
+      QJsonArray{2, 9, 40, QStringLiteral("\u6f22\U0001f600 * & \U0001f600 fj!"), boundaries}};
+  QCOMPARE(mapped.commentRuns, expected);
+}
+
+void TestMarkdownHtmlRenderer::commentRunsKeepSourceOrderAndSkipGeneratedText() {
+  const auto source = QByteArrayLiteral("**same** [same](same) [[same|same]] ![same](same)\n"
+                                        "next\n\n| left | right |\n| - | - |\n| same | same |\n\n"
+                                        "[TOC]\n\n[^hidden]: same\n");
+  MarkdownHtmlOptions options;
+  options.commentMapping = true;
+  const auto mapped = MarkdownHtmlRenderer::render(source, options);
+  QVERIFY(mapped.error.isEmpty());
+  const auto same = QStringLiteral("same");
+  const auto space = QStringLiteral(" ");
+  const QJsonArray expected{QJsonArray{0, 2, 6, same},
+                            QJsonArray{0, 8, 9, space},
+                            QJsonArray{0, 10, 14, same},
+                            QJsonArray{0, 21, 22, space},
+                            QJsonArray{0, 29, 33, same},
+                            QJsonArray{0, 35, 36, space},
+                            QJsonArray{1, 50, 54, QStringLiteral("next")},
+                            QJsonArray{3, 58, 62, QStringLiteral("left")},
+                            QJsonArray{3, 65, 70, QStringLiteral("right")},
+                            QJsonArray{5, 85, 89, same},
+                            QJsonArray{5, 92, 96, same}};
+  QCOMPARE(mapped.commentRuns, expected);
+}
+
+void TestMarkdownHtmlRenderer::commentRunsMapContinuationLines() {
+  const auto source = QByteArrayLiteral("> first\\\n> **next**  \n> end\n");
+  MarkdownHtmlOptions options;
+  options.commentMapping = true;
+  options.linkify = false;
+  const auto mapped = MarkdownHtmlRenderer::render(source, options);
+  QVERIFY(mapped.error.isEmpty());
+  const QJsonArray expected{QJsonArray{0, 2, 7, QStringLiteral("first")},
+                            QJsonArray{1, 13, 17, QStringLiteral("next")},
+                            QJsonArray{2, 24, 27, QStringLiteral("end")}};
+  QCOMPARE(mapped.commentRuns, expected);
+}
+
+void TestMarkdownHtmlRenderer::commentRunsMapCodeContent() {
+  const auto source =
+      QByteArrayLiteral("`` a`b ``\n`one\ntwo`\n\n> ```cpp\n> a &amp;\n>\n> b\n> ```\n\n"
+                        "    end");
+  MarkdownHtmlOptions options;
+  options.commentMapping = true;
+  const auto mapped = MarkdownHtmlRenderer::render(source, options);
+  QVERIFY(mapped.error.isEmpty());
+  const QJsonArray expected{
+      QJsonArray{0, 3, 6, QStringLiteral("a`b")}, QJsonArray{1, 11, 18, QStringLiteral("one two")},
+      QJsonArray{5, 32, 39, QStringLiteral("a &amp;")}, QJsonArray{7, 44, 45, QStringLiteral("b")},
+      QJsonArray{10, 57, 60, QStringLiteral("end")}};
+  QCOMPARE(mapped.commentRuns, expected);
 }
 
 void TestMarkdownHtmlRenderer::nativeLinksShareUrlPolicy() {

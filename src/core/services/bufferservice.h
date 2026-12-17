@@ -335,6 +335,10 @@ public:
   // check BOTH isDirty() and this.
   bool isSaveQueueBusy(const QString &p_bufferId) const;
 
+  // Observe actual disk snapshots without pulling a possibly newer editor draft.
+  void observeSavedSource(const QString &p_bufferId, QObject *p_owner,
+                          std::function<void(const QString &)> p_callback);
+
   // Immediately sync a dirty buffer's content from its active writer.
   // Returns false only if editor snapshot capture fails, retaining dirty state.
   // True includes skipped/reserved buffers and queued saves; it is not a durability barrier.

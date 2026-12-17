@@ -292,6 +292,10 @@ void BufferSaveQueue::finishPrepared(const QString &p_key, const SaveJob &p_job,
     postOwnerWork([this, key = p_key]() { startPrepared(key); });
   emitSnapshotFinishedQueued(p_job, p_result);
   emitFinishedQueued(p_job.bufferId, p_job.revision, p_result.saved, p_result.error);
+  if (p_result.installed && p_result.saved) {
+    emit sourceSaved(p_job.bufferId, p_job.context.bufferEpoch, p_job.content, p_job.rawContent,
+                     p_job.raw);
+  }
 }
 
 bool BufferSaveQueue::enqueueReplacement(const QString &p_notebookId, const QString &p_bufferId,
@@ -425,7 +429,11 @@ void BufferSaveQueue::runWorker(const QString &p_key) {
       // object between releasing the key and posting its terminal notification.
       QMetaObject::invokeMethod(
           this,
-          [this, bufferId = job.bufferId, revision = job.revision, contentChanged, ok, errMsg]() {
+          [this, bufferId = job.bufferId, revision = job.revision, contentChanged, ok, errMsg,
+           bytes = std::move(job.rawContent)]() {
+            if (contentChanged && ok) {
+              emit sourceSaved(bufferId, 0, {}, bytes, true);
+            }
             emit replacementFinished(bufferId, revision, contentChanged, ok, errMsg);
           },
           Qt::QueuedConnection);
@@ -446,6 +454,14 @@ void BufferSaveQueue::runWorker(const QString &p_key) {
       result.installed = contentChanged;
       result.saved = ok;
       result.error = errMsg;
+      if (contentChanged && ok) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, id = job.bufferId, epoch = job.context.bufferEpoch,
+             text = std::move(job.content), bytes = std::move(job.rawContent),
+             raw = job.raw]() { emit sourceSaved(id, epoch, text, bytes, raw); },
+            Qt::QueuedConnection);
+      }
       emitSnapshotFinishedQueued(job, result);
       emitFinishedQueued(job.bufferId, job.revision, ok, errMsg);
       if (finished) {

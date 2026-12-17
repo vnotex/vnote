@@ -4001,6 +4001,18 @@ bool BufferService::isDirty(const QString &p_bufferId) const {
   return m_dirtyBuffers.contains(p_bufferId);
 }
 
+void BufferService::observeSavedSource(const QString &p_bufferId, QObject *p_owner,
+                                       std::function<void(const QString &)> p_callback) {
+  connect(m_saveQueue, &BufferSaveQueue::sourceSaved, p_owner,
+          [this, p_bufferId, callback = std::move(p_callback)](const QString &id, quint64 epoch,
+                                                               const QString &text,
+                                                               const QByteArray &bytes, bool raw) {
+            if (id == p_bufferId && (!epoch || snapshotPublication(id).bufferEpoch == epoch)) {
+              callback(raw ? decodeContent(id, bytes) : text);
+            }
+          });
+}
+
 bool BufferService::isSaveQueueBusy(const QString &p_bufferId) const {
   if (const auto *state = memoryBufferState(p_bufferId))
     return state->pending != 0;

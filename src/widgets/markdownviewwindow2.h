@@ -30,6 +30,7 @@ class MarkdownDocument;
 }
 
 namespace vnotex {
+class MarkdownComments;
 class MarkdownEditor;
 class MarkdownViewer;
 class WebViewer;
@@ -59,6 +60,7 @@ class MarkdownViewWindow2 : public ViewWindow2 {
   Q_OBJECT
 public:
   friend class TextViewWindowHelper;
+  friend class MarkdownComments;
 
   explicit MarkdownViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                QWidget *p_parent = nullptr,
@@ -92,6 +94,10 @@ public:
   void restorePersistentViewStates(const QJsonObject &p_states) override;
 
   QSharedPointer<OutlineProvider> getOutlineProvider() const Q_DECL_OVERRIDE;
+
+  bool isCommentsSupported() const override;
+  QSharedPointer<CommentProvider> getCommentProvider() const override;
+  void handleNodeRetargeted(const NodeIdentifier &p_newNodeId) override;
 
   OutlineSourceSnapshot outlineSourceSnapshot() const override;
   QSharedPointer<OutlineSourceEditReceipt> applyOutlineSourceEdit(const OutlineSourceEdit &p_edit,
@@ -328,6 +334,7 @@ private:
   void onTaskListItemToggleRequested(const QString &p_generation, int p_lineNumber, bool p_checked);
 
   // Controllers (owned via QObject parent).
+  MarkdownComments *m_comments = nullptr;
   MarkdownEditorController *m_editorController = nullptr;
   MarkdownViewWindowController *m_windowController = nullptr;
   NoteLinkController *m_noteLinkController = nullptr;

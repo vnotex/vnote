@@ -25,9 +25,9 @@ constexpr int c_textDebounceMs = 300;
 
 constexpr int c_idRole = Qt::UserRole + 1;
 
-// Longest quoted-text preview shown in the editor pane. An anchor may carry up
-// to PdfQuadsAnchor::maxAnchorTextLength() (4096) characters, and a word-wrapped
-// QLabel's minimumSizeHint GROWS WITH ITS CONTENT -- which overrides the layout
+// Longest quoted-text preview shown in the editor pane. A selection can span
+// thousands of characters, and a word-wrapped QLabel's minimumSizeHint GROWS
+// WITH ITS CONTENT -- which overrides the layout
 // stretch factors, so a large highlight would push the comment list off the
 // dock entirely. The full text stays available as the tooltip.
 constexpr int c_maxAnchorPreviewChars = 140;
@@ -44,6 +44,23 @@ QString truncated(const QString &p_text, int p_maxChars) {
   return p_text.left(p_maxChars).trimmed() + QStringLiteral("\u2026");
 }
 
+bool isDetachedMarkdown(const QJsonObject &p_anchor) {
+  return p_anchor.value(QStringLiteral("type")).toString() == MarkdownRangeAnchor::type() &&
+         MarkdownRangeAnchor::isDetached(p_anchor);
+}
+
+QString quoteText(const QJsonObject &p_anchor) {
+  const auto type = p_anchor.value(QStringLiteral("type")).toString();
+  if (type == MarkdownRangeAnchor::type()) {
+    return MarkdownRangeAnchor::text(p_anchor);
+  }
+  return type == PdfQuadsAnchor::type() ? PdfQuadsAnchor::text(p_anchor) : QString();
+}
+
+QString detachedLabel(const QString &p_label) {
+  return QCoreApplication::translate("CommentPanel", "Detached: %1").arg(p_label);
+}
+
 // What to show for a comment with no body of its own. Ink and text boxes have
 // no quoted text, so without a per-type placeholder they would all read
 // "(highlight)".
@@ -55,7 +72,7 @@ QString anchorPlaceholder(const QJsonObject &p_anchor) {
   if (type == PdfFreeTextAnchor::type()) {
     return QCoreApplication::translate("CommentPanel", "(empty text box)");
   }
-  if (type == PdfQuadsAnchor::type()) {
+  if (type == PdfQuadsAnchor::type() || type == MarkdownRangeAnchor::type()) {
     return QCoreApplication::translate("CommentPanel", "(highlight)");
   }
   return QCoreApplication::translate("CommentPanel", "(unsupported annotation)");
@@ -63,28 +80,41 @@ QString anchorPlaceholder(const QJsonObject &p_anchor) {
 
 // One-line preview for the list row.
 QString rowLabel(const Comment &p_comment) {
-  const int page = anchorPage(p_comment.m_anchor);
-  QString prefix =
-      page >= 0 ? QCoreApplication::translate("CommentPanel", "p.%1 ").arg(page + 1) : QString();
-
   QString body = p_comment.m_text.trimmed();
   if (body.isEmpty()) {
     // Only a highlight has quoted text to fall back on; ink and text boxes fall
     // through to the per-type placeholder below.
-    body = PdfQuadsAnchor::text(p_comment.m_anchor).trimmed();
+    body = quoteText(p_comment.m_anchor).trimmed();
   }
-  body.replace(QLatin1Char('\n'), QLatin1Char(' '));
   body = truncated(body, c_maxAnchorPreviewChars);
   if (body.isEmpty()) {
     body = anchorPlaceholder(p_comment.m_anchor);
   }
-  return prefix + body;
+  body.replace(QLatin1Char('\n'), QLatin1Char(' '));
+  if (isDetachedMarkdown(p_comment.m_anchor)) {
+    return detachedLabel(body);
+  }
+  const int page = anchorPage(p_comment.m_anchor);
+  return page >= 0 ? QCoreApplication::translate("CommentPanel", "p.%1 ").arg(page + 1) + body
+                   : body;
 }
 } // namespace
 
 CommentPanel::CommentPanel(ServiceLocator &p_services, QWidget *p_parent)
     : QWidget(p_parent), m_services(p_services) {
   setupUI();
+}
+
+CommentPanel::~CommentPanel() {
+  if (m_provider) {
+    disconnect(m_provider.data(), nullptr, this, nullptr);
+    flushPendingTextEdit();
+  }
+}
+
+void CommentPanel::closeEvent(QCloseEvent *p_event) {
+  flushPendingTextEdit();
+  QWidget::closeEvent(p_event);
 }
 
 void CommentPanel::setupUI() {
@@ -99,7 +129,7 @@ void CommentPanel::setupUI() {
   m_stack = new QStackedWidget(this);
   layout->addWidget(m_stack, 2);
 
-  m_emptyLabel = new QLabel(tr("Select a highlight to edit its note"), m_stack);
+  m_emptyLabel = new QLabel(tr("Select a comment to edit its note"), m_stack);
   m_emptyLabel->setObjectName(QStringLiteral("CommentEmptyLabel"));
   m_emptyLabel->setWordWrap(true);
   m_emptyLabel->setAlignment(Qt::AlignCenter);
@@ -113,6 +143,7 @@ void CommentPanel::setupUI() {
 
   m_anchorLabel = new QLabel(editorPage);
   m_anchorLabel->setObjectName(QStringLiteral("CommentAnchorLabel"));
+  m_anchorLabel->setTextFormat(Qt::PlainText);
   m_anchorLabel->setWordWrap(true);
   // Bound the quote both ways: the text is truncated (see updateEditorForSelection)
   // AND the widget is height-capped, because a wrapped QLabel reports a
@@ -141,7 +172,16 @@ void CommentPanel::setupUI() {
   actionsLayout->addWidget(m_colorBox);
   actionsLayout->addStretch();
 
+  m_reattachButton = new QPushButton(tr("Reattach"), editorPage);
+  m_reattachButton->setObjectName(QStringLiteral("CommentReattachButton"));
+  m_reattachButton->setToolTip(tr("Select text in the document, then reattach this comment to it"));
+  m_reattachButton->setFocusPolicy(Qt::TabFocus);
+  m_reattachButton->hide();
+  m_reattachButton->setEnabled(false);
+  actionsLayout->addWidget(m_reattachButton);
+
   m_deleteButton = new QPushButton(tr("Delete"), editorPage);
+  m_deleteButton->setObjectName(QStringLiteral("CommentDeleteButton"));
   actionsLayout->addWidget(m_deleteButton);
   editorLayout->addLayout(actionsLayout);
 
@@ -169,6 +209,11 @@ void CommentPanel::setupUI() {
   connect(m_textTimer, &QTimer::timeout, this, &CommentPanel::onTextEdited);
   connect(m_colorBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
           &CommentPanel::onColorPicked);
+  connect(m_reattachButton, &QPushButton::clicked, this, [this]() {
+    const auto id = m_provider->getSelectedId();
+    flushPendingTextEdit();
+    emit m_provider->reattachRequested(id);
+  });
   connect(m_deleteButton, &QPushButton::clicked, this, &CommentPanel::onDeleteClicked);
 }
 
@@ -222,6 +267,7 @@ void CommentPanel::setCommentProvider(const QSharedPointer<CommentProvider> &p_p
   }
 
   m_provider = p_provider;
+  m_editorId.clear();
 
   if (m_provider) {
     connect(m_provider.data(), &CommentProvider::commentsChanged, this,
@@ -229,7 +275,9 @@ void CommentPanel::setCommentProvider(const QSharedPointer<CommentProvider> &p_p
     connect(m_provider.data(), &CommentProvider::selectionChanged, this,
             &CommentPanel::onSelectionChanged);
     connect(m_provider.data(), &CommentProvider::editableChanged, this,
-            &CommentPanel::onEditableChanged);
+            &CommentPanel::updateEditorForSelection);
+    connect(m_provider.data(), &CommentProvider::flushPendingTextEditRequested, this,
+            &CommentPanel::flushPendingTextEdit);
   }
 
   reload();
@@ -238,14 +286,10 @@ void CommentPanel::setCommentProvider(const QSharedPointer<CommentProvider> &p_p
 void CommentPanel::onCommentsChanged() { reload(); }
 
 void CommentPanel::onSelectionChanged() {
-  if (!m_provider) {
-    return;
-  }
-
   // The editor is about to be repainted with a different comment's text, so an
   // edit still in the debounce window has to be committed to its ORIGINAL
   // comment first.
-  const auto id = m_provider->getSelectedId();
+  const auto id = m_provider ? m_provider->getSelectedId() : QString();
   if (!m_pendingTextId.isEmpty() && m_pendingTextId != id) {
     flushPendingTextEdit();
     // The flush re-enters through commentsChanged -> reload -> onSelectionChanged
@@ -270,13 +314,6 @@ void CommentPanel::onSelectionChanged() {
   updateEditorForSelection();
 }
 
-void CommentPanel::onEditableChanged() {
-  const bool editable = m_provider && m_provider->isEditable();
-  m_editor->setReadOnly(!editable);
-  m_colorBox->setEnabled(editable);
-  m_deleteButton->setEnabled(editable);
-}
-
 void CommentPanel::reload() {
   m_updating = true;
   m_list->clear();
@@ -297,7 +334,6 @@ void CommentPanel::reload() {
   }
   m_updating = false;
 
-  onEditableChanged();
   onSelectionChanged();
 }
 
@@ -307,14 +343,19 @@ QString CommentPanel::selectedId() const {
 }
 
 void CommentPanel::updateEditorForSelection() {
-  if (!m_provider) {
-    m_stack->setCurrentWidget(m_emptyLabel);
-    return;
-  }
+  const bool editable = m_provider && m_provider->isEditable();
+  m_editor->setReadOnly(!editable);
+  m_colorBox->setEnabled(editable);
+  m_deleteButton->setEnabled(editable);
 
-  const auto id = m_provider->getSelectedId();
-  const int idx = m_provider->getComments().indexOfId(id);
+  const auto id = m_provider ? m_provider->getSelectedId() : QString();
+  const int idx = m_provider ? m_provider->getComments().indexOfId(id) : -1;
+  const bool detached =
+      idx >= 0 && isDetachedMarkdown(m_provider->getComments().m_comments[idx].m_anchor);
+  m_reattachButton->setVisible(detached);
+  m_reattachButton->setEnabled(detached && editable);
   if (idx < 0) {
+    m_editorId.clear();
     m_stack->setCurrentWidget(m_emptyLabel);
     return;
   }
@@ -328,25 +369,21 @@ void CommentPanel::updateEditorForSelection() {
   m_anchorLabel->setMaximumHeight(m_anchorLabel->fontMetrics().lineSpacing() *
                                   c_maxAnchorPreviewLines);
 
-  QString anchorText = PdfQuadsAnchor::text(comment.m_anchor).trimmed();
-  // Newlines come straight from the PDF's text layer and are line-break
-  // artifacts of the page layout, not sentence structure; collapsing them keeps
-  // the quote compact and lets the truncation below be predictable.
+  QString anchorText = quoteText(comment.m_anchor).trimmed();
   anchorText.replace(QLatin1Char('\n'), QLatin1Char(' '));
 
-  if (anchorText.isEmpty()) {
-    // Ink and text boxes have no quote; say what the comment IS instead of
-    // reporting an absence.
-    m_anchorLabel->setText(anchorPlaceholder(comment.m_anchor));
-    m_anchorLabel->setToolTip(QString());
-  } else {
-    m_anchorLabel->setText(
-        QStringLiteral("\u201C%1\u201D").arg(truncated(anchorText, c_maxAnchorPreviewChars)));
-    // Nothing is lost: the full selection is one hover away (and is of course
-    // still highlighted on the page).
-    m_anchorLabel->setToolTip(anchorText);
-  }
-  if (m_editor->toPlainText() != comment.m_text) {
+  const auto label =
+      anchorText.isEmpty()
+          ? anchorPlaceholder(comment.m_anchor)
+          : QStringLiteral("\u201C%1\u201D").arg(truncated(anchorText, c_maxAnchorPreviewChars));
+  m_anchorLabel->setText(detached ? detachedLabel(label) : label);
+  m_anchorLabel->setToolTip(anchorText);
+
+  // A moving or detached anchor can republish the old body while the user is
+  // still typing. Leave the draft, cursor and undo history alone in that case.
+  if (m_editorId != id ||
+      (m_pendingTextId.isEmpty() && m_editor->toPlainText() != comment.m_text)) {
+    m_editorId = id;
     m_editor->setPlainText(comment.m_text);
   }
   const int colorIdx = m_colorBox->findData(comment.m_color);
@@ -360,11 +397,11 @@ void CommentPanel::onRowActivated() {
   if (m_updating || !m_provider) {
     return;
   }
-  // Commit whatever was typed into the PREVIOUS comment before the selection
-  // (and therefore the editor contents) moves.
+  // The synchronous text edit can rebuild the list and restore the OLD row.
+  // Capture the user's destination before committing the previous draft.
+  const auto id = selectedId();
   flushPendingTextEdit();
-  // Views emit intents; the controller decides.
-  emit m_provider->activateRequested(selectedId());
+  emit m_provider->activateRequested(id);
 }
 
 void CommentPanel::onTextEdited() { flushPendingTextEdit(); }

@@ -1,5 +1,9 @@
 #include "commentcontroller.h"
 
+#include "markdowncommentanchortracker.h"
+
+#include <atomic>
+
 #include <QDateTime>
 #include <QDebug>
 
@@ -23,6 +27,10 @@ CommentController::CommentController(ServiceLocator &p_services, QObject *p_pare
   m_saveTimer->setInterval(c_saveDebounceMs);
   connect(m_saveTimer, &QTimer::timeout, this, &CommentController::onSaveTimeout);
 
+  m_markdownPublishTimer.setSingleShot(true);
+  m_markdownPublishTimer.setInterval(75);
+  connect(&m_markdownPublishTimer, &QTimer::timeout, this, &CommentController::publish);
+
   if (auto *service = m_services.get<CommentService>()) {
     connect(service, &CommentService::saveFinished, this, &CommentController::onSaveFinished);
 
@@ -40,22 +48,19 @@ CommentController::CommentController(ServiceLocator &p_services, QObject *p_pare
   }
 }
 
+CommentController::~CommentController() = default;
+
 void CommentController::onSaveFinished(const NodeIdentifier &p_nodeId, quint64 p_generation,
                                        bool p_ok, const QString &p_error) {
-  if (p_nodeId != m_nodeId) {
+  // flushAndWaitForIdle waits for disk, not the queued GUI receipt. An older
+  // binding of this path (or a superseded write) can still report afterwards.
+  if (p_nodeId != m_nodeId || !m_inFlightGeneration || p_generation != m_inFlightGeneration) {
     return;
   }
-
-  if (m_inFlightGeneration == p_generation) {
-    m_inFlightGeneration = 0;
-  }
+  m_inFlightGeneration = 0;
 
   if (p_ok) {
-    // Never move the confirmed mark backwards: an out-of-order completion from
-    // an older generation must not un-confirm a newer one.
-    if (p_generation > m_savedGeneration) {
-      m_savedGeneration = p_generation;
-    }
+    m_savedGeneration = p_generation;
     return;
   }
 
@@ -81,6 +86,8 @@ void CommentController::setActiveFile(const NodeIdentifier &p_nodeId) {
   // against the OLD identifier but land after the new set was published.
   flushPendingSave();
   m_flushParticipantLease.reset();
+  m_markdownPublishTimer.stop();
+  m_markdown.reset();
 
   m_nodeId = p_nodeId;
   m_selectedId.clear();
@@ -154,38 +161,129 @@ void CommentController::retargetActiveFile(const NodeIdentifier &p_newNodeId) {
 
 const NodeIdentifier &CommentController::getActiveFile() const { return m_nodeId; }
 
-const CommentSet &CommentController::getComments() const { return m_comments; }
+const CommentSet &CommentController::getComments() const {
+  if (m_markdown) {
+    m_markdown->refreshQuotes();
+  }
+  return m_comments;
+}
+
+QString CommentController::selectedId() const { return m_selectedId; }
+
+const QString &CommentController::markdownSource() const {
+  static const QString empty;
+  return m_markdown ? m_markdown->source() : empty;
+}
+
+void CommentController::initializeMarkdown(const QString &p_source) {
+  m_markdown = std::make_unique<MarkdownCommentAnchorTracker>(m_comments);
+  if (m_markdown->initialize(p_source) && m_editable) {
+    scheduleSave();
+  }
+  publish();
+}
+
+void CommentController::updateMarkdown(const QString &p_inserted, int p_position, int p_removed,
+                                       int p_added, int p_undoSteps, int p_redoSteps,
+                                       bool p_newCommand) {
+  if (m_markdown && p_added == p_inserted.size() &&
+      m_markdown->update(p_inserted, p_position, p_removed, p_undoSteps, p_redoSteps,
+                         p_newCommand)) {
+    m_markdownPublishTimer.start();
+  }
+}
+
+void CommentController::resetMarkdown(const QString &p_source, bool p_durable) {
+  if (!m_markdown) {
+    return;
+  }
+  if (m_markdown->reset(p_source, p_durable) && m_editable) {
+    scheduleSave();
+  }
+  publish();
+}
+
+void CommentController::markdownSaved(const QString &p_source) {
+  if (m_markdown && m_markdown->saved(p_source) && m_editable) {
+    scheduleSave();
+  }
+}
+
+bool CommentController::addMarkdownHighlight(int p_start, int p_end, const QString &p_color,
+                                             const QString &p_reattachId) {
+  if (!m_markdown || !m_editable) {
+    return false;
+  }
+  const int idx = p_reattachId.isEmpty() ? -1 : indexOf(p_reattachId);
+  if (!p_reattachId.isEmpty() &&
+      (idx < 0 || !MarkdownRangeAnchor::isValid(m_comments.m_comments.at(idx).m_anchor) ||
+       !MarkdownRangeAnchor::isDetached(m_comments.m_comments.at(idx).m_anchor))) {
+    return false;
+  }
+  const auto anchor = m_markdown->highlight(
+      p_start, p_end, idx < 0 ? QJsonObject() : m_comments.m_comments.at(idx).m_anchor);
+  if (anchor.isEmpty()) {
+    emit failed(tr("Select text that corresponds to the Markdown source"));
+    return false;
+  }
+  if (idx < 0) {
+    return appendComment(anchor, p_color);
+  }
+  auto &comment = m_comments.m_comments[idx];
+  comment.m_anchor = anchor;
+  comment.m_modifiedUtc = QDateTime::currentSecsSinceEpoch();
+  m_markdown->track(comment);
+  m_selectedId = comment.m_id;
+  scheduleSave();
+  publish();
+  emit selectionChanged(m_selectedId);
+  return true;
+}
 
 bool CommentController::isEditable() const { return m_editable; }
 
 int CommentController::indexOf(const QString &p_id) const { return m_comments.indexOfId(p_id); }
 
-void CommentController::publish() { emit commentsChanged(m_comments); }
+void CommentController::publish() {
+  m_markdownPublishTimer.stop();
+  emit commentsChanged(getComments());
+}
 
 void CommentController::addComment(const QJsonObject &p_anchor, const QString &p_color) {
+  // Markdown ranges can only be minted from the controller's current source.
+  if (p_anchor.value(QStringLiteral("type")).toString() != MarkdownRangeAnchor::type()) {
+    appendComment(p_anchor, p_color);
+  }
+}
+
+bool CommentController::appendComment(const QJsonObject &p_anchor, const QString &p_color) {
   if (!m_editable) {
     emit failed(tr("Comments cannot be added to this file."));
-    return;
+    return false;
   }
   if (m_comments.m_comments.size() >= CommentSet::maxComments()) {
     emit failed(tr("This file already has the maximum number of comments (%1).")
                     .arg(CommentSet::maxComments()));
-    return;
+    return false;
   }
 
   auto comment = Comment::create(p_anchor, QString(), p_color);
   if (!comment.isValid()) {
     qWarning() << "CommentController: refusing to add a structurally invalid comment";
-    return;
+    return false;
   }
 
   m_comments.m_comments.append(comment);
+  if (m_markdown && MarkdownRangeAnchor::isValid(comment.m_anchor)) {
+    m_markdown->track(comment);
+  }
   m_selectedId = comment.m_id;
 
   scheduleSave();
   publish();
   emit commentAdded(comment.m_id);
   emit selectionChanged(m_selectedId);
+  return true;
 }
 
 void CommentController::setCommentText(const QString &p_id, const QString &p_text) {
@@ -276,6 +374,9 @@ void CommentController::deleteComment(const QString &p_id) {
     return;
   }
 
+  if (m_markdown) {
+    m_markdown->remove(p_id);
+  }
   m_comments.m_comments.remove(idx);
   if (m_selectedId == p_id) {
     m_selectedId.clear();
@@ -299,7 +400,10 @@ void CommentController::selectComment(const QString &p_id) {
 }
 
 void CommentController::scheduleSave() {
-  ++m_dirtyGeneration;
+  // Generations are echoed by a shared service; never reuse a token on a
+  // file switch, close/reopen, or another controller for the same file.
+  static std::atomic<quint64> nextGeneration{1};
+  m_dirtyGeneration = nextGeneration.fetch_add(1, std::memory_order_relaxed);
   m_flushParticipantLease.setGeneration(m_dirtyGeneration);
   m_saveTimer->start();
 }
@@ -326,10 +430,15 @@ void CommentController::onSaveTimeout() {
   // m_dirtyGeneration is NOT cleared here. It is only ever caught up by a
   // CONFIRMED completion, which is what keeps a failed write retryable.
   m_inFlightGeneration = m_dirtyGeneration;
-  service->scheduleSave(m_nodeId, m_comments, m_dirtyGeneration);
+  if (m_markdown) {
+    service->scheduleSave(m_nodeId, m_markdown->durableComments(), m_dirtyGeneration);
+  } else {
+    service->scheduleSave(m_nodeId, m_comments, m_dirtyGeneration);
+  }
 }
 
 void CommentController::flushPendingSave() {
+  emit flushing();
   if (!hasUnsavedChanges()) {
     return;
   }

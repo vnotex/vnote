@@ -286,6 +286,22 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     return false;
   }
   perf.checkpoint("save_and_close_done");
+  // Saving editable content in the confirmation dialog can promote new comment anchors.
+  // Obtain a fresh durable checkpoint before retiring the outgoing controller.
+  if (comments && isCommentsSupported() && isSaveSupported() && validTransition() &&
+      !comments->isFlushCheckpointCurrent(checkpoint)) {
+    const auto result =
+        comments->flushAndWaitForIdle(oldNode.notebookId, oldNode.relativePath, false, 5000,
+                                      [&]() { return !identityIsCurrent(); });
+    if (!guard) {
+      return false;
+    }
+    if (result.m_status == CommentService::FlushResult::Status::Succeeded) {
+      checkpoint = result.m_checkpoint;
+    } else {
+      showMessage(tr("Unable to open another note: comments could not be saved"));
+    }
+  }
   if (!validTransition() || (comments && !comments->isFlushCheckpointCurrent(checkpoint))) {
     if (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly()) {
       buffers->registerActiveWriter(oldId, reinterpret_cast<quintptr>(this),

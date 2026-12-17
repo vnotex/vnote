@@ -26,6 +26,7 @@ target_sources(vnote PRIVATE
     todostickercontroller.cpp todostickercontroller.h
     typstviewwindowcontroller.cpp typstviewwindowcontroller.h
     commentcontroller.cpp commentcontroller.h
+    markdowncommentanchortracker.cpp markdowncommentanchortracker.h
     pdfviewwindowcontroller.cpp pdfviewwindowcontroller.h
     mindmapviewwindowcontroller.cpp mindmapviewwindowcontroller.h
     markdowneditorcontroller.cpp markdowneditorcontroller.h

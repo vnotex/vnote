@@ -1,6 +1,8 @@
 #ifndef COMMENTCONTROLLER_H
 #define COMMENTCONTROLLER_H
 
+#include <memory>
+
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -11,6 +13,7 @@
 namespace vnotex {
 
 class CommentProvider;
+class MarkdownCommentAnchorTracker;
 class ServiceLocator;
 
 // CommentController
@@ -34,6 +37,7 @@ class CommentController : public QObject {
 
 public:
   explicit CommentController(ServiceLocator &p_services, QObject *p_parent = nullptr);
+  ~CommentController() override;
 
   // Point the controller at a file and load its store. Passing an invalid
   // identifier detaches it (empty set, not editable).
@@ -48,6 +52,19 @@ public:
   const NodeIdentifier &getActiveFile() const;
 
   const CommentSet &getComments() const;
+
+  QString selectedId() const;
+
+  // Canonical UTF-16 source. Only updateMarkdown takes a fragment: the new
+  // text at the QTextDocument contentsChange position, not the whole note.
+  void initializeMarkdown(const QString &p_source);
+  void updateMarkdown(const QString &p_inserted, int p_position, int p_removed, int p_added,
+                      int p_undoSteps, int p_redoSteps, bool p_newCommand);
+  void resetMarkdown(const QString &p_source, bool p_durable);
+  void markdownSaved(const QString &p_source);
+  bool addMarkdownHighlight(int p_start, int p_end, const QString &p_color,
+                            const QString &p_reattachId = {});
+  const QString &markdownSource() const;
 
   bool isEditable() const;
 
@@ -82,6 +99,9 @@ public slots:
   void selectComment(const QString &p_id);
 
 signals:
+  // Commit any pending dock text before the dirty-generation check.
+  void flushing();
+
   // The set changed for any reason (load, add, edit, delete).
   void commentsChanged(const vnotex::CommentSet &p_comments);
 
@@ -103,6 +123,8 @@ private slots:
                       const QString &p_error);
 
 private:
+  bool appendComment(const QJsonObject &p_anchor, const QString &p_color);
+
   void scheduleSave();
 
   void registerFlushParticipant();
@@ -116,6 +138,9 @@ private:
   NodeIdentifier m_nodeId;
 
   CommentSet m_comments;
+
+  std::unique_ptr<MarkdownCommentAnchorTracker> m_markdown;
+  QTimer m_markdownPublishTimer;
 
   bool m_editable = false;
 
@@ -133,9 +158,7 @@ private:
 
   quint64 m_savedGeneration = 0;
 
-  // Set while a scheduleSave() has been handed to the service and no completion
-  // for it has arrived yet, so the timer does not enqueue the same generation
-  // repeatedly.
+  // Only this binding's latest submitted generation can acknowledge a write.
   quint64 m_inFlightGeneration = 0;
 
   CommentService::FlushParticipantLease m_flushParticipantLease;
