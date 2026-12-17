@@ -2,14 +2,17 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QEvent>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QShortcut>
 #include <QToolBar>
 #include <QToolButton>
@@ -18,6 +21,7 @@
 #include <vtextedit/markdowneditorconfig.h>
 #include <vtextedit/markdownhighlighter.h>
 #include <vtextedit/markdownutils.h>
+#include <vtextedit/previewmgr.h>
 #include <vtextedit/texteditutils.h>
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
@@ -32,13 +36,17 @@
 #include <core/services/bufferservice.h>
 #include <core/services/hookmanager.h>
 #include <gui/services/themeservice.h>
+#include <gui/utils/imageutils.h>
 #include <utils/clipboardutils.h>
 #include <utils/editorthemecache.h>
+#include <utils/fileutils2.h>
 #include <utils/pathutils.h>
 #include <utils/urlutils.h>
 #include <utils/widgetutils.h>
+#include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/dialogs/tableinsertdialog.h>
+#include <widgets/messageboxhelper.h>
 #include <widgets/viewwindowtoolbarhelper2.h>
 
 #include "markdowntable.h"
@@ -46,6 +54,47 @@
 using namespace vnotex;
 
 namespace {
+Buffer2 imageBuffer(ServiceLocator &p_services, const QString &p_id) {
+  auto *service = p_id.isEmpty() ? nullptr : p_services.get<BufferService>();
+  const auto buffer = service ? service->getBufferHandle(p_id) : Buffer2();
+  return buffer.isValid() && buffer.isFileBacked() && !buffer.isEncrypted() ? buffer : Buffer2();
+}
+
+bool isImagePaste(const QMimeData *p_source) {
+  if (!p_source) {
+    return false;
+  }
+  if (p_source->hasUrls()) {
+    const auto urls = p_source->urls();
+    return urls.size() == 1 && urls.first().isLocalFile() &&
+           PathUtils::isImageUrl(urls.first().toLocalFile()) &&
+           QFileInfo(urls.first().toLocalFile()).isFile();
+  }
+  return p_source->hasImage() && !p_source->hasText();
+}
+
+// Embedded notes never fetch network resources or resolve paths against the process directory.
+bool readNoteImage(const QString &p_base, const QString &p_destination, QByteArray &p_data) {
+  const QUrl url(p_destination);
+  const auto relative = url.path(QUrl::FullyDecoded);
+  if (!url.isValid() || !url.isRelative() || !url.authority().isEmpty() || relative.isEmpty() ||
+      relative.startsWith(QLatin1Char('/')) || relative.contains(QLatin1Char(':')) ||
+      relative.contains(QLatin1Char('\\')) || relative.contains(QChar::Null) ||
+      relative.split(QLatin1Char('/')).contains(QLatin1String("..")) ||
+      !QDir::isAbsolutePath(p_base)) {
+    return false;
+  }
+  const auto base = QFileInfo(p_base).canonicalFilePath();
+  if (base.isEmpty()) {
+    return false;
+  }
+  const auto file = QFileInfo(QDir(base), relative).canonicalFilePath();
+  QByteArray bytes, mime;
+  return !file.isEmpty() && PathUtils::pathContains(base, file) &&
+         ImageUtils::readImageFile(file, bytes) &&
+         ImageUtils::protectedImageData(bytes, p_data, mime);
+}
+
 MarkdownEditorConfig::ConcealmentMode
 resolveConcealmentMode(ServiceLocator &p_services,
                        SimpleMarkdownEditor::SourcePolicy p_sourcePolicy) {
@@ -93,7 +142,9 @@ createConfig(ServiceLocator &p_services, MarkdownEditorConfig::ConcealmentMode p
   textConfig->m_textFoldingEnabled = false;
 
   auto config = QSharedPointer<vte::MarkdownEditorConfig>::create(textConfig);
-  config->m_inplacePreviewSources = vte::MarkdownEditorConfig::NoInplacePreview;
+  // The runtime switch stays off until a file-backed host supplies an exclusive reader.
+  config->m_inplacePreviewSources = vte::MarkdownEditorConfig::ImageLink;
+  config->m_constrainInplacePreviewWidthEnabled = true;
   applyConcealmentMode(*config, p_concealmentMode);
   return config;
 }
@@ -113,9 +164,23 @@ SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *
   connect(m_textEdit, &vte::VTextEdit::mouseReleased, this,
           &SimpleMarkdownEditor::handleMouseReleased);
   setInplacePreviewEnabled(false);
+  getPreviewMgr()->setResourceReader({}, true);
   perf.checkpoint("preview_policy_done");
   setupToolBar();
   perf.checkpoint("toolbar_done");
+  connect(m_textEdit, &vte::VTextEdit::canInsertFromMimeDataRequested, this,
+          [this](const QMimeData *p_source, bool *p_handled, bool *p_allowed) {
+            if (m_imageAction->isEnabled() && isImagePaste(p_source)) {
+              *p_handled = *p_allowed = true;
+            }
+          });
+  connect(m_textEdit, &vte::VTextEdit::insertFromMimeDataRequested, this,
+          [this](const QMimeData *p_source, bool *p_handled) {
+            if (m_imageAction->isEnabled() && isImagePaste(p_source)) {
+              *p_handled = true;
+              typeImage(p_source);
+            }
+          });
   connect(getTextEdit(), &QTextEdit::textChanged, this, &SimpleMarkdownEditor::textChanged);
   connect(m_services.get<ThemeService>(), &ThemeService::themeChanged, this,
           [this]() { refreshConfig(true); });
@@ -155,6 +220,7 @@ void SimpleMarkdownEditor::refreshConfig(bool p_refreshToolBarIcons) {
 }
 
 void SimpleMarkdownEditor::handleEditorConfigChanged() {
+  updateImagePreview();
   const auto mode = resolveConcealmentMode(m_services, m_sourcePolicy);
   if (mode == m_concealmentMode) {
     return;
@@ -176,6 +242,30 @@ void SimpleMarkdownEditor::setDocumentContext(const QString &p_notebookId, const
   m_documentNotebookId = p_notebookId;
   m_documentBaseDir = p_baseDir;
   m_documentBufferId = p_bufferId;
+  const auto buffer = imageBuffer(m_services, p_bufferId);
+  m_imageAction->setVisible(buffer.isValid());
+  updateImageAction();
+  // Replacing the reader retires cached images even when both files use the same URL.
+  getPreviewMgr()->setResourceReader(
+      [buffer](const QString &p_url, QByteArray &p_data) {
+        return buffer.isValid() && readNoteImage(buffer.getResourceBasePath(), p_url, p_data);
+      },
+      true);
+  updateImagePreview();
+}
+
+void SimpleMarkdownEditor::updateImageAction() {
+  const bool enabled = m_imageAction->isVisible() && !isReadOnly();
+  m_imageAction->setEnabled(enabled);
+  if (m_imageShortcut) {
+    m_imageShortcut->setEnabled(enabled);
+  }
+}
+
+void SimpleMarkdownEditor::updateImagePreview() {
+  const auto &config = m_services.get<ConfigMgr2>()->getEditorConfig().getMarkdownEditorConfig();
+  setInplacePreviewEnabled(m_imageAction->isVisible() && config.getInplacePreviewSources().testFlag(
+                                                             MarkdownEditorConfig::ImageLink));
 }
 
 void SimpleMarkdownEditor::setInsertionGuardFactory(InsertionGuardFactory p_factory) {
@@ -276,6 +366,20 @@ void SimpleMarkdownEditor::setupToolBar() {
   connect(Helper::addFormattingAction(m_toolBar, Helper::TypeTable, m_services, this),
           &QAction::triggered, this, &SimpleMarkdownEditor::typeTable);
   m_formattingShortcuts = findChildren<QShortcut *>(QString(), Qt::FindDirectChildrenOnly);
+  // The image binding also depends on the current file, unlike text formatting shortcuts.
+  m_imageAction = Helper::addFormattingAction(m_toolBar, Helper::TypeImage, m_services, this);
+  for (auto *shortcut : findChildren<QShortcut *>(QString(), Qt::FindDirectChildrenOnly)) {
+    if (!m_formattingShortcuts.contains(shortcut)) {
+      m_imageShortcut = shortcut;
+      break;
+    }
+  }
+  m_imageAction->setVisible(false);
+  updateImageAction();
+  connect(m_imageAction, &QAction::triggered, this, [this]() {
+    const auto *source = QApplication::clipboard()->mimeData();
+    typeImage(isImagePaste(source) ? source : nullptr);
+  });
   perf.checkpoint("formatting_actions_done");
 
   for (auto *button : m_toolBar->findChildren<QToolButton *>()) {
@@ -303,6 +407,7 @@ bool SimpleMarkdownEditor::eventFilter(QObject *p_object, QEvent *p_event) {
   if (p_object == getTextEdit() && p_event->type() == QEvent::ReadOnlyChange && m_toolBar) {
     m_toolBar->setVisible(!isReadOnly());
     m_toolBar->setEnabled(!isReadOnly());
+    updateImageAction();
     for (auto *shortcut : m_formattingShortcuts) {
       shortcut->setEnabled(!isReadOnly());
     }
@@ -499,6 +604,95 @@ QString SimpleMarkdownEditor::resolveLinkUrl(const QString &p_linkText) const {
   const QString decodedRelative = QUrl::fromPercentEncoding(fragment.path.toUtf8());
   return withFragment(
       QUrl::fromLocalFile(QDir::cleanPath(QDir(baseDir).filePath(decodedRelative))));
+}
+
+void SimpleMarkdownEditor::typeImage(const QMimeData *p_source) {
+  auto buffer = imageBuffer(m_services, m_documentBufferId);
+  if (!isEnabled() || isReadOnly() || !buffer.isValid() || buffer.isReadOnly()) {
+    return;
+  }
+  const auto node = buffer.nodeId();
+  const auto base = buffer.getResourceBasePath();
+  const auto cursor = m_textEdit->textCursor();
+  const int start = cursor.selectionStart();
+  const auto notebookId = m_documentNotebookId;
+  const auto baseDir = m_documentBaseDir;
+  const auto guard = m_insertionGuardFactory ? m_insertionGuardFactory() : std::function<bool()>();
+  const QPointer<SimpleMarkdownEditor> self(this);
+  // Highlighting can advance QTextDocument::revision() without changing the note.
+  bool changed = false;
+  const auto watch =
+      connect(m_textEdit, &vte::VTextEdit::contentsChanged, this, [&changed]() { changed = true; });
+  const auto unwatch = qScopeGuard([&]() { QObject::disconnect(watch); });
+  const auto current = [&]() {
+    if (!self || changed || isReadOnly() || !isEnabled() || m_documentBufferId != buffer.id() ||
+        m_documentNotebookId != notebookId || m_documentBaseDir != baseDir ||
+        m_textEdit->textCursor().position() != cursor.position() ||
+        m_textEdit->textCursor().anchor() != cursor.anchor() || (guard && !guard())) {
+      return false;
+    }
+    const auto live = imageBuffer(m_services, m_documentBufferId);
+    return live.isValid() && !live.isReadOnly() && live.nodeId() == node &&
+           live.getResourceBasePath() == base;
+  };
+
+  auto &config = m_services.get<ConfigMgr2>()->getEditorConfig();
+  ImageInsertDialog dialog(tr("Insert Image"), {}, {}, {}, m_services.get<ConfigMgr2>());
+  dialog.setFileOnly();
+  connect(this, &QObject::destroyed, &dialog, &QDialog::reject);
+  if (p_source) {
+    if (p_source->hasUrls()) {
+      dialog.setImagePath(p_source->urls().first().toLocalFile());
+    } else {
+      dialog.setImage(qvariant_cast<QImage>(p_source->imageData()));
+      dialog.setImageSource(ImageInsertDialog::ImageData);
+    }
+  }
+  if (dialog.exec() != QDialog::Accepted || !current() || dialog.getImage().isNull()) {
+    return;
+  }
+  m_textEdit->setFocus();
+  if (!current()) {
+    return;
+  }
+
+  // Use the previewed bytes, not a path that may have changed while the dialog was open.
+  const auto data = dialog.getImageData();
+  auto suffix = ImageUtils::guessImageSuffix(data);
+  if (suffix.isEmpty()) {
+    suffix = QFileInfo(dialog.getImagePath()).suffix();
+  }
+  const auto name = FileUtils2::generateRandomFileName(
+      dialog.getImageTitle(), suffix.isEmpty() ? config.getDefaultImageFormat() : suffix);
+  const auto asset = data.isEmpty() ? QString() : buffer.insertAssetRaw(name, data);
+  if (asset.isEmpty()) {
+    MessageBoxHelper::notify(MessageBoxHelper::Warning, tr("Failed to insert image."), this);
+    return;
+  }
+  auto rollback = qScopeGuard([&]() {
+    if (!buffer.deleteAsset(asset)) {
+      qWarning() << "Failed to remove unused image asset" << asset;
+    }
+  });
+  // The provider returns a notebook-relative path, not necessarily a note-relative one.
+  const auto folder = buffer.getAssetsFolder();
+  const auto path = QDir(folder).filePath(QFileInfo(asset).fileName());
+  const auto relative = QDir(base).relativeFilePath(path);
+  if (base.isEmpty() || folder.isEmpty() || QDir::isAbsolutePath(relative)) {
+    MessageBoxHelper::notify(MessageBoxHelper::Warning, tr("Failed to resolve image path."), this);
+    return;
+  }
+  auto url = QString::fromLatin1(QUrl::toPercentEncoding(relative, "/"));
+  if (config.getMarkdownEditorConfig().getPrependDotInRelativeLink()) {
+    PathUtils::prependDotIfRelative(url);
+  }
+  const auto link =
+      vte::MarkdownUtils::generateImageLink(dialog.getImageTitle(), url, dialog.getImageAltText(),
+                                            dialog.getImageWidth(), dialog.getImageHeight());
+  m_textEdit->insertPlainText(link);
+  if (self && toPlainText().indexOf(link, start) == start) {
+    rollback.dismiss();
+  }
 }
 
 void SimpleMarkdownEditor::typeLink() {

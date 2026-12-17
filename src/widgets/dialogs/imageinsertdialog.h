@@ -64,6 +64,9 @@ public:
   void setInsertAsBase64(bool p_base64);
   bool insertAsBase64() const;
 
+  // Keep Markdown inputs but store images as files, never as Base64.
+  void setFileOnly();
+
   // Call before supplying a source. Hides title/alt controls; mind map images always support size.
   void setMindMapMode();
 
@@ -105,6 +108,7 @@ private:
   void setImageControlsVisible(bool p_visible);
 
   bool m_browserEnabled = true;
+  bool m_fileOnly = false;
   bool m_encryptedNote = false;
   bool m_mindMapMode = false;
   bool m_typstMode = false;

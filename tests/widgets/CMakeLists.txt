@@ -51,6 +51,7 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/widgets/editors/simplemarkdowneditor.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/viewwindowtoolbarhelper2actions.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/editors/markdowntable.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/imageinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/updatedialog.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/docsutils.cpp
@@ -72,6 +73,7 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/gui/utils/commentcolorswatch.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/utils/themeutils.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/utils/iconutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/gui/utils/imageutils.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/utils/widgetutils.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/utils/externallinkconfirmation.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/messageboxhelper.cpp
@@ -84,6 +86,7 @@ add_qt_test(test_simplemarkdowneditor
   LINKS
     core_configs
     Qt6::Concurrent
+    Qt6::Svg
     Qt6::Widgets
     VTextEdit
     m3::qt_editor

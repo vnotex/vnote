@@ -274,24 +274,24 @@ The per-instance `SourcePolicy` defaults to `Concealed`, which follows
 unconcealed regardless of configuration; choose it at construction, not through an immediate second
 `setConfig()`. Both policies survive theme and config refreshes without changing source, cursor,
 undo history or `setFontPointSize()` overrides. Normal input, no line
-numbers/folding, and disabled in-place previews keep embedding independent of resource paths,
-WebEngine and preview helpers. This is a source editor, not the HTML reading view.
+numbers/folding, and no previews by default keep embedding independent of resource paths and
+WebEngine. This is a source editor, not the HTML reading view.
 
 Editable instances show a compact formatting toolbar; read-only instances hide it, including
 when read-only is changed through the base editor or `getTextEdit()`. It offers local undo/redo,
-headings, inline formatting, lists, code, quotes, links and tables. Image import and both math
-buttons are omitted: there is no asset workflow or image/formula rendering. Existing image and
-math source remains intact. Heading choices remain reachable through the narrow-width overflow.
+headings, inline formatting, lists, code, quotes, links and tables. Ordinary file-backed notes
+also offer Image. Both math buttons are omitted; existing math source remains intact.
+Heading choices remain reachable through the narrow-width overflow.
 The overflow button uses the main Markdown toolbar's zero-margin, zero-padding, borderless
 styling so its themed icon fits the narrow native extension; theme colors remain inherited.
-Link and table actions reuse the insertion dialogs, kept outside the host widget hierarchy so
+Link, image and table actions reuse the insertion dialogs, kept outside the host widget hierarchy so
 Todo's document-wide shortcuts cannot intercept dialog input. Insertion rechecks editability
 after the dialog closes. Formatting buttons and shortcut bindings share
 `ViewWindowToolBarHelper2::addFormattingAction()` with the main Markdown editor. Keys come
 from `ConfigMgr2::getEditorConfig()` at construction, preserving custom bindings and explicit
 unbound keys. They use the individual editor's `WidgetWithChildrenShortcut` context and are
 disabled when read-only; hidden source engines and unfocused sibling fields do not intercept
-them. No image/math shortcuts are installed. Native/host undo and redo routing is unchanged;
+them. The Image shortcut follows the action's availability. Native/host undo and redo routing is unchanged;
 the toolbar history buttons stay disabled when the host owns history and disables the local
 document's undo stack. Toolbar icons follow live themes. No configuration migration is needed:
 existing shortcut preferences are consumed without changing defaults or stored values.
@@ -797,6 +797,13 @@ already has the final literal policy; the window must not apply a second configu
 `TodoEditor` renders `TodoListModel` / `TodoTaskModel`; `TodoViewWindowController` validates
 and applies source commands without widgets or direct storage writes. Projected task notes use a
 separate `SimpleMarkdownEditor` input with local undo disabled and source-history routing.
+For ordinary file-backed TODOs, choose **Image** in the task-note toolbar or paste an image
+or a single local image file. Confirming the dialog saves a copy in the TODO file's assets
+folder and inserts a relative image link. Images share the folder with attachments but are not
+added to the attachment list. Undo removes the link, not the file, so redo still works.
+With Markdown image previews enabled, relative images inside the note directory preview in
+place, including in Read mode. Remote images are never fetched automatically. Memory-only
+and encrypted notes do not offer this file import or preview.
 Its body font size follows the resolved `todoCreatedDate` details-label font (rounded to whole
 points), including font changes and theme refreshes, through `setFontPointSize()`. The hidden
 source engine is unaffected. No configuration migration is needed: no saved values change.

@@ -13,6 +13,7 @@
 class QAction;
 class QContextMenuEvent;
 class QMenu;
+class QMimeData;
 class QMouseEvent;
 class QShortcut;
 class QToolBar;
@@ -40,7 +41,7 @@ public:
   void setFontPointSize(int p_pointSize);
 
   // Optional document context (notebook, base directory for relative links, and buffer ID for
-  // attachment lookup/creation). Empty values disable those features.
+  // attachment lookup/creation and file-backed images). Empty values disable those features.
   void setDocumentContext(const QString &p_notebookId, const QString &p_baseDir = QString(),
                           const QString &p_bufferId = QString());
 
@@ -74,6 +75,9 @@ private:
   void refreshConfig(bool p_refreshToolBarIcons);
   void handleEditorConfigChanged();
   void refreshToolBarIcons();
+  void updateImageAction();
+  void updateImagePreview();
+  void typeImage(const QMimeData *p_source);
   void typeLink();
   void typeTable();
   void handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_handled,
@@ -94,6 +98,8 @@ private:
   int m_fontPointSize = 0;
   QToolBar *m_toolBar = nullptr;
   QList<QShortcut *> m_formattingShortcuts;
+  QAction *m_imageAction = nullptr;
+  QShortcut *m_imageShortcut = nullptr;
   QString m_documentNotebookId;
   QString m_documentBaseDir;
   QString m_documentBufferId;

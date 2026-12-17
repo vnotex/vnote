@@ -216,6 +216,15 @@ void ImageInsertDialog::setMindMapMode() {
   m_base64Radio->setToolTip(insertToolTip);
 }
 
+void ImageInsertDialog::setFileOnly() {
+  m_fileOnly = true;
+  m_insertLabel->hide();
+  m_imageFileRadio->hide();
+  m_base64Radio->hide();
+  m_base64Radio->setEnabled(false);
+  setInsertAsBase64(false);
+}
+
 void ImageInsertDialog::setTypstMode() {
   m_typstMode = true;
   m_imageTitleLabel->hide();
@@ -223,11 +232,7 @@ void ImageInsertDialog::setTypstMode() {
   m_imageAltLabel->show();
   m_imageAltEdit->show();
   m_imageAltEdit->setValidator(nullptr);
-  m_insertLabel->hide();
-  m_imageFileRadio->hide();
-  m_base64Radio->hide();
-  m_base64Radio->setEnabled(false);
-  setInsertAsBase64(false);
+  setFileOnly();
   m_imageWidthEdit->setEnabled(true);
   m_imageHeightEdit->setEnabled(true);
   // Allow the same bounded data-image input as the mind-map host.
@@ -455,12 +460,10 @@ void ImageInsertDialog::setEncryptedNote(bool p_encrypted) {
 }
 
 void ImageInsertDialog::setInsertAsBase64(bool p_base64) {
-  (p_base64 && !m_typstMode ? m_base64Radio : m_imageFileRadio)->setChecked(true);
+  (p_base64 && !m_fileOnly ? m_base64Radio : m_imageFileRadio)->setChecked(true);
 }
 
-bool ImageInsertDialog::insertAsBase64() const {
-  return !m_typstMode && m_base64Radio->isChecked();
-}
+bool ImageInsertDialog::insertAsBase64() const { return !m_fileOnly && m_base64Radio->isChecked(); }
 
 void ImageInsertDialog::setImage(const QImage &p_image) {
   if ((m_typstMode || m_richTextMode) && m_typstSourceRequestsFinished) {

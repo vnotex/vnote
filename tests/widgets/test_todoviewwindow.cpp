@@ -107,12 +107,14 @@
 #include <gui/services/viewwindowfactory.h>
 #include <models/todomodels.h>
 #include <vtextedit/markdownhighlighter.h>
+#include <vtextedit/previewmgr.h>
 #include <vtextedit/vtextedit.h>
 #include <vxcore/notebook_json_keys.h>
 #include <vxcore/vxcore.h>
 #include <widgets/attachmentpopup2.h>
 #include <widgets/dashboard/calendarsticker.h>
 #include <widgets/dashboard/todosticker.h>
+#include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/dialogs/newnotedialog2.h>
 #include <widgets/editors/simplemarkdowneditor.h>
@@ -1017,6 +1019,7 @@ private slots:
   void pasteNewlineUndoAndSelectionBoundaries();
   void pasteNewlinesInDialogsAndSticker();
   void reportViewAndMoreMenuCopyExport();
+  void noteImagesUseTodoAssetsAndSourceHistory();
   void noteLinkInsertContextAttachmentsAndGuards();
   void noteLinkActivationUsesPreviewForCtrlClickAndTabForContextMenu();
   void toolbarExposesOnlyAttachmentsAndGraph();
@@ -9836,6 +9839,135 @@ void TestTodoViewWindow::reportViewAndMoreMenuCopyExport() {
   QVERIFY(sideContent.contains(QStringLiteral("# Side List")));
   QVERIFY(sideContent.contains(QStringLiteral("Side task")));
   QCOMPARE(controller->getProjection().m_view, TodoViewKind::Report);
+}
+
+void TestTodoViewWindow::noteImagesUseTodoAssetsAndSourceHistory() {
+  createArea();
+  const auto buffer = openNote(QStringLiteral("images.todo"));
+  QVERIFY(buffer.isValid());
+  auto *window = current();
+  QVERIFY(window && openTask(window, QStringLiteral("id:alpha")));
+  auto *note = control<SimpleMarkdownEditor>(window, "todoNote");
+  QVERIFY(note);
+  QTRY_VERIFY(note->isVisible());
+  auto *toolbar = control<QToolBar>(note, "simpleMarkdownToolBar");
+  QVERIFY(toolbar);
+  QAction *image = nullptr;
+  for (auto *action : toolbar->actions()) {
+    if (action->property("iconName").toString() == QLatin1String("type_image_editor.svg")) {
+      image = action;
+      break;
+    }
+  }
+  QVERIFY(image && image->isVisible() && image->isEnabled());
+  QImage pixels(24, 12, QImage::Format_RGB32);
+  pixels.fill(Qt::green);
+  const auto source = m_directory->filePath(QStringLiteral("test photo.png"));
+  QVERIFY(pixels.save(source));
+  const auto original = note->toPlainText();
+  note->getTextEdit()->selectAll();
+  bool previewed = false;
+  const auto connection =
+      connect(note->getPreviewMgr(), &vte::PreviewMgr::previewDataUpdated, note,
+              [&](vte::PreviewData::Source p_source, const QVector<QTextBlock> &p_blocks) {
+                if (p_source == vte::PreviewData::ImageLink) {
+                  previewed = !p_blocks.isEmpty();
+                }
+              });
+  const auto disconnectPreview = qScopeGuard([&]() { disconnect(connection); });
+  QApplication::clipboard()->clear();
+  QTimer::singleShot(0, note, [&]() {
+    auto *dialog = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+    QVERIFY(dialog);
+    auto reject = qScopeGuard([&]() { dialog->reject(); });
+    dialog->setImagePath(source);
+    auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    QTRY_VERIFY(ok->isEnabled());
+    QCOMPARE(dialog->getImage().size(), pixels.size());
+    reject.dismiss();
+    ok->click();
+  });
+  image->trigger();
+  const auto markdown = note->toPlainText();
+  QVERIFY2(markdown.startsWith(QLatin1String("![test photo](")), qPrintable(markdown));
+  QVERIFY(markdown.endsWith(QLatin1Char(')')));
+  const int start = markdown.indexOf(QLatin1Char('(')) + 1;
+  const QUrl link(markdown.mid(start, markdown.size() - start - 1));
+  QVERIFY(link.isRelative() && !link.path().startsWith(QLatin1Char('/')));
+  const auto asset = QDir(buffer.getResourceBasePath()).filePath(link.path());
+  const QDir folder(buffer.getAssetsFolder());
+  QCOMPARE(QFileInfo(asset).canonicalPath(), folder.canonicalPath());
+  QCOMPARE(readBytes(asset), readBytes(source));
+  QVERIFY(buffer.listAttachments().isEmpty());
+  QVERIFY(QFile::remove(source));
+  QTRY_VERIFY(previewed);
+  window->undo();
+  QTRY_COMPARE(note->toPlainText(), original);
+  window->redo();
+  QTRY_COMPARE(note->toPlainText(), markdown);
+  QVERIFY(QFileInfo::exists(asset));
+  QVERIFY(window->save());
+  QTRY_VERIFY(!window->isModified());
+  QVERIFY(readBytes(buffer.resolvedPath()).contains(markdown.toUtf8()));
+
+  const auto before = folder.entryList(QDir::Files);
+  auto *edit = note->getTextEdit();
+  // A copied file may offer text alongside its local URL. Prefer importing the image.
+  auto *fileMime = new QMimeData();
+  fileMime->setUrls({QUrl::fromLocalFile(asset)});
+  fileMime->setText(asset);
+  QApplication::clipboard()->setMimeData(fileMime);
+  bool previewedFile = false;
+  QTimer::singleShot(0, note, [&]() {
+    auto *dialog = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+    QVERIFY(dialog);
+    previewedFile = QTest::qWaitFor([&]() { return dialog->getImage().size() == pixels.size(); });
+    dialog->reject();
+  });
+  edit->paste();
+  QVERIFY(previewedFile);
+  QCOMPARE(note->toPlainText(), markdown);
+  folder.refresh();
+  QCOMPARE(folder.entryList(QDir::Files), before);
+
+  QApplication::clipboard()->setImage(pixels);
+  QVERIFY(edit->canPaste());
+  for (const bool changeTask : {false, true}) {
+    bool opened = false;
+    QTimer::singleShot(0, note, [&]() {
+      auto *dialog = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+      QVERIFY(dialog);
+      opened = dialog->getImage().size() == pixels.size();
+      if (changeTask) {
+        window->getController()->setSelectedItemKey(QStringLiteral("id:beta"));
+        dialog->accept();
+      } else {
+        dialog->reject();
+      }
+    });
+    edit->paste();
+    QVERIFY(opened);
+    folder.refresh();
+    QCOMPARE(folder.entryList(QDir::Files), before);
+    if (changeTask) {
+      QVERIFY(note->toPlainText().isEmpty());
+      QVERIFY(openTask(window, QStringLiteral("id:alpha")));
+    }
+    QCOMPARE(note->toPlainText(), markdown);
+  }
+
+  edit->moveCursor(QTextCursor::End);
+  QTimer::singleShot(0, note, [&]() {
+    auto *dialog = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+    QVERIFY(dialog);
+    dialog->accept();
+  });
+  edit->paste();
+  QVERIFY(note->toPlainText().startsWith(markdown + QStringLiteral("![](")));
+  folder.refresh();
+  QCOMPARE(folder.entryList(QDir::Files).size(), before.size() + 1);
+  window->setMode(ViewWindowMode::Read);
+  QVERIFY(!image->isEnabled());
 }
 
 void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
