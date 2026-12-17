@@ -29,6 +29,18 @@ namespace tests {
 
 namespace {
 
+bool waitForActivation(QWidget *p_window) {
+  const auto platform = QGuiApplication::platformName();
+  if (platform != QLatin1String("windows") && platform != QLatin1String("cocoa")) {
+    return QTest::qWaitForWindowActive(p_window);
+  }
+  // Transient parents share active status, but native Escape targets the focused window.
+  return QTest::qWaitFor([p_window] {
+    return p_window->windowHandle() && QGuiApplication::focusWindow() == p_window->windowHandle() &&
+           QApplication::activeWindow() == p_window;
+  });
+}
+
 struct Fixture {
   QTabWidget m_tabs;
   QLineEdit *m_before = new QLineEdit;
@@ -66,9 +78,12 @@ struct Fixture {
 
   bool show() {
     m_tabs.show();
+    if (!QTest::qWaitForWindowExposed(&m_tabs)) {
+      return false;
+    }
     m_tabs.raise();
     m_tabs.activateWindow();
-    return QTest::qWaitForWindowExposed(&m_tabs) && QTest::qWaitForWindowActive(&m_tabs);
+    return waitForActivation(&m_tabs);
   }
 };
 
@@ -313,6 +328,7 @@ void TestContentFullScreenHost::anOwnedPopupHandlesTheFirstEscape() {
   QVERIFY(fixture.show());
   ContentFullScreenHost host;
   QVERIFY(host.setFullScreen(true, fixture.m_page));
+  QVERIFY(waitForActivation(fixture.m_page));
   QSignalSpy exits(&host, &ContentFullScreenHost::exitRequested);
   connectExitConsumer(host);
   QMenu menu(fixture.m_toolbar);
@@ -327,6 +343,7 @@ void TestContentFullScreenHost::anOwnedPopupHandlesTheFirstEscape() {
   QTRY_VERIFY(!menu.isVisible());
   QCOMPARE(exits.count(), 0);
   QVERIFY(host.isFullScreen());
+  QVERIFY(waitForActivation(fixture.m_page));
   QTest::keyClick(fixture.m_editor, Qt::Key_Escape);
   QCOMPARE(exits.count(), 1);
   QVERIFY(!host.isFullScreen());
@@ -341,11 +358,9 @@ void TestContentFullScreenHost::anOwnedButtonPopupHandlesTheFirstEscape() {
   QVERIFY(fixture.show());
   ContentFullScreenHost host;
   QVERIFY(host.setFullScreen(true, fixture.m_page));
-  // Active status is shared with transient parents; wait for this page's native focus.
-  QTRY_COMPARE(QGuiApplication::focusWindow(), fixture.m_page->windowHandle());
-  QTRY_COMPARE(QApplication::activeWindow(), fixture.m_page);
+  QVERIFY(waitForActivation(fixture.m_page));
   QTRY_VERIFY(fixture.m_editor->hasFocus());
-  QTRY_COMPARE(QApplication::activeWindow(), fixture.m_page);
+  QVERIFY(waitForActivation(fixture.m_page));
   QTRY_COMPARE(QGuiApplication::focusObject(), static_cast<QObject *>(fixture.m_editor));
   QSignalSpy exits(&host, &ContentFullScreenHost::exitRequested);
   connectExitConsumer(host);
@@ -375,6 +390,7 @@ void TestContentFullScreenHost::anOwnedButtonPopupHandlesTheFirstEscape() {
   QVERIFY(host.isFullScreen());
   QVERIFY(fixture.m_page->isFullScreen());
   QTRY_VERIFY(fixture.m_editor->hasFocus());
+  QVERIFY(waitForActivation(fixture.m_page));
   QTest::keyClick(fixture.m_page->windowHandle(), Qt::Key_Escape);
   QCOMPARE(exits.count(), 1);
   QVERIFY(!host.isFullScreen());
@@ -413,7 +429,7 @@ void TestContentFullScreenHost::nativeWindowEscapeUsesTheActivePresentation() {
   QVERIFY(fixture.show());
   ContentFullScreenHost host;
   QVERIFY(host.setFullScreen(true, fixture.m_page));
-  QTRY_VERIFY(fixture.m_page->isActiveWindow());
+  QVERIFY(waitForActivation(fixture.m_page));
   QVERIFY(fixture.m_page->windowHandle());
   QSignalSpy exits(&host, &ContentFullScreenHost::exitRequested);
   QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);

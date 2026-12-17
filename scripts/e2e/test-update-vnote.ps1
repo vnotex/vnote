@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$MinisignPath,
-    [ValidateSet('Run', 'Http', 'Mutex', 'Update', 'Backup')][string]$ChildMode = 'Run',
+    [ValidateSet('Run', 'Mutex', 'Update', 'Backup')][string]$ChildMode = 'Run',
     [string]$FixtureConfig
 )
 
@@ -16,7 +16,7 @@ $script:Utf8 = New-Object Text.UTF8Encoding($false)
 function Write-FixtureText {
     param([string]$Path, [string]$Text)
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
-    # Publish atomically: the HTTP child must never parse half-written routes.
+    # Publish atomically: the HTTP worker must never parse half-written routes.
     $temporary = $Path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
     [IO.File]::WriteAllText($temporary, $Text, $script:Utf8)
     if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
@@ -35,13 +35,17 @@ function Read-FixtureJson {
 
 function Invoke-HttpFixture {
     param($Config)
-    # TcpListener avoids HttpListener URL ACLs and binds only a private loopback port.
-    $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
-    $listener.Start()
+    # This script runs in an isolated PowerShell runspace.
+    Set-StrictMode -Version 2.0
+    $ErrorActionPreference = 'Stop'
     try {
-        Write-FixtureJson $Config.Ready @{ Port = $listener.LocalEndpoint.Port }
-        while ($true) {
-            $client = $listener.AcceptTcpClient()
+        while (-not $Config.Stopping) {
+            try { $client = $Config.Listener.AcceptTcpClient() }
+            catch {
+                # Stop() interrupts a pending accept during teardown.
+                if ($Config.Stopping) { return }
+                throw
+            }
             try {
                 $stream = $client.GetStream()
                 $stream.ReadTimeout = 5000
@@ -58,8 +62,8 @@ function Invoke-HttpFixture {
                         $headerBytes += $line.Length
                         if ($headerBytes -gt 16384) { throw 'Oversized fixture request headers.' }
                     } while ($line.Length -gt 0)
-                    [IO.File]::AppendAllText($Config.Log, $target + "`n", $script:Utf8)
-                    $routes = Read-FixtureJson $Config.Routes
+                    [IO.File]::AppendAllText($Config.Log, $target + "`n", $Config.Utf8)
+                    $routes = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Config.Routes))
                     $property = $routes.PSObject.Properties[$target]
                     if ($null -eq $property) {
                         $headers = "HTTP/1.1 404 Not Found`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
@@ -88,13 +92,16 @@ function Invoke-HttpFixture {
             finally { $client.Close() }
         }
     }
-    finally { $listener.Stop() }
+    catch {
+        # Refuse further connections immediately if request handling failed.
+        $Config.Listener.Stop()
+        throw
+    }
 }
 
 if ($ChildMode -ne 'Run') {
     try {
         $config = Read-FixtureJson $FixtureConfig
-        if ($ChildMode -eq 'Http') { Invoke-HttpFixture $config; exit 0 }
         . $config.Updater
         if ($ChildMode -eq 'Backup') {
             Confirm-VNoteBackupCleanup -InstallDir $config.InstallDir -BackupPath $config.BackupPath
@@ -163,6 +170,8 @@ $env:PATH = [IO.Path]::GetDirectoryName($MinisignPath) + ';' + $env:PATH
 $env:MINISIGN_PASSWORD = $null
 $success = $false
 $failure = $null
+$httpServer = $null
+$httpTask = $null
 
 function Assert-Fixture {
     param([bool]$Condition, [string]$Message)
@@ -696,11 +705,19 @@ public static class Fixture__GENERATION__ {
 
 try {
     Write-Host "Fixture root: $script:Root"
-    # Overlap the HTTP child's cold start with independent key and package generation.
-    $httpReady = Join-Path $script:Root 'http ready.json'
+    # Bind synchronously, without a second powershell.exe cold start or a ready-file race.
+    # TcpListener avoids HttpListener URL ACLs and keeps the ephemeral loopback port reserved.
     $script:HttpLog = Join-Path $script:Root 'http requests.txt'
     Write-FixtureJson $script:RoutesPath @{}
-    $server = Start-FixtureMode Http @{ Routes = $script:RoutesPath; Ready = $httpReady; Log = $script:HttpLog } 'http'
+    $httpConfig = [hashtable]::Synchronized(@{
+        Listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        Routes = $script:RoutesPath; Log = $script:HttpLog; Utf8 = $script:Utf8; Stopping = $false
+    })
+    $httpServer = [PowerShell]::Create()
+    $httpConfig.Listener.Start()
+    $port = $httpConfig.Listener.LocalEndpoint.Port
+    $null = $httpServer.AddScript(${function:Invoke-HttpFixture}).AddArgument($httpConfig)
+    $httpTask = $httpServer.BeginInvoke()
 
     $script:Outside = New-FixtureDirectory 'outside extraction'
     Write-FixtureText (Join-Path $script:Outside 'sentinel') 'outside destination must remain unchanged'
@@ -766,8 +783,6 @@ try {
     $script:VNoteInstallRoot = $script:Package.Tree
     $deltaManifest = Read-FixtureManifest $script:DeltaPackage
     Assert-Fixture ($deltaManifest.delta.baseVersion -ceq '9.0.0' -and $deltaManifest.delta.size -lt $deltaManifest.fullPackage.size) 'Generator did not produce an eligible smaller signed delta'
-    $null = Wait-FixtureFile $httpReady $server
-    $port = [int](Read-FixtureJson $httpReady).Port
     $script:BaseUrl = 'http://127.0.0.1:' + $port
     foreach ($sourceName in @('github', 'gitee')) {
         $script:VNoteOrigins[$sourceName] = @{
@@ -1596,6 +1611,16 @@ finally {
     foreach ($child in $script:Children) {
         try { Stop-FixtureChild $child; $child.Process.Dispose() }
         catch { $cleanupFailed = $true; [Console]::Error.WriteLine("Child cleanup failed ($($child.Label)): $_") }
+    }
+    if ($null -ne $httpServer) {
+        try {
+            $httpConfig.Stopping = $true
+            $httpConfig.Listener.Stop()
+            if ($null -ne $httpTask) { $null = $httpServer.EndInvoke($httpTask) }
+            if ($httpServer.HadErrors) { throw ($httpServer.Streams.Error -join "`n") }
+        }
+        catch { $cleanupFailed = $true; [Console]::Error.WriteLine("HTTP fixture failed: $_") }
+        finally { $httpServer.Dispose() }
     }
     foreach ($install in $script:RelaunchRoots) {
         try { Stop-FixtureRecordedRelaunch $install }

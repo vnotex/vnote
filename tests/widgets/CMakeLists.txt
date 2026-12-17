@@ -1654,6 +1654,15 @@ add_qt_test(test_toolspanelhost
 # without compiling viewwindow2.cpp and its full application dependencies.
 #
 # NOT GUILESS: real windows, real layouts, real focus.
+set(_fullscreen_report_args)
+if(WIN32)
+  # Hosted Windows can lose the entire QtTest console stream on the first run.
+  set(_fullscreen_report_args
+    -o -,txt
+    -o test_contentfullscreenhost.txt,txt
+    -o test_contentfullscreenhost.xml,junitxml
+  )
+endif()
 add_qt_test(test_contentfullscreenhost
   SOURCES
     test_contentfullscreenhost.cpp
@@ -1661,7 +1670,9 @@ add_qt_test(test_contentfullscreenhost
     ${CMAKE_SOURCE_DIR}/src/widgets/buttonpopup.cpp
   LINKS
     Qt6::Widgets
+  ARGS ${_fullscreen_report_args}
 )
+unset(_fullscreen_report_args)
 
 # The normalize -> persist -> push-to-adapter routing, extracted out of
 # PdfViewWindow2 so it is testable without a window and a WebEngine profile.

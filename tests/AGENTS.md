@@ -65,6 +65,10 @@ Child-process readiness is a byte-stream protocol: accumulate stdout until the c
 marker arrives under one deadline. IPC slow-start fixtures must use blocking reads rather
 than pumping the primary event loop while waiting for that marker.
 
+The Windows updater fixture binds its loopback listener in the test process before handing
+requests to a PowerShell runspace. Stop the listener before joining the worker; propagate
+worker failures. Keep the updater, mutex and backup prompt checks in real child processes.
+
 Notification backlog fixtures must wait for the scroll range to match the complete
 height-for-width layout before scrolling to the bottom. A merely positive range can still
 describe earlier rows while `QScrollArea` has a queued layout update, especially on Cocoa.
@@ -377,6 +381,11 @@ forcing the child focus that a test is meant to observe. After modal cancellatio
 the fixture's native top-level activation if needed, then observe automatic child-focus
 restoration; never call `setFocus()` to supply the child focus under test. Native dialog
 input similarly waits for `QGuiApplication::focusObject()`, not just QWidget `hasFocus()`.
+
+The fullscreen fixture waits for exposure before requesting activation. On Windows and Cocoa,
+check native and widget activation together before opening popups or sending native Escape.
+Keep Windows first-run text and JUnit reports: CTest can capture an empty console stream.
+
 Context-menu fixtures wait for both selection and deselection to reach WebEngine before clicking.
 Use an explicit blank non-text region for an unselected context: Cocoa/Chromium can select
 the word under a right-click even after the fixture cleared selection. Keep selected-link,
