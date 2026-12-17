@@ -1,5 +1,6 @@
 #include "editorstatusbarbinder.h"
 
+#include <QDynamicPropertyChangeEvent>
 #include <QTextDocument>
 
 #include <vtextedit/global.h>
@@ -10,6 +11,8 @@
 using namespace vnotex;
 
 namespace {
+constexpr char c_promptActive[] = "vteInputModePromptActive";
+
 QString formatSyntaxText(vte::VTextEditor *p_editor) {
   const auto syntax = p_editor->getSyntax();
   return syntax == QStringLiteral("richmarkdown") ? QStringLiteral("MARKDOWN") : syntax.toUpper();
@@ -263,7 +266,30 @@ void EditorStatusBarBinder::syncSpellCheck() {
 }
 
 void EditorStatusBarBinder::syncInputModeWidget(const QSharedPointer<QWidget> &p_widget) {
-  if (m_bar) {
-    m_bar->setColumnWidget(ColViWidget, p_widget);
+  if (!m_bar || (p_widget && m_inputModeWidget.data() == p_widget.data() &&
+                 m_bar->isAncestorOf(p_widget.data()))) {
+    return;
   }
+  if (m_inputModeWidget) {
+    m_inputModeWidget->removeEventFilter(this);
+  }
+  m_bar->setColumnWidget(ColViWidget, p_widget);
+  m_inputModeWidget = p_widget.data();
+  if (m_inputModeWidget) {
+    m_inputModeWidget->installEventFilter(this);
+  }
+  m_bar->setInputModePromptActive(p_widget && p_widget->property(c_promptActive).toBool());
+}
+
+bool EditorStatusBarBinder::eventFilter(QObject *p_watched, QEvent *p_event) {
+  // The editor requests focus immediately after changing the property. The
+  // prompt must already be on the visible page when setProperty() returns.
+  if (p_event->type() == QEvent::DynamicPropertyChange && p_watched == m_inputModeWidget.data() &&
+      m_bar) {
+    auto *change = static_cast<QDynamicPropertyChangeEvent *>(p_event);
+    if (change->propertyName() == c_promptActive) {
+      m_bar->setInputModePromptActive(p_watched->property(c_promptActive).toBool());
+    }
+  }
+  return QObject::eventFilter(p_watched, p_event);
 }

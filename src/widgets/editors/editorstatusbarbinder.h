@@ -2,6 +2,7 @@
 #define EDITORSTATUSBARBINDER_H
 
 #include <QObject>
+#include <QPointer>
 #include <QSharedPointer>
 #include <QVector>
 
@@ -57,6 +58,8 @@ public:
   void attachRichText(vte::VRichTextEditor *p_editor, StatusBar *p_bar);
 
 private:
+  bool eventFilter(QObject *p_watched, QEvent *p_event) override;
+
   void syncCursor();
   void syncSyntax();
   void syncMode();
@@ -73,7 +76,8 @@ private:
   vte::VTextEditor *m_editor = nullptr;
 
   vte::VRichTextEditor *m_richEditor = nullptr;
-  StatusBar *m_bar = nullptr;
+  QPointer<StatusBar> m_bar;
+  QPointer<QWidget> m_inputModeWidget;
 };
 
 } // namespace vnotex

@@ -48,6 +48,9 @@ private slots:
   void testOnMenuTriggeredFires();
   void testShowMessageSwapsAndRestores();
   void testMessageVisibilitySignal();
+  void testPromptDefersLatestMessage();
+  void testPromptDoesNotReviveExpiredOrClearedMessages();
+  void testPromptRespectsHostVisibility();
   void testColumnIndexProperty();
   void testOverlayPreservesContentGeometry();
   void testFixedStatusReservesContentSpace();
@@ -430,6 +433,92 @@ void TestStatusBar::testMessageVisibilitySignal() {
   QVERIFY(!bar.isMessageVisible());
 }
 
+void TestStatusBar::testPromptDefersLatestMessage() {
+  QWidget window;
+  QVBoxLayout layout(&window);
+  QLineEdit other;
+  StatusBar bar({StatusBarColumn()});
+  layout.addWidget(&other);
+  layout.addWidget(&bar);
+  window.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&window));
+  window.activateWindow();
+  other.setFocus();
+  QTRY_VERIFY(other.hasFocus());
+  auto *message = bar.findChild<QLabel *>(QStringLiteral("StatusBarMessageLabel"));
+  QVERIFY(message);
+
+  QSignalSpy spy(&bar, &StatusBar::messageVisibilityChanged);
+  bar.showMessage(QStringLiteral("first"), 10000);
+  bar.showMessage(QStringLiteral("second"), 10000);
+  QVERIFY(message->isVisible());
+  bar.setInputModePromptActive(true);
+  QVERIFY(!message->isVisible());
+  QVERIFY(!bar.isMessageVisible());
+  QVERIFY(!bar.testAttribute(Qt::WA_TransparentForMouseEvents));
+  QCOMPARE(spy.size(), 2);
+  QCOMPARE(spy.takeFirst().at(0).toBool(), true);
+  QCOMPARE(spy.takeFirst().at(0).toBool(), false);
+
+  bar.showMessage(QStringLiteral("temporary"), 20);
+  bar.showMessage(QStringLiteral("persistent"), 0);
+  QTest::qWait(50);
+  QVERIFY(!message->isVisible());
+  QVERIFY(spy.isEmpty());
+  bar.setInputModePromptActive(false);
+  QVERIFY(message->isVisible());
+  QCOMPARE(message->text(), QStringLiteral("persistent"));
+  QVERIFY(bar.testAttribute(Qt::WA_TransparentForMouseEvents));
+  QVERIFY(other.hasFocus());
+  QCOMPARE(spy.size(), 1);
+  QCOMPARE(spy.takeFirst().at(0).toBool(), true);
+}
+
+void TestStatusBar::testPromptDoesNotReviveExpiredOrClearedMessages() {
+  StatusBar bar({StatusBarColumn()});
+  bar.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&bar));
+  auto *column = childAt<QLabel>(bar, 0);
+  QVERIFY(column);
+  bar.showMessage(QStringLiteral("expires"), 20);
+  bar.setInputModePromptActive(true);
+  QSignalSpy spy(&bar, &StatusBar::messageVisibilityChanged);
+  QTest::qWait(50);
+  bar.setInputModePromptActive(false);
+  QVERIFY(column->isVisible());
+  QVERIFY(spy.isEmpty());
+
+  bar.setInputModePromptActive(true);
+  bar.showMessage(QStringLiteral("overdue"), 20);
+  // Close before the event loop has delivered the timeout.
+  QTest::qSleep(50);
+  bar.setInputModePromptActive(false);
+  QVERIFY(column->isVisible());
+  QVERIFY(spy.isEmpty());
+
+  bar.setInputModePromptActive(true);
+  bar.showMessage(QStringLiteral("persistent"), 0);
+  bar.showMessage(QString());
+  bar.setInputModePromptActive(false);
+  QVERIFY(column->isVisible());
+  QVERIFY(!bar.testAttribute(Qt::WA_TransparentForMouseEvents));
+  QVERIFY(spy.isEmpty());
+}
+
+void TestStatusBar::testPromptRespectsHostVisibility() {
+  StatusBar bar({StatusBarColumn()});
+  // Markdown Read hides the bar; Typst Read collapses its maximum height.
+  bar.hide();
+  bar.setInputModePromptActive(true);
+  QVERIFY(bar.isHidden());
+  bar.setInputModePromptActive(false);
+  bar.setMaximumHeight(0);
+  bar.setInputModePromptActive(true);
+  QCOMPARE(bar.maximumHeight(), 0);
+  bar.setInputModePromptActive(false);
+  QCOMPARE(bar.maximumHeight(), 0);
+}
+
 void TestStatusBar::testColumnIndexProperty() {
   StatusBarDef def;
   StatusBarColumn label;
@@ -694,11 +783,18 @@ void TestStatusBar::testNativeOverlayInputAndLateContent() {
   clickAt(bar->mapTo(&window, bar->rect().center()));
   QTRY_COMPARE(contentClicks.count(), 1);
   QCOMPARE(controlClicks, 1);
+  bar->setInputModePromptActive(true);
+  QCoreApplication::processEvents();
+  clickCovered();
+  QTRY_COMPARE(controlClicks, 2);
+  QCOMPARE(contentClicks.count(), 1);
+  bar->setInputModePromptActive(false);
+  QVERIFY(bar->isMessageVisible());
   bar->showMessage(QString());
   attachment->setFixed(true);
   QCoreApplication::processEvents();
   clickCovered();
-  QTRY_COMPARE(controlClicks, 2);
+  QTRY_COMPARE(controlClicks, 3);
   QCOMPARE(contentClicks.count(), 1);
   if (outside) {
     for (const QSize size : {QSize(560, 320), QSize(300, 180)}) {
@@ -731,11 +827,11 @@ void TestStatusBar::testNativeOverlayInputAndLateContent() {
         const int expectedClicks = outsideClicks + 1;
         clickAt(outside->mapTo(&window, outside->rect().center()));
         QTRY_COMPARE(outsideClicks, expectedClicks);
-        QCOMPARE(controlClicks, 2);
+        QCOMPARE(controlClicks, 3);
       }
     }
     clickCovered();
-    QTRY_COMPARE(controlClicks, 3);
+    QTRY_COMPARE(controlClicks, 4);
     QCOMPARE(contentClicks.count(), 1);
   }
 #endif

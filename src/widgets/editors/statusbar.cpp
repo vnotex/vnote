@@ -292,31 +292,36 @@ void StatusBar::showMessage(const QString &p_msg, int p_milliseconds) {
   // this (possibly persistent) message.
   m_messageTimer->stop();
 
-  const bool wasVisible = isMessageVisible();
   m_messageLabel->setText(p_msg);
-  m_stackLayout->setCurrentWidget(m_messageLabel);
-  StatusOverlay::setInputTransparent(this, true);
-
   if (p_milliseconds > 0) {
     m_messageTimer->start(p_milliseconds);
   }
-
-  if (!wasVisible) {
-    emit messageVisibilityChanged(true);
-  }
+  updateMessagePage();
 }
 
 void StatusBar::clearMessage() {
   m_messageTimer->stop();
-
-  const bool wasVisible = isMessageVisible();
   m_messageLabel->clear();
-  m_stackLayout->setCurrentWidget(m_columnsHost);
-  StatusOverlay::setInputTransparent(this, false);
+  updateMessagePage();
+}
 
-  if (wasVisible) {
-    emit messageVisibilityChanged(false);
+void StatusBar::setInputModePromptActive(bool p_active) {
+  m_inputModePromptActive = p_active;
+  updateMessagePage();
+}
+
+void StatusBar::updateMessagePage() {
+  // The label holds the latest message, even when hidden. A timer with zero
+  // remaining time is overdue but its timeout may not have been delivered yet;
+  // a persistent message has no running timer (remaining time -1).
+  const bool visible = !m_inputModePromptActive && !m_messageLabel->text().isEmpty() &&
+                       m_messageTimer->remainingTime() != 0;
+  if (visible == isMessageVisible()) {
+    return;
   }
+  StatusOverlay::setInputTransparent(this, visible);
+  m_stackLayout->setCurrentWidget(visible ? m_messageLabel : m_columnsHost);
+  emit messageVisibilityChanged(visible);
 }
 
 bool StatusBar::isMessageVisible() const {

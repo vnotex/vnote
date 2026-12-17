@@ -42,16 +42,16 @@ struct StatusBarColumn {
   QString style; // QSS applied to the column widget.
 
   // Shared/per-type data (unused fields simply ignored per type):
-  QString text;             // Label / Button / Edit initial text.
-  QIcon icon;               // Button / Menu.
-  QString placeholder;      // Edit.
+  QString text;                         // Label / Button / Edit initial text.
+  QIcon icon;                           // Button / Menu.
+  QString placeholder;                  // Edit.
   QVector<StatusBarMenuItem> menuItems; // Menu items.
-  int stretch = 1;          // Spacer stretch factor.
+  int stretch = 1;                      // Spacer stretch factor.
 
   // Callbacks (owning ViewWindow sets these when building the def):
-  std::function<void()> onClicked;                   // Button.
+  std::function<void()> onClicked;                                  // Button.
   std::function<void(int itemIndex, bool checked)> onMenuTriggered; // Menu.
-  std::function<void(const QString &)> onTextEdited; // Edit.
+  std::function<void(const QString &)> onTextEdited;                // Edit.
 };
 
 using StatusBarDef = QVector<StatusBarColumn>;
@@ -74,10 +74,10 @@ public:
   // Granular update-by-index setters. Each mutates the stored column and
   // refreshes only that column's widget. Out-of-range index or wrong-type
   // calls are safe no-ops.
-  void setColumnText(int p_index, const QString &p_text);       // Label/Button/Edit.
+  void setColumnText(int p_index, const QString &p_text); // Label/Button/Edit.
   void setColumnVisible(int p_index, bool p_visible);
   void setColumnStyle(int p_index, const QString &p_qss);
-  void setColumnIcon(int p_index, const QIcon &p_icon);         // Button/Menu.
+  void setColumnIcon(int p_index, const QIcon &p_icon);                            // Button/Menu.
   void setColumnMenuItems(int p_index, const QVector<StatusBarMenuItem> &p_items); // Menu.
 
   // Widget column setters. Passing null detaches the current widget and leaves
@@ -93,17 +93,21 @@ public:
   // (e.g. an encoding button held only as a raw observer pointer).
   void setColumnWidget(int p_index, QWidget *p_widget);
 
-  // Show a transient message that overlays the columns, restoring the columns
-  // after p_milliseconds (or immediately on an empty message).
+  // Replace the current message. A nonpositive timeout keeps it until cleared
+  // by an empty message. Its lifetime runs even while a prompt has priority.
   void showMessage(const QString &p_msg, int p_milliseconds = 3000);
+
+  // A mounted editor prompt needs the interactive columns page. This does
+  // not change the host's visibility or take focus on the editor's behalf.
+  void setInputModePromptActive(bool p_active);
 
   // Whether the transient message page is currently shown (as opposed to the
   // columns page).
   bool isMessageVisible() const;
 
 signals:
-  // Emitted true when a non-empty transient message becomes visible, and false
-  // when it is cleared (via timeout, explicit clear, or an empty showMessage).
+  // Emitted only when switching pages, including hiding a message for an
+  // interactive prompt and restoring a still-current message afterwards.
   void messageVisibilityChanged(bool p_visible);
 
 private:
@@ -121,6 +125,7 @@ private:
   QHBoxLayout *widgetColumnMountLayout(int p_index) const;
 
   void clearMessage();
+  void updateMessagePage();
 
   bool isValidIndex(int p_index) const;
 
@@ -135,6 +140,7 @@ private:
   QLabel *m_messageLabel = nullptr;
 
   QTimer *m_messageTimer = nullptr;
+  bool m_inputModePromptActive = false;
 
   // Stored column defs, in registration order.
   QVector<StatusBarColumn> m_columns;

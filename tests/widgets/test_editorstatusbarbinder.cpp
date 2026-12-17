@@ -1,7 +1,11 @@
+#include <QApplication>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QTextCursor>
 #include <QToolButton>
+#include <QVBoxLayout>
 #include <QtTest>
 
 #include <vtextedit/global.h>
@@ -27,6 +31,8 @@ private slots:
   void testSyntaxUpdate();
   void testSpellCheckMenuRebuild();
   void testViWidgetMountOnInputModeChange();
+  void testViSearchWithTransientMessages_data();
+  void testViSearchWithTransientMessages();
   void testBuildDefWithNullEditor();
 
 private:
@@ -118,6 +124,100 @@ void TestEditorStatusBarBinder::testViWidgetMountOnInputModeChange() {
   // Leaving Vi mode detaches the widget from the bar.
   editor.setInputMode(vte::NormalMode);
   QVERIFY(!bar.isAncestorOf(viWidget.data()));
+
+  // Even if another host keeps the old widget alive it no longer owns this bar.
+  bar.showMessage(QStringLiteral("new mode"), 0);
+  viWidget->setProperty("vteInputModePromptActive", true);
+  QVERIFY(bar.isMessageVisible());
+}
+
+void TestEditorStatusBarBinder::testViSearchWithTransientMessages_data() {
+  QTest::addColumn<bool>("backwards");
+  QTest::addColumn<bool>("accept");
+  QTest::newRow("slash-enter") << false << true;
+  QTest::newRow("shift-slash-escape") << true << false;
+}
+
+void TestEditorStatusBarBinder::testViSearchWithTransientMessages() {
+  QFETCH(bool, backwards);
+  QFETCH(bool, accept);
+  QWidget window;
+  QVBoxLayout layout(&window);
+  vte::VTextEditor editor(nullptr, nullptr);
+  EditorStatusBarBinder binder;
+  StatusBar bar(binder.buildDef(&editor));
+  binder.attach(&editor, &bar);
+  layout.addWidget(&editor);
+  layout.addWidget(&bar);
+  editor.setInputMode(vte::ViMode);
+  const QString text = QStringLiteral("hit start hit");
+  editor.setText(text);
+  auto *te = editor.getTextEdit();
+  auto cursor = te->textCursor();
+  const int origin = 4;
+  cursor.setPosition(origin);
+  te->setTextCursor(cursor);
+  window.resize(900, 320);
+  window.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&window));
+  window.activateWindow();
+  te->setFocus();
+  QTRY_VERIFY(te->hasFocus());
+
+  const auto viWidget = editor.inputModeStatusWidget();
+  QVERIFY(viWidget && viWidget->isVisible());
+  auto *prompt = viWidget->findChild<QLineEdit *>();
+  QVERIFY(prompt);
+  bar.showMessage(QStringLiteral("Saved"), 10000);
+  QVERIFY(!viWidget->isVisible());
+  QVERIFY(bar.testAttribute(Qt::WA_TransparentForMouseEvents));
+  if (backwards) {
+    // Supply the shifted text as a keyboard layout would, not a literal '/'.
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_Slash, Qt::ShiftModifier, QStringLiteral("?"));
+    QApplication::sendEvent(te, &press);
+    QKeyEvent release(QEvent::KeyRelease, Qt::Key_Slash, Qt::ShiftModifier, QStringLiteral("?"));
+    QApplication::sendEvent(te, &release);
+  } else {
+    QTest::keyClick(te, Qt::Key_Slash);
+  }
+  QVERIFY(prompt->isVisible());
+  QVERIFY(prompt->hasFocus());
+  QVERIFY(!bar.isMessageVisible());
+  QVERIFY(!bar.testAttribute(Qt::WA_TransparentForMouseEvents));
+
+  QTest::keyClicks(prompt, QStringLiteral("hi"));
+  bar.showMessage(QStringLiteral("Updated"), 10000);
+  QVERIFY(prompt->isVisible());
+  QVERIFY(prompt->hasFocus());
+  QVERIFY(!bar.testAttribute(Qt::WA_TransparentForMouseEvents));
+  QTest::keyClicks(prompt, QStringLiteral("t"));
+  QCOMPARE(prompt->text(), QStringLiteral("hit"));
+  const int target = backwards ? 0 : 10;
+  QCOMPARE(te->textCursor().position(), target);
+  QTest::keyClick(prompt, accept ? Qt::Key_Return : Qt::Key_Escape);
+  QTRY_VERIFY(te->hasFocus());
+  QCOMPARE(te->textCursor().position(), accept ? target : origin);
+  QVERIFY(!prompt->isVisible());
+  QVERIFY(bar.isMessageVisible());
+  auto *message = bar.findChild<QLabel *>(QStringLiteral("StatusBarMessageLabel"));
+  QVERIFY(message && message->isVisible());
+  QCOMPARE(message->text(), QStringLiteral("Updated"));
+
+  QTest::keyClick(te, Qt::Key_I);
+  QCOMPARE(editor.getEditorMode(), vte::ViModeInsert);
+  const int insertion = te->textCursor().position();
+  QTest::keyClicks(te, QStringLiteral("/?"));
+  QCOMPARE(te->toPlainText(), QString(text).insert(insertion, QStringLiteral("/?")));
+  QVERIFY(te->hasFocus());
+  QVERIFY(bar.isMessageVisible());
+
+  QTest::keyClick(te, Qt::Key_Escape);
+  QTest::keyClick(te, Qt::Key_Slash);
+  QVERIFY(prompt->hasFocus());
+  editor.setInputMode(vte::NormalMode);
+  QVERIFY(!bar.isAncestorOf(viWidget.data()));
+  QVERIFY(bar.isMessageVisible());
+  QVERIFY(bar.testAttribute(Qt::WA_TransparentForMouseEvents));
 }
 
 void TestEditorStatusBarBinder::testBuildDefWithNullEditor() {
