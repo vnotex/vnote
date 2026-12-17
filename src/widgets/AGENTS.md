@@ -2659,8 +2659,10 @@ second file type needs no dock work at all.
 - A comment whose `anchor.type` this build does not implement is listed (with an explanatory
   tooltip) but not rendered on the page. It is still carried through `comments.json` untouched.
 - **The dock is a destination, not an entry point.** In Markdown, select text in Edit, Read or
-  the split preview and choose **Highlight Selection** on the toolbar or context menu. Use the
-  dock to add a note, change color, delete or navigate. If all the text was deleted or cannot be
+  the split preview and choose **Highlight** on the toolbar or context menu. The arrow chooses
+  the color. With no selection, click **Highlight** to highlight successive selections until
+  you click it again or press Esc. Use the dock to add a note, change color, delete or navigate.
+  If all the text was deleted or cannot be
   located reliably, select new text and use **Reattach to Selection** on the detached comment.
   Comments on a PDF are created on the page:
   select text, right-click, **Highlight ▸ <color>** (`PdfViewer::contextMenuEvent` emits

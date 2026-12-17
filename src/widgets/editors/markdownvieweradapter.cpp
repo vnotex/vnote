@@ -331,6 +331,7 @@ void MarkdownViewerAdapter::retireComments() {
   m_commentIds.clear();
   m_commentRequest.clear();
   m_commentReattachId.clear();
+  m_commentCaptureEnabled = false;
 }
 
 void MarkdownViewerAdapter::setCommentRuns(const QString &p_generation, const QJsonArray &p_runs) {
@@ -376,6 +377,28 @@ void MarkdownViewerAdapter::reportCommentSelection(const QString &p_generation,
     return;
   m_commentRequest.clear();
   const auto reattachId = std::exchange(m_commentReattachId, QString());
+  deliverCommentSelection(p_generation, p_start, p_end, reattachId);
+}
+
+void MarkdownViewerAdapter::setCommentCaptureEnabled(bool p_enabled) {
+  if (m_commentCaptureEnabled == p_enabled || !isDocumentReady() ||
+      m_generation != m_commentGeneration || m_protectedView) {
+    return;
+  }
+  m_commentCaptureEnabled = p_enabled;
+  emit commentCaptureChanged(m_generation, p_enabled);
+}
+
+void MarkdownViewerAdapter::reportCommentGesture(const QString &p_generation, int p_start,
+                                                 int p_end) {
+  if (m_commentCaptureEnabled && isDocumentReady() && p_generation == m_generation &&
+      p_generation == m_commentGeneration && !m_protectedView) {
+    deliverCommentSelection(p_generation, p_start, p_end, {});
+  }
+}
+
+void MarkdownViewerAdapter::deliverCommentSelection(const QString &p_generation, int p_start,
+                                                    int p_end, const QString &p_reattachId) {
   // Treat page coordinates as untrusted. Both endpoints must be authored text boundaries,
   // not a delimiter, a surrogate midpoint or the middle of an encoded character.
   bool startValid = false;
@@ -403,7 +426,7 @@ void MarkdownViewerAdapter::reportCommentSelection(const QString &p_generation,
   }
   if (!startValid || !endValid)
     p_start = p_end = -1;
-  emit commentSelectionReady(p_generation, p_start, p_end, reattachId);
+  emit commentSelectionReady(p_generation, p_start, p_end, p_reattachId);
 }
 
 void MarkdownViewerAdapter::activateComment(const QString &p_generation, const QString &p_id) {

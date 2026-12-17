@@ -59,6 +59,9 @@ public:
   // Creates the actions, buttons and menus on @p_toolBar. Call once.
   void install(QToolBar *p_toolBar, const IconProvider &p_icons = {});
 
+  // Markdown shares the Highlight button and palette, without the PDF geometry tools.
+  void installHighlight(QToolBar *p_toolBar, const IconProvider &p_icons);
+
   // Theme switch: re-supply BOTH, then rebuild the menu icons. Constructor-only
   // injection cannot express this — a stored border string outlives a theme
   // change and goes stale.

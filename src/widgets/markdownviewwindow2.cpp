@@ -868,11 +868,11 @@ void MarkdownViewWindow2::setupToolBar() {
             [this]() { handleTypeAction(TypeTable); });
   }
 
+  m_comments->addTool(toolBar);
   addRightCommonToolBarActions(toolBar);
 }
 
 void MarkdownViewWindow2::addAdditionalRightToolBarActions(QToolBar *p_toolBar) {
-  m_comments->addTool(p_toolBar);
   addAction(p_toolBar, ViewWindowToolBarHelper2::MindMap);
   // Keep Outline directly on the toolbar.
   {
@@ -4364,6 +4364,9 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
   default:
     Q_ASSERT(false);
     break;
+  }
+  if (modeChanged && !m_switchingMode) {
+    m_comments->refresh();
   }
 }
 

@@ -135,9 +135,9 @@ QAction *ViewWindowToolBarHelper2::addFormattingAction(QToolBar *p_tb, Action p_
     break;
 
   case Action::TypeMark:
-    act = p_tb->addAction(generateIcon(p_services, QStringLiteral("type_mark_editor.svg")),
+    act = p_tb->addAction(generateIcon(p_services, QStringLiteral("type_mark_format_editor.svg")),
                           QObject::tr("Mark"));
-    act->setProperty("iconName", QStringLiteral("type_mark_editor.svg"));
+    act->setProperty("iconName", QStringLiteral("type_mark_format_editor.svg"));
     addActionShortcut(act, editorConfig.getShortcut(Shortcut::TypeMark), p_shortcutWidget);
     break;
 

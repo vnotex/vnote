@@ -1,9 +1,12 @@
 #include "markdowncomments.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QTextDocument>
+#include <QTimer>
 #include <QToolBar>
 
 #include <vtextedit/vtextedit.h>
@@ -14,11 +17,13 @@
 #include <gui/services/themeservice.h>
 #include <gui/utils/commentcolorswatch.h>
 
+#include "buttonpopup.h"
 #include "commentprovider.h"
 #include "editors/markdowneditor.h"
 #include "editors/markdownviewer.h"
 #include "editors/markdownvieweradapter.h"
 #include "markdownviewwindow2.h"
+#include "pdfannotationtoolbar.h"
 #include "viewwindowtoolbarhelper2.h"
 
 using namespace vnotex;
@@ -71,15 +76,82 @@ QSharedPointer<CommentProvider> MarkdownComments::provider() const {
 }
 
 void MarkdownComments::addTool(QToolBar *p_toolbar) {
-  const auto icon = QStringLiteral("comment_dock.svg");
-  m_highlight =
-      p_toolbar->addAction(ViewWindowToolBarHelper2::generateIcon(m_window.getServices(), icon),
-                           tr("Highlight Selection"));
+  m_separator = p_toolbar->addSeparator();
+  m_separator->setVisible(false);
+  m_tools = new PdfAnnotationToolBar({}, {}, this);
+  m_tools->installHighlight(p_toolbar, [this](const QString &name) {
+    return ViewWindowToolBarHelper2::generateIcon(m_window.getServices(), name);
+  });
+  const auto tool = PdfToolOptions::highlightTool();
+  m_highlight = m_tools->toolAction(tool);
   m_highlight->setObjectName(QStringLiteral("markdownHighlightSelection"));
-  m_highlight->setProperty("iconName", icon);
-  m_highlight->setToolTip(tr("Highlight selected text and add an optional comment"));
+  m_highlight->setToolTip(m_highlight->text());
   m_highlight->setVisible(false);
-  connect(m_highlight, &QAction::triggered, this, [this]() { requestHighlight(); });
+  m_color = CommentColor::defaultToken();
+  m_tools->syncState({}, {{tool, PdfViewerConfig::ToolOptions{m_color}}});
+  auto *theme = m_window.getServices().get<ThemeService>();
+  const auto refreshSwatches = [this, theme]() {
+    m_tools->setSwatchResolver(
+        [theme](const QString &token) { return theme->commentHighlightColor(token); },
+        theme->paletteColor(QStringLiteral("base#normal#border")));
+  };
+  refreshSwatches();
+  connect(theme, &ThemeService::themeChanged, this, refreshSwatches);
+  connect(m_tools, &PdfAnnotationToolBar::colorPicked, this,
+          [this](const QString &, const QString &color) { m_color = color; });
+  connect(m_highlight, &QAction::visibleChanged, this,
+          [this]() { m_separator->setVisible(m_highlight->isVisible()); });
+  connect(m_highlight, &QAction::toggled, this, [this](bool armed) {
+    if (armed) {
+      qApp->installEventFilter(this);
+      if (m_window.m_editor) {
+        m_window.m_editor->getTextEdit()->viewport()->removeEventFilter(this);
+      }
+    } else {
+      qApp->removeEventFilter(this);
+      if (m_window.m_editor) {
+        m_window.m_editor->getTextEdit()->viewport()->installEventFilter(this);
+      }
+    }
+    syncReaderTool();
+  });
+  connect(m_tools, &PdfAnnotationToolBar::toolToggled, this, [this](const QString &, bool armed) {
+    if (!armed) {
+      return;
+    }
+    // An existing selection remains a one-shot operation. With no selection the
+    // checked tool captures subsequent drags, as it does in the PDF reader.
+    const bool reader =
+        m_window.m_viewer && !m_window.m_viewer->isHidden() && m_window.m_viewer->hasSelection();
+    const bool editor = !m_window.isReadMode() && m_window.m_editor &&
+                        m_window.m_editor->getTextEdit()->textCursor().hasSelection();
+    if (editor || reader) {
+      m_readerSelection = reader && (!editor || m_readerSelection);
+      m_highlight->setChecked(false);
+      requestHighlight();
+    }
+  });
+}
+
+void MarkdownComments::syncReaderTool() {
+  if (auto *adapter = m_window.adapter()) {
+    adapter->setCommentCaptureEnabled(m_highlight->isChecked() && readerCurrent());
+  }
+}
+
+void MarkdownComments::addSelectionAction(QMenu *p_menu, bool p_reader) {
+  if (!m_highlight->isVisible() || !m_highlight->isEnabled()) {
+    return;
+  }
+  auto *action = new QAction(m_highlight->icon(), m_highlight->text(), p_menu);
+  const auto generation = m_window.getBufferGeneration();
+  connect(action, &QAction::triggered, this, [this, p_reader, generation]() {
+    if (generation == m_window.getBufferGeneration()) {
+      m_readerSelection = p_reader;
+      requestHighlight();
+    }
+  });
+  p_menu->insertAction(p_menu->actions().value(0), action);
 }
 
 void MarkdownComments::bind(const QString &p_source) {
@@ -142,7 +214,10 @@ void MarkdownComments::updateEditable() {
     m_provider->setEditable(editable);
   }
   m_highlight->setVisible(m_session && supported());
-  m_highlight->setEnabled(editable);
+  if (!editable) {
+    m_highlight->setChecked(false);
+  }
+  m_tools->setAuthoringEnabled(editable);
 }
 
 void MarkdownComments::retarget(const NodeIdentifier &p_id) {
@@ -175,7 +250,7 @@ void MarkdownComments::unbind() {
   m_session.clear();
   provider->setEditable(false);
   m_provider.clear();
-  m_highlight->setVisible(false);
+  updateEditable();
   m_pendingScroll.clear();
   m_readerSelection = false;
 }
@@ -209,7 +284,9 @@ void MarkdownComments::syncSource(const QString &p_source, bool p_modified) {
 void MarkdownComments::connectEditor() {
   auto *editor = m_window.m_editor;
   auto *edit = editor->getTextEdit();
-  edit->viewport()->installEventFilter(this);
+  if (!m_highlight->isChecked()) {
+    edit->viewport()->installEventFilter(this);
+  }
   connect(editor->document(), &QTextDocument::undoCommandAdded, this,
           [this]() { m_newCommand = true; });
   connect(edit, &QTextEdit::selectionChanged, this, [this, edit]() {
@@ -217,12 +294,8 @@ void MarkdownComments::connectEditor() {
       m_readerSelection = false;
     }
   });
-  connect(editor, &MarkdownEditor::selectionMenuRequested, this, [this](QMenu *menu) {
-    if (m_highlight->isVisible() && m_highlight->isEnabled()) {
-      m_readerSelection = false;
-      menu->insertAction(menu->actions().value(0), m_highlight);
-    }
-  });
+  connect(editor, &MarkdownEditor::selectionMenuRequested, this,
+          [this](QMenu *menu) { addSelectionAction(menu, false); });
 }
 
 void MarkdownComments::sourceChanged(int p_position, int p_removed, int p_added) {
@@ -280,9 +353,8 @@ void MarkdownComments::connectReader() {
     }
   });
   connect(viewer, &MarkdownViewer::selectionMenuRequested, &m_window, [this](QMenu *menu) {
-    if (readerCurrent() && m_highlight->isEnabled()) {
-      m_readerSelection = true;
-      menu->insertAction(menu->actions().value(0), m_highlight);
+    if (readerCurrent()) {
+      addSelectionAction(menu, true);
     }
   });
   connect(adapter, &MarkdownViewerAdapter::commentSelectionReady, &m_window,
@@ -335,7 +407,7 @@ void MarkdownComments::addHighlight(int p_start, int p_end, const QString &p_rea
       return;
     }
   }
-  m_session->addMarkdownHighlight(p_start, p_end, CommentColor::defaultToken(), p_reattachId);
+  m_session->addMarkdownHighlight(p_start, p_end, m_color, p_reattachId);
 }
 
 void MarkdownComments::activate(const QString &p_id) {
@@ -360,10 +432,40 @@ void MarkdownComments::activate(const QString &p_id) {
 }
 
 bool MarkdownComments::eventFilter(QObject *p_object, QEvent *p_event) {
-  if (p_event->type() == QEvent::MouseButtonRelease && m_session &&
+  if (m_highlight->isChecked() &&
+      (p_event->type() == QEvent::ShortcutOverride || p_event->type() == QEvent::KeyPress) &&
+      static_cast<QKeyEvent *>(p_event)->key() == Qt::Key_Escape &&
+      !QApplication::activePopupWidget() && !ButtonPopup::activePopupWidget()) {
+    const auto *target = qobject_cast<QWidget *>(p_object);
+    if (target && (target == &m_window || m_window.isAncestorOf(target))) {
+      p_event->accept();
+      if (p_event->type() == QEvent::KeyPress) {
+        m_highlight->setChecked(false);
+      }
+      return true;
+    }
+  }
+  if (p_event->type() == QEvent::MouseButtonRelease && m_session && m_window.m_editor &&
+      p_object == m_window.m_editor->getTextEdit()->viewport() &&
       static_cast<QMouseEvent *>(p_event)->button() == Qt::LeftButton) {
     auto *edit = m_window.m_editor->getTextEdit();
-    if (!edit->textCursor().hasSelection()) {
+    if (m_highlight->isChecked()) {
+      // The viewport filter runs before QTextEdit finalizes or clears the selection.
+      const auto generation = m_window.getBufferGeneration();
+      QTimer::singleShot(0, this, [this, edit, generation]() {
+        if (generation != m_window.getBufferGeneration() || !m_highlight->isChecked() ||
+            !m_session || m_window.isReadMode() || !m_window.isEnabled()) {
+          return;
+        }
+        auto cursor = edit->textCursor();
+        if (cursor.hasSelection()) {
+          m_readerSelection = false;
+          requestHighlight();
+          cursor.clearSelection();
+          edit->setTextCursor(cursor);
+        }
+      });
+    } else if (!edit->textCursor().hasSelection()) {
       const auto point = static_cast<QMouseEvent *>(p_event)->position().toPoint();
       const int pos = edit->cursorForPosition(point).position() - m_bom;
       for (const auto &comment : m_session->getComments().m_comments) {
@@ -390,6 +492,10 @@ void MarkdownComments::refresh(const QString &p_scrollId) {
   }
   auto *editor = m_window.m_editor;
   const bool reader = readerCurrent();
+  // Returning to an unchanged reader reuses its DOM without another workFinished.
+  if (auto *adapter = m_window.adapter()) {
+    adapter->setCommentCaptureEnabled(reader && m_highlight->isChecked());
+  }
   const auto *theme = m_window.getServices().get<ThemeService>();
   QHash<QString, QList<QTextCursor>> cursors;
   QJsonArray ranges;

@@ -396,6 +396,7 @@ function bindMarkdownComments(p_adapter) {
 
     core.on('markdownContentWillChange', root => {
         observer.disconnect();
+        document.removeEventListener('mouseup', capture);
         root.removeEventListener('click', click, true);
         clear();
         map = null;
@@ -419,10 +420,7 @@ function bindMarkdownComments(p_adapter) {
             paint(scrollId);
         }
     });
-    p_adapter.commentSelectionRequested.connect((token, requestId) => {
-        if (generation !== token || !current(token)) {
-            return;
-        }
+    function selectedRange() {
         const selection = window.getSelection();
         let result = null;
         if (selection.rangeCount === 1 && !selection.isCollapsed) {
@@ -438,6 +436,35 @@ function bindMarkdownComments(p_adapter) {
                 result = map.selection(range);
             }
         }
+        return result;
+    }
+    function capture(event) {
+        if (event.button !== 0 || !current(generation)) {
+            return;
+        }
+        const result = selectedRange();
+        if (result) {
+            p_adapter.reportCommentGesture(generation, result[0], result[1]);
+            window.getSelection().removeAllRanges();
+        }
+    }
+    if (p_adapter.commentCaptureChanged) {
+        p_adapter.commentCaptureChanged.connect((token, enabled) => {
+            if (generation !== token) {
+                return;
+            }
+            if (enabled) {
+                document.addEventListener('mouseup', capture);
+            } else {
+                document.removeEventListener('mouseup', capture);
+            }
+        });
+    }
+    p_adapter.commentSelectionRequested.connect((token, requestId) => {
+        if (generation !== token || !current(token)) {
+            return;
+        }
+        const result = selectedRange();
         p_adapter.reportCommentSelection(token, requestId, result ? result[0] : -1, result ? result[1] : -1);
     });
 }

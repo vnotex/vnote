@@ -322,6 +322,7 @@ private slots:
   void init();
   void cleanup();
   void highlightInReaderAndEditor();
+  void highlightSplitButton();
   void highlightTracksSavedSource();
   void highlightDiscardAndReadOnly();
   void highlightRequiresFile();
@@ -674,6 +675,119 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
   QTRY_VERIFY(
       evaluate(reader->page(), QStringLiteral("[...CSS.highlights.values()].every(h => !h.size)"))
           .toBool());
+}
+
+void TestMarkdownViewWindowLazy::highlightSplitButton() {
+  const auto note =
+      openNote(QStringLiteral("highlight-tool.md"), QByteArrayLiteral("first second **third**\n"));
+  QVERIFY(note.isValid());
+  Window window(m_services, note, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *popup = window.findChild<TableInsertPopup *>();
+  auto *action = window.findChild<QAction *>(QStringLiteral("markdownHighlightSelection"));
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(popup && action && editor);
+  auto *bar = qobject_cast<QToolBar *>(popup->parentWidget());
+  QVERIFY(bar);
+  auto *button = qobject_cast<QToolButton *>(bar->widgetForAction(action));
+  QVERIFY(button && button->menu());
+  window.resize(qMax(window.width(), bar->sizeHint().width() + 100), window.height());
+  QTRY_VERIFY(button->isVisible());
+  QCOMPARE(button->popupMode(), QToolButton::MenuButtonPopup);
+  QCOMPARE(action->text(), QStringLiteral("Highlight"));
+  const auto actions = bar->actions();
+  const auto table = actions.indexOf(popup->menuAction());
+  QVERIFY(table >= 0 && table + 2 < actions.size());
+  QVERIFY(actions.at(table + 1)->isSeparator() && actions.at(table + 1)->isVisible());
+  QCOMPARE(actions.at(table + 2), action);
+  const auto highlight = action->icon().pixmap(24, 24).toImage();
+  QVERIFY(!highlight.isNull());
+  QImage mark;
+  for (const auto *item : actions) {
+    if (item->text().section(QLatin1Char('\t'), 0, 0) == QLatin1String("Mark")) {
+      mark = item->icon().pixmap(24, 24).toImage();
+    }
+  }
+  QVERIFY(!mark.isNull() && mark != highlight);
+  bool painted = false;
+  for (int y = 0; y < mark.height(); ++y) {
+    for (int x = 0; x < mark.width(); ++x) {
+      painted |= mark.pixelColor(x, y).alpha() != 0;
+    }
+  }
+  QVERIFY(painted);
+  auto *menu = button->menu();
+  QAction *blue = nullptr;
+  QStringList colors;
+  for (auto *item : menu->actions()) {
+    const auto token = item->data().toString();
+    QVERIFY(!item->icon().isNull());
+    QCOMPARE(item->isChecked(), token == CommentColor::defaultToken());
+    if (token == QLatin1String("blue")) {
+      blue = item;
+    }
+    colors.append(token);
+  }
+  QCOMPARE(colors, CommentColor::all());
+  QVERIFY(blue);
+  menu->popup(button->mapToGlobal(button->rect().bottomLeft()));
+  QTRY_VERIFY(menu->isVisible());
+  QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(blue).center());
+  QTRY_VERIFY(!menu->isVisible());
+  QVERIFY(blue->isChecked() && !action->isChecked());
+  m_theme->switchTheme(QStringLiteral("vscode-dark"));
+  QVERIFY(blue->isChecked());
+  auto *edit = editor->getTextEdit();
+  auto provider = window.getCommentProvider();
+  QVERIFY(provider && provider->getComments().m_comments.isEmpty());
+  button->click();
+  QVERIFY(action->isChecked());
+  for (const auto &word : {QStringLiteral("first"), QStringLiteral("second")}) {
+    const auto selection = edit->document()->find(word);
+    const int count = provider->getComments().m_comments.size();
+    QTextCursor point(edit->document());
+    point.setPosition(selection.selectionStart());
+    const auto start = edit->cursorRect(point).center();
+    point.setPosition(selection.selectionEnd());
+    const auto end = edit->cursorRect(point).center();
+    QTest::mousePress(edit->viewport(), Qt::LeftButton, Qt::NoModifier, start);
+    QTest::mouseMove(edit->viewport(), end);
+    QTest::mouseRelease(edit->viewport(), Qt::LeftButton, Qt::NoModifier, end);
+    QTRY_COMPARE(provider->getComments().m_comments.size(), count + 1);
+    const auto &comment = provider->getComments().m_comments.last();
+    QCOMPARE(MarkdownRangeAnchor::text(comment.m_anchor), word);
+    QCOMPARE(comment.m_color, QStringLiteral("blue"));
+    QVERIFY(action->isChecked());
+  }
+  QTest::keyClick(edit, Qt::Key_Escape);
+  QVERIFY(!action->isChecked());
+  window.setMode(ViewWindowMode::Read);
+  auto *reader = window.findChild<MarkdownViewer *>();
+  QVERIFY(reader && action->isVisible());
+  QTRY_VERIFY_WITH_TIMEOUT(reader->adapter()->isDocumentReady(), 10000);
+  const auto generation = reader->adapter()->documentGeneration();
+  window.setMode(ViewWindowMode::Edit);
+  QVERIFY(reader->isHidden());
+  button->click();
+  QVERIFY(action->isChecked());
+  window.setMode(ViewWindowMode::Read);
+  QCOMPARE(reader->adapter()->documentGeneration(), generation);
+  QVERIFY(action->isChecked());
+  QVERIFY(evaluate(reader->page(), QStringLiteral(R"JS((() => {
+    const node = document.querySelector('#vx-content strong');
+    const range = document.createRange(); range.selectNodeContents(node.firstChild);
+    const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    node.dispatchEvent(new MouseEvent('mouseup', {button:0, bubbles:true}));
+    return selection.isCollapsed;
+  })())JS"))
+              .toBool());
+  QTRY_COMPARE(provider->getComments().m_comments.size(), 3);
+  const auto &third = provider->getComments().m_comments.last();
+  QCOMPARE(MarkdownRangeAnchor::text(third.m_anchor), QStringLiteral("third"));
+  QCOMPARE(third.m_color, QStringLiteral("blue"));
+  button->click();
+  QVERIFY(!action->isChecked());
+  QVERIFY(!window.isModified());
 }
 
 void TestMarkdownViewWindowLazy::highlightTracksSavedSource() {

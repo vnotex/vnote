@@ -45,7 +45,7 @@ PdfAnnotationToolBar::PdfAnnotationToolBar(CommentColorSwatch::ColorResolver p_r
                                            QString p_borderCss, QObject *p_parent)
     : QObject(p_parent), m_resolve(std::move(p_resolve)), m_borderCss(std::move(p_borderCss)) {}
 
-void PdfAnnotationToolBar::install(QToolBar *p_toolBar, const IconProvider &p_icons) {
+void PdfAnnotationToolBar::installHighlight(QToolBar *p_toolBar, const IconProvider &p_icons) {
   Q_ASSERT(p_toolBar);
   Q_ASSERT(m_tools.isEmpty());
 
@@ -56,6 +56,10 @@ void PdfAnnotationToolBar::install(QToolBar *p_toolBar, const IconProvider &p_ic
 
   addTool(p_toolBar, PdfToolOptions::highlightTool(), QStringLiteral("type_mark_editor.svg"),
           tr("Highlight"), p_icons);
+}
+
+void PdfAnnotationToolBar::install(QToolBar *p_toolBar, const IconProvider &p_icons) {
+  installHighlight(p_toolBar, p_icons);
   // NOT edit_editor.svg: that pencil is the Edit/Read toggle sitting in this
   // same toolbar (viewwindowtoolbarhelper2.cpp), and two identical icons a few
   // pixels apart is worse than no icon.

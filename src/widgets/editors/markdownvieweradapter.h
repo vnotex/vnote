@@ -92,6 +92,7 @@ public:
   void setCommentRuns(const QString &p_generation, const QJsonArray &p_runs);
   void showCommentHighlights(const QJsonArray &p_ranges, const QString &p_scrollId = {});
   void requestCommentSelection(const QString &p_reattachId = {});
+  void setCommentCaptureEnabled(bool p_enabled);
 
   // Update <base href> on a warm viewer shell before HTML dispatch (ordered via pending actions).
   void setBaseUrl(const QString &p_baseUrl);
@@ -148,6 +149,7 @@ public slots:
   void reportCommentSelection(const QString &p_generation, const QString &p_requestId, int p_start,
                               int p_end);
   void activateComment(const QString &p_generation, const QString &p_id);
+  void reportCommentGesture(const QString &p_generation, int p_start, int p_end);
 
   void setWorkFinished(const QString &p_generation);
   void setWorkFailed(const QString &p_generation, const QString &p_error);
@@ -215,6 +217,7 @@ signals:
   void commentHighlightsUpdated(const QString &p_generation, const QJsonArray &p_ranges,
                                 const QString &p_scrollId);
   void commentSelectionRequested(const QString &p_generation, const QString &p_requestId);
+  void commentCaptureChanged(const QString &p_generation, bool p_enabled);
 
   // Current editor line number is updated.
   void editLineNumberUpdated(int p_lineNumber);
@@ -287,6 +290,9 @@ signals:
   void commentActivated(const QString &p_generation, const QString &p_id);
 
 private:
+  void deliverCommentSelection(const QString &p_generation, int p_start, int p_end,
+                               const QString &p_reattachId);
+
   struct TypstRequest {
     QString m_id;
     QString m_scope;
@@ -345,6 +351,7 @@ private:
   quint64 m_commentSequence = 0;
   QString m_commentRequest;
   QString m_commentReattachId;
+  bool m_commentCaptureEnabled = false;
 
   // Source line number of the top element node at web side.
   int m_topLineNumber = -1;
