@@ -395,6 +395,7 @@ class TestMarkdownViewerJs : public QObject {
 private slots:
   void testCrossCopy_localImages_data();
   void testCrossCopy_localImages();
+  void testCrossCopy_warmViewerImage();
   void testCrossCopy_svgImages_data();
   void testCrossCopy_svgImages();
   void testCrossCopy_katexImages_data();
@@ -609,6 +610,78 @@ return {sources, count: doc.querySelectorAll('img').length, alt: img.alt, title:
   QVERIFY(!result.value(QStringLiteral("srcset")).toBool());
   QCOMPARE(result.value(QStringLiteral("fragments")).toBool(),
            target == QStringLiteral("Evernote"));
+}
+
+void TestMarkdownViewerJs::testCrossCopy_warmViewerImage() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QDir root(dir.path());
+  QVERIFY(root.mkpath(QStringLiteral("vx_assets/id")));
+  QVERIFY(root.mkpath(QStringLiteral("notes/vx_assets/id")));
+  const auto relative = QStringLiteral("vx_assets/id/photo.jpg");
+  QImage image(3, 2, QImage::Format_RGB32);
+  image.fill(Qt::red);
+  QVERIFY(image.save(dir.filePath(relative))); // Decoy beside the viewer template.
+  image.fill(Qt::blue);
+  QFile jpeg(dir.filePath(QStringLiteral("notes/") + relative));
+  QVERIFY(image.save(jpeg.fileName()));
+  QVERIFY(jpeg.open(QIODevice::ReadOnly));
+
+  QJsonObject result;
+  runCrossCopyScript(QStringLiteral(R"JS(
+const templateUrl = document.baseURI;
+const base = document.head.appendChild(document.createElement('base'));
+const html = '<p>before</p><figure><img src="vx_assets/id/photo.jpg"></figure><p>after</p>';
+let result;
+const copy = new CrossCopy({setCrossCopyTargets() {}, setCrossCopyResult(id, stamp, html) {result = html;}});
+async function copyWithBase(target, href, selection = html) {
+    base.href = href;
+    await copy.crossCopy(1, 2, target, templateUrl, selection);
+    return new DOMParser().parseFromString(result, 'text/html');
+}
+const noteUrl = new URL('notes/note.md', templateUrl).href;
+const results = {};
+for (const target of ['WeChat Public Account Editor', 'Evernote', 'No Background',
+                      'OneNote', 'Microsoft Word', 'Raw HTML']) {
+    const inert = await copyWithBase(target, 'about:blank');
+    const note = await copyWithBase(target, noteUrl);
+    results[target] = {inert: inert.querySelector('img').getAttribute('src'),
+                       src: note.querySelector('figure img').getAttribute('src'),
+                       text: note.body.textContent};
+}
+const unchanged = ['https://example.invalid/a.png', 'http://example.invalid/b.png',
+                   '//example.invalid/c.png', 'blob:null/a%20b', 'data:image/png;base64,AA==',
+                   ' ', null, 'http://[', 'bad%zz.jpg'];
+const images = unchanged.map(src => src === null ? '<img>' : `<img src="${src}">`).join('');
+const local = '<img src="local%20\u56fe\u7247.PNG">';
+const encoded = await copyWithBase('OneNote', noteUrl, local);
+window.vxcore = {os: 'Windows'};
+const windows = await copyWithBase('Microsoft Word', noteUrl, images + local);
+const sources = Array.from(windows.images, img => img.getAttribute('src'));
+return {results, encoded: encoded.images[0].getAttribute('src'), windows: sources.pop(),
+        preserved: unchanged.every((src, i) => sources[i] === src)};
+)JS"),
+                     QUrl::fromLocalFile(dir.filePath(QStringLiteral("viewer.html"))), result);
+  const auto results = result.value(QStringLiteral("results")).toObject();
+  const auto embedded =
+      QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(jpeg.readAll().toBase64());
+  const auto fileUrl = QUrl::fromLocalFile(jpeg.fileName()).toString(QUrl::FullyEncoded);
+  const auto check = [&](const QString &p_target, const QString &p_expected) {
+    const auto copied = results.value(p_target).toObject();
+    QCOMPARE(copied.value(QStringLiteral("inert")).toString(), relative);
+    QCOMPARE(copied.value(QStringLiteral("src")).toString(), p_expected);
+    QCOMPARE(copied.value(QStringLiteral("text")).toString(), QStringLiteral("beforeafter"));
+  };
+  check(QStringLiteral("WeChat Public Account Editor"), embedded);
+  check(QStringLiteral("Evernote"), embedded);
+  check(QStringLiteral("No Background"), fileUrl);
+  check(QStringLiteral("OneNote"), fileUrl);
+  check(QStringLiteral("Microsoft Word"), fileUrl);
+  check(QStringLiteral("Raw HTML"), relative);
+  const auto local = QUrl::fromLocalFile(dir.filePath(QString::fromUtf8("notes/local 图片.PNG")));
+  QCOMPARE(result.value(QStringLiteral("encoded")).toString(), local.toString(QUrl::FullyEncoded));
+  QCOMPARE(result.value(QStringLiteral("windows")).toString(), local.toString(QUrl::EncodeSpaces));
+  QVERIFY(result.value(QStringLiteral("preserved")).toBool());
 }
 
 void TestMarkdownViewerJs::testCrossCopy_svgImages_data() {

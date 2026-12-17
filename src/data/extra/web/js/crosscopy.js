@@ -127,7 +127,9 @@ class CrossCopy {
 
         let info = {
             inst: this,
-            baseUrl: p_baseUrl
+            // A preloaded viewer keeps the template URL. Its live <base> points to
+            // the note, or to about:blank when relative resources are unavailable.
+            baseUrl: document.head.querySelector('base[href]') ? document.baseURI : p_baseUrl
         };
 
         let result = await this.executeRules(target.rules, info, p_html);
@@ -196,34 +198,20 @@ class CrossCopy {
     }
 
     static rule_fixRelativeImage(p_info, p_doc) {
-        let imgs = p_doc.getElementsByTagName('img');
-        for (let i = 0; i < imgs.length; ++i) {
-            let img = imgs[i];
-            let src = img.getAttribute('src');
-            let httpRegExp = new RegExp('^http[s]://');
-            if (httpRegExp.test(src)) {
-                continue;
-            }
-
-            let dataRegExp = new RegExp('^data:image/');
-            if (dataRegExp.test(src)) {
-                continue;
-            }
-
-            let fileRegExp = new RegExp('^file://');
-            if (!fileRegExp.test(src)) {
-                // img.src will automatically resolve the absolute url from relative one.
-                img.setAttribute('src', img.src);
-            }
-
-            // Check if we need to fix the encoding.
-            // Win needs only space-encoded.
-            if (window.vxcore.os === "Windows") {
-                let decodedUrl = decodeURI(img.src);
-                if (decodedUrl.length != img.src.length) {
-                    // May need other encoding.
-                    img.src = decodedUrl.replace(/ /g, '%20');
+        for (const img of p_doc.getElementsByTagName('img')) {
+            try {
+                // The detached clipboard document does not inherit the note's <base>.
+                const url = CrossCopy.localImageUrl(img.getAttribute('src'), p_info.baseUrl);
+                if (!url || url.protocol !== 'file:') {
+                    continue;
                 }
+                // Word and OneNote on Windows need Unicode paths with spaces encoded.
+                const href = window.vxcore?.os === 'Windows'
+                    ? decodeURI(url.href).replace(/ /g, '%20') : url.href;
+                img.setAttribute('src', href);
+            } catch (error) {
+                // An invalid URL or an inert base must not prevent copying the selection.
+                console.warn('failed to resolve cross-copy image', error);
             }
         }
     }
