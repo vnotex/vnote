@@ -112,6 +112,46 @@
         "interpolated" : "@markdown-syntax-styles:HTML",
         "error" : "@markdown-syntax-styles:HTML_ENTITY"
     },
+    "asciidoc-editor-styles" : {
+        "Text" : {
+            "font-family" : "YaHei Consolas Hybrid, PingFang SC, 冬青黑体, Microsoft YaHei, 微软雅黑, Microsoft YaHei UI, WenQuanYi Micro Hei, 文泉驿雅黑, Dengxian, 等线体, STXihei, 华文细黑, Liberation Sans, Droid Sans, NSimSun, 新宋体, SimSun, 宋体, Verdana, Helvetica, Tahoma, Arial, Geneva, Georgia, Times New Roman",
+            "font-size" : 12
+        }
+    },
+    "asciidoc-syntax-styles" : {
+        "h1" : "@markdown-syntax-styles:H1",
+        "h2" : "@markdown-syntax-styles:H2",
+        "h3" : "@markdown-syntax-styles:H3",
+        "h4" : "@markdown-syntax-styles:H4",
+        "h5" : "@markdown-syntax-styles:H5",
+        "h6" : "@markdown-syntax-styles:H6",
+        "strong" : "@markdown-syntax-styles:STRONG",
+        "emph" : "@markdown-syntax-styles:EMPH",
+        "mark" : "@markdown-syntax-styles:MARK",
+        "code" : "@markdown-syntax-styles:CODE",
+        "superscript" : "@markdown-syntax-styles:REFERENCE",
+        "subscript" : "@markdown-syntax-styles:REFERENCE",
+        "link" : "@markdown-syntax-styles:LINK",
+        "xref" : "@markdown-syntax-styles:LINK",
+        "anchor" : "@markdown-syntax-styles:REFERENCE",
+        "attribute" : "@markdown-syntax-styles:REFERENCE",
+        "image" : "@markdown-syntax-styles:IMAGE",
+        "stem" : "@markdown-syntax-styles:INLINEEQUATION",
+        "listmarker" : "@markdown-syntax-styles:LIST_BULLET",
+        "listnumber" : "@markdown-syntax-styles:LIST_ENUMERATOR",
+        "comment" : "@markdown-syntax-styles:COMMENT",
+        "blocktitle" : "@markdown-syntax-styles:NOTE",
+        "blockattribute" : "@markdown-syntax-styles:FRONTMATTER",
+        "delimiter" : "@markdown-syntax-styles:HTML_ENTITY",
+        "source" : "@markdown-syntax-styles:FENCEDCODEBLOCK",
+        "literal" : "@markdown-syntax-styles:VERBATIM",
+        "passthrough" : "@markdown-syntax-styles:HTMLBLOCK",
+        "formula" : "@markdown-syntax-styles:DISPLAYFORMULA",
+        "quote" : "@markdown-syntax-styles:BLOCKQUOTE",
+        "admonition" : "@markdown-syntax-styles:NOTE",
+        "table" : "@markdown-syntax-styles:TABLE",
+        "break" : "@markdown-syntax-styles:HRULE"
+    },
     "markdown-syntax-styles" : {
         "H1" : {
             "text-color" : "#E67E80",

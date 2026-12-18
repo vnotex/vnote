@@ -1172,6 +1172,8 @@ void TestAsciiDocViewWindow::dropAttachment() {
   QApplication::sendEvent(edit->viewport(), &drop);
   QVERIFY(drop.isAccepted());
   QTRY_VERIFY(window.findChild<SelectDialog *>());
+  // The heading may be styled while the picker is open. That isn't a source edit.
+  QTRY_VERIFY(editor->currentDocument());
   auto *choices = window.findChild<SelectDialog *>()->findChild<QListWidget *>();
   QVERIFY(choices);
   const auto attach =

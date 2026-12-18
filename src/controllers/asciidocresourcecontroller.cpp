@@ -260,7 +260,8 @@ bool linkAllowed(const QUrl &p_url) {
 struct Target {
   QPointer<vte::VAsciiDocEditor> editor;
   QPointer<QTextDocument> document;
-  int revision;
+  // QTextDocument::revision() also advances when the native parse rehighlights a block.
+  quint64 sourceGeneration;
   int position;
   int anchor;
   bool inWidget;
@@ -268,14 +269,14 @@ struct Target {
 
   Target(vte::VAsciiDocEditor *p_editor, quint64 p_serial)
       : editor(p_editor), document(p_editor->document()),
-        revision(p_editor->document()->revision()),
+        sourceGeneration(p_editor->sourceGeneration()),
         position(p_editor->getTextEdit()->textCursor().position()),
         anchor(p_editor->getTextEdit()->textCursor().anchor()),
         inWidget(p_editor->getTextEdit()->isViewportWidgetFocused()), serial(p_serial) {}
 
   bool current() const {
     if (!editor || !document || editor->document() != document || editor->isReadOnly() ||
-        !editor->isEnabled() || document->revision() != revision) {
+        !editor->isEnabled() || editor->sourceGeneration() != sourceGeneration) {
       return false;
     }
     const auto cursor = editor->getTextEdit()->textCursor();
