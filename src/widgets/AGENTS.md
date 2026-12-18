@@ -15,6 +15,13 @@ its native CSS and effective heading IDs; a null fragment fails, an empty fragme
 Use the native LF / UTF-16 source ranges. Never pass AsciiDoc through Markdown conversion,
 heading numbering, task-list rewriting, image cleanup or automatic link repair.
 
+The source context menu extends native editing and spelling. With no selection, Read uses the
+toolbar's save policy; link, heading and image actions use the current native source ranges.
+Use effective heading IDs, the context-menu open policy, and `AsciiDocResourceController` for
+image pixels. Copy In-Place Preview uses the displayed raster, not a new fetch. Resize only
+unambiguous pixel fields in the macro; never convert to HTML. Paste as Plain Text bypasses
+resource import. Markdown conversion, protected image import and comment actions do not apply.
+
 The shared `RenderedDocumentViewer` is the HTML presentation boundary. AsciiDoc always uses
 its restricted, per-binding shell and inert DOM policy, independent of Markdown preferences.
 The ordinary Markdown pool, a file base URL and the protected-note lease are not substitutes.

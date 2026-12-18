@@ -6,6 +6,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -15,6 +16,7 @@
 #include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
@@ -47,6 +49,7 @@
 
 #include <controllers/asciidocrendercontroller.h>
 #include <controllers/asciidocresourcecontroller.h>
+#include <controllers/asciidocviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
 #include <core/hooknames.h>
@@ -72,6 +75,7 @@
 #include <vxcore/vxcore.h>
 #include <widgets/asciidocviewwindow.h>
 #include <widgets/dialogs/imageinsertdialog.h>
+#include <widgets/dialogs/imagesizedialog.h>
 #include <widgets/dialogs/selectdialog.h>
 #include <widgets/editors/asciidocpreviewhelper.h>
 #include <widgets/editors/markdownviewer.h>
@@ -79,6 +83,7 @@
 #include <widgets/editors/rendereddocumentadapter.h>
 #include <widgets/editors/rendereddocumentviewer.h>
 #include <widgets/editreaddiscardaction.h>
+#include <widgets/imageviewer.h>
 #include <widgets/outlineprovider.h>
 
 using namespace vnotex;
@@ -238,6 +243,42 @@ QTextCursor appleCell(vte::VTextEdit *p_sheet) {
   cursor.setPosition(cell.lastPosition(), QTextCursor::KeepAnchor);
   return cursor;
 }
+
+QStringList useEditorMenu(vte::VTextEdit *p_edit, const QPoint &p_point,
+                          const QString &p_choose = {}, bool p_keyboard = false) {
+  QStringList items;
+  QTimer driver;
+  QObject::connect(&driver, &QTimer::timeout, &driver, [&] {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu) {
+      return;
+    }
+    driver.stop();
+    QAction *choice = nullptr;
+    for (auto *action : menu->actions()) {
+      if (!action->isEnabled() || action->isSeparator()) {
+        continue;
+      }
+      const auto name = action->text().section(u'\t', 0, 0).remove(u'&');
+      items.append(name);
+      if (name == p_choose) {
+        choice = action;
+      }
+    }
+    if (choice) {
+      QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                        menu->actionGeometry(choice).center());
+    } else {
+      menu->close();
+    }
+  });
+  driver.start(10);
+  auto *viewport = p_edit->viewport();
+  QContextMenuEvent event(p_keyboard ? QContextMenuEvent::Keyboard : QContextMenuEvent::Mouse,
+                          p_keyboard ? QPoint(-1, -1) : p_point, viewport->mapToGlobal(p_point));
+  QApplication::sendEvent(viewport, &event);
+  return items;
+}
 } // namespace
 
 class TestAsciiDocViewWindow : public QObject {
@@ -253,6 +294,9 @@ private slots:
   void reinterpretSourceEncoding();
   void splitPreviewAndExplicitActions();
   void formattingAndFind();
+  void sourceMenu();
+  void imageMenu();
+  void imageSizeEdits();
   void themeReusesNativeTree();
   void staleRenderAndRetiredWindow();
   void pendingTable_data();
@@ -682,6 +726,148 @@ void TestAsciiDocViewWindow::formattingAndFind() {
   edit->undo();
   QCOMPARE(editor->getText().count(QStringLiteral("Find me.")), 2);
   QVERIFY(window.isModified() && !window.reader());
+}
+
+void TestAsciiDocViewWindow::sourceMenu() {
+  const QByteArray source("= Guide\n\n[[jump]]\n== Section\n\nSee <<jump,Jump>>.\n\n"
+                          "link:https://example.org/page?q=1#test[Docs]\n");
+  const auto buffer = openNote(source);
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  expose(window);
+  auto *editor = window.editor();
+  auto *edit = editor->getTextEdit();
+  QTRY_VERIFY(editor->currentDocument());
+  const auto point = [edit](const QString &p_text) {
+    auto cursor = edit->document()->find(p_text, 0, QTextDocument::FindCaseSensitively);
+    cursor.setPosition(cursor.selectionStart() + 1);
+    return edit->cursorRect(cursor).center();
+  };
+  auto *clipboard = QApplication::clipboard();
+  const auto docs = point(QStringLiteral("Docs"));
+  const auto copy = QStringLiteral("Copy Link");
+  const auto open = QStringLiteral("Open Link");
+  const auto menu = useEditorMenu(edit, docs, copy);
+  QCOMPARE(menu.value(0), QStringLiteral("Read"));
+  QVERIFY(menu.contains(open) && menu.contains(QStringLiteral("Insert Snippet")));
+  QCOMPARE(clipboard->text(), QStringLiteral("https://example.org/page?q=1#test"));
+  const auto xref = point(QStringLiteral("Jump"));
+  useEditorMenu(edit, xref, copy);
+  QCOMPARE(clipboard->text(), QStringLiteral("#jump"));
+  useEditorMenu(edit, xref, open);
+  QTRY_COMPARE(edit->textCursor().blockNumber(), 3);
+  useEditorMenu(edit, docs, copy, true);
+  const QUrl heading(clipboard->text());
+  QCOMPARE(heading.toLocalFile(), buffer.resolvedPath());
+  QCOMPARE(heading.fragment(), QStringLiteral("jump"));
+  QVERIFY(!window.reader());
+
+  auto *data = new QMimeData;
+  data->setUrls({QUrl(QStringLiteral("https://example.org/other"))});
+  const auto text = QStringLiteral("https://example.org/literal");
+  data->setText(text);
+  clipboard->setMimeData(data);
+  edit->setTextCursor(edit->document()->find(QStringLiteral("Docs")));
+  const auto selection = useEditorMenu(edit, docs, QStringLiteral("Paste as Plain Text"));
+  QVERIFY(!selection.contains(copy) && !selection.contains(open));
+  QVERIFY(!selection.contains(QStringLiteral("Read")));
+  QVERIFY(!window.findChild<SelectDialog *>());
+  const auto changed = QByteArray(source).replace("Docs", text.toUtf8());
+  QCOMPARE(editor->getText().toUtf8(), changed);
+  useEditorMenu(edit, docs, QStringLiteral("Read"));
+  QTRY_COMPARE(window.getMode(), ViewWindowMode::Read);
+  QTRY_COMPARE(readBytes(buffer.resolvedPath()), changed);
+}
+
+void TestAsciiDocViewWindow::imageMenu() {
+  const QByteArray source("= Guide\n:imagesdir: pics\n\nimage::dot.png[Dot,12,8,role=left]\n\n"
+                          "See image:dot.png[Inline,width=50%].\n");
+  const auto buffer = openNote(source);
+  QVERIFY(buffer.isValid());
+  QVERIFY(QDir().mkpath(path(QStringLiteral("pics"))));
+  const auto file = path(QStringLiteral("pics/dot.png"));
+  QImage image(32, 16, QImage::Format_RGB32);
+  image.fill(Qt::red);
+  QVERIFY(image.save(file));
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  expose(window);
+  auto *editor = window.editor();
+  auto *edit = editor->getTextEdit();
+  auto *clipboard = QApplication::clipboard();
+  QTRY_VERIFY(editor->currentDocument());
+  const auto name = QStringLiteral("asciidocImagePreview");
+  QTRY_VERIFY(editor->findChild<QLabel *>(name) && editor->findChild<QLabel *>(name)->isVisible());
+  const auto preview = editor->findChild<QLabel *>(name)->geometry().center();
+  clipboard->setText(QStringLiteral("not an image"));
+  useEditorMenu(edit, preview, QStringLiteral("Copy In-Place Preview"));
+  QCOMPARE(clipboard->image().size(), image.size());
+  window.setInplacePreviewEnabled(false);
+  const auto point = [edit](const QString &p_text) {
+    return edit->cursorRect(edit->document()->find(p_text, 0, QTextDocument::FindCaseSensitively))
+        .center();
+  };
+  const auto address = QStringLiteral("Copy Image Address");
+  const auto resize = QStringLiteral("Resize Image");
+  const auto inlineMenu = useEditorMenu(edit, point(QStringLiteral("Inline")), address);
+  QVERIFY(!inlineMenu.contains(resize));
+  QCOMPARE(QUrl(clipboard->text()).toLocalFile(), file);
+  const auto block = point(QStringLiteral("Dot"));
+  useEditorMenu(edit, block, QStringLiteral("Copy Image"));
+  QTRY_COMPARE(clipboard->image().size(), image.size());
+  QCOMPARE(clipboard->image().pixelColor(0, 0), image.pixelColor(0, 0));
+  useEditorMenu(edit, block, QStringLiteral("View Image"));
+  QTRY_VERIFY(editor->findChild<ImageViewer *>());
+  QPointer<ImageViewer> overlay = editor->findChild<ImageViewer *>();
+  QVERIFY(overlay->isVisible());
+  QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!overlay);
+  QCOMPARE(editor->getText().toUtf8(), source);
+  useEditorMenu(edit, block, resize);
+  QPointer<ImageSizeDialog> dialog = window.findChild<ImageSizeDialog *>();
+  QVERIFY(dialog && dialog->isVisible());
+  QCOMPARE(dialog->getImageWidth(), 12);
+  QCOMPARE(dialog->getImageHeight(), 8);
+  dialog->findChild<QLineEdit *>(QStringLiteral("imageSizeWidthEdit"))
+      ->setText(QStringLiteral("42"));
+  dialog->accept();
+  QCOMPARE(editor->getText().toUtf8(),
+           QByteArray(source).replace("12,8,role=left", "role=left,width=42,height=8"));
+  edit->undo();
+  QCOMPARE(editor->getText().toUtf8(), source);
+  QTRY_VERIFY(!dialog && editor->currentDocument());
+  useEditorMenu(edit, block, resize);
+  dialog = window.findChild<ImageSizeDialog *>();
+  QVERIFY(dialog);
+  dialog->findChild<QLineEdit *>(QStringLiteral("imageSizeHeightEdit"))->clear();
+  window.append(QStringLiteral("Changed\n"));
+  QTRY_VERIFY(!dialog);
+  QCOMPARE(editor->getText().toUtf8(), source + "Changed\n");
+  QTRY_VERIFY(editor->currentDocument());
+  editor->setReadOnly(true);
+  const auto readOnly = useEditorMenu(edit, block);
+  QVERIFY(readOnly.contains(address) && !readOnly.contains(resize));
+  QVERIFY(!readOnly.contains(QStringLiteral("Insert Snippet")));
+}
+
+void TestAsciiDocViewWindow::imageSizeEdits() {
+  const auto resized = [](QString p_macro, int p_width, int p_height) {
+    const auto edit = AsciiDocViewWindowController::imageSizeEdit(p_macro, 0, int(p_macro.size()));
+    if (!edit) {
+      return QString();
+    }
+    return p_macro.replace(edit->start, edit->end - edit->start,
+                           edit->attributes(p_width, p_height));
+  };
+  QCOMPARE(resized(QStringLiteral("image:dot.png[]"), 25, 0),
+           QStringLiteral("image:dot.png[width=25]"));
+  QCOMPARE(resized(QStringLiteral("image:dot.png[Alt,width=20,height=30,role=left]"), 0, 0),
+           QStringLiteral("image:dot.png[Alt,role=left]"));
+  QVERIFY(resized(QStringLiteral("image::dot.png[Alt,20,width=10]"), 30, 0).isNull());
+  QVERIFY(resized(QStringLiteral("image:dot.png[Alt,width={width}]"), 30, 0).isNull());
+  QVERIFY(resized(QStringLiteral("image:dot.png[Alt,50%]"), 30, 0).isNull());
+  const auto captioned = QStringLiteral("[width=100]\n.Caption\nimage::dot.png[Alt]");
+  QVERIFY(!AsciiDocViewWindowController::imageSizeEdit(
+      captioned, int(captioned.indexOf(QStringLiteral("image::"))), int(captioned.size())));
 }
 
 void TestAsciiDocViewWindow::themeReusesNativeTree() {

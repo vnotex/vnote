@@ -7,6 +7,8 @@
 #include <vtextedit/asciidocdocument.h>
 #include <vtextedit/global.h>
 
+#include <optional>
+
 class QWidget;
 
 namespace vnotex {
@@ -25,6 +27,18 @@ public:
   vte::AsciiDocHtmlOptions renderOptions() const;
   void openLink(const Buffer2 &p_buffer, const QString &p_link, const FileOpenSettings &p_settings,
                 QWidget *p_window);
+
+  struct ImageSizeEdit {
+    int start = 0;
+    int end = 0;
+    int width = 0;
+    int height = 0;
+    QStringList otherFields;
+
+    QString attributes(int p_width, int p_height) const;
+  };
+  // Only for an image macro range supplied by the current native document.
+  static std::optional<ImageSizeEdit> imageSizeEdit(QStringView p_source, int p_start, int p_end);
 
 signals:
   void message(const QString &p_message);

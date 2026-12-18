@@ -5,6 +5,7 @@
 
 #include <vtextedit/asciidocdocument.h>
 
+class QContextMenuEvent;
 class QPrinter;
 class QSplitter;
 
@@ -19,6 +20,7 @@ class AsciiDocRenderController;
 class AsciiDocResourceController;
 class AsciiDocViewWindowController;
 class EditorStatusBarBinder;
+class ImageViewer;
 class RenderedDocumentViewer;
 
 class AsciiDocViewWindow : public ViewWindow2 {
@@ -98,6 +100,10 @@ private:
   void clearBufferResources();
   void bindPreviewResources();
   void ensureEditor();
+  void extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_event);
+  void pastePlainText();
+  void showImage(const QImage &p_image);
+  void closeImage();
   bool ensureViewer();
   void retireViewer();
   void refreshLayout();
@@ -131,6 +137,9 @@ private:
   vte::VAsciiDocEditor *m_editor = nullptr;
   RenderedDocumentViewer *m_viewer = nullptr;
   EditorStatusBarBinder *m_statusBinder = nullptr;
+  QPointer<ImageViewer> m_imageViewer;
+  QPointer<QDialog> m_resizeDialog;
+  QAction *m_editRead = nullptr;
   QAction *m_undo = nullptr;
   QAction *m_redo = nullptr;
   QAction *m_live = nullptr;

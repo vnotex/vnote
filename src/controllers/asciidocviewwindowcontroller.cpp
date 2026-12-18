@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
+#include <QStringTokenizer>
 #include <QUrl>
 #include <QWidget>
 
@@ -100,6 +101,95 @@ vte::AsciiDocHtmlOptions AsciiDocViewWindowController::renderOptions() const {
       themes->getEditorHighlightTheme(), qGray(themes->getBaseBackground().rgb()) < 128);
   options.m_diagramLanguages = AsciiDocRenderController::diagramLanguages();
   return options;
+}
+
+QString AsciiDocViewWindowController::ImageSizeEdit::attributes(int p_width, int p_height) const {
+  auto fields = otherFields;
+  if (p_width > 0) {
+    fields.append(QStringLiteral("width=%1").arg(p_width));
+  }
+  if (p_height > 0) {
+    fields.append(QStringLiteral("height=%1").arg(p_height));
+  }
+  return fields.join(u',');
+}
+
+std::optional<AsciiDocViewWindowController::ImageSizeEdit>
+AsciiDocViewWindowController::imageSizeEdit(QStringView p_source, int p_start, int p_end) {
+  const auto macro = p_source.sliced(p_start, p_end - p_start).trimmed();
+  const auto bracket = macro.indexOf(u'[');
+  if (!macro.startsWith(u"image:") || bracket < 0 || !macro.endsWith(u']') ||
+      macro.contains(u'\n')) {
+    return {};
+  }
+  // A preceding block attribute list can override the macro's dimensions.
+  if (macro.startsWith(u"image::")) {
+    auto before = p_source.first(p_start);
+    while (!before.isEmpty()) {
+      before.chop(1); // LF before the macro or its caption.
+      const auto line = before.lastIndexOf(u'\n') + 1;
+      const auto previous = before.sliced(line).trimmed();
+      if (previous.startsWith(u'[') && previous.endsWith(u']')) {
+        return {};
+      }
+      if (!previous.startsWith(u'.')) {
+        break;
+      }
+      before.truncate(line);
+    }
+  }
+  const auto attrs = macro.sliced(bracket + 1).chopped(1);
+  // Don't split quoted, escaped or nested values, or flatten attribute references.
+  for (const auto ch : attrs) {
+    if (QStringView(u"\"'\\[]{}").contains(ch)) {
+      return {};
+    }
+  }
+  ImageSizeEdit edit;
+  edit.start = int(attrs.data() - p_source.data());
+  edit.end = edit.start + int(attrs.size());
+  int index = 0;
+  bool named = false;
+  for (const auto raw : attrs.tokenize(u',')) {
+    const auto field = raw.trimmed();
+    const auto eq = field.indexOf(u'=');
+    int *dimension = nullptr;
+    if (eq >= 0) {
+      named = true;
+      const auto key = field.first(eq);
+      if (key.isEmpty() || key.trimmed() != key || key.front().isDigit()) {
+        return {};
+      }
+      if (key == u"width" || key == u"height") {
+        dimension = key == u"width" ? &edit.width : &edit.height;
+      }
+    } else if (index > 0) {
+      // Inline and block parsers count empty/mixed positional fields differently.
+      if (named || index > 2 || edit.otherFields.isEmpty()) {
+        return {};
+      }
+      dimension = index == 1 ? &edit.width : &edit.height;
+    }
+    if (dimension) {
+      const auto value = field.sliced(eq + 1);
+      if (*dimension || value.isEmpty() || value.size() > 6) {
+        return {};
+      }
+      for (const auto ch : value) {
+        if (ch < u'0' || ch > u'9') {
+          return {};
+        }
+        *dimension = *dimension * 10 + ch.digitValue();
+      }
+      if (!*dimension) {
+        return {};
+      }
+    } else if (!field.isEmpty()) {
+      edit.otherFields.append(raw.toString());
+    }
+    ++index;
+  }
+  return edit;
 }
 
 void AsciiDocViewWindowController::openLink(const Buffer2 &p_buffer, const QString &p_link,

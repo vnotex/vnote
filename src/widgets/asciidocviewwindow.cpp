@@ -2,16 +2,20 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QDropEvent>
 #include <QFormLayout>
 #include <QInputDialog>
+#include <QLabel>
 #include <QMenu>
 #include <QMimeData>
+#include <QPainter>
 #include <QPrinter>
 #include <QScopedValueRollback>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QShowEvent>
 #include <QSpinBox>
 #include <QSplitter>
@@ -37,15 +41,18 @@
 #include <gui/services/webviewjobs.h>
 #include <gui/utils/printutils.h>
 #include <gui/utils/widgetutils.h>
+#include <utils/clipboardutils.h>
 #include <vtextedit/vasciidoceditor.h>
 #include <vtextedit/vtextedit.h>
 
+#include "dialogs/imagesizedialog.h"
 #include "dialogs/linkinsertdialog.h"
 #include "editors/asciidocpreviewhelper.h"
 #include "editors/editorstatusbarbinder.h"
 #include "editors/rendereddocumentadapter.h"
 #include "editors/rendereddocumentviewer.h"
 #include "encodingbutton.h"
+#include "imageviewer.h"
 #include "outlinepopup.h"
 #include "propertydefs.h"
 #include "tableinsertpopup.h"
@@ -64,6 +71,94 @@ bool isResourceMime(const QMimeData *p_data) {
     }
   }
   return false;
+}
+
+// Native preview labels deliberately pass mouse events through to the viewport.
+QLabel *previewAt(QWidget *p_viewport, const QPoint &p_pos) {
+  for (auto *child : p_viewport->children()) {
+    auto *label = qobject_cast<QLabel *>(child);
+    if (!label || !label->isVisible() || !label->geometry().contains(p_pos)) {
+      continue;
+    }
+    const auto name = label->objectName();
+    if ((name == QLatin1String("asciidocImagePreview") ||
+         name == QLatin1String("asciidocStemPreview") ||
+         name == QLatin1String("asciidocDiagramPreview")) &&
+        !label->pixmap().isNull()) {
+      return label;
+    }
+  }
+  return nullptr;
+}
+
+void copyPreview(const QLabel *p_label) {
+  const auto pixmap = p_label->pixmap();
+  QImage image(pixmap.size(), QImage::Format_ARGB32);
+  image.fill(p_label->autoFillBackground()
+                 ? p_label->palette().color(QPalette::Window)
+                 : p_label->parentWidget()->palette().color(QPalette::Base));
+  QPainter painter(&image);
+  painter.drawPixmap(image.rect(), pixmap);
+  painter.end();
+  ClipboardUtils::setImageToClipboard(QApplication::clipboard(), image);
+}
+
+vte::adoc::InlineSpan referenceAt(const vte::AsciiDocDocument &p_doc, int p_pos,
+                                  const QString &p_previewTarget) {
+  using Kind = vte::adoc::InlineKind;
+  vte::adoc::InlineSpan result;
+  const auto matches = [&](Kind p_kind, int p_start, int p_end, const QString &p_target) {
+    if (p_target.isEmpty()) {
+      return false;
+    }
+    if (p_previewTarget.isEmpty()) {
+      return p_start <= p_pos && p_pos < p_end;
+    }
+    // A preview takes up extra layout space. Nearest text is not necessarily its source.
+    return p_kind == Kind::Image && p_target == p_previewTarget;
+  };
+  const auto remember = [&](Kind p_kind, int p_start, int p_end, const QString &p_target) {
+    if (!result.m_target.isEmpty()) {
+      // Repeated preview destination: the pixels are known but a resize would be ambiguous.
+      result.m_start = -1;
+      return true;
+    }
+    result.m_kind = p_kind;
+    result.m_start = p_start;
+    result.m_end = p_end;
+    result.m_target = p_target;
+    return p_previewTarget.isEmpty();
+  };
+  for (const auto &span : p_doc.inlines()) {
+    if (p_previewTarget.isEmpty() && span.m_start > p_pos) {
+      break;
+    }
+    if ((span.m_kind == Kind::Link || span.m_kind == Kind::Xref || span.m_kind == Kind::Attribute ||
+         span.m_kind == Kind::Image) &&
+        matches(span.m_kind, span.m_start, span.m_end, span.m_target) &&
+        remember(span.m_kind, span.m_start, span.m_end, span.m_target)) {
+      return result;
+    }
+  }
+  for (const auto &block : p_doc.blocks()) {
+    if (block.m_kind == vte::adoc::BlockKind::Image &&
+        matches(Kind::Image, block.m_start, block.m_end, block.m_target) &&
+        remember(Kind::Image, block.m_start, block.m_end, block.m_target)) {
+      break;
+    }
+  }
+  return result;
+}
+
+void copyDestination(const Buffer2 &p_buffer, const QString &p_target) {
+  QUrl url(p_target);
+  if (url.isRelative() && url.authority().isEmpty() && !p_target.startsWith(u'#')) {
+    const auto base = p_buffer.getResourceBasePath();
+    if (!base.isEmpty()) {
+      url = QUrl::fromLocalFile(base + u'/').resolved(url);
+    }
+  }
+  ClipboardUtils::setLinkToClipboard(url.toString(QUrl::FullyEncoded));
 }
 } // namespace
 
@@ -176,6 +271,7 @@ void AsciiDocViewWindow::clearBufferResources() {
   m_sourceAvailable = false;
   m_mode = ViewWindowMode::Invalid;
   ++m_sourceEpoch;
+  closeImage();
   m_pendingLine = m_persistentLine = -1;
   m_pendingAnchor.clear();
   m_pendingFind = {};
@@ -215,6 +311,7 @@ void AsciiDocViewWindow::handleNodeRetargeted(const NodeIdentifier &) {
     return;
   }
   ++m_sourceEpoch;
+  closeImage();
   m_resources->invalidate();
   m_preview->invalidate();
   retireViewer();
@@ -229,6 +326,7 @@ void AsciiDocViewWindow::handleNodeRetargeted(const NodeIdentifier &) {
 
 void AsciiDocViewWindow::syncEditorFromBuffer() {
   ++m_sourceEpoch;
+  closeImage();
   m_pendingAnchor.clear();
   m_pendingLine = m_persistentLine = -1;
   m_pendingFind = {};
@@ -306,7 +404,7 @@ void AsciiDocViewWindow::setModified(bool p_modified) {
 
 bool AsciiDocViewWindow::writable() const {
   return m_mode == ViewWindowMode::Edit && m_sourceAvailable && m_editor && isEnabled() &&
-         !m_editor->isReadOnly() && !getBuffer().isReadOnly();
+         !m_imageViewer && !m_editor->isReadOnly() && !getBuffer().isReadOnly();
 }
 
 QSharedPointer<vte::AsciiDocEditorConfig> AsciiDocViewWindow::editorConfig() const {
@@ -341,6 +439,12 @@ void AsciiDocViewWindow::ensureEditor() {
   }
   m_editor->enableInternalContextMenu();
   auto *edit = m_editor->getTextEdit();
+  m_editor->installEventFilter(this);
+  if (auto *shortcut = WidgetUtils::createShortcut(settings.getShortcut(EditorConfig::AltPaste),
+                                                   edit, Qt::WidgetShortcut)) {
+    connect(shortcut, &QShortcut::activated, this, &AsciiDocViewWindow::pastePlainText);
+  }
+  edit->installEventFilter(this);
   m_statusBinder->attach(m_editor, statusBar());
   TextViewWindowHelper::connectUndoRedoActions(this, edit, m_undo, m_redo);
   connect(m_editor, &vte::VTextEditor::focusIn, this, [this]() { emit focused(this); });
@@ -351,6 +455,7 @@ void AsciiDocViewWindow::ensureEditor() {
       return;
     }
     ++m_sourceEpoch;
+    closeImage();
     m_document.clear();
     m_headingIds.clear();
     m_pendingAnchor.clear();
@@ -406,35 +511,219 @@ void AsciiDocViewWindow::ensureEditor() {
             }
           });
   connect(edit, &vte::VTextEdit::contextMenuEventRequested, this,
-          [this, edit](QContextMenuEvent *p_event, bool *, QScopedPointer<QMenu> *p_menu) {
-            if (!*p_menu) {
-              return;
-            }
-            auto *menu = p_menu->data();
-            if (writable()) {
-              menu->addSeparator();
-              menu->addAction(tr("Insert Snippet"), this, [this]() { applySnippet(); });
-            }
-            const auto doc = m_editor->currentDocument();
-            if (!doc) {
-              return;
-            }
-            const auto pos = edit->cursorForPosition(p_event->pos()).position();
-            using Kind = vte::adoc::InlineKind;
-            for (const auto &span : doc->inlines()) {
-              if (pos >= span.m_start && pos < span.m_end &&
-                  (span.m_kind == Kind::Link || span.m_kind == Kind::Xref ||
-                   span.m_kind == Kind::Image || span.m_kind == Kind::Attribute)) {
-                menu->addAction(tr("Open Link"), m_editor, [this, pos, doc]() {
-                  if (m_editor->currentDocument() == doc) {
-                    m_editor->activateReferenceAt(pos);
-                  }
-                });
-                break;
-              }
+          [this](QContextMenuEvent *p_event, bool *, QScopedPointer<QMenu> *p_menu) {
+            if (*p_menu && m_sourceAvailable && !m_imageViewer) {
+              extendEditorMenu(p_menu->data(), p_event);
             }
           });
   loadEditor();
+}
+
+void AsciiDocViewWindow::pastePlainText() {
+  if (!writable() || m_editor->getTextEdit()->isViewportWidgetFocused()) {
+    return;
+  }
+  const auto text = QApplication::clipboard()->text();
+  if (!text.isEmpty() && settlePendingEdits() && writable()) {
+    // Bypass resource import, including for single-line URL text.
+    m_editor->insertText(text);
+  }
+}
+
+void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_event) {
+  const auto &settings = getServices().get<ConfigMgr2>()->getEditorConfig();
+  auto *edit = m_editor->getTextEdit();
+  const auto actions = p_menu->actions();
+  const auto current = [this, epoch = m_sourceEpoch]() {
+    return epoch == m_sourceEpoch && m_sourceAvailable && m_mode == ViewWindowMode::Edit &&
+           !m_suspended && isEnabled() && m_editor && !m_imageViewer && !m_resizeDialog;
+  };
+  if (writable()) {
+    auto *paste = WidgetUtils::findActionByObjectName(actions, QStringLiteral("edit-paste"));
+    if (paste && paste->isEnabled() && !QApplication::clipboard()->text().isEmpty()) {
+      auto *plain = new QAction(tr("Paste as Plain Text"), p_menu);
+      WidgetUtils::addActionShortcutText(plain, settings.getShortcut(EditorConfig::AltPaste));
+      connect(plain, &QAction::triggered, this, [this, current] {
+        if (current()) {
+          pastePlainText();
+        }
+      });
+      WidgetUtils::insertActionAfter(p_menu, paste, plain);
+    }
+    p_menu->addSeparator();
+    auto *snippet = p_menu->addAction(tr("Insert Snippet"), this, [this, current] {
+      if (current()) {
+        applySnippet();
+      }
+    });
+    WidgetUtils::addActionShortcutText(snippet, settings.getShortcut(EditorConfig::ApplySnippet));
+  }
+  if (edit->hasSelection()) {
+    return;
+  }
+
+  auto *first = actions.value(0);
+  const auto add = [this, p_menu, first, current](const QString &p_text, auto p_callback,
+                                                  Qt::ConnectionType p_type = Qt::AutoConnection) {
+    auto *action = new QAction(p_text, p_menu);
+    connect(
+        action, &QAction::triggered, this,
+        [current, callback = std::move(p_callback)] {
+          if (current()) {
+            callback();
+          }
+        },
+        p_type);
+    p_menu->insertAction(first, action);
+    return action;
+  };
+  auto *read = add(tr("&Read"), [this] { m_editRead->trigger(); });
+  WidgetUtils::addActionShortcutText(read, settings.getShortcut(EditorConfig::EditRead));
+  p_menu->insertSeparator(first);
+
+  const auto doc = m_editor->currentDocument();
+  if (!doc) {
+    return;
+  }
+  const bool keyboard = p_event->reason() == QContextMenuEvent::Keyboard;
+  const auto cursor = keyboard ? edit->textCursor() : edit->cursorForPosition(p_event->pos());
+  const auto pos = cursor.position();
+  const QPointer<QLabel> preview = keyboard ? nullptr : previewAt(edit->viewport(), p_event->pos());
+  const bool imagePreview =
+      preview && preview->objectName() == QLatin1String("asciidocImagePreview");
+  if (preview) {
+    add(tr("Copy In-Place Preview"), [preview] {
+      if (preview && preview->isVisible()) {
+        copyPreview(preview);
+      }
+    });
+    if (!imagePreview) {
+      p_menu->insertSeparator(first);
+      return;
+    }
+  }
+
+  using Kind = vte::adoc::InlineKind;
+  const auto reference = referenceAt(*doc, pos, preview ? preview->accessibleName() : QString());
+  const auto kind = reference.m_kind;
+  const auto &target = reference.m_target;
+  if (kind == Kind::Image && !target.isEmpty()) {
+    const auto imageAction = [this, target, current](bool p_view) {
+      m_resources->requestImage(
+          target, [this, current, p_view](const QByteArray &p_bytes, const QString &) {
+            if (!current()) {
+              return;
+            }
+            const auto image = QImage::fromData(p_bytes);
+            if (image.isNull()) {
+              showMessage(tr("This image is blocked or unavailable"));
+            } else if (p_view) {
+              showImage(image);
+            } else {
+              ClipboardUtils::setImageToClipboard(QApplication::clipboard(), image);
+            }
+          });
+    };
+    add(tr("&View Image"), [imageAction] { imageAction(true); });
+    add(tr("Copy Ima&ge"), [imageAction] { imageAction(false); });
+    add(tr("Copy Image Address"), [this, target] { copyDestination(getBuffer(), target); });
+    if (reference.m_start >= 0 && writable()) {
+      const auto size = AsciiDocViewWindowController::imageSizeEdit(
+          doc->source(), reference.m_start, reference.m_end);
+      if (size) {
+        add(tr("Resize Image"), [this, current, size = *size, preview] {
+          if (!writable() || !settlePendingEdits() || !current()) {
+            return;
+          }
+          auto *dialog =
+              new ImageSizeDialog(tr("Resize Image"), size.width, size.height,
+                                  preview ? preview->pixmap().size() : QSize(), m_editor);
+          dialog->setAttribute(Qt::WA_DeleteOnClose);
+          m_resizeDialog = dialog;
+          connect(dialog, &QDialog::rejected, this, [this] { m_resizeDialog.clear(); });
+          connect(dialog, &QDialog::accepted, this, [this, current, size, dialog] {
+            m_resizeDialog.clear();
+            if (!current() || !writable() || hasPendingEdits()) {
+              return;
+            }
+            const int width = dialog->getImageWidth();
+            const int height = dialog->getImageHeight();
+            if (width == size.width && height == size.height) {
+              return;
+            }
+            QTextCursor change(m_editor->document());
+            change.setPosition(size.start);
+            change.setPosition(size.end, QTextCursor::KeepAnchor);
+            change.insertText(size.attributes(width, height));
+          });
+          dialog->open();
+        });
+      }
+    }
+  }
+  if (!target.isEmpty()) {
+    const bool local = kind == Kind::Attribute ||
+                       (kind != Kind::Image && target.startsWith(u'#')) ||
+                       (kind == Kind::Xref && !target.contains(u'#'));
+    // External-link consent may enter a modal loop. Let the native menu unwind first.
+    add(
+        tr("Open Link"),
+        [this, target, local, pos] {
+          if (local) {
+            m_editor->activateReferenceAt(pos);
+          } else {
+            openLink(target, true);
+          }
+        },
+        Qt::QueuedConnection);
+    if (kind == Kind::Xref || kind == Kind::Link) {
+      add(tr("Copy Link"), [this, target, local] {
+        copyDestination(getBuffer(), local && !target.startsWith(u'#') ? u'#' + target : target);
+      });
+    }
+    p_menu->insertSeparator(first);
+    return;
+  }
+
+  if (preview) {
+    p_menu->insertSeparator(first);
+    return;
+  }
+  const auto heading = m_headingLines.indexOf(cursor.blockNumber());
+  if (heading >= 0 && getBuffer().isFileBacked()) {
+    add(tr("Copy Link"), [this, doc, heading] {
+      const auto id = doc->effectiveHeadingIds().value(heading);
+      if (!id.isEmpty()) {
+        auto url = QUrl::fromLocalFile(getBuffer().resolvedPath());
+        url.setFragment(id, QUrl::DecodedMode);
+        ClipboardUtils::setLinkToClipboard(url.toString(QUrl::FullyEncoded));
+      }
+    });
+    p_menu->insertSeparator(first);
+  }
+}
+
+void AsciiDocViewWindow::showImage(const QImage &p_image) {
+  m_imageViewer = new ImageViewer(getServices(), m_editor, ImageViewer::Mode::Overlay);
+  m_imageViewer->setGeometry(m_editor->rect());
+  m_imageViewer->setImage(p_image);
+  connect(m_imageViewer, &ImageViewer::closeRequested, this, [this] {
+    closeImage();
+    m_editor->getTextEdit()->setFocus();
+  });
+  m_imageViewer->show();
+  m_imageViewer->raise();
+  m_imageViewer->setFocus();
+}
+
+void AsciiDocViewWindow::closeImage() {
+  if (auto dialog = std::exchange(m_resizeDialog, {})) {
+    dialog->reject();
+  }
+  if (auto viewer = std::exchange(m_imageViewer, {})) {
+    viewer->hide();
+    viewer->deleteLater();
+  }
 }
 
 bool AsciiDocViewWindow::ensureViewer() {
@@ -516,6 +805,18 @@ bool AsciiDocViewWindow::readerCurrent() const {
 }
 
 bool AsciiDocViewWindow::eventFilter(QObject *p_watched, QEvent *p_event) {
+  if (p_event->type() == QEvent::ReadOnlyChange && m_resizeDialog && m_editor &&
+      p_watched == m_editor->getTextEdit() && m_editor->isReadOnly()) {
+    closeImage();
+  }
+  if (p_watched == m_editor && (m_imageViewer || m_resizeDialog)) {
+    if (p_event->type() == QEvent::Resize && m_imageViewer) {
+      m_imageViewer->setGeometry(m_editor->rect());
+    } else if (p_event->type() == QEvent::Hide ||
+               (p_event->type() == QEvent::EnabledChange && !m_editor->isEnabled())) {
+      closeImage();
+    }
+  }
   if (p_event->type() == QEvent::Drop && writable() &&
       p_watched == m_editor->getTextEdit()->viewport()) {
     auto *drop = static_cast<QDropEvent *>(p_event);
@@ -770,7 +1071,7 @@ void AsciiDocViewWindow::setupToolBar() {
   auto *bar = createToolBar(this);
   addToolBar(bar);
   using Tool = ViewWindowToolBarHelper2;
-  addAction(bar, Tool::EditRead);
+  m_editRead = addAction(bar, Tool::EditRead);
   addLeftCommonToolBarActions(bar);
   std::tie(m_undo, m_redo) = TextViewWindowHelper::addUndoRedoActions(bar, getServices(), this);
   const auto addEditSeparator = [this, bar]() {
