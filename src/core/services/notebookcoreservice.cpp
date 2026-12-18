@@ -1310,8 +1310,14 @@ QJsonObject NotebookCoreService::getFolderMetadata(const QString &p_notebookId,
 }
 
 bool NotebookCoreService::renameFolder(const QString &p_notebookId, const QString &p_folderPath,
-                                       const QString &p_newName) {
+                                       const QString &p_newName, QString *p_error) {
+  if (p_error) {
+    p_error->clear();
+  }
   if (!checkContext()) {
+    if (p_error) {
+      *p_error = tr("Notebook service context is not initialized.");
+    }
     return false;
   }
 
@@ -1324,6 +1330,9 @@ bool NotebookCoreService::renameFolder(const QString &p_notebookId, const QStrin
     event.oldName = p_folderPath.mid(p_folderPath.lastIndexOf(QLatin1Char('/')) + 1);
     event.newName = p_newName;
     if (m_hookMgr->doAction(HookNames::NodeBeforeRename, event)) {
+      if (p_error) {
+        *p_error = tr("Operation was cancelled by a plugin or hook.");
+      }
       return false;
     }
   }
@@ -1332,9 +1341,18 @@ bool NotebookCoreService::renameFolder(const QString &p_notebookId, const QStrin
   VxCoreError err =
       vxcore_node_rename(m_context, p_notebookId.toUtf8().constData(),
                          p_folderPath.toUtf8().constData(), p_newName.toUtf8().constData());
+  // Capture diagnostic detail immediately before emitting folderRenameFinished,
+  // whose connected slots may call back into vxcore and overwrite last_error.
+  const QString errDetail =
+      (err != VXCORE_OK)
+          ? formatNodeOperationError(err, QStringLiteral("Rename folder"), p_folderPath, p_newName)
+          : QString();
   emit folderRenameFinished(p_notebookId, p_folderPath, p_newName, err == VXCORE_OK);
   if (err != VXCORE_OK) {
-    qWarning() << "renameFolder failed:" << QString::fromUtf8(vxcore_error_message(err));
+    if (p_error) {
+      *p_error = errDetail;
+    }
+    qWarning() << "renameFolder failed:" << errDetail;
     return false;
   }
 
@@ -1353,8 +1371,14 @@ bool NotebookCoreService::renameFolder(const QString &p_notebookId, const QStrin
 }
 
 bool NotebookCoreService::moveFolder(const QString &p_notebookId, const QString &p_srcPath,
-                                     const QString &p_destParentPath) {
+                                     const QString &p_destParentPath, QString *p_error) {
+  if (p_error) {
+    p_error->clear();
+  }
   if (!checkContext()) {
+    if (p_error) {
+      *p_error = tr("Notebook service context is not initialized.");
+    }
     return false;
   }
 
@@ -1367,6 +1391,9 @@ bool NotebookCoreService::moveFolder(const QString &p_notebookId, const QString 
     event.name = p_srcPath.mid(p_srcPath.lastIndexOf(QLatin1Char('/')) + 1);
     event.operation = QStringLiteral("move");
     if (m_hookMgr->doAction(HookNames::NodeBeforeMove, event)) {
+      if (p_error) {
+        *p_error = tr("Operation was cancelled by a plugin or hook.");
+      }
       return false;
     }
   }
@@ -1375,7 +1402,13 @@ bool NotebookCoreService::moveFolder(const QString &p_notebookId, const QString 
       vxcore_node_move(m_context, p_notebookId.toUtf8().constData(), p_srcPath.toUtf8().constData(),
                        p_destParentPath.toUtf8().constData());
   if (err != VXCORE_OK) {
-    qWarning() << "moveFolder failed:" << QString::fromUtf8(vxcore_error_message(err));
+    const QString destDisplay = p_destParentPath.isEmpty() ? QStringLiteral(".") : p_destParentPath;
+    const QString errDetail =
+        formatNodeOperationError(err, QStringLiteral("Move folder"), p_srcPath, destDisplay);
+    if (p_error) {
+      *p_error = errDetail;
+    }
+    qWarning() << "moveFolder failed:" << errDetail;
     return false;
   }
 
@@ -1400,8 +1433,15 @@ bool NotebookCoreService::moveFolder(const QString &p_notebookId, const QString 
 }
 
 QString NotebookCoreService::copyFolder(const QString &p_notebookId, const QString &p_srcPath,
-                                        const QString &p_destParentPath, const QString &p_newName) {
+                                        const QString &p_destParentPath, const QString &p_newName,
+                                        QString *p_error) {
+  if (p_error) {
+    p_error->clear();
+  }
   if (!checkContext()) {
+    if (p_error) {
+      *p_error = tr("Notebook service context is not initialized.");
+    }
     return QString();
   }
 
@@ -1411,7 +1451,13 @@ QString NotebookCoreService::copyFolder(const QString &p_notebookId, const QStri
                        p_destParentPath.isEmpty() ? "." : p_destParentPath.toUtf8().constData(),
                        p_newName.toUtf8().constData(), &folderId);
   if (err != VXCORE_OK) {
-    qWarning() << "copyFolder failed:" << QString::fromUtf8(vxcore_error_message(err));
+    const QString destDisplay = p_destParentPath.isEmpty() ? QStringLiteral(".") : p_destParentPath;
+    const QString errDetail =
+        formatNodeOperationError(err, QStringLiteral("Copy folder"), p_srcPath, destDisplay);
+    if (p_error) {
+      *p_error = errDetail;
+    }
+    qWarning() << "copyFolder failed:" << errDetail;
     return QString();
   }
   return cstrToQString(folderId);
@@ -2166,17 +2212,39 @@ bool NotebookCoreService::updateFileMetadata(const QString &p_notebookId, const 
 }
 
 bool NotebookCoreService::renameFile(const QString &p_notebookId, const QString &p_filePath,
-                                     const QString &p_newName) {
+                                     const QString &p_newName, QString *p_error) {
+  if (p_error) {
+    p_error->clear();
+  }
   NoteOperationRequest request;
   request.kind = NoteOperationKind::Rename;
   request.notebookId = p_notebookId;
   request.relativePath = p_filePath;
   request.name = p_newName;
-  if (!checkContext() || !beforeFileMutation(request))
+  if (!checkContext()) {
+    if (p_error) {
+      *p_error = tr("Notebook service context is not initialized.");
+    }
     return false;
+  }
+  if (!beforeFileMutation(request)) {
+    if (p_error) {
+      *p_error = tr("Operation was cancelled by a plugin or hook.");
+    }
+    return false;
+  }
   NoteOperationResult result;
-  if (commitFileMutation(request, &result) != VXCORE_OK)
+  const VxCoreError err = commitFileMutation(request, &result);
+  if (err != VXCORE_OK) {
+    if (p_error) {
+      const QString base =
+          formatNodeOperationError(err, QStringLiteral("Rename file"), p_filePath, p_newName);
+      *p_error = (!result.errorMessage.isEmpty() && !base.contains(result.errorMessage))
+                     ? (base + QLatin1Char('\n') + result.errorMessage)
+                     : base;
+    }
     return false;
+  }
   afterFileMutation(request);
   return true;
 }
@@ -2301,8 +2369,14 @@ VxCoreError NotebookCoreService::commitFileMutation(const NoteOperationRequest &
 }
 
 bool NotebookCoreService::moveFile(const QString &p_notebookId, const QString &p_srcFilePath,
-                                   const QString &p_destFolderPath) {
+                                   const QString &p_destFolderPath, QString *p_error) {
+  if (p_error) {
+    p_error->clear();
+  }
   if (!checkContext()) {
+    if (p_error) {
+      *p_error = tr("Notebook service context is not initialized.");
+    }
     return false;
   }
 
@@ -2315,6 +2389,9 @@ bool NotebookCoreService::moveFile(const QString &p_notebookId, const QString &p
     event.name = p_srcFilePath.mid(p_srcFilePath.lastIndexOf(QLatin1Char('/')) + 1);
     event.operation = QStringLiteral("move");
     if (m_hookMgr->doAction(HookNames::NodeBeforeMove, event)) {
+      if (p_error) {
+        *p_error = tr("Operation was cancelled by a plugin or hook.");
+      }
       return false;
     }
   }
@@ -2323,19 +2400,13 @@ bool NotebookCoreService::moveFile(const QString &p_notebookId, const QString &p
       vxcore_node_move(m_context, p_notebookId.toUtf8().constData(),
                        p_srcFilePath.toUtf8().constData(), p_destFolderPath.toUtf8().constData());
   if (err != VXCORE_OK) {
-    // Append the vxcore detail ONLY for VXCORE_ERR_UNKNOWN: that is the
-    // exception path, the one code guaranteed to have just set a fresh
-    // last_error. vxcore never clears last_error per call, and the other
-    // failure codes here may not set it, so appending unconditionally would
-    // print a stale message from an unrelated earlier call.
-    QString detailMsg;
-    if (err == VXCORE_ERR_UNKNOWN) {
-      const char *detail = nullptr;
-      if (vxcore_context_get_last_error(m_context, &detail) == VXCORE_OK && detail) {
-        detailMsg = QStringLiteral(" detail: ") + QString::fromUtf8(detail);
-      }
+    const QString destDisplay = p_destFolderPath.isEmpty() ? QStringLiteral(".") : p_destFolderPath;
+    const QString errDetail =
+        formatNodeOperationError(err, QStringLiteral("Move file"), p_srcFilePath, destDisplay);
+    if (p_error) {
+      *p_error = errDetail;
     }
-    qWarning() << "moveFile failed:" << QString::fromUtf8(vxcore_error_message(err)) << detailMsg;
+    qWarning() << "moveFile failed:" << errDetail;
     return false;
   }
 
@@ -2360,8 +2431,15 @@ bool NotebookCoreService::moveFile(const QString &p_notebookId, const QString &p
 }
 
 QString NotebookCoreService::copyFile(const QString &p_notebookId, const QString &p_srcFilePath,
-                                      const QString &p_destFolderPath, const QString &p_newName) {
+                                      const QString &p_destFolderPath, const QString &p_newName,
+                                      QString *p_error) {
+  if (p_error) {
+    p_error->clear();
+  }
   if (!checkContext()) {
+    if (p_error) {
+      *p_error = tr("Notebook service context is not initialized.");
+    }
     return QString();
   }
 
@@ -2371,7 +2449,13 @@ QString NotebookCoreService::copyFile(const QString &p_notebookId, const QString
       p_destFolderPath.isEmpty() ? "." : p_destFolderPath.toUtf8().constData(),
       p_newName.toUtf8().constData(), &fileId);
   if (err != VXCORE_OK) {
-    qWarning() << "copyFile failed:" << QString::fromUtf8(vxcore_error_message(err));
+    const QString destDisplay = p_destFolderPath.isEmpty() ? QStringLiteral(".") : p_destFolderPath;
+    const QString errDetail =
+        formatNodeOperationError(err, QStringLiteral("Copy file"), p_srcFilePath, destDisplay);
+    if (p_error) {
+      *p_error = errDetail;
+    }
+    qWarning() << "copyFile failed:" << errDetail;
     return QString();
   }
   return cstrToQString(fileId);
@@ -2666,6 +2750,29 @@ QString NotebookCoreService::contextErrorMessage(VxCoreError p_error) const {
     return QString::fromUtf8(message);
   }
   return QString::fromUtf8(vxcore_error_message(p_error));
+}
+
+QString NotebookCoreService::formatNodeOperationError(VxCoreError p_error,
+                                                      const QString &p_operation,
+                                                      const QString &p_srcPath,
+                                                      const QString &p_destOrName) const {
+  const QString codeMsg = QString::fromUtf8(vxcore_error_message(p_error));
+  QStringList lines;
+  if (!p_destOrName.isEmpty()) {
+    lines.append(QStringLiteral("%1: %2 -> %3").arg(p_operation, p_srcPath, p_destOrName));
+  } else if (!p_srcPath.isEmpty()) {
+    lines.append(QStringLiteral("%1: %2").arg(p_operation, p_srcPath));
+  }
+  lines.append(QStringLiteral("Error: %1 (%2)").arg(codeMsg).arg(static_cast<int>(p_error)));
+  const char *detail = nullptr;
+  if (m_context && vxcore_context_get_last_error(m_context, &detail) == VXCORE_OK && detail &&
+      *detail) {
+    const QString detailStr = QString::fromUtf8(detail);
+    if (detailStr != QStringLiteral("No error") && detailStr != codeMsg) {
+      lines.append(QStringLiteral("Detail: %1").arg(detailStr));
+    }
+  }
+  return lines.join(QLatin1Char('\n'));
 }
 
 namespace {

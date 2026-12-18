@@ -457,14 +457,15 @@ public:
   // Rename a folder. Fires NodeBeforeRename hook (cancellable) before rename,
   // and NodeAfterRename hook after success. Returns false if cancelled or failed.
   bool renameFolder(const QString &p_notebookId, const QString &p_folderPath,
-                    const QString &p_newName);
+                    const QString &p_newName, QString *p_error = nullptr);
 
   // Move a folder. Fires NodeBeforeMove hook (cancellable) before move.
   // Returns false if cancelled or failed.
   bool moveFolder(const QString &p_notebookId, const QString &p_srcPath,
-                  const QString &p_destParentPath);
+                  const QString &p_destParentPath, QString *p_error = nullptr);
   QString copyFolder(const QString &p_notebookId, const QString &p_srcPath,
-                     const QString &p_destParentPath, const QString &p_newName);
+                     const QString &p_destParentPath, const QString &p_newName,
+                     QString *p_error = nullptr);
 
   // Owning direct-child snapshot. Bundled existence flags are transient; raw
   // listings reconcile disk state and leave existence unknown. Empty results
@@ -616,14 +617,16 @@ public:
                                   QJsonObject &p_outResumeToken) const;
   // Rename a file. Fires NodeBeforeRename hook (cancellable) before rename,
   // and NodeAfterRename hook after success. Returns false if cancelled or failed.
-  bool renameFile(const QString &p_notebookId, const QString &p_filePath, const QString &p_newName);
+  bool renameFile(const QString &p_notebookId, const QString &p_filePath, const QString &p_newName,
+                  QString *p_error = nullptr);
 
   // Move a file. Fires NodeBeforeMove hook (cancellable) before move.
   // Returns false if cancelled or failed.
   bool moveFile(const QString &p_notebookId, const QString &p_srcFilePath,
-                const QString &p_destFolderPath);
+                const QString &p_destFolderPath, QString *p_error = nullptr);
   QString copyFile(const QString &p_notebookId, const QString &p_srcFilePath,
-                   const QString &p_destFolderPath, const QString &p_newName);
+                   const QString &p_destFolderPath, const QString &p_newName,
+                   QString *p_error = nullptr);
   // Import external file into notebook folder (copies file and adds to index).
   // Returns file ID on success, empty string on failure.
   QString importFile(const QString &p_notebookId, const QString &p_folderPath,
@@ -706,6 +709,9 @@ private:
 
   NodeTransferCoreResult parseNodeTransferResult(VxCoreError p_error, char *p_resultJson) const;
   QString contextErrorMessage(VxCoreError p_error) const;
+  QString formatNodeOperationError(VxCoreError p_error, const QString &p_operation,
+                                   const QString &p_srcPath,
+                                   const QString &p_destOrName = QString()) const;
 
   // T6 helper: build the {"folders":[...],"files":[...]} JSON consumed by
   // vxcore_folder_set_children_order. Either sub-array is omitted if its

@@ -154,7 +154,8 @@ private slots:
   void onPropertiesRequested(const NodeIdentifier &p_nodeId);
   void onIgnoreRequested(const NodeIdentifier &p_nodeId);
   void onManageTagsRequested(const QList<NodeIdentifier> &p_ids);
-  void onErrorOccurred(const QString &p_title, const QString &p_message);
+  void onErrorOccurred(const QString &p_title, const QString &p_message,
+                       const QString &p_details = QString());
   void onInfoMessage(const QString &p_title, const QString &p_message);
 
   // Both explorer layouts forward the clicked node so the view can show the

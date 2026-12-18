@@ -164,7 +164,8 @@ signals:
   void manageTagsRequested(const QList<NodeIdentifier> &p_ids);
 
   // === Status signals ===
-  void errorOccurred(const QString &p_title, const QString &p_message);
+  void errorOccurred(const QString &p_title, const QString &p_message,
+                     const QString &p_details = QString());
   void infoMessage(const QString &p_title, const QString &p_message);
 
   // === Folder expansion signals ===

@@ -110,6 +110,7 @@ private slots:
   void testAutomaticCleanupGraceRepair();
   void testAutomaticCleanupSkipsReadOnlyAndRaw();
   void testAutomaticCleanupDestructorCancelsGateWait();
+  void testNodeOperationErrorDetails();
 
 private:
   // Helper to create test notebook and return ID.
@@ -1059,6 +1060,39 @@ void TestNotebookService::testAutomaticCleanupDestructorCancelsGateWait() {
 
   QVERIFY2(destructionMs < 2000, "controller teardown remained blocked on the notebook I/O gate");
   QVERIFY(QFileInfo::exists(oldPath));
+}
+
+void TestNotebookService::testNodeOperationErrorDetails() {
+  const QString root = m_tempDir.filePath(QStringLiteral("node_op_error_details"));
+  const QString nbId = createTestNotebook(root);
+  QVERIFY(!nbId.isEmpty());
+
+  QVERIFY(!m_service->createFolder(nbId, QString(), QStringLiteral("dst")).isEmpty());
+  QVERIFY(!m_service->createFile(nbId, QString(), QStringLiteral("dup.md")).isEmpty());
+  QVERIFY(!m_service->createFile(nbId, QStringLiteral("dst"), QStringLiteral("dup.md")).isEmpty());
+
+  QString errDetail;
+  QVERIFY(!m_service->moveFile(nbId, QStringLiteral("dup.md"), QStringLiteral("dst"), &errDetail));
+  QVERIFY(errDetail.contains(QStringLiteral("dup.md")));
+  QVERIFY(errDetail.contains(QStringLiteral("dst")));
+  QVERIFY(errDetail.contains(QStringLiteral("Already exists")));
+
+  // Successful move clears p_error.
+  QVERIFY(!m_service->createFile(nbId, QString(), QStringLiteral("ok.md")).isEmpty());
+  QVERIFY(m_service->moveFile(nbId, QStringLiteral("ok.md"), QStringLiteral("dst"), &errDetail));
+  QVERIFY(errDetail.isEmpty());
+
+  // Failed rename populates p_error.
+  QVERIFY(!m_service->renameFile(nbId, QStringLiteral("dst/ok.md"), QStringLiteral("dup.md"),
+                                 &errDetail));
+  QVERIFY(errDetail.contains(QStringLiteral("dst/ok.md")));
+  QVERIFY(!errDetail.isEmpty());
+
+  // Failed folder move populates p_error.
+  QVERIFY(!m_service->moveFolder(nbId, QStringLiteral("nonexistent_dir"), QStringLiteral("dst"),
+                                 &errDetail));
+  QVERIFY(errDetail.contains(QStringLiteral("nonexistent_dir")));
+  QVERIFY(!errDetail.isEmpty());
 }
 
 } // namespace tests

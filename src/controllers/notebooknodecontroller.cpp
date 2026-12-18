@@ -943,17 +943,18 @@ void NotebookNodeController::pasteNodes(const NodeIdentifier &p_targetFolderId) 
       }
     }
     bool success = false;
+    QString errorDetail;
     if (m_clipboard->isCut) {
       // Move operation
       if (isFolder) {
         success = notebookService->moveFolder(nodeId.notebookId, nodeId.relativePath,
-                                              p_targetFolderId.relativePath);
+                                              p_targetFolderId.relativePath, &errorDetail);
       } else {
         success = notebookService->moveFile(nodeId.notebookId, nodeId.relativePath,
-                                            p_targetFolderId.relativePath);
+                                            p_targetFolderId.relativePath, &errorDetail);
       }
       if (!success) {
-        emit errorOccurred(tr("Error"), tr("Failed to move %1.").arg(nodeName));
+        emit errorOccurred(tr("Error"), tr("Failed to move %1.").arg(nodeName), errorDetail);
       } else if (!firstPastedNode.isValid()) {
         // Remember first successfully pasted node
         firstPastedNode.notebookId = p_targetFolderId.notebookId;
@@ -974,16 +975,17 @@ void NotebookNodeController::pasteNodes(const NodeIdentifier &p_targetFolderId) 
       }
       QString result;
       if (isFolder) {
-        result = notebookService->copyFolder(nodeId.notebookId, nodeId.relativePath,
-                                             p_targetFolderId.relativePath, targetName);
+        result =
+            notebookService->copyFolder(nodeId.notebookId, nodeId.relativePath,
+                                        p_targetFolderId.relativePath, targetName, &errorDetail);
         if (result.isEmpty()) {
-          emit errorOccurred(tr("Error"), tr("Failed to copy folder."));
+          emit errorOccurred(tr("Error"), tr("Failed to copy folder."), errorDetail);
         }
       } else {
         result = notebookService->copyFile(nodeId.notebookId, nodeId.relativePath,
-                                           p_targetFolderId.relativePath, targetName);
+                                           p_targetFolderId.relativePath, targetName, &errorDetail);
         if (result.isEmpty()) {
-          emit errorOccurred(tr("Error"), tr("Failed to copy file."));
+          emit errorOccurred(tr("Error"), tr("Failed to copy file."), errorDetail);
         }
       }
       success = !result.isEmpty();
@@ -1445,13 +1447,16 @@ void NotebookNodeController::handleRenameResult(const NodeIdentifier &p_nodeId,
 
   auto *notebookService = m_services.get<NotebookCoreService>();
   bool success;
+  QString errorDetail;
   if (nodeInfo.isFolder) {
-    success = notebookService->renameFolder(p_nodeId.notebookId, p_nodeId.relativePath, p_newName);
+    success = notebookService->renameFolder(p_nodeId.notebookId, p_nodeId.relativePath, p_newName,
+                                            &errorDetail);
   } else {
-    success = notebookService->renameFile(p_nodeId.notebookId, p_nodeId.relativePath, p_newName);
+    success = notebookService->renameFile(p_nodeId.notebookId, p_nodeId.relativePath, p_newName,
+                                          &errorDetail);
   }
   if (!success) {
-    emit errorOccurred(tr("Error"), tr("Failed to rename %1.").arg(nodeInfo.name));
+    emit errorOccurred(tr("Error"), tr("Failed to rename %1.").arg(nodeInfo.name), errorDetail);
     return;
   }
 

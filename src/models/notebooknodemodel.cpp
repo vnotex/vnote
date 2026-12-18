@@ -472,10 +472,13 @@ bool NotebookNodeModel::setData(const QModelIndex &p_index, const QVariant &p_va
   }
 
   bool success = false;
+  QString errorDetail;
   if (info.isFolder) {
-    success = notebookService->renameFolder(nodeId.notebookId, nodeId.relativePath, newName);
+    success = notebookService->renameFolder(nodeId.notebookId, nodeId.relativePath, newName,
+                                            &errorDetail);
   } else {
-    success = notebookService->renameFile(nodeId.notebookId, nodeId.relativePath, newName);
+    success =
+        notebookService->renameFile(nodeId.notebookId, nodeId.relativePath, newName, &errorDetail);
   }
 
   if (success) {
@@ -550,7 +553,7 @@ bool NotebookNodeModel::setData(const QModelIndex &p_index, const QVariant &p_va
   }
 
   // Emit error signal for UI notification
-  emit errorOccurred(tr("Error"), tr("Failed to rename \"%1\".").arg(info.name));
+  emit errorOccurred(tr("Error"), tr("Failed to rename \"%1\".").arg(info.name), errorDetail);
   return false;
 }
 

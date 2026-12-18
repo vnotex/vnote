@@ -91,7 +91,8 @@ public:
 
 signals:
   void notebookChanged();
-  void errorOccurred(const QString &p_title, const QString &p_message);
+  void errorOccurred(const QString &p_title, const QString &p_message,
+                     const QString &p_details = QString());
   void aboutToReloadNode(const NodeIdentifier &p_nodeId);
   void nodeReloaded(const NodeIdentifier &p_nodeId);
 

@@ -322,7 +322,8 @@ signals:
   // suppressMissingNodes(). Controllers MUST NOT show dialogs (views own them).
   void missingNodeRemovalRequested(const QList<NodeIdentifier> &p_nodeIds);
   void propertiesRequested(const NodeIdentifier &p_nodeId);
-  void errorOccurred(const QString &p_title, const QString &p_message);
+  void errorOccurred(const QString &p_title, const QString &p_message,
+                     const QString &p_details = QString());
   void infoMessage(const QString &p_title, const QString &p_message);
   void exportNodeRequested(const NodeIdentifier &p_nodeId);
 

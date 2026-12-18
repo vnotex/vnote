@@ -31,6 +31,7 @@ private slots:
   void initTestCase() { vxcore_set_test_mode(1); }
   void importSelectedExternalNodes_data();
   void importSelectedExternalNodes();
+  void moveFailureEmitsDetailedError();
 };
 
 void TestNotebookExplorer2MultiSelect::importSelectedExternalNodes_data() {
@@ -190,6 +191,54 @@ void TestNotebookExplorer2MultiSelect::importSelectedExternalNodes() {
     }
   }
   QCOMPARE(notebooks.getFileInfo(notebookId, "indexed.md"), indexedInfo);
+}
+
+void TestNotebookExplorer2MultiSelect::moveFailureEmitsDetailedError() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  VxCoreContextHandle ctx = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &ctx), VXCORE_OK);
+  const auto destroyCtx = qScopeGuard([&] { vxcore_context_destroy(ctx); });
+
+  HookManager hooks;
+  NotebookIoGate ioGate;
+  NotebookCoreService notebooks(ctx);
+  notebooks.setHookManager(&hooks);
+  notebooks.setNotebookIoGate(&ioGate);
+  ConfigCoreService configService(ctx);
+  ConfigMgr2 configMgr(&configService);
+  ServiceLocator services;
+  services.registerService<NotebookCoreService>(&notebooks);
+  services.registerService<ConfigMgr2>(&configMgr);
+  services.registerService<HookManager>(&hooks);
+
+  const QString notebookId =
+      notebooks.createNotebook(tempDir.filePath("nb_move_err"),
+                               QStringLiteral(R"({"name":"MoveErr"})"), NotebookType::Bundled);
+  QVERIFY(!notebookId.isEmpty());
+  QVERIFY(!notebooks.createFolder(notebookId, QString(), QStringLiteral("dst")).isEmpty());
+  QVERIFY(!notebooks.createFile(notebookId, QString(), QStringLiteral("dup.md")).isEmpty());
+  QVERIFY(
+      !notebooks.createFile(notebookId, QStringLiteral("dst"), QStringLiteral("dup.md")).isEmpty());
+
+  CombinedNodeExplorer explorer(services);
+  explorer.setNotebookId(notebookId);
+  auto *controller = explorer.findChild<NotebookNodeController *>();
+  QVERIFY(controller);
+
+  QSignalSpy explorerErrors(&explorer, &CombinedNodeExplorer::errorOccurred);
+  controller->cutNodes({NodeIdentifier{notebookId, QStringLiteral("dup.md")}});
+  controller->pasteNodes(NodeIdentifier{notebookId, QStringLiteral("dst")});
+
+  QCOMPARE(explorerErrors.count(), 1);
+  const QList<QVariant> args = explorerErrors.takeFirst();
+  QCOMPARE(args.size(), 3);
+  QVERIFY(!args.at(0).toString().isEmpty());
+  QVERIFY(args.at(1).toString().contains(QStringLiteral("dup.md")));
+  const QString details = args.at(2).toString();
+  QVERIFY(details.contains(QStringLiteral("dup.md")));
+  QVERIFY(details.contains(QStringLiteral("dst")));
+  QVERIFY(details.contains(QStringLiteral("Already exists")));
 }
 
 } // namespace tests

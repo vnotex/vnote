@@ -2339,8 +2339,10 @@ void NotebookExplorer2::onManageTagsRequested(const QList<NodeIdentifier> &p_ids
   }
 }
 
-void NotebookExplorer2::onErrorOccurred(const QString &p_title, const QString &p_message) {
-  MessageBoxHelper::notify(MessageBoxHelper::Critical, p_title + ": " + p_message, window());
+void NotebookExplorer2::onErrorOccurred(const QString &p_title, const QString &p_message,
+                                        const QString &p_details) {
+  MessageBoxHelper::notify(MessageBoxHelper::Critical, p_title + ": " + p_message, QString(),
+                           p_details, window());
 }
 
 void NotebookExplorer2::onInfoMessage(const QString &p_title, const QString &p_message) {
