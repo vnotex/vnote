@@ -73,9 +73,10 @@ Notification backlog fixtures must wait for the scroll range to match the comple
 height-for-width layout before scrolling to the bottom. A merely positive range can still
 describe earlier rows while `QScrollArea` has a queued layout update, especially on Cocoa.
 
-Mind-map autosave fixtures allow two three-second ticks: committing the active draft can
-change its revision during capture, so snapshot admission defers persistence to the next tick.
-Keep the focus, selection, caret and disk-content assertions; do not weaken revision checks.
+Mind-map autosave fixtures settle native activation before editing on Windows. Losing focus
+commits and closes the draft. Shorten the real autosave timer only while waiting for each save:
+capture can change the revision and defer persistence to the next tick. Keep the focus, selection,
+caret, revision and disk-content checks, and preserve first-run Windows text and JUnit reports.
 
 Tag badge resize fixtures use the 99-to-100 boundary. The minimum circular badge can make
 9 and 10 equally wide with native fonts; wait for both column and scrollbar remeasurement.

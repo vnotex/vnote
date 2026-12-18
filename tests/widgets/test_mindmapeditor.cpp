@@ -1230,6 +1230,14 @@ void TestMindMapEditor::autosaveKeepsInlineEditor() {
   QVERIFY(editor.loadContent(buffer.getContentRaw()));
   auto *view = showEditor(editor);
   QVERIFY(view);
+  if (QGuiApplication::platformName() == QLatin1String("windows")) {
+    // Widget focus alone can precede native activation. A late FocusOut ends the draft.
+    QVERIFY(QTest::qWaitForWindowExposed(&editor));
+    editor.raise();
+    editor.activateWindow();
+    QTRY_VERIFY(QGuiApplication::focusWindow() == editor.windowHandle() &&
+                QApplication::activeWindow() == &editor);
+  }
   const QString target = link ? editor.addLink(QStringLiteral("r"), QStringLiteral("a"), false,
                                                QStringLiteral("Initial link"))
                               : QStringLiteral("a");
@@ -1241,6 +1249,7 @@ void TestMindMapEditor::autosaveKeepsInlineEditor() {
   auto *input = beginDraft(editor);
   QVERIFY(input);
   const QPointer<QPlainTextEdit> retained(input);
+  QTRY_VERIFY(retained && QGuiApplication::focusObject() == retained.data());
   const auto writerKey = reinterpret_cast<quintptr>(&editor);
   m_buffers->registerActiveWriter(buffer.id(), writerKey,
                                   [&editor] { return editor.contentForSave(); });
@@ -1251,6 +1260,16 @@ void TestMindMapEditor::autosaveKeepsInlineEditor() {
   QSignalSpy saved(m_buffers->asQObject(), SIGNAL(bufferAutoSaved(QString)));
   QVERIFY(saved.isValid());
   m_buffers->setAutoSavePolicy(AutoSavePolicy::AutoSave);
+  auto *timer = m_buffers->asQObject()->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+  QVERIFY(timer);
+  const auto waitForAutoSave = [&](int p_count) {
+    // Draft capture can advance the revision and defer persistence to the next tick.
+    // Exercise both real ticks without needing uninterrupted desktop focus for 12 seconds.
+    const int interval = timer->interval();
+    const auto restore = qScopeGuard([&] { timer->setInterval(interval); });
+    timer->setInterval(50);
+    return QTest::qWaitFor([&] { return saved.count() >= p_count; }, 10000);
+  };
   const auto verifyLiveInput = [&] {
     return retained && retained->isVisible() && retained->hasFocus() &&
            editor.selectedNodeIds() == selectedNodes && editor.selectedLinkId() == selectedLink &&
@@ -1261,9 +1280,7 @@ void TestMindMapEditor::autosaveKeepsInlineEditor() {
   caret.setPosition(6);
   caret.setPosition(15, QTextCursor::KeepAnchor);
   input->setTextCursor(caret);
-  // Committing a draft changes the captured revision, so the first 3-second tick
-  // may defer persistence until the next tick. Allow both ticks and the worker save.
-  QTRY_VERIFY_WITH_TIMEOUT(saved.count() >= 1, 10000);
+  QVERIFY(waitForAutoSave(1));
   QVERIFY(verifyLiveInput());
   QCOMPARE(input->textCursor().position(), 15);
   QCOMPARE(input->textCursor().anchor(), 6);
@@ -1280,7 +1297,7 @@ void TestMindMapEditor::autosaveKeepsInlineEditor() {
   input->moveCursor(QTextCursor::End);
   QTest::keyClicks(input, " continued");
   QVERIFY(editor.hasPendingEdit() && editor.isModified() && m_buffers->isDirty(buffer.id()));
-  QTRY_VERIFY_WITH_TIMEOUT(saved.count() >= 2, 10000);
+  QVERIFY(waitForAutoSave(2));
   QVERIFY(verifyLiveInput());
   QCOMPARE(input->toPlainText(), QStringLiteral("First autosaved topic continued"));
   QVERIFY(readFile(buffer.resolvedPath()).contains("First autosaved topic continued"));

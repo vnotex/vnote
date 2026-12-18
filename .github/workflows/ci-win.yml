@@ -243,7 +243,7 @@ jobs:
           exit /b %TEST_RESULT%
         working-directory: ${{runner.workspace}}/build
 
-      - name: Preserve native Typst, fullscreen, theme and API test reports
+      - name: Preserve native Typst, fullscreen, mind-map, theme and API test reports
         if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
@@ -252,6 +252,8 @@ jobs:
             ${{runner.workspace}}/build/tests/widgets/test_typstviewwindow_*.xml
             ${{runner.workspace}}/build/tests/widgets/test_contentfullscreenhost.txt
             ${{runner.workspace}}/build/tests/widgets/test_contentfullscreenhost.xml
+            ${{runner.workspace}}/build/tests/widgets/test_mindmapeditor.txt
+            ${{runner.workspace}}/build/tests/widgets/test_mindmapeditor.xml
             ${{runner.workspace}}/build/tests/gui/test_themeservice.txt
             ${{runner.workspace}}/build/tests/gui/test_themeservice.xml
             ${{runner.workspace}}/build/tests/api/test_httpapilifecycle.txt

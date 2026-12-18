@@ -1762,6 +1762,14 @@ target_include_directories(test_commentpanel PRIVATE
 
 # Native mind-map host boundary: compile the real subclass and resource-policy
 # controller against isolated BufferService fixtures, with no WebEngine adapter.
+set(_mindmap_report_args)
+if(WIN32)
+  set(_mindmap_report_args
+    -o -,txt
+    -o test_mindmapeditor.txt,txt
+    -o test_mindmapeditor.xml,junitxml
+  )
+endif()
 add_qt_test(test_mindmapeditor
   SOURCES
     test_mindmapeditor.cpp
@@ -1813,6 +1821,7 @@ add_qt_test(test_mindmapeditor
     Qt6::Widgets
     Qt6::Network
     Qt6::Svg
+  ARGS ${_mindmap_report_args}
 )
 # Includes real modal acquisition, HTTP barriers and protected-note fixtures.
 set_tests_properties(test_mindmapeditor PROPERTIES TIMEOUT 180)
