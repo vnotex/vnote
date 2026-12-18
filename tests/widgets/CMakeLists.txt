@@ -263,7 +263,6 @@ target_include_directories(test_legacyimagemigrationbar PRIVATE
 add_qt_test(test_snippet_apply
   SOURCES
     test_snippet_apply.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/viewwindow2.h
   LINKS
     core_services
     vxcore
