@@ -71,6 +71,7 @@
         "fg_folding": "#7FBBB3",
         "fg_list_guide": "#99A39A",
         "bg_active_list_item": "#39454a",
+        "bg_folded_range": "#313b41",
         "bg_hr_source": "#514045",
         "fg_reference": "#9ECEA9",
         "fg_html": "#EDB79E",

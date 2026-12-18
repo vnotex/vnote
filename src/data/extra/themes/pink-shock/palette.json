@@ -46,6 +46,7 @@
         "fg_inline_code" : "#972D4C",
         "fg_blockquote" : "#67525A",
         "bg_code_block" : "#EBDEDE",
+        "bg_folded_range" : "#ece3e5",
         "bg_search" : "#E7D3D3",
         "bg_search_current" : "#D25D5D",
         "bg_search_incremental" : "#DFC2C9",

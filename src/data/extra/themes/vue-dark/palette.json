@@ -58,7 +58,7 @@
         "bg_editor_gutter" : "#2F2F2F",
         "fg_folding" : "#9DA6DC",
         "bg_folding_highlight" : "#4c5562",
-        "bg_folded_range" : "#303030",
+        "bg_folded_range" : "#2b2b2b",
         "bg_search_incremental" : "#ce93d8",
         "bg_search" : "#4db6ac",
         "bg_search_current" : "#66bb6a",

@@ -63,6 +63,7 @@
         "fg_blockquote" : "#6a3f7a",
         "fg_heading" : "#6a3f7a",
         "bg_code_block" : "#f2eff9",
+        "bg_folded_range" : "#f5f0f8",
         "bg_search" : "#ffe8a3",
         "bg_search_current" : "#f7be79",
         "bg_search_incremental" : "#e2cce9",

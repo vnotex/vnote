@@ -71,6 +71,7 @@
         "bg_search_current" : "#66bb6a",
         "fg_list_guide" : "#7C7A6F",
         "bg_active_list_item" : "#f8f1df",
+        "bg_folded_range" : "#f5eedc",
         "fg_link_source" : "#1C6A64",
         "fg_heading_source" : "#815541",
         "fg_hr_source" : "#5C5F66",

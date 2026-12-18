@@ -45,7 +45,7 @@
             "text-color" : "@palette#bg1_9"
         },
         "FoldedFoldingRangeLine" : {
-            "background-color" : "@palette#bg1_8"
+            "background-color" : "@palette#bg_folded_range"
         },
         "IncrementalSearch" : {
             "//comment" : "Incremental search highlight",
