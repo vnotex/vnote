@@ -61,13 +61,11 @@ void TableInsertDialog::setupUI(const QString &p_title) {
     buttonGroup->addButton(rightBtn, static_cast<int>(Alignment::Right));
 
     noneBtn->setChecked(true);
-    connect(buttonGroup, (void (QButtonGroup::*)(int, bool))(&QButtonGroup::buttonToggled),
-
-            this, [this](int p_id, bool p_checked) {
-              if (p_checked) {
-                m_alignment = static_cast<Alignment>(p_id);
-              }
-            });
+    connect(buttonGroup, &QButtonGroup::idToggled, this, [this](int p_id, bool p_checked) {
+      if (p_checked) {
+        m_alignment = static_cast<Alignment>(p_id);
+      }
+    });
   }
 
   setDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

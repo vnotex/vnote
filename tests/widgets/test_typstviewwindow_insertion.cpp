@@ -54,6 +54,7 @@
 #include <QScopeGuard>
 #include <QScrollBar>
 #include <QSemaphore>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -93,9 +94,11 @@
 #include <widgets/dialogs/imagesizedialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/dialogs/selectdialog.h>
+#include <widgets/dialogs/tableinsertdialog.h>
 #include <widgets/editors/statusbar.h>
 #include <widgets/imageviewer.h>
 #include <widgets/outlineprovider.h>
+#include <widgets/tableinsertpopup.h>
 #include <widgets/typstviewwindow.h>
 
 #include <atomic>
@@ -285,15 +288,17 @@ std::unique_ptr<QMimeData> cloneMime(const QMimeData *source) {
   }
   return result;
 }
-QAction *insertionAction(QWidget *window, bool image) {
-  const auto icon =
-      image ? QStringLiteral("type_image_editor.svg") : QStringLiteral("type_link_editor.svg");
+QAction *toolbarAction(QWidget *window, const QString &icon) {
   for (auto *action : window->findChildren<QAction *>()) {
     if (action->property("iconName").toString() == icon) {
       return action;
     }
   }
   return nullptr;
+}
+QAction *insertionAction(QWidget *window, bool image) {
+  return toolbarAction(window, image ? QStringLiteral("type_image_editor.svg")
+                                     : QStringLiteral("type_link_editor.svg"));
 }
 QPushButton *okButton(QDialog *dialog) {
   auto *box = dialog->findChild<QDialogButtonBox *>();
@@ -918,6 +923,9 @@ private slots:
   void selectionModes_data();
   void selectionModes();
   void nativeActionsAndLiteralPreview();
+  void formattingToolbar();
+  void formattingRebindAndHistoryRetirement();
+  void tableToolbar();
   void previewFileLinks_data();
   void previewFileLinks();
   void previewExternalConsent_data();
@@ -3047,6 +3055,11 @@ void TestTypstViewWindowInsertion::resourceBufferReplacement() {
               .clicked);
   if (!pending) {
     QVERIFY(QTest::qWaitFor([&] { return overlay() && overlay()->isVisible(); }, 5000));
+    auto *undo = toolbarAction(m_window.get(), QStringLiteral("undo_editor.svg"));
+    QVERIFY(undo && document->isUndoAvailable());
+    QVERIFY(!undo->isEnabled());
+    undo->trigger();
+    QCOMPARE(m_edit->toPlainText(), draft);
   }
   bool prompted = false;
   bool retiredBeforeConfirmation = false;
@@ -3636,6 +3649,194 @@ void TestTypstViewWindowInsertion::previewExternalConsent() {
   QCOMPARE(desktop.opened, QList<QUrl>{QUrl(destination)});
 }
 
+void TestTypstViewWindowInsertion::formattingToolbar() {
+  show(openNote());
+  auto *popup = m_window->findChild<TableInsertPopup *>();
+  QVERIFY(popup);
+  auto *bar = qobject_cast<QToolBar *>(popup->parentWidget());
+  QVERIFY(bar);
+  m_window->resize(qMax(m_window->width(), bar->sizeHint().width() + 100), m_window->height());
+  const auto action = [bar](const QString &icon) { return toolbarAction(bar, icon); };
+  auto *undo = action(QStringLiteral("undo_editor.svg"));
+  auto *redo = action(QStringLiteral("redo_editor.svg"));
+  auto *heading = action(QStringLiteral("type_heading_editor.svg"));
+  auto *bold = action(QStringLiteral("type_bold_editor.svg"));
+  QVERIFY(undo && redo && heading && bold);
+  auto *button = bar->widgetForAction(bold);
+  QTRY_VERIFY(button && button->isVisible());
+  QVERIFY(!undo->isEnabled() && !redo->isEnabled());
+  select();
+  QTest::mouseClick(button, Qt::LeftButton);
+  const auto formatted = QStringLiteral("Before\n\n*selected*\n\nAfter\n");
+  QCOMPARE(m_edit->toPlainText(), formatted);
+  QVERIFY(undo->isEnabled() && !redo->isEnabled());
+  QTest::mouseClick(bar->widgetForAction(undo), Qt::LeftButton);
+  QCOMPARE(m_edit->toPlainText(), c_baseline);
+  QVERIFY(!undo->isEnabled() && redo->isEnabled());
+  m_window->setMode(ViewWindowMode::Read);
+  QVERIFY(!heading->isVisible() && !bold->isVisible() && !redo->isVisible());
+  QVERIFY(!popup->menuAction()->isVisible());
+  m_window->setMode(ViewWindowMode::Edit);
+  QVERIFY(redo->isEnabled());
+  QTest::mouseClick(bar->widgetForAction(redo), Qt::LeftButton);
+  QCOMPARE(m_edit->toPlainText(), formatted);
+  select(QStringLiteral("Before"));
+  heading->menu()->actions().at(1)->trigger();
+  QVERIFY(m_edit->toPlainText().startsWith(QStringLiteral("== Before\n")));
+  heading->menu()->actions().last()->trigger();
+  QCOMPARE(m_edit->toPlainText(), formatted);
+  select(QStringLiteral("After"));
+  QTest::keySequence(m_edit,
+                     QKeySequence(m_config->getEditorConfig().getShortcut(EditorConfig::TypeBold)));
+  QVERIFY(m_edit->toPlainText().endsWith(QStringLiteral("*After*\n")));
+  QVERIFY(ready());
+  QVERIFY(bar->grab().save(QDir(QCoreApplication::applicationDirPath())
+                               .filePath(QStringLiteral("typst-formatting-toolbar.png"))));
+}
+
+void TestTypstViewWindowInsertion::formattingRebindAndHistoryRetirement() {
+  show(openNote(QStringLiteral("readonly.typst"), c_baseline, true));
+  auto *bold = toolbarAction(m_window.get(), QStringLiteral("type_bold_editor.svg"));
+  auto *link = insertionAction(m_window.get(), false);
+  auto *table = toolbarAction(m_window.get(), QStringLiteral("type_table_editor.svg"));
+  auto *undo = toolbarAction(m_window.get(), QStringLiteral("undo_editor.svg"));
+  QVERIFY(bold && link && table && undo);
+  QVERIFY(!bold->isEnabled() && !link->isEnabled() && !table->isEnabled());
+  const auto incoming = openNote(QStringLiteral("writable.typst"));
+  FileOpenSettings settings;
+  settings.m_forceMode = true;
+  settings.m_mode = ViewWindowMode::Edit;
+  QVERIFY(m_window->replaceBuffer(incoming, settings));
+  QVERIFY(bold->isEnabled() && link->isEnabled() && table->isEnabled());
+  DialogDriver driver;
+  driver.cancelLink = true;
+  link->trigger();
+  QCOMPARE(driver.links, 1);
+  bool opened = false;
+  driver.otherDialog = [&](QDialog *dialog) {
+    opened = qobject_cast<TableInsertDialog *>(dialog);
+    dialog->reject();
+    return true;
+  };
+  table->trigger();
+  QVERIFY(opened);
+  select();
+  bold->trigger();
+  QVERIFY(m_edit->toPlainText().contains(QStringLiteral("*selected*")));
+  QVERIFY(undo->isEnabled());
+  connect(
+      m_edit, &QTextEdit::textChanged, this, [this] { m_window.reset(); },
+      Qt::SingleShotConnection);
+  undo->trigger();
+  QVERIFY(!m_window);
+  QVERIFY(m_editor && m_edit);
+  QCOMPARE(m_edit->toPlainText(), c_baseline);
+  QTRY_VERIFY(!m_editor);
+}
+
+void TestTypstViewWindowInsertion::tableToolbar() {
+  show(openNote());
+  QVERIFY(ready());
+  auto *popup = m_window->findChild<TableInsertPopup *>();
+  QVERIFY(popup);
+  auto *bar = qobject_cast<QToolBar *>(popup->parentWidget());
+  auto *grid = popup->findChild<QWidget *>(QStringLiteral("tableInsertGrid"));
+  QVERIFY(bar && grid);
+  const auto cell = QPoint(grid->width() * 3 / 14, grid->height() * 3 / 14);
+  // Open the real table submenu via the toolbar's overflow menu.
+  bar->setFixedWidth(120);
+  auto *extension = bar->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"));
+  QTRY_VERIFY(extension && extension->isVisible());
+  QTimer drive;
+  drive.setInterval(20);
+  connect(&drive, &QTimer::timeout, this, [&] {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (popup->isVisible()) {
+      // Tool popups consume input until the overflow menu releases its grab.
+      if (popup->windowType() == Qt::Tool && menu)
+        return;
+      drive.stop();
+      QTest::mouseClick(grid, Qt::LeftButton, Qt::NoModifier, cell);
+    } else if (menu) {
+      menu->setActiveAction(popup->menuAction());
+      QTest::keyClick(menu, Qt::Key_Right);
+    }
+  });
+  QTimer deadline;
+  deadline.setSingleShot(true);
+  connect(&deadline, &QTimer::timeout, this, [popup] {
+    popup->hide();
+    if (auto *menu = QApplication::activePopupWidget())
+      menu->close();
+  });
+  deadline.start(5000);
+  drive.start();
+  QTest::mouseClick(extension, Qt::LeftButton);
+  QTRY_VERIFY(!drive.isActive());
+  deadline.stop();
+  auto table = m_edit->toPlainText();
+  QVERIFY(table.contains(QStringLiteral("#table(")));
+  QVERIFY(table.contains(QStringLiteral("table.header(")));
+  QCOMPARE(table.count(QStringLiteral("[]")), 6);
+  QVERIFY(ready());
+  m_edit->undo();
+  QCOMPARE(m_edit->toPlainText(), c_baseline);
+
+  // The picker hides just before emitting the choice. A mode round trip retires the hit.
+  popup->popup(m_edit->mapToGlobal(QPoint(10, 10)));
+  QTRY_VERIFY(popup->isVisible());
+  connect(
+      popup, &QMenu::aboutToHide, m_window.get(),
+      [this] {
+        m_window->setMode(ViewWindowMode::Read);
+        m_window->setMode(ViewWindowMode::Edit);
+      },
+      Qt::SingleShotConnection);
+  QTest::mouseClick(grid, Qt::LeftButton, Qt::NoModifier, cell);
+  QCOMPARE(m_edit->toPlainText(), c_baseline);
+  popup->popup(m_edit->mapToGlobal(QPoint(10, 10)));
+  QTRY_VERIFY(popup->isVisible());
+  connect(
+      popup, &QMenu::aboutToHide, m_window.get(), [this] { select(); }, Qt::SingleShotConnection);
+  QTest::mouseClick(grid, Qt::LeftButton, Qt::NoModifier, cell);
+  QCOMPARE(m_edit->toPlainText(), c_baseline);
+  QCOMPARE(m_edit->textCursor().selectedText(), QStringLiteral("selected"));
+  m_edit->moveCursor(QTextCursor::Start);
+
+  DialogDriver driver;
+  bool accepted = false;
+  driver.otherDialog = [&](QDialog *dialog) {
+    auto *tableDialog = qobject_cast<TableInsertDialog *>(dialog);
+    if (!tableDialog)
+      return false;
+    for (auto *field : dialog->findChildren<QSpinBox *>())
+      field->setValue(field->minimum() == 0 ? 0 : 3);
+    for (auto *option : dialog->findChildren<QRadioButton *>()) {
+      if (option->text() == QStringLiteral("Center"))
+        option->click();
+    }
+    accepted = true;
+    dialog->accept();
+    return true;
+  };
+  // Closing the tool popup returns native activation asynchronously on Windows.
+  m_window->activateWindow();
+  QApplication::setActiveWindow(m_window.get());
+  QVERIFY(QTest::qWaitForWindowActive(m_window.get()));
+  m_edit->setFocus();
+  QTRY_VERIFY(m_edit->hasFocus());
+  QVERIFY(popup->menuAction()->isEnabled());
+  QTest::keySequence(
+      m_edit, QKeySequence(m_config->getEditorConfig().getShortcut(EditorConfig::TypeTable)));
+  QTRY_VERIFY(accepted);
+  table = m_edit->toPlainText();
+  QCOMPARE(table.count(QStringLiteral("[]")), 3);
+  QVERIFY(table.contains(QStringLiteral("center")));
+  QVERIFY(ready());
+  m_edit->undo();
+  QCOMPARE(m_edit->toPlainText(), c_baseline);
+}
+
 void TestTypstViewWindowInsertion::nativeActionsAndLiteralPreview() {
   show(openNote());
   select();
@@ -3706,40 +3907,16 @@ void TestTypstViewWindowInsertion::nativeActionsAndLiteralPreview() {
            qPrintable(QApplication::clipboard()->text()));
   m_edit->setFocus();
   verifyUndo(inserted);
-  // Native context menu retains standard commands and the exact toolbar actions.
-  {
-    DialogDriver driver;
-    driver.cancelImage = true;
-    bool inspected = false;
-    bool standardActions = false;
-    QApplication::clipboard()->setText(QStringLiteral("plain text"));
-    QTimer menuTimer;
-    menuTimer.setInterval(10);
-    connect(&menuTimer, &QTimer::timeout, this, [&] {
-      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-      if (!menu || inspected) {
-        return;
-      }
-      inspected = true;
-      auto *plain = m_window->findChild<QAction *>(QStringLiteral("typstPastePlainText"));
-      standardActions = menu->actions().size() > 4 && menu->actions().contains(imageAction) &&
-                        menu->actions().contains(linkAction) && menu->actions().contains(plain);
-      if (standardActions) {
-        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
-                          menu->actionGeometry(imageAction).center());
-      } else {
-        menu->close();
-      }
-    });
-    menuTimer.start();
-    QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(30, 30),
-                            m_edit->viewport()->mapToGlobal(QPoint(30, 30)));
-    QApplication::sendEvent(m_edit->viewport(), &event);
-    QVERIFY(inspected);
-    QVERIFY(standardActions);
-    QVERIFY2(driver.error.isEmpty(), qPrintable(driver.error));
-    QCOMPARE(driver.images, 1);
-  }
+  // Insertion commands belong on the toolbar, not in the source context menu.
+  QApplication::clipboard()->setText(QStringLiteral("plain text"));
+  const auto sourceMenu = resourceMenu(m_edit->viewport(), QPoint(30, 30), {}, [&](QMenu *menu) {
+    QVERIFY(!menu->actions().contains(imageAction));
+    QVERIFY(!menu->actions().contains(linkAction));
+  });
+  QVERIFY(sourceMenu.opened);
+  QVERIFY(sourceMenu.enabled.contains(QStringLiteral("edit-paste")));
+  QVERIFY(sourceMenu.enabled.contains(QStringLiteral("typstPastePlainText")));
+  QVERIFY(sourceMenu.enabled.contains(QStringLiteral("typstInsertSnippet")));
   // Force the normal toolbar's extension popup, rather than inventing duplicate commands.
   m_window->resize(360, 700);
   QCoreApplication::processEvents();
@@ -3810,6 +3987,9 @@ void TestTypstViewWindowInsertion::unavailableInsertion() {
   auto *image = insertionAction(m_window.get(), true);
   auto *link = insertionAction(m_window.get(), false);
   QVERIFY(image && link);
+  auto *bold = toolbarAction(m_window.get(), QStringLiteral("type_bold_editor.svg"));
+  QVERIFY(bold && !bold->isEnabled());
+  bold->trigger();
   image->trigger();
   link->trigger();
   QVERIFY(!image->isEnabled());

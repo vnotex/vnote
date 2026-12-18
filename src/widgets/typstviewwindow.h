@@ -10,6 +10,7 @@
 
 #include <vtextedit/vtypsteditor.h>
 
+class QActionGroup;
 class QDialog;
 class QLabel;
 class QMimeData;
@@ -21,6 +22,7 @@ class EditorStatusBarBinder;
 class ImageViewer;
 class InlineBanner;
 class PresentationToolBarEffect;
+class TableInsertPopup;
 class TypstViewWindowController;
 class ZoomToolBar;
 struct OutlineMove;
@@ -135,6 +137,7 @@ private:
                                      const QTextCursor &p_target);
   void typeImage();
   void typeLink();
+  void typeTable(int p_bodyRows = -1, int p_columns = 0);
   void pastePlainText();
   bool canInsert() const;
   void invalidateInsertion();
@@ -236,7 +239,11 @@ private:
   bool m_nativeSourceDrop = false;
   QPointer<QDialog> m_insertionDialog;
   QAction *m_insertImageAction = nullptr;
-  QAction *m_insertLinkAction = nullptr;
+  QActionGroup *m_editActions = nullptr;
+  QAction *m_undoAction = nullptr;
+  QAction *m_redoAction = nullptr;
+  TableInsertPopup *m_tablePopup = nullptr;
+  std::optional<quint64> m_tableMenuGeneration;
   QAction *m_plainPasteAction = nullptr;
 
   bool m_propagateEditorToBuffer = false;

@@ -1,6 +1,7 @@
 #include "typstviewwindow.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
@@ -34,6 +35,7 @@
 #include <algorithm>
 #include <memory>
 #include <stdexcept>
+#include <tuple>
 
 #include <vtextedit/typsteditorconfig.h>
 #include <vtextedit/typstruntime.h>
@@ -65,6 +67,7 @@
 #include "dialogs/imagesizedialog.h"
 #include "dialogs/linkinsertdialog.h"
 #include "dialogs/selectdialog.h"
+#include "dialogs/tableinsertdialog.h"
 #include "editors/editorstatusbarbinder.h"
 #include "encodingbutton.h"
 #include "findandreplacewidget2.h"
@@ -74,6 +77,7 @@
 #include "outlineprovider.h"
 #include "presentationtoolbareffect.h"
 #include "propertydefs.h"
+#include "tableinsertpopup.h"
 #include "textviewwindowhelper.h"
 #include "viewwindowtoolbarhelper2.h"
 #include "zoomtoolbar.h"
@@ -774,7 +778,7 @@ bool TypstViewWindow::eventFilter(QObject *p_watched, QEvent *p_event) {
   }
   if (m_editor && (p_watched == m_editor || p_watched == m_editor->getTextEdit()) &&
       (p_event->type() == QEvent::ReadOnlyChange || p_event->type() == QEvent::EnabledChange)) {
-    updateOutlineReorderSupport();
+    syncInsertionActions();
   }
   if (p_watched == m_typstEditor && p_event->type() == QEvent::Resize && m_imageOverlay) {
     m_imageOverlay->setGeometry(m_typstEditor->rect());
@@ -828,10 +832,101 @@ bool TypstViewWindow::eventFilter(QObject *p_watched, QEvent *p_event) {
 }
 
 void TypstViewWindow::handleTypeAction(int p_action) {
-  if (p_action == TypeImage) {
-    typeImage();
-  } else if (p_action == TypeLink) {
+  if (!canInsert() || m_insertion)
+    return;
+
+  using Action = vte::TypstAction;
+  const auto interaction = retainNativeInteraction();
+  const auto type = [this](Action p_type, int p_level = 0) {
+    m_typstEditor->handleTypeAction(p_type, p_level);
+  };
+  switch (p_action) {
+  case TypeHeadingNone:
+  case TypeHeading1:
+  case TypeHeading2:
+  case TypeHeading3:
+  case TypeHeading4:
+  case TypeHeading5:
+  case TypeHeading6:
+    type(Action::Heading, p_action);
+    break;
+  case TypeBold:
+    type(Action::Bold);
+    break;
+  case TypeItalic:
+    type(Action::Italic);
+    break;
+  case TypeStrikethrough:
+    type(Action::Strikethrough);
+    break;
+  case TypeMark:
+    type(Action::Mark);
+    break;
+  case TypeUnorderedList:
+    type(Action::UnorderedList);
+    break;
+  case TypeOrderedList:
+    type(Action::OrderedList);
+    break;
+  case TypeCode:
+    type(Action::Code);
+    break;
+  case TypeCodeBlock:
+    type(Action::CodeBlock);
+    break;
+  case TypeMath:
+    type(Action::Math);
+    break;
+  case TypeMathBlock:
+    type(Action::MathBlock);
+    break;
+  case TypeQuote:
+    type(Action::Quote);
+    break;
+  case TypeLink:
     typeLink();
+    break;
+  case TypeImage:
+    typeImage();
+    break;
+  case TypeTable:
+    typeTable();
+    break;
+  }
+}
+
+void TypstViewWindow::typeTable(int p_bodyRows, int p_columns) {
+  if (!canInsert() || m_insertion)
+    return;
+  Insertion operation(this, m_editor->getTextEdit()->textCursor());
+  Qt::Alignment alignment;
+  if (p_bodyRows < 0) {
+    QPointer<TableInsertDialog> dialog(new TableInsertDialog(tr("Insert Table"), this));
+    const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+    if (operation.exec(dialog) != QDialog::Accepted)
+      return;
+    p_bodyRows = dialog->getRowCount();
+    p_columns = dialog->getColumnCount();
+    switch (dialog->getAlignment()) {
+    case Alignment::Left:
+      alignment = Qt::AlignLeft;
+      break;
+    case Alignment::Center:
+      alignment = Qt::AlignHCenter;
+      break;
+    case Alignment::Right:
+      alignment = Qt::AlignRight;
+      break;
+    case Alignment::None:
+      break;
+    }
+  }
+  if (!operation.current())
+    return;
+  operation.acquiring = false;
+  operation.committed = m_typstEditor->insertTable(p_bodyRows, p_columns, alignment);
+  if (!operation.committed && operation.view) {
+    showMessage(tr("Unable to insert table (maximum 65,536 cells including the header)"));
   }
 }
 
@@ -1158,6 +1253,8 @@ void TypstViewWindow::invalidateContextResources(bool p_closeImage) {
   const auto dialog = m_resizeImageDialog;
   m_resizeImageDialog.clear();
   const QPointer<TypstViewWindow> owner(this);
+  if (m_tablePopup && m_tablePopup->isVisible())
+    m_tablePopup->hide();
   if (menu) {
     menu->close();
   }
@@ -1242,13 +1339,11 @@ void TypstViewWindow::invalidateInsertion() {
 }
 
 void TypstViewWindow::syncInsertionActions() {
-  const bool available = canInsert() && !m_insertion;
-  for (auto *action : {m_insertImageAction, m_insertLinkAction, m_plainPasteAction}) {
-    if (action) {
-      action->setVisible(m_mode == ViewWindowMode::Edit);
-      action->setEnabled(available &&
-                         (action != m_insertImageAction || getBuffer().isFileBacked()));
-    }
+  if (m_editActions) {
+    // Group gating preserves each command's own availability, including native history.
+    m_editActions->setVisible(m_mode == ViewWindowMode::Edit);
+    m_editActions->setEnabled(canInsert() && !m_insertion);
+    m_insertImageAction->setEnabled(getBuffer().isFileBacked());
   }
   updateOutlineReorderSupport();
 }
@@ -1343,10 +1438,53 @@ void TypstViewWindow::setupUI() {
   addToolBar(toolBar);
   addAction(toolBar, ViewWindowToolBarHelper2::EditRead);
   addLeftCommonToolBarActions(toolBar);
-  toolBar->addSeparator();
-  m_insertLinkAction = addAction(toolBar, ViewWindowToolBarHelper2::TypeLink);
-  m_insertImageAction = addAction(toolBar, ViewWindowToolBarHelper2::TypeImage);
+  std::tie(m_undoAction, m_redoAction) =
+      TextViewWindowHelper::addUndoRedoActions(toolBar, getServices(), this);
+  m_editActions = new QActionGroup(this);
+  m_editActions->setExclusive(false);
+  m_editActions->addAction(m_undoAction);
+  m_editActions->addAction(m_redoAction);
+  using Tool = ViewWindowToolBarHelper2;
+  const auto addEdit = [this, toolBar](Tool::Action p_action) {
+    return m_editActions->addAction(addAction(toolBar, p_action));
+  };
+  m_editActions->addAction(toolBar->addSeparator());
+  addEdit(Tool::TypeHeading);
+  addEdit(Tool::TypeBold);
+  addEdit(Tool::TypeItalic);
+  addEdit(Tool::TypeStrikethrough);
+  addEdit(Tool::TypeMark);
+  m_editActions->addAction(toolBar->addSeparator());
+  addEdit(Tool::TypeUnorderedList);
+  addEdit(Tool::TypeOrderedList);
+  m_editActions->addAction(toolBar->addSeparator());
+  addEdit(Tool::TypeCode);
+  addEdit(Tool::TypeCodeBlock);
+  addEdit(Tool::TypeMath);
+  addEdit(Tool::TypeMathBlock);
+  addEdit(Tool::TypeQuote);
+  addEdit(Tool::TypeLink);
+  m_insertImageAction = addEdit(Tool::TypeImage);
+  auto *table = addEdit(Tool::TypeTable);
+  auto *button = qobject_cast<QToolButton *>(toolBar->widgetForAction(table));
+  button->setPopupMode(QToolButton::InstantPopup);
+  button->setProperty(PropertyDefs::c_toolButtonWithoutMenuIndicator, true);
+  m_tablePopup = new TableInsertPopup(button, toolBar);
+  table->setMenu(m_tablePopup);
+  // The picker hides before emitting. Keep the opening identity through dismissal.
+  connect(m_tablePopup, &QMenu::aboutToShow, this,
+          [this] { m_tableMenuGeneration = m_resourceGeneration; });
+  connect(m_tablePopup, &TableInsertPopup::tableSelected, this, [this](int p_rows, int p_columns) {
+    if (m_tableMenuGeneration == m_resourceGeneration)
+      typeTable(p_rows, p_columns);
+  });
+  connect(m_tablePopup, &TableInsertPopup::dialogRequested, this, [this] {
+    if (m_tableMenuGeneration == m_resourceGeneration)
+      typeTable();
+  });
+
   m_plainPasteAction = new QAction(tr("Paste as Plain Text"), this);
+  m_editActions->addAction(m_plainPasteAction);
   m_plainPasteAction->setObjectName(QStringLiteral("typstPastePlainText"));
   ViewWindowToolBarHelper2::addActionShortcut(
       m_plainPasteAction,
@@ -1603,6 +1741,25 @@ void TypstViewWindow::createEditor() {
 
 void TypstViewWindow::connectEditorSignals() {
   auto *source = m_editor->getTextEdit();
+  // The composite editor may outlive this host. Its history callbacks must not.
+  connect(source, &QTextEdit::undoAvailable, this,
+          [this](bool p_available) { m_undoAction->setEnabled(p_available); });
+  connect(source, &QTextEdit::redoAvailable, this,
+          [this](bool p_available) { m_redoAction->setEnabled(p_available); });
+  const auto bindHistory = [this, source](QAction *p_action, auto p_command) {
+    connect(p_action, &QAction::triggered, this, [this, source, p_command] {
+      if (!canInsert() || m_insertion)
+        return;
+      const auto interaction = retainNativeInteraction();
+      const QPointer<TypstViewWindow> owner(this);
+      const auto generation = getBufferGeneration();
+      (source->*p_command)();
+      if (owner && generation == getBufferGeneration() && canInsert())
+        source->setFocus(Qt::OtherFocusReason);
+    });
+  };
+  bindHistory(m_undoAction, &QTextEdit::undo);
+  bindHistory(m_redoAction, &QTextEdit::redo);
   source->installEventFilter(this);
   m_editor->installEventFilter(this);
   source->viewport()->installEventFilter(this);
@@ -1707,16 +1864,13 @@ void TypstViewWindow::connectEditorSignals() {
             }
 
             syncInsertionActions();
-            if (!m_insertLinkAction->isEnabled())
+            if (!m_plainPasteAction->isEnabled())
               return;
             auto *paste = WidgetUtils::findActionByObjectName(menu->actions(), "edit-paste");
             if (paste && paste->isEnabled() && !QApplication::clipboard()->text().isEmpty())
               WidgetUtils::insertActionAfter(menu, paste, m_plainPasteAction);
 
             menu->addSeparator();
-            menu->addAction(m_insertLinkAction);
-            if (m_insertImageAction->isEnabled())
-              menu->addAction(m_insertImageAction);
             auto *snippet = menu->addAction(tr("Insert Snippet"));
             snippet->setObjectName(QStringLiteral("typstInsertSnippet"));
             WidgetUtils::addActionShortcutText(
@@ -1753,6 +1907,7 @@ void TypstViewWindow::connectEditorSignals() {
             *p_handled = result != InsertionResult::NotHandled;
           });
   const auto invalidateWhileAcquiring = [this]() {
+    m_tableMenuGeneration.reset();
     if (m_insertion && m_insertion->acquiring) {
       invalidateInsertion();
     }
@@ -1898,6 +2053,16 @@ void TypstViewWindow::releaseBufferResources() {
 void TypstViewWindow::bindBufferResources() {
   m_binding = true;
   m_loadErrorBanner->hide();
+  // An Edit-to-Edit rebind need not emit modeChanged. Reset per-action read-only
+  // overrides from the old buffer; group gating applies the new source's state.
+  for (auto *action : m_editActions->actions()) {
+    if (!action->isSeparator() && action != m_undoAction && action != m_redoAction &&
+        action != m_plainPasteAction) {
+      action->setEnabled(true);
+      action->setToolTip(getBuffer().isReadOnly() ? ViewWindow2::tr("Read-only \u2014 cannot edit")
+                                                  : action->text());
+    }
+  }
   // syncEditorFromBuffer validates the new controller/project identity before reading
   // source or showing the retained widget. Failed loads leave it hidden and unsaveable.
   setFindAndReplaceReplaceEnabled(false);
@@ -1942,6 +2107,8 @@ void TypstViewWindow::syncEditorFromBuffer() {
   }
   applyProjectIdentity();
   m_editor->setText(text);
+  // Loading applies line spacing after setPlainText. It is not a user edit.
+  m_editor->document()->clearUndoRedoStacks();
   m_typstEditor->setReadOnly(getBuffer().isReadOnly());
   m_editor->setModified(getBuffer().isModified());
   m_lastKnownRevision = getBuffer().getRevision();

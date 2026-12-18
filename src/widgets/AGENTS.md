@@ -1308,7 +1308,11 @@ automatic section numbering. `TypstViewWindowController` owns canonical source c
 and one-shot generation-bound external-link consent; the view owns guarded modal UI.
 Destroy the compiler widget only after close is accepted. Printing is not exposed.
 
-The Typst toolbar separates its common buttons from **Link**, then **Image**. Preview local-file
+The Typst Edit toolbar follows Markdown's grouping: Undo/Redo, headings and emphasis,
+lists, code, math, quote, Link, Image and Table. Markdown task lists and comments are not
+available in Typst. Table dimensions count body rows in addition to the header;
+the picker and dialog both target the source that opened them. Link and Image insertion
+stay on the toolbar, not in the source context menu. Preview local-file
 links use `BufferService::openBuffer()` for both indexed notes and unindexed/standalone files,
 preserving the decoded fragment. `ViewAreaController` owns editor selection, configured external
 program associations and unsupported-type fallback; the Typst controller must not launch local
@@ -1696,11 +1700,12 @@ Use the `addAction(QMenu *, ...)` overload for menu actions: it preserves
 window-scoped shortcuts without creating temporary toolbar buttons. The toolbar
 overload owns the remaining direct controls. Theme refresh reaches both.
 
-Text and Markdown add Lucide Undo and Redo after the left common actions, matching Mind Map.
+Text, Markdown and Typst add Lucide Undo and Redo after the left common actions, matching Mind Map.
 They use the native text document history without adding shortcuts; unavailable history and
-read-only editors disable the buttons. Markdown hides them in Read mode and binds them once
-its editor is lazily created. History signals, mode changes and status changes refresh availability;
-connections use the editor as their context so protected-editor teardown disconnects them.
+read-only editors disable the buttons. Markdown and Typst hide them in Read mode and bind them once
+their editor is created. History signals, mode changes and status changes refresh availability;
+protected editors disconnect on teardown. Typst binds history to the window because its
+native editor may outlive the toolbar while a command unwinds.
 
 Text keeps **Find And Replace → Presentation Mode → Menu**. Markdown keeps
 **Mind Map → Outline → Find And Replace → Presentation Mode → Menu**. PDF keeps
