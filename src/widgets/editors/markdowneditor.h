@@ -12,6 +12,7 @@
 
 #include <core/editorconfig.h>
 #include <core/global.h>
+#include <core/nodeidentifier.h>
 #include <imagehost/imagehosttypes.h>
 #include <widgets/navigationmode.h>
 
@@ -190,6 +191,8 @@ signals:
   // Parser-cleaned Markdown destination, before resource/path resolution.
   // Shared by click, context-menu and keyboard activation.
   void openFileRequested(const QString &p_destination, bool p_fromContextMenu);
+
+  void createdLinkInserted(const QString &p_sourceBufferId, const NodeIdentifier &p_target);
 
   // Web-loadable URL; protected images have already passed the resource validator.
   void imageViewRequested(const QString &p_url);

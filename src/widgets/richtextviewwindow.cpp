@@ -784,6 +784,7 @@ bool RichTextViewWindow::openLinkInsertDialog(
   const QString newUrl = dialog->getLinkUrl();
   const QString newText = dialog->getLinkText();
   m_editor->enterInsertModeIfApplicable();
+  const auto revision = m_editor->getTextEdit()->document()->revision();
   if (p_editExistingLink) {
     // When editing an existing link and the displayed text is unchanged, pass an empty text string
     // so RichTextFormatOps::insertOrUpdateLink() takes its mergeCharFormat() path and preserves
@@ -793,6 +794,10 @@ bool RichTextViewWindow::openLinkInsertDialog(
     m_editor->insertOrUpdateLink(newUrl, replacementText);
   } else {
     insertLinkAtCursor(newUrl, newText);
+  }
+  if (guard && !createdResources.isEmpty() && isOperationCurrent(p_op) &&
+      m_editor->getTextEdit()->document()->revision() != revision) {
+    previewCreatedLinkTarget(p_op.bufferId, createdResources.constLast().openTarget());
   }
   return true;
 }

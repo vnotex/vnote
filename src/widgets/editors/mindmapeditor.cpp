@@ -968,6 +968,7 @@ struct MindMapEditor::Insertion {
   QStringList attachments;
   ServiceLocator *services = nullptr;
   QVector<LocationCreatedResource> createdNotes;
+  NodeIdentifier createdLinkTarget;
   bool committed = false;
 
   ~Insertion() {
@@ -1231,6 +1232,7 @@ bool MindMapEditor::prepareLink(Insertion &p_insertion, const QString &p_url, bo
   dialog->setLocationSearchContext(&m_services, notebookId, baseDir, prependDot, bufferId);
   p_insertion.services = &m_services;
   dialog->setResourceCreatedCallback([&p_insertion](const LocationCreatedResource &p_resource) {
+    p_insertion.createdLinkTarget = p_resource.openTarget();
     if (p_resource.kind == LocationCreatedResource::Kind::Attachment) {
       p_insertion.attachments.append(p_resource.relativePath);
     } else {
@@ -1262,6 +1264,10 @@ void MindMapEditor::applyInsertion(Insertion &p_insertion, const QJsonArray &p_r
         p_insertion.serial == m_insertionSerial) {
       setExpanded(p_insertion.target, true);
     }
+  }
+  if (guard && p_insertion.committed && !p_insertion.createdLinkTarget.relativePath.isEmpty() &&
+      p_insertion.generation == m_generation && p_insertion.serial == m_insertionSerial) {
+    emit createdLinkInserted(p_insertion.buffer.id(), p_insertion.createdLinkTarget);
   }
 }
 

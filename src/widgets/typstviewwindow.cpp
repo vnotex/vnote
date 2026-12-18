@@ -249,6 +249,7 @@ struct TypstViewWindow::Insertion {
   ServiceLocator *services = nullptr;
   QVector<Resource> resources;
   QVector<LocationCreatedResource> createdNotes;
+  NodeIdentifier createdLinkTarget;
   QString text;
   bool acquiring = true;
   bool committed = false;
@@ -411,6 +412,9 @@ struct TypstViewWindow::Insertion {
       edit->ensureCursorVisible();
       edit->setFocus();
     }
+    if (view && document && view->m_insertion == this && view->m_insertionSerial == serial) {
+      view->previewCreatedLinkTarget(buffer.id(), createdLinkTarget);
+    }
     return InsertionResult::Inserted;
   }
 };
@@ -500,6 +504,7 @@ bool TypstViewWindow::Insertion::prepareLink(const QString &p_source, const QStr
   const QString bufferId = buffer.isValid() ? buffer.id() : QString();
   dialog->setLocationSearchContext(&view->getServices(), notebookId, QString(), false, bufferId);
   dialog->setResourceCreatedCallback([this](const LocationCreatedResource &p_resource) {
+    createdLinkTarget = p_resource.openTarget();
     if (p_resource.kind == LocationCreatedResource::Kind::Attachment) {
       track(p_resource.relativePath, p_resource.absolutePath, true);
     } else {

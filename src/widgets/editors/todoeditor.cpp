@@ -1297,6 +1297,8 @@ void TodoEditor::ensureNoteEditor() {
     }
   });
   connect(m_note, &SimpleMarkdownEditor::linkActivated, this, &TodoEditor::linkActivated);
+  connect(m_note, &SimpleMarkdownEditor::createdLinkInserted, this,
+          &TodoEditor::createdLinkInserted);
 }
 
 void TodoEditor::syncNoteEditor(const TodoItem *p_item) {

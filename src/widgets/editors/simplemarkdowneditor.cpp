@@ -575,6 +575,8 @@ void SimpleMarkdownEditor::typeLink() {
     for (const auto &resource : createdResources) {
       LocationInputSearchController::rollbackCreatedResource(services, resource, bufferSnapshot);
     }
+  } else if (!createdResources.isEmpty()) {
+    emit createdLinkInserted(bufferId, createdResources.constLast().openTarget());
   }
 }
 

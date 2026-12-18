@@ -134,6 +134,8 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
             handleOpenLink(p_url, p_activationType ==
                                       SimpleMarkdownEditor::LinkActivationType::ContextMenu);
           });
+  connect(m_todoEditor, &TodoEditor::createdLinkInserted, this,
+          &ViewWindow2::previewCreatedLinkTarget);
   connect(this, &ViewWindow2::statusChanged, this, [this]() { updateEditability(); });
   connect(this, &ViewWindow2::focused, this, [this](ViewWindow2 *) {
     updateToday();

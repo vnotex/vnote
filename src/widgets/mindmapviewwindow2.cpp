@@ -308,6 +308,8 @@ void MindMapViewWindow2::setupUI() {
 }
 
 void MindMapViewWindow2::connectEditorSignals() {
+  connect(m_editor, &MindMapEditor::createdLinkInserted, this,
+          &ViewWindow2::previewCreatedLinkTarget);
   connect(m_editor, &m3::qt::MindMapEditor::cameraReady, this,
           &MindMapViewWindow2::schedulePendingAnchor);
   connect(m_editor, &MindMapEditor::headingNavigationRequested, this,

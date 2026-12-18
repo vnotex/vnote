@@ -9901,6 +9901,26 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
     return texts;
   };
 
+  m_config->getCoreConfig().setDefaultOpenMode(ViewWindowMode::Read);
+  m_config->getEditorConfig().setLinkPreviewEnabled(false);
+  const auto editPreview = [&](const QString &p_path) {
+    LinkPreviewOverlay *overlay = nullptr;
+    QTRY_VERIFY((overlay = window->findChild<LinkPreviewOverlay *>()) && overlay->isVisible());
+    auto *preview = m_area->getCurrentViewWindow();
+    QVERIFY(preview && preview != window);
+    QCOMPARE(overlay->getViewSplit()->currentWidget(), preview);
+    QCOMPARE(QFileInfo(preview->getBuffer().resolvedPath()), QFileInfo(p_path));
+    QCOMPARE(preview->getMode(), ViewWindowMode::Edit);
+    QTRY_VERIFY(preview->isAncestorOf(QApplication::focusWidget()));
+    QTest::keyClicks(QApplication::focusWidget(), QStringLiteral("draft"));
+    QVERIFY(preview->getLatestContent().contains(QStringLiteral("draft")));
+    QVERIFY(preview->save());
+    QTRY_VERIFY(!preview->isModified());
+    emit overlay->closeRequested();
+    QTRY_VERIFY(!window->findChild<LinkPreviewOverlay *>());
+    QCOMPARE(current(), window);
+  };
+
   // 1. Bundled notebook: real current-notebook search returns alpha-target.md (not "No current
   //    notebook"), and creating an attachment via ! inserts a relative link and persists it.
   {
@@ -9974,6 +9994,32 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
     QVERIFY(alphaItem && alphaItem->m_fields.m_note.contains(QLatin1String("[attached.txt](")) &&
             alphaItem->m_fields.m_note.contains(expectedLinkSuffix));
     QVERIFY(bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("attached.txt"))));
+    editPreview(QDir(bundledBuf.getAttachmentsFolder()).filePath(QStringLiteral("attached.txt")));
+  }
+
+  // A newly created notebook file opens in Edit even when ordinary links don't preview.
+  {
+    const auto path = QStringLiteral("drafts/new.md");
+    QTimer::singleShot(0, window, [&]() {
+      QPointer<LinkInsertDialog> dialog;
+      QTRY_VERIFY((dialog = findVisibleLinkDialog()));
+      const auto cleanup = qScopeGuard([&]() {
+        if (dialog && dialog->isVisible()) {
+          dialog->reject();
+        }
+      });
+      auto *input = dialog->findChild<LocationInputWithBrowseButton *>();
+      auto *edit = input->findChild<QLineEdit *>();
+      edit->setFocus();
+      edit->setText(path);
+      QTRY_VERIFY(findPopupList(input));
+      QTest::keyClick(edit, Qt::Key_Return);
+      QVERIFY(input->hasPendingNoteCreation());
+      dialog->accept();
+    });
+    linkAction->trigger();
+    QVERIFY(note->toPlainText().contains(path));
+    editPreview(absolute(path));
   }
 
   // 2. Task selection change during modal LinkInsertDialog aborts insertion and rolls back the
@@ -10008,6 +10054,8 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
     }
     QVERIFY(!note->toPlainText().contains(QLatin1String("wrong_task.txt")));
     QVERIFY(!bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("wrong_task.txt"))));
+    QCoreApplication::processEvents();
+    QVERIFY(!window->findChild<LinkPreviewOverlay *>());
     QVERIFY(openTask(window, QStringLiteral("id:alpha")));
     QCOMPARE(note->toPlainText(), alphaNoteBefore);
   }
@@ -10104,6 +10152,7 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
   // 5. Buffer replacement updates the note editor's document context to the new buffer.
   {
     m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(false);
+    m_config->getCoreConfig().setDefaultOpenMode(ViewWindowMode::Edit);
     const FileOpenSettings ordinary;
     auto secondBuf = openNote(QStringLiteral("second.todo"), c_source, ordinary);
     QVERIFY(secondBuf.isValid());
@@ -10128,6 +10177,7 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
     linkAction->trigger();
     QVERIFY(secondBuf.listAttachments().contains(QJsonValue(QStringLiteral("second_att.txt"))));
     QVERIFY(note->toPlainText().contains(QLatin1String("second_att.txt")));
+    editPreview(QDir(secondBuf.getAttachmentsFolder()).filePath(QStringLiteral("second_att.txt")));
     QVERIFY(window->save());
     QTRY_VERIFY(!window->isModified());
   }
@@ -10236,6 +10286,8 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
     QVERIFY(sawUnsupported);
     QVERIFY(note->toPlainText().contains(QLatin1String("[raw-target.md](raw-target.md)")) ||
             note->toPlainText().contains(QLatin1String("[raw-target.md](./raw-target.md)")));
+    QCoreApplication::processEvents();
+    QVERIFY(!window->findChild<LinkPreviewOverlay *>());
   }
 }
 

@@ -43,6 +43,7 @@ public:
 signals:
   void contentsChanged();
   void insertionAvailabilityChanged();
+  void createdLinkInserted(const QString &p_sourceBufferId, const NodeIdentifier &p_target);
   void statusMessageRequested(const QString &p_message);
   void headingNavigationRequested(const QString &p_nodeId);
 

@@ -2023,6 +2023,29 @@ FileOpenSettings ViewWindow2::getPreviewOpenSettings() const {
   return settings;
 }
 
+void ViewWindow2::previewCreatedLinkTarget(const QString &p_sourceBufferId,
+                                           const NodeIdentifier &p_target) {
+  if (p_target.relativePath.isEmpty() || p_sourceBufferId != m_buffer.id() || !m_viewWindowId) {
+    return;
+  }
+
+  // Let the insertion finish restoring focus before activating the new editor.
+  auto settings = getPreviewOpenSettings();
+  settings.m_mode = ViewWindowMode::Edit;
+  settings.m_forceMode = true;
+  settings.m_newFile = true;
+  settings.m_useInternalViewer = true;
+  QTimer::singleShot(0, this, [this, settings, p_target]() {
+    if (m_viewWindowId != settings.m_previewSourceWindowId ||
+        m_bufferGeneration != settings.m_previewSourceGeneration || !isEnabled()) {
+      return;
+    }
+    if (auto *buffers = m_services.get<BufferService>()) {
+      buffers->openBuffer(p_target, settings);
+    }
+  });
+}
+
 QVariant ViewWindow2::showFloatingWidget(FloatingWidget *p_widget) {
   // Show the widget through a QWidgetAction in menu.
   QMenu menu;

@@ -338,6 +338,8 @@ public:
   // window returns default settings; callers must reject its zero source ID.
   FileOpenSettings getPreviewOpenSettings() const;
 
+  void previewCreatedLinkTarget(const QString &p_sourceBufferId, const NodeIdentifier &p_target);
+
 public slots:
   void findNext(const QString &p_text, FindOptions p_options);
 

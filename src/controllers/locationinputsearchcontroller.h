@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 
+#include <core/nodeidentifier.h>
 #include <utils/fileoutlineextractor.h>
 
 class QTimer;
@@ -65,6 +66,15 @@ struct LocationCreatedResource {
   QString relativePath;
   QString absolutePath;
   QString createdTopFolder;
+
+  NodeIdentifier openTarget() const {
+    if (absolutePath.isEmpty()) {
+      return {};
+    }
+    // An attachment's relativePath is only its leaf name, not a notebook node path.
+    return kind == Kind::Attachment ? NodeIdentifier{QString(), absolutePath}
+                                    : NodeIdentifier{notebookId, relativePath};
+  }
 };
 
 struct LocationConfirmResult {

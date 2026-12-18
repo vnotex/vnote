@@ -2,6 +2,7 @@
 #define SIMPLEMARKDOWNEDITOR_H
 
 #include <core/markdowneditorconfig.h>
+#include <core/nodeidentifier.h>
 #include <vtextedit/vmarkdowneditor.h>
 
 #include <QPoint>
@@ -63,6 +64,7 @@ signals:
 
   // Parser-cleaned Markdown destination, before resource/path resolution.
   void linkActivated(const QString &p_url, LinkActivationType p_activationType);
+  void createdLinkInserted(const QString &p_sourceBufferId, const NodeIdentifier &p_target);
 
 protected:
   bool eventFilter(QObject *p_object, QEvent *p_event) override;

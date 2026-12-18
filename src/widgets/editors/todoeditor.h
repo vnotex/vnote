@@ -66,6 +66,7 @@ signals:
   void messageRequested(const QString &p_message);
   void linkActivated(const QString &p_url,
                      SimpleMarkdownEditor::LinkActivationType p_activationType);
+  void createdLinkInserted(const QString &p_sourceBufferId, const NodeIdentifier &p_target);
 
 protected:
   bool eventFilter(QObject *p_object, QEvent *p_event) override;

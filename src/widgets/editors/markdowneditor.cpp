@@ -273,6 +273,7 @@ void MarkdownEditor::typeLink() {
       });
   const int result = dialog->exec();
   if (result != QDialog::Accepted || !guard || !dialog || isReadOnly() ||
+      (m_buffer2 ? m_buffer2->id() : QString()) != bufferId ||
       (m_protectedBuffer && m_protectedResourcesRevoked)) {
     for (const auto &resource : createdResources) {
       LocationInputSearchController::rollbackCreatedResource(services, resource, bufferSnapshot);
@@ -282,7 +283,11 @@ void MarkdownEditor::typeLink() {
   linkText = dialog->getLinkText();
   linkUrl = dialog->getLinkUrl();
 
+  const auto revision = m_textEdit->document()->revision();
   handleTypeAction(vte::TypeAction::TypeLink, QStringList{linkText, linkUrl});
+  if (guard && !createdResources.isEmpty() && m_textEdit->document()->revision() != revision) {
+    emit createdLinkInserted(bufferId, createdResources.constLast().openTarget());
+  }
 }
 
 void MarkdownEditor::typeImage() {
@@ -1285,6 +1290,7 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
           });
       const int result = linkDialog->exec();
       if (result != QDialog::Accepted || !guard || !linkDialog || isReadOnly() ||
+          (m_buffer2 ? m_buffer2->id() : QString()) != bufferId ||
           (m_protectedBuffer && m_protectedResourcesRevoked)) {
         for (const auto &resource : createdResources) {
           LocationInputSearchController::rollbackCreatedResource(services, resource,
@@ -1296,7 +1302,11 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
       linkUrl = linkDialog->getLinkUrl();
 
       enterInsertModeIfApplicable();
+      const auto revision = m_textEdit->document()->revision();
       vte::MarkdownUtils::typeLink(m_textEdit, linkText, linkUrl);
+      if (guard && !createdResources.isEmpty() && m_textEdit->document()->revision() != revision) {
+        emit createdLinkInserted(bufferId, createdResources.constLast().openTarget());
+      }
 
       return true;
     }

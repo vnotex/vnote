@@ -2859,6 +2859,9 @@ void MarkdownViewWindow2::connectEditorSignals() {
             }
           });
 
+  connect(m_editor, &MarkdownEditor::createdLinkInserted, this,
+          &ViewWindow2::previewCreatedLinkTarget);
+
   // Self-file anchor link resolution.
   connect(m_editor, &MarkdownEditor::openFileRequested, this,
           [this](const QString &p_filePath, bool p_fromContextMenu) {
