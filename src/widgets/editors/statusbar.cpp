@@ -283,6 +283,22 @@ void StatusBar::setColumnWidget(int p_index, QWidget *p_widget) {
 }
 
 void StatusBar::showMessage(const QString &p_msg, int p_milliseconds) {
+  setMessage(p_msg, p_milliseconds, false);
+}
+
+void StatusBar::showLinkHover(const QString &p_url) {
+  if (!p_url.isEmpty()) {
+    setMessage(p_url, c_messageTimeout, true);
+  } else if (m_linkHoverActive) {
+    m_linkHoverActive = false;
+    // Reuse the message timer so any replacement cancels the pending dismissal.
+    if (m_messageTimer->remainingTime() > 0) {
+      m_messageTimer->start(200);
+    }
+  }
+}
+
+void StatusBar::setMessage(const QString &p_msg, int p_milliseconds, bool p_linkHover) {
   if (p_msg.isEmpty()) {
     clearMessage();
     return;
@@ -292,6 +308,7 @@ void StatusBar::showMessage(const QString &p_msg, int p_milliseconds) {
   // this (possibly persistent) message.
   m_messageTimer->stop();
 
+  m_linkHoverActive = p_linkHover;
   m_messageLabel->setText(p_msg);
   if (p_milliseconds > 0) {
     m_messageTimer->start(p_milliseconds);
@@ -301,6 +318,7 @@ void StatusBar::showMessage(const QString &p_msg, int p_milliseconds) {
 
 void StatusBar::clearMessage() {
   m_messageTimer->stop();
+  m_linkHoverActive = false;
   m_messageLabel->clear();
   updateMessagePage();
 }

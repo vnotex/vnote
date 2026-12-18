@@ -1625,8 +1625,8 @@ void MarkdownViewWindow2::connectViewerSignals() {
 
   // Link hover status message.
   connect(m_viewer, &WebViewer::linkHovered, this, [this, current](const QString &p_url) {
-    if (current() && m_viewerReady) {
-      showMessage(p_url);
+    if (current() && m_viewerReady && statusBar()) {
+      statusBar()->showLinkHover(p_url);
     }
   });
 

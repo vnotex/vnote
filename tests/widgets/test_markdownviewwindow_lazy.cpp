@@ -336,6 +336,7 @@ private slots:
   void initialMode_data();
   void initialMode();
   void statusPlacementFollowsMode();
+  void linkHoverBridgesGaps();
   void sourcePositionRead_data();
   void sourcePositionRead();
   void sourcePositionEdit_data();
@@ -1588,6 +1589,44 @@ void TestMarkdownViewWindowLazy::statusPlacementFollowsMode() {
   QVERIFY(!rectInWindow(surface).intersects(rectInWindow(bar)));
   QCOMPARE(rectInWindow(surface), editSurface);
   QCOMPARE(rectInWindow(bar), editBar);
+}
+
+void TestMarkdownViewWindowLazy::linkHoverBridgesGaps() {
+  const auto buffer = openNote(QStringLiteral("link-hover.md"), QByteArrayLiteral("# Links\n"));
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Read);
+  showWindow(window);
+  auto *viewer = window.findChild<MarkdownViewer *>();
+  auto *bar = window.statusBar();
+  QVERIFY(viewer && bar);
+  QVERIFY(waitForRenderedHeading(viewer, QStringLiteral("Links")));
+  auto *label = bar->findChild<QLabel *>(QStringLiteral("StatusBarMessageLabel"));
+  QVERIFY(label);
+  QSignalSpy visibility(bar, &StatusBar::messageVisibilityChanged);
+
+  const QString first = QStringLiteral("https://example.com/first");
+  const QString second = QStringLiteral("https://example.com/second");
+  emit viewer->linkHovered(first);
+  QVERIFY(label->isVisible());
+  emit viewer->linkHovered(QString());
+  QCOMPARE(label->text(), first);
+  emit viewer->linkHovered(second);
+  QCOMPARE(label->text(), second);
+  QTest::qWait(350); // Past the first link's pending dismissal.
+  QVERIFY(label->isVisible());
+  QCOMPARE(visibility.count(), 1);
+
+  emit viewer->linkHovered(QString());
+  QVERIFY(label->isVisible());
+  QTRY_VERIFY_WITH_TIMEOUT(!bar->isVisible(), 2000);
+  QCOMPARE(visibility.count(), 2);
+
+  emit viewer->linkHovered(first);
+  bar->showMessage(QStringLiteral("Saved"), 0);
+  emit viewer->linkHovered(QString());
+  QTest::qWait(350);
+  QVERIFY(label->isVisible());
+  QCOMPARE(label->text(), QStringLiteral("Saved"));
 }
 
 void TestMarkdownViewWindowLazy::assistanceBeforeReader() {

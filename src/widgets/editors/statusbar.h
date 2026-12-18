@@ -95,7 +95,10 @@ public:
 
   // Replace the current message. A nonpositive timeout keeps it until cleared
   // by an empty message. Its lifetime runs even while a prompt has priority.
-  void showMessage(const QString &p_msg, int p_milliseconds = 3000);
+  void showMessage(const QString &p_msg, int p_milliseconds = c_messageTimeout);
+
+  // An empty URL briefly retains the preview while the pointer crosses a gap between links.
+  void showLinkHover(const QString &p_url);
 
   // A mounted editor prompt needs the interactive columns page. This does
   // not change the host's visibility or take focus on the editor's behalf.
@@ -124,6 +127,8 @@ private:
   // The mount layout for a Widget column (nullptr if not a Widget column).
   QHBoxLayout *widgetColumnMountLayout(int p_index) const;
 
+  static constexpr int c_messageTimeout = 3000;
+  void setMessage(const QString &p_msg, int p_milliseconds, bool p_linkHover);
   void clearMessage();
   void updateMessagePage();
 
@@ -140,6 +145,7 @@ private:
   QLabel *m_messageLabel = nullptr;
 
   QTimer *m_messageTimer = nullptr;
+  bool m_linkHoverActive = false;
   bool m_inputModePromptActive = false;
 
   // Stored column defs, in registration order.
