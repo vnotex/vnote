@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -15,6 +16,10 @@
 #include <widgets/propertydefs.h>
 
 using namespace vnotex;
+
+namespace {
+constexpr int c_fitDelayMs = 200;
+}
 
 ScrollDialog::ScrollDialog(QWidget *p_parent, Qt::WindowFlags p_flags) : Dialog(p_parent, p_flags) {
   m_scrollArea = new QScrollArea(this);
@@ -36,11 +41,18 @@ void ScrollDialog::addBottomWidget(QWidget *p_widget) {
 void ScrollDialog::showEvent(QShowEvent *p_event) {
   Dialog::showEvent(p_event);
 
-  resizeToHideScrollBarLater(false, true);
+  // The scroll area can cache its size hint before the form is fully styled. Wait for
+  // pending layout requests before fitting the height of automatically sized dialogs.
+  QTimer::singleShot(c_fitDelayMs, this, [this, spontaneous = p_event->spontaneous()]() {
+    const bool fitHeight = !spontaneous && !testAttribute(Qt::WA_Resized);
+    WidgetUtils::resizeToHideScrollBar(m_scrollArea, fitHeight, true);
+  });
 }
 
 void ScrollDialog::resizeToHideScrollBarLater(bool p_vertical, bool p_horizontal) {
-  WidgetUtils::resizeToHideScrollBarLater(m_scrollArea, p_vertical, p_horizontal);
+  QTimer::singleShot(c_fitDelayMs, this, [this, p_vertical, p_horizontal]() {
+    WidgetUtils::resizeToHideScrollBar(m_scrollArea, p_vertical, p_horizontal);
+  });
 }
 
 void ScrollDialog::ensureWidgetVisible(QWidget *p_widget) {

@@ -27,7 +27,6 @@
 #include <QShortcut>
 #include <QSplitter>
 #include <QStyle>
-#include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QWidget>
@@ -237,13 +236,6 @@ void WidgetUtils::updateSize(QWidget *p_widget) {
   p_widget->updateGeometry();
 }
 
-void WidgetUtils::resizeToHideScrollBarLater(QScrollArea *p_scroll, bool p_vertical,
-                                             bool p_horizontal) {
-  QTimer::singleShot(200, p_scroll, [p_scroll, p_vertical, p_horizontal]() {
-    WidgetUtils::resizeToHideScrollBar(p_scroll, p_vertical, p_horizontal);
-  });
-}
-
 void WidgetUtils::resizeToHideScrollBar(QScrollArea *p_scroll, bool p_vertical, bool p_horizontal) {
   bool changed = false;
   auto parentWidget = p_scroll->parentWidget();
@@ -273,19 +265,23 @@ void WidgetUtils::resizeToHideScrollBar(QScrollArea *p_scroll, bool p_vertical, 
   if (p_vertical && WidgetUtils::isScrollBarVisible(p_scroll, false)) {
     auto scrollBar = p_scroll->verticalScrollBar();
     auto delta = scrollBar->maximum() - scrollBar->minimum();
-    auto availableSize = WidgetUtils::availableScreenSize(p_scroll);
+    const auto available = p_scroll->screen()->availableGeometry();
 
     if (parentWidget) {
-      int newHeight = parentWidget->height() + delta;
-      if (newHeight <= availableSize.height()) {
+      const auto frame = parentWidget->frameGeometry();
+      const int newFrameHeight = frame.height() + delta;
+      if (newFrameHeight <= available.height()) {
+        const int top = qBound(available.top(), frame.top() - delta / 2,
+                               available.bottom() - newFrameHeight + 1);
         changed = true;
         p_scroll->resize(p_scroll->width(), p_scroll->height() + delta);
         auto geo = parentWidget->geometry();
-        parentWidget->setGeometry(geo.x(), geo.y() - delta / 2, geo.width(), newHeight);
+        parentWidget->setGeometry(geo.x(), geo.y() + top - frame.top(), geo.width(),
+                                  geo.height() + delta);
       }
     } else {
       int newHeight = p_scroll->height() + delta;
-      if (newHeight <= availableSize.height()) {
+      if (newHeight <= available.height()) {
         changed = true;
         p_scroll->resize(p_scroll->width(), newHeight);
       }

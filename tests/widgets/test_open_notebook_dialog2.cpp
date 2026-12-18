@@ -33,6 +33,9 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScopeGuard>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QStackedWidget>
 #include <QTimer>
@@ -104,6 +107,9 @@ private slots:
 
   // --- NewNoteDialog2 constructor options (macOS Services note capture) ---
   void testNewNoteDefaultOptionsKeepTemplate();
+  void testNewNoteFitsLateRowSizes();
+  void testNewNoteRespectsImmediateResize();
+  void testExplicitFitAfterContentChanges();
   void testNewNoteLiteralOptionsShowEditableContent();
   void testNewNoteLiteralAcceptPersistsVerbatim();
   void testNewNoteLiteralClearedAcceptPersistsEmpty();
@@ -768,6 +774,71 @@ void TestOpenNotebookDialog2::testNewNoteDefaultOptionsKeepTemplate() {
            "Default options must still show the template selector");
   QVERIFY2(dialog.findChild<QPlainTextEdit *>(QStringLiteral("newNoteContentEdit")) == nullptr,
            "Default options must NOT show a Content field");
+}
+
+void TestOpenNotebookDialog2::testNewNoteFitsLateRowSizes() {
+  NewNoteDialog2 dialog(m_newNoteServices, newNoteParentId());
+  auto *area = dialog.findChild<QScrollArea *>();
+  auto *type = fileTypeComboOf(dialog);
+  auto *name = dialog.findChild<LineEditWithSnippet *>(QStringLiteral("newNoteNameEdit"));
+  auto *selector = dialog.findChild<NoteTemplateSelector *>();
+  QVERIFY(area && type && name && selector);
+
+  // Simulate a desktop style increasing control heights after the first layout query.
+  dialog.sizeHint();
+  type->setMinimumHeight(type->sizeHint().height() + 32);
+  name->setMinimumHeight(name->sizeHint().height() + 32);
+  const auto available = dialog.screen()->availableGeometry();
+  dialog.move(available.topLeft());
+  dialog.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+  auto *bar = area->verticalScrollBar();
+  QTRY_COMPARE(bar->maximum(), 0);
+  QVERIFY(selector->isVisibleTo(area->viewport()));
+  QVERIFY(dialog.frameGeometry().top() >= available.top());
+  QVERIFY(dialog.frameGeometry().bottom() <= available.bottom());
+
+  // Constraining the window must still allow reaching the last row and the buttons.
+  dialog.resize(dialog.width(), dialog.height() - type->height());
+  QTRY_VERIFY(bar->maximum() > 0);
+  bar->setValue(bar->maximum());
+  const auto center = selector->mapTo(area->viewport(), selector->rect().center());
+  QVERIFY(area->viewport()->rect().contains(center));
+  QVERIFY(dialog.rect().contains(dialog.getDialogButtonBox()->geometry()));
+}
+
+void TestOpenNotebookDialog2::testNewNoteRespectsImmediateResize() {
+  NewNoteDialog2 dialog(m_newNoteServices, newNoteParentId());
+  auto *area = dialog.findChild<QScrollArea *>();
+  auto *type = fileTypeComboOf(dialog);
+  QVERIFY(area && type);
+  type->setMinimumHeight(type->sizeHint().height() + 64);
+  dialog.show();
+  dialog.resize(dialog.width(), dialog.minimumSizeHint().height());
+  const int requestedHeight = dialog.height();
+  QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+  // Allow the pending scrollbar adjustment to run before checking the user's size.
+  QTest::qWait(300);
+  QCOMPARE(dialog.height(), requestedHeight);
+  QVERIFY(area->verticalScrollBar()->maximum() > 0);
+}
+
+void TestOpenNotebookDialog2::testExplicitFitAfterContentChanges() {
+  NewNoteDialog2 dialog(m_newNoteServices, newNoteParentId());
+  auto *area = dialog.findChild<QScrollArea *>();
+  auto *type = fileTypeComboOf(dialog);
+  QVERIFY(area && type);
+  dialog.resize(dialog.sizeHint());
+  dialog.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+  // Dynamic forms such as Open V3 Notebook request a new fit each time metadata expands.
+  for (int i = 0; i < 2; ++i) {
+    type->setMinimumHeight(type->height() + 48);
+    QTRY_VERIFY(area->verticalScrollBar()->maximum() > 0);
+    dialog.resizeToHideScrollBarLater(true, false);
+    QTRY_COMPARE(area->verticalScrollBar()->maximum(), 0);
+  }
 }
 
 // Capture options must expose an editable, named Content field seeded verbatim

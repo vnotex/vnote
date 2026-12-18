@@ -78,7 +78,7 @@ public:
 
   static void updateSize(QWidget *p_widget);
 
-  static void resizeToHideScrollBarLater(QScrollArea *p_scroll, bool p_vertical, bool p_horizontal);
+  static void resizeToHideScrollBar(QScrollArea *p_scroll, bool p_vertical, bool p_horizontal);
 
   static QVector<QModelIndex> getVisibleIndexes(const QListView *p_view);
 
@@ -109,9 +109,6 @@ public:
   // Let @p_view show a horizontal scrollbar when the content of column 0 is
   // wider than the viewport. Column 0 is never narrower than the viewport.
   static void showHorizontalScrollbar(QTreeView *p_view);
-
-private:
-  static void resizeToHideScrollBar(QScrollArea *p_scroll, bool p_vertical, bool p_horizontal);
 };
 } // namespace vnotex
 
