@@ -172,8 +172,6 @@ public slots:
   void handleHtmlToMarkdownData(quint64 p_id, TimeStamp p_timeStamp, const QString &p_text);
 
 signals:
-  void selectionMenuRequested(QMenu *p_menu);
-
   void headingsChanged();
 
   void currentHeadingChanged();

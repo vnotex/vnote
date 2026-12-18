@@ -1652,12 +1652,7 @@ void MarkdownEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_
   // QAction *copyAct = WidgetUtils::findActionByObjectName(actions, "edit-copy");
   QAction *pasteAct = WidgetUtils::findActionByObjectName(actions, "edit-paste");
 
-  const bool hasSelection = m_textEdit->hasSelection();
-  if (hasSelection) {
-    emit selectionMenuRequested(menu);
-  }
-
-  if (!hasSelection) {
+  if (!m_textEdit->hasSelection()) {
     auto readAct = new QAction(tr("&Read"), menu);
     WidgetUtils::addActionShortcutText(readAct,
                                        editorConfig.getShortcut(EditorConfig::Shortcut::EditRead));

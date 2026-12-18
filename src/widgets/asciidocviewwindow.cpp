@@ -73,24 +73,6 @@ bool isResourceMime(const QMimeData *p_data) {
   return false;
 }
 
-// Native preview labels deliberately pass mouse events through to the viewport.
-QLabel *previewAt(QWidget *p_viewport, const QPoint &p_pos) {
-  for (auto *child : p_viewport->children()) {
-    auto *label = qobject_cast<QLabel *>(child);
-    if (!label || !label->isVisible() || !label->geometry().contains(p_pos)) {
-      continue;
-    }
-    const auto name = label->objectName();
-    if ((name == QLatin1String("asciidocImagePreview") ||
-         name == QLatin1String("asciidocStemPreview") ||
-         name == QLatin1String("asciidocDiagramPreview")) &&
-        !label->pixmap().isNull()) {
-      return label;
-    }
-  }
-  return nullptr;
-}
-
 void copyPreview(const QLabel *p_label) {
   const auto pixmap = p_label->pixmap();
   QImage image(pixmap.size(), QImage::Format_ARGB32);
@@ -103,51 +85,25 @@ void copyPreview(const QLabel *p_label) {
   ClipboardUtils::setImageToClipboard(QApplication::clipboard(), image);
 }
 
-vte::adoc::InlineSpan referenceAt(const vte::AsciiDocDocument &p_doc, int p_pos,
-                                  const QString &p_previewTarget) {
+vte::adoc::InlineSpan referenceAt(const vte::AsciiDocDocument &p_doc, int p_pos) {
   using Kind = vte::adoc::InlineKind;
-  vte::adoc::InlineSpan result;
-  const auto matches = [&](Kind p_kind, int p_start, int p_end, const QString &p_target) {
-    if (p_target.isEmpty()) {
-      return false;
-    }
-    if (p_previewTarget.isEmpty()) {
-      return p_start <= p_pos && p_pos < p_end;
-    }
-    // A preview takes up extra layout space. Nearest text is not necessarily its source.
-    return p_kind == Kind::Image && p_target == p_previewTarget;
-  };
-  const auto remember = [&](Kind p_kind, int p_start, int p_end, const QString &p_target) {
-    if (!result.m_target.isEmpty()) {
-      // Repeated preview destination: the pixels are known but a resize would be ambiguous.
-      result.m_start = -1;
-      return true;
-    }
-    result.m_kind = p_kind;
-    result.m_start = p_start;
-    result.m_end = p_end;
-    result.m_target = p_target;
-    return p_previewTarget.isEmpty();
-  };
   for (const auto &span : p_doc.inlines()) {
-    if (p_previewTarget.isEmpty() && span.m_start > p_pos) {
+    if (span.m_start > p_pos) {
       break;
     }
     if ((span.m_kind == Kind::Link || span.m_kind == Kind::Xref || span.m_kind == Kind::Attribute ||
          span.m_kind == Kind::Image) &&
-        matches(span.m_kind, span.m_start, span.m_end, span.m_target) &&
-        remember(span.m_kind, span.m_start, span.m_end, span.m_target)) {
-      return result;
+        p_pos < span.m_end && !span.m_target.isEmpty()) {
+      return span;
     }
   }
   for (const auto &block : p_doc.blocks()) {
-    if (block.m_kind == vte::adoc::BlockKind::Image &&
-        matches(Kind::Image, block.m_start, block.m_end, block.m_target) &&
-        remember(Kind::Image, block.m_start, block.m_end, block.m_target)) {
-      break;
+    if (block.m_kind == vte::adoc::BlockKind::Image && block.m_start <= p_pos &&
+        p_pos < block.m_end && !block.m_target.isEmpty()) {
+      return {Kind::Image, block.m_start, block.m_end, 0, 0, block.m_target};
     }
   }
-  return result;
+  return {};
 }
 
 void copyDestination(const Buffer2 &p_buffer, const QString &p_target) {
@@ -587,24 +543,30 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
   }
   const bool keyboard = p_event->reason() == QContextMenuEvent::Keyboard;
   const auto cursor = keyboard ? edit->textCursor() : edit->cursorForPosition(p_event->pos());
-  const auto pos = cursor.position();
-  const QPointer<QLabel> preview = keyboard ? nullptr : previewAt(edit->viewport(), p_event->pos());
+  const auto hit =
+      m_editor->previewAt(cursor.position(), keyboard ? QPoint(-1, -1) : p_event->pos());
+  QPointer<QLabel> preview = qobject_cast<QLabel *>(hit.m_widget);
+  if (preview && preview->pixmap().isNull()) {
+    preview.clear();
+  }
   const bool imagePreview =
       preview && preview->objectName() == QLatin1String("asciidocImagePreview");
+  const int pos = imagePreview ? hit.m_start : cursor.position();
   if (preview) {
-    add(tr("Copy In-Place Preview"), [preview] {
-      if (preview && preview->isVisible()) {
+    add(tr("Copy In-Place Preview"), [this, preview, start = hit.m_start] {
+      if (preview && m_editor->previewAt(start).m_widget == preview &&
+          !preview->pixmap().isNull()) {
         copyPreview(preview);
       }
     });
-    if (!imagePreview) {
+    if (!imagePreview && hit.m_onWidget) {
       p_menu->insertSeparator(first);
       return;
     }
   }
 
   using Kind = vte::adoc::InlineKind;
-  const auto reference = referenceAt(*doc, pos, preview ? preview->accessibleName() : QString());
+  const auto reference = referenceAt(*doc, pos);
   const auto kind = reference.m_kind;
   const auto &target = reference.m_target;
   if (kind == Kind::Image && !target.isEmpty()) {
@@ -627,7 +589,7 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
     add(tr("&View Image"), [imageAction] { imageAction(true); });
     add(tr("Copy Ima&ge"), [imageAction] { imageAction(false); });
     add(tr("Copy Image Address"), [this, target] { copyDestination(getBuffer(), target); });
-    if (reference.m_start >= 0 && writable()) {
+    if (writable()) {
       const auto size = AsciiDocViewWindowController::imageSizeEdit(
           doc->source(), reference.m_start, reference.m_end);
       if (size) {
@@ -687,7 +649,6 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
 
   if (preview) {
     p_menu->insertSeparator(first);
-    return;
   }
   const auto heading = m_headingLines.indexOf(cursor.blockNumber());
   if (heading >= 0 && getBuffer().isFileBacked()) {
@@ -962,6 +923,7 @@ void AsciiDocViewWindow::refreshLayout() {
     m_document.clear();
   }
   if (m_viewer) {
+    m_viewer->setReadMode(!edit);
     m_viewer->setVisible(read);
     if (enteringSplit) {
       // A new splitter can still have zero available width before the first show.

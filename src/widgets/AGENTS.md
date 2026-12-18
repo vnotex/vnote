@@ -18,9 +18,15 @@ heading numbering, task-list rewriting, image cleanup or automatic link repair.
 The source context menu extends native editing and spelling. With no selection, Read uses the
 toolbar's save policy; link, heading and image actions use the current native source ranges.
 Use effective heading IDs, the context-menu open policy, and `AsciiDocResourceController` for
-image pixels. Copy In-Place Preview uses the displayed raster, not a new fetch. Resize only
-unambiguous pixel fields in the macro; never convert to HTML. Paste as Plain Text bypasses
-resource import. Markdown conversion, protected image import and comment actions do not apply.
+image pixels. Copy In-Place Preview uses the current raster from either the preview or its
+source. Use VTextEdit's exact preview extent, not the destination (which may repeat) or the
+nearest caret. Resize only unambiguous pixel fields in the macro; never convert to HTML.
+Paste as Plain Text bypasses resource import. Markdown conversions and comments do not apply.
+
+Read mode offers Edit and Export on unselected text, Collapse/Expand on long listings and
+View Image on authorized rasters. Copy Image Address uses the original approved destination,
+not the shell URL or embedded bytes. Cross Copy transforms a filtered selection through the
+document's job session; never expose a clipboard slot or enable file/blob reads in that shell.
 
 The shared `RenderedDocumentViewer` is the HTML presentation boundary. AsciiDoc always uses
 its restricted, per-binding shell and inert DOM policy, independent of Markdown preferences.
@@ -2742,7 +2748,7 @@ second file type needs no dock work at all.
 - A comment whose `anchor.type` this build does not implement is listed (with an explanatory
   tooltip) but not rendered on the page. It is still carried through `comments.json` untouched.
 - **The dock is a destination, not an entry point.** In Markdown, select text in Edit, Read or
-  the split preview and choose **Highlight** on the toolbar or context menu. The arrow chooses
+  the split preview and choose **Highlight** on the toolbar. The arrow chooses
   the color. With no selection, click **Highlight** to highlight successive selections until
   you click it again or press Esc. Use the dock to add a note, change color, delete or navigate.
   If all the text was deleted or cannot be

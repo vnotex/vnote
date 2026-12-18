@@ -289,6 +289,7 @@ private slots:
   void cleanup();
   void cleanupTestCase();
   void directReadAndNavigation();
+  void readerMenu();
   void sourceRoundTrip_data();
   void sourceRoundTrip();
   void reinterpretSourceEncoding();
@@ -473,6 +474,121 @@ void TestAsciiDocViewWindow::selectCell(Window &p_window) {
   const auto cursor = appleCell(sheet);
   QCOMPARE(cursor.selectedText(), QStringLiteral("Apple"));
   sheet->setTextCursor(cursor);
+}
+
+void TestAsciiDocViewWindow::readerMenu() {
+  const auto buffer =
+      openNote("= Reader\n:imagesdir: pics\n\nSelected *words* and link:other.adoc[other] "
+               "then link:last.adoc[last].\n\n"
+               "image::sample.png[Sample]\n\n[source,cpp]\n----\n"
+               "one\ntwo\nthree\nfour\nfive\nsix\n----\n");
+  QVERIFY(buffer.isValid());
+  QVERIFY(QDir().mkpath(path(QStringLiteral("pics"))));
+  QImage image(45, 24, QImage::Format_RGB32);
+  image.fill(Qt::red);
+  QVERIFY(image.save(path(QStringLiteral("pics/sample.png"))));
+  Window window(m_services, buffer);
+  expose(window);
+  QVERIFY(window.ready());
+  auto *reader = window.reader();
+  reader->setFocus();
+  auto *clipboard = QApplication::clipboard();
+  const auto invoke = [&](const QString &p_selector, const QString &p_command,
+                          bool p_select = false) {
+    const auto coords = window
+                            .evaluate(QStringLiteral(R"JS((() => {
+      const element = document.querySelector('#vx-content %1');
+      if (!element) return null;
+      const selection = getSelection();
+      selection.removeAllRanges();
+      if (%2) selection.selectAllChildren(element);
+      const r = element.getBoundingClientRect();
+      return [r.left + Math.min(12,r.width / 2), r.top + Math.min(15,r.height / 2)];
+    })())JS")
+                                          .arg(p_selector, p_select ? QStringLiteral("true")
+                                                                    : QStringLiteral("false")))
+                            .toList();
+    QCOMPARE(coords.size(), 2);
+    QTRY_COMPARE(reader->hasSelection(), p_select);
+    const auto global = reader->mapToGlobal(QPointF(coords[0].toDouble() * reader->zoomFactor(),
+                                                    coords[1].toDouble() * reader->zoomFactor())
+                                                .toPoint());
+    auto *receiver = QApplication::widgetAt(global);
+    QVERIFY(receiver && (receiver == reader || reader->isAncestorOf(receiver)));
+    QTest::mouseClick(receiver, Qt::RightButton, Qt::NoModifier, receiver->mapFromGlobal(global));
+    QPointer<QMenu> menu;
+    const auto close = qScopeGuard([&] {
+      if (menu)
+        menu->close();
+    });
+    QTRY_VERIFY((menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())));
+    const auto find = [](QMenu *p_menu, const QString &p_text) -> QAction * {
+      for (auto *item : p_menu->actions()) {
+        if (item->isVisible() && item->isEnabled() &&
+            item->text().section(u'\t', 0, 0).remove(u'&') == p_text)
+          return item;
+      }
+      return nullptr;
+    };
+    const auto label = p_select ? QStringLiteral("Cross Copy") : p_command;
+    QTRY_VERIFY(menu && find(menu, label));
+    const bool plain =
+        !p_select && p_selector != QStringLiteral("img") && p_selector != QStringLiteral("p a");
+    QCOMPARE(bool(find(menu, QStringLiteral("Edit"))), plain);
+    QCOMPARE(bool(find(menu, QStringLiteral("Export"))), plain);
+    auto *action = find(menu, label);
+    if (p_select) {
+      auto *sub = action->menu();
+      QVERIFY(sub && find(sub, p_command));
+      sub->popup(menu->mapToGlobal(menu->actionGeometry(action).topRight()));
+      QTRY_VERIFY(sub->isVisible());
+      QTest::mouseClick(sub, Qt::LeftButton, Qt::NoModifier,
+                        sub->actionGeometry(find(sub, p_command)).center());
+    } else {
+      QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                        menu->actionGeometry(action).center());
+    }
+  };
+  QSignalSpy exported(reader, &RenderedDocumentViewer::exportRequested);
+  invoke(QStringLiteral("p"), QStringLiteral("Export"));
+  QCOMPARE(exported.size(), 1);
+  invoke(QStringLiteral("p a"), QStringLiteral("Copy Link"));
+  QCOMPARE(clipboard->text(), QStringLiteral("other.adoc"));
+  invoke(QStringLiteral("p"), QStringLiteral("Raw HTML"), true);
+  QTRY_VERIFY(clipboard->mimeData() && clipboard->mimeData()->hasHtml());
+  const auto html = clipboard->mimeData()->html();
+  QVERIFY2(html.contains(QStringLiteral("<strong>words</strong>")), qPrintable(html));
+  QVERIFY(html.contains(QStringLiteral("href=\"other.adoc\">other</a>")));
+  QVERIFY(html.contains(QStringLiteral("href=\"last.adoc\">last</a>")));
+  QVERIFY(!html.contains(QStringLiteral("vxnote:")) &&
+          !html.contains(QStringLiteral("data-source")));
+  invoke(QStringLiteral("img"), QStringLiteral("Copy Image Address"));
+  QCOMPARE(clipboard->text(), QStringLiteral("pics/sample.png"));
+  invoke(QStringLiteral("img"), QStringLiteral("View Image"));
+  QTRY_VERIFY(window
+                  .evaluate(QStringLiteral(
+                      "vxImageViewer.isViewingImage() && vxImageViewer.naturalWidth === 45"))
+                  .toBool());
+  QTest::keyClick(reader->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!window.evaluate(QStringLiteral("vxImageViewer.isViewingImage()")).toBool());
+  const auto height = [&] {
+    return window
+        .evaluate(QStringLiteral("document.querySelector('.listingblock pre').clientHeight"))
+        .toInt();
+  };
+  const int expanded = height();
+  invoke(QStringLiteral(".listingblock pre"), QStringLiteral("Collapse"));
+  QTRY_VERIFY(height() > 0 && height() < expanded);
+  QVERIFY(window
+              .evaluate(QStringLiteral(
+                  "!vxcore.getWorker('document').snapshot().html.includes('data-vx-collapsed')"))
+              .toBool());
+  invoke(QStringLiteral(".listingblock pre"), QStringLiteral("Expand"));
+  QTRY_COMPARE(height(), expanded);
+  QVERIFY(!window.editor());
+  invoke(QStringLiteral("p"), QStringLiteral("Edit"));
+  QTRY_COMPARE(window.getMode(), ViewWindowMode::Edit);
+  QVERIFY(!window.isModified());
 }
 
 void TestAsciiDocViewWindow::directReadAndNavigation() {
@@ -795,11 +911,19 @@ void TestAsciiDocViewWindow::imageMenu() {
   auto *edit = editor->getTextEdit();
   auto *clipboard = QApplication::clipboard();
   QTRY_VERIFY(editor->currentDocument());
-  const auto name = QStringLiteral("asciidocImagePreview");
-  QTRY_VERIFY(editor->findChild<QLabel *>(name) && editor->findChild<QLabel *>(name)->isVisible());
-  const auto preview = editor->findChild<QLabel *>(name)->geometry().center();
+  const int blockPos = source.indexOf("[Dot");
+  QTRY_VERIFY(editor->previewAt(blockPos).m_widget &&
+              editor->previewAt(blockPos).m_widget->isVisible());
+  const auto preview = editor->previewAt(blockPos).m_widget->geometry().center();
   clipboard->setText(QStringLiteral("not an image"));
-  useEditorMenu(edit, preview, QStringLiteral("Copy In-Place Preview"));
+  const auto previewMenu = useEditorMenu(edit, preview, QStringLiteral("Copy In-Place Preview"));
+  QVERIFY(previewMenu.contains(QStringLiteral("Resize Image")));
+  QCOMPARE(clipboard->image().size(), image.size());
+  clipboard->setText(QStringLiteral("source"));
+  const auto sourcePoint =
+      edit->cursorRect(edit->document()->find(QStringLiteral("[Dot"))).center();
+  const auto sourceMenu = useEditorMenu(edit, sourcePoint, QStringLiteral("Copy In-Place Preview"));
+  QVERIFY(sourceMenu.contains(QStringLiteral("Resize Image")));
   QCOMPARE(clipboard->image().size(), image.size());
   window.setInplacePreviewEnabled(false);
   const auto point = [edit](const QString &p_text) {
@@ -1207,6 +1331,12 @@ void TestAsciiDocViewWindow::nativeFoldingAndPreviewIdentity() {
   QVERIFY(diagram && !diagram->pixmap().isNull());
   QCOMPARE(diagram->accessibleName(), QStringLiteral("mermaid"));
   auto *edit = editor->getTextEdit();
+  const auto graph = editor->document()->find(QStringLiteral("graph LR")).block().previous();
+  edit->setTextCursor(QTextCursor(graph));
+  edit->ensureCursorVisible();
+  QApplication::clipboard()->setText(QStringLiteral("not the graph"));
+  useEditorMenu(edit, edit->cursorRect().center(), QStringLiteral("Copy In-Place Preview"));
+  QCOMPARE(QApplication::clipboard()->image().size(), diagram->pixmap().size());
   edit->setTextCursor(QTextCursor(block(QStringLiteral("|==="))));
   QVERIFY(editor->unfoldAtCursor());
   QVERIFY(block(QStringLiteral("Apple")).isVisible());

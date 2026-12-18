@@ -805,6 +805,26 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
   })())JS"))
                .toString(),
            QStringLiteral("same"));
+  QTRY_VERIFY(reader->hasSelection());
+  const auto point = evaluate(reader->page(), QStringLiteral(R"JS((() => {
+    const r = document.querySelector('#vx-content strong').getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  })())JS"))
+                         .toList();
+  QCOMPARE(point.size(), 2);
+  auto *surface = reader->focusProxy();
+  QVERIFY(surface);
+  QTest::mouseClick(surface, Qt::RightButton, Qt::NoModifier,
+                    QPoint(qRound(point[0].toDouble() * reader->zoomFactor()),
+                           qRound(point[1].toDouble() * reader->zoomFactor())));
+  QPointer<QMenu> menu;
+  QTRY_VERIFY((menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())));
+  const auto items = menu->actions();
+  QVERIFY(items.contains(reader->pageAction(QWebEnginePage::Copy)));
+  for (auto *item : items) {
+    QVERIFY(item->text() != action->text());
+  }
+  menu->close();
   action->trigger();
   QTRY_COMPARE(provider->getComments().m_comments.size(), 1);
   const auto comment = provider->getComments().m_comments.first();
@@ -829,6 +849,25 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
   auto *edit = editor->getTextEdit();
   emit provider->activateRequested(comment.m_id);
   QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("same"));
+  bool canCopy = false;
+  bool hasHighlight = false;
+  QTimer driver;
+  connect(&driver, &QTimer::timeout, &driver, [&] {
+    auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!popup)
+      return;
+    driver.stop();
+    for (auto *item : popup->actions()) {
+      canCopy |= item->objectName() == QLatin1String("edit-copy") && item->isEnabled();
+      hasHighlight |= item->text() == action->text();
+    }
+    popup->close();
+  });
+  driver.start(10);
+  const auto where = edit->cursorRect().center();
+  QContextMenuEvent event(QContextMenuEvent::Mouse, where, edit->viewport()->mapToGlobal(where));
+  QApplication::sendEvent(edit->viewport(), &event);
+  QVERIFY(canCopy && !hasHighlight);
   QCOMPARE(edit->textCursor().selectionStart(),
            edit->toPlainText().lastIndexOf(QStringLiteral("same")));
   QTRY_VERIFY(highlighted());

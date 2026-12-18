@@ -24,6 +24,7 @@
 #include <controllers/asciidocrendercontroller.h>
 #include <controllers/asciidocresourcecontroller.h>
 #include <core/configmgr2.h>
+#include <core/coreconfig.h>
 #include <core/editorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/htmltemplateservice.h>
@@ -234,6 +235,13 @@ bool RenderedDocumentViewer::navigationReady() const {
 }
 
 void RenderedDocumentViewer::invalidateNavigationTargets() { ++m_navigationGeneration; }
+
+void RenderedDocumentViewer::setReadMode(bool p_read) {
+  if (m_readMode != p_read) {
+    m_readMode = p_read;
+    invalidateNavigationTargets();
+  }
+}
 
 void RenderedDocumentViewer::fetchNavigationTargets(NavigationTargetsCallback p_callback) {
   invalidateNavigationTargets();
@@ -489,9 +497,6 @@ void RenderedDocumentViewer::contextMenuEvent(QContextMenuEvent *p_event) {
   }
 
   hideUnusedActions();
-  if (hasSelection()) {
-    emit selectionMenuRequested(menu);
-  }
 
   p_event->accept();
 
@@ -511,8 +516,116 @@ void RenderedDocumentViewer::contextMenuEvent(QContextMenuEvent *p_event) {
   // The menu is set with WA_DeleteOnClose.
 }
 
-void RenderedDocumentViewer::addContextActions(QMenu *p_menu, QContextMenuEvent *, bool p_onImage) {
-  addStandardActions(p_menu, !hasSelection() && !p_onImage, true);
+void RenderedDocumentViewer::crossCopySelection(int p_id, const QString &p_target) {
+  const auto token = adapter()->documentGeneration();
+  const auto revision = ++m_copyRevision;
+  const auto generation = m_navigationGeneration;
+  jobSession()->submit(
+      QStringLiteral("asciidoc.crossCopy"),
+      {{QStringLiteral("generation"), token},
+       {QStringLiteral("id"), p_id},
+       {QStringLiteral("target"), p_target}},
+      this, [this, token, generation, revision](const WebViewJobResult &p_copy) {
+        if (!isVisible() || !m_readMode || m_copyRevision != revision || !navigationReady() ||
+            m_navigationGeneration != generation || adapter()->documentGeneration() != token ||
+            p_copy.status != WebViewJobResult::Status::Success || !p_copy.value.isString()) {
+          return;
+        }
+        auto *mime = new QMimeData;
+        mime->setHtml(p_copy.value.toString());
+        ClipboardUtils::setMimeDataToClipboard(QApplication::clipboard(), mime);
+      });
+}
+
+void RenderedDocumentViewer::addContextActions(QMenu *p_menu, QContextMenuEvent *p_event,
+                                               bool p_onImage) {
+  const bool selection = hasSelection();
+  const bool plain = m_readMode && !selection && !p_onImage;
+  const QPointer<QAction> first = p_menu->actions().value(0);
+  addStandardActions(p_menu, plain, plain);
+  if (!m_readMode || !navigationReady()) {
+    return;
+  }
+
+  const QPointer<QMenu> menu(p_menu);
+  const QPointer<RenderedDocumentViewer> viewer(this);
+  const QPointer<QWebEnginePage> viewerPage(page());
+  const auto generation = m_navigationGeneration;
+  const auto zoom = zoomFactor();
+  const auto viewerSize = size();
+  const auto current = [viewer, viewerPage, generation, viewerSize, zoom, selection] {
+    return viewer && viewerPage && viewer->page() == viewerPage && viewer->isVisible() &&
+           viewer->m_readMode && viewer->m_navigationGeneration == generation &&
+           viewer->navigationReady() && viewer->hasSelection() == selection &&
+           viewer->size() == viewerSize && viewer->zoomFactor() == zoom;
+  };
+  if (!current() || !std::isfinite(zoom) || zoom <= 0 || viewerSize.isEmpty()) {
+    return;
+  }
+  const QPointF pos = QPointF(p_event->pos()) / zoom;
+  viewerPage->runJavaScript(
+      QStringLiteral("window.vxcore?.getWorker('document')?.resolveReaderContext(%1,%2,%3)")
+          .arg(QString::number(pos.x(), 'g', 17), QString::number(pos.y(), 'g', 17),
+               selection ? QStringLiteral("true") : QStringLiteral("false")),
+      [viewer, viewerPage, current, menu, first, selection, p_onImage](const QVariant &p_result) {
+        if (!menu || !menu->isVisible() || !current()) {
+          return;
+        }
+        const auto result = p_result.toMap();
+        const int id = result.value(QStringLiteral("id")).toInt();
+        if (id <= 0) {
+          return;
+        }
+        if (selection) {
+          auto *copy = viewer->pageAction(QWebEnginePage::Copy);
+          const auto targets = result.value(QStringLiteral("targets")).toStringList();
+          if (targets.isEmpty() || !menu->actions().contains(copy)) {
+            return;
+          }
+          auto *sub = new QMenu(tr("Cross Copy"), menu);
+          for (const auto &target : targets) {
+            auto *action = sub->addAction(QCoreApplication::translate(
+                "vnotex::MarkdownViewerAdapter", target.toUtf8().constData()));
+            action->setData(target);
+          }
+          connect(sub, &QMenu::triggered, viewer, [viewer, current, id](QAction *p_action) {
+            if (current()) {
+              viewer->crossCopySelection(id, p_action->data().toString());
+            }
+          });
+          WidgetUtils::insertActionAfter(menu, copy, sub->menuAction());
+          return;
+        }
+        const auto activate = [current, viewerPage, id] {
+          if (current()) {
+            viewerPage->runJavaScript(
+                QStringLiteral("window.vxcore?.getWorker('document')?.activateReaderContext(%1)")
+                    .arg(id));
+          }
+        };
+        if (p_onImage && result.value(QStringLiteral("image")).toBool()) {
+          auto *view = new QAction(tr("&View Image"), menu);
+          connect(view, &QAction::triggered, viewer, activate);
+          menu->insertAction(menu->actions().value(0), view);
+          const auto address = result.value(QStringLiteral("address")).toString();
+          if (!address.isEmpty()) {
+            auto *copy = new QAction(tr("Copy Image Address"), menu);
+            connect(copy, &QAction::triggered, viewer, [current, address] {
+              if (current()) {
+                QApplication::clipboard()->setText(address);
+              }
+            });
+            menu->insertAction(viewer->pageAction(QWebEnginePage::CopyImageUrlToClipboard), copy);
+          }
+        } else if (!p_onImage && result.contains(QStringLiteral("collapsed"))) {
+          auto *toggle = new QAction(
+              result.value(QStringLiteral("collapsed")).toBool() ? tr("Expand") : tr("Collapse"),
+              menu);
+          connect(toggle, &QAction::triggered, viewer, activate);
+          menu->insertAction(first, toggle);
+          menu->insertSeparator(first);
+        }
+      });
 }
 
 void RenderedDocumentViewer::addStandardActions(QMenu *p_menu, bool p_edit, bool p_export) {
@@ -525,7 +638,10 @@ void RenderedDocumentViewer::addStandardActions(QMenu *p_menu, bool p_edit, bool
     p_menu->insertAction(first, edit);
   }
   if (p_export) {
-    auto *exportAction = new QAction(tr("&Export"), p_menu);
+    auto *exportAction = new QAction(tr("E&xport"), p_menu);
+    WidgetUtils::addActionShortcutText(
+        exportAction,
+        m_services.get<ConfigMgr2>()->getCoreConfig().getShortcut(CoreConfig::Shortcut::Export));
     connect(exportAction, &QAction::triggered, this, &RenderedDocumentViewer::exportRequested);
     p_menu->insertAction(first, exportAction);
   }
@@ -611,6 +727,9 @@ void RenderedDocumentViewer::copyImage() {
 }
 
 void RenderedDocumentViewer::handleClipboardChanged(QClipboard::Mode p_mode) {
+  if (p_mode == QClipboard::Clipboard && m_policy == Policy::StrictDocument) {
+    ++m_copyRevision;
+  }
   if (!hasFocus() || p_mode != QClipboard::Clipboard) {
     return;
   }

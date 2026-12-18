@@ -19,7 +19,8 @@ class CrossCopy {
 
         this.addTargetRawHtml();
 
-        this.updateTargets();
+        // The strict reader returns targets to the requesting menu, not the Markdown bridge.
+        if (!window.vxOptions?.strictDocument) this.updateTargets();
 
         // Mark styles used to transform to span.
         this.markStyle = null;
@@ -159,6 +160,11 @@ class CrossCopy {
             await p_rules[i](p_info, doc);
         }
 
+        if (window.vxOptions?.strictDocument) {
+            for (const node of doc.querySelectorAll('[data-vx-katex-id]')) {
+                node.removeAttribute('data-vx-katex-id');
+            }
+        }
         return doc.documentElement.outerHTML;
     }
 
@@ -263,6 +269,7 @@ class CrossCopy {
     }
 
     static localImageUrl(p_src, p_baseUrl) {
+        if (window.vxOptions?.strictDocument) return null;
         const src = (p_src || '').trim();
         // A protocol-relative web URL must not become a file://host URL.
         if (!src || src.startsWith('//')) {
@@ -391,6 +398,10 @@ class CrossCopy {
                 console.warn('failed to rasterize cross-copy SVG', error);
             }
         }
+
+        // Strict reader images are already authorized, embedded passive rasters. Never
+        // resolve clipboard paths, fetch SVG sources or read file/blob URLs in this shell.
+        if (window.vxOptions?.strictDocument) return;
 
         for (const img of Array.from(p_doc.getElementsByTagName('img'))) {
             try {
@@ -542,7 +553,7 @@ class CrossCopy {
                 continue;
             }
 
-            ele.style = '';
+            ele.removeAttribute('style');
         }
     }
 

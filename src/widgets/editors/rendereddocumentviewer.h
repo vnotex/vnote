@@ -29,6 +29,7 @@ public:
   ~RenderedDocumentViewer() override;
   RenderedDocumentAdapter *adapter() const { return m_adapter; }
   WebViewJobSession *jobSession() const { return m_jobSession; }
+  void setReadMode(bool p_read);
 
   // A null string reports an unavailable or superseded DOM snapshot.
   void saveContent(const std::function<void(const QString &p_content)> &p_callback);
@@ -45,8 +46,6 @@ public:
   void restoreZoom();
 
 signals:
-  void selectionMenuRequested(QMenu *p_menu);
-
   void zoomFactorChanged(qreal p_factor);
 
   void editRequested();
@@ -83,6 +82,7 @@ private:
 
   void handleCopyImageUrlAction();
   void removeHtmlFromImageData(QClipboard *p_clipboard, const QMimeData *p_mimeData);
+  void crossCopySelection(int p_id, const QString &p_target);
 
   void hideUnusedActions();
   void handleClipboardChanged(QClipboard::Mode p_mode);
@@ -96,6 +96,8 @@ private:
   QNetworkAccessManager *m_plantUmlManager = nullptr;
   bool m_copyImageUrlActionHooked = false;
   bool m_copyImageTriggered = false;
+  bool m_readMode = false;
+  quint64 m_copyRevision = 0;
 };
 } // namespace vnotex
 

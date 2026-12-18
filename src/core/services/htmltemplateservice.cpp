@@ -541,9 +541,8 @@ QString HtmlTemplateService::bundledViewerTemplate(BundledViewer p_viewer, const
                          QStringLiteral("web/js/svg-to-image.js"),
                          QStringLiteral("web/js/computed-style-to-inline-style.js"),
                          QStringLiteral("web/js/imageviewer.js"),
-                         QStringLiteral("web/js/easyaccess.js")};
-  if (!asciiDoc)
-    scripts.append(QStringLiteral("web/js/crosscopy.js"));
+                         QStringLiteral("web/js/easyaccess.js"),
+                         QStringLiteral("web/js/crosscopy.js")};
   scripts.append(QStringLiteral("web/js/markdownviewer.js"));
   if (!asciiDoc)
     scripts.append(QStringLiteral("web/js/xss.min.js"));

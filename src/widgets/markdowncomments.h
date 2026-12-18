@@ -7,7 +7,6 @@
 #include <QSharedPointer>
 
 class QAction;
-class QMenu;
 class QToolBar;
 
 namespace vnotex {
@@ -41,7 +40,6 @@ protected:
 private:
   void bind(const QString &p_source);
   void updateEditable();
-  void addSelectionAction(QMenu *p_menu, bool p_reader);
   void syncReaderTool();
   void requestHighlight(const QString &p_reattachId = {});
   void addHighlight(int p_start, int p_end, const QString &p_reattachId);

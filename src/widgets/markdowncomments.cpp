@@ -3,7 +3,6 @@
 #include <QAction>
 #include <QApplication>
 #include <QKeyEvent>
-#include <QMenu>
 #include <QMouseEvent>
 #include <QTextDocument>
 #include <QTimer>
@@ -137,21 +136,6 @@ void MarkdownComments::syncReaderTool() {
   if (auto *adapter = m_window.adapter()) {
     adapter->setCommentCaptureEnabled(m_highlight->isChecked() && readerCurrent());
   }
-}
-
-void MarkdownComments::addSelectionAction(QMenu *p_menu, bool p_reader) {
-  if (!m_highlight->isVisible() || !m_highlight->isEnabled()) {
-    return;
-  }
-  auto *action = new QAction(m_highlight->icon(), m_highlight->text(), p_menu);
-  const auto generation = m_window.getBufferGeneration();
-  connect(action, &QAction::triggered, this, [this, p_reader, generation]() {
-    if (generation == m_window.getBufferGeneration()) {
-      m_readerSelection = p_reader;
-      requestHighlight();
-    }
-  });
-  p_menu->insertAction(p_menu->actions().value(0), action);
 }
 
 void MarkdownComments::bind(const QString &p_source) {
@@ -294,8 +278,6 @@ void MarkdownComments::connectEditor() {
       m_readerSelection = false;
     }
   });
-  connect(editor, &MarkdownEditor::selectionMenuRequested, this,
-          [this](QMenu *menu) { addSelectionAction(menu, false); });
 }
 
 void MarkdownComments::sourceChanged(int p_position, int p_removed, int p_added) {
@@ -350,11 +332,6 @@ void MarkdownComments::connectReader() {
   connect(viewer, &MarkdownViewer::selectionChanged, &m_window, [this, viewer]() {
     if (viewer->hasSelection()) {
       m_readerSelection = true;
-    }
-  });
-  connect(viewer, &MarkdownViewer::selectionMenuRequested, &m_window, [this](QMenu *menu) {
-    if (readerCurrent()) {
-      addSelectionAction(menu, true);
     }
   });
   connect(adapter, &MarkdownViewerAdapter::commentSelectionReady, &m_window,

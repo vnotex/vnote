@@ -355,8 +355,9 @@ void TestHtmlTemplateService::testAsciiDocTemplate_strictBundle() {
   const auto css = resources.value(QStringLiteral("/app/web/js/katex/katex.min.css"));
   QVERIFY(css.contains("data:font/woff2;base64,"));
   QVERIFY(!css.contains("url(fonts/"));
+  QVERIFY(resources.contains(QStringLiteral("/app/web/js/crosscopy.js")));
   for (const auto *name :
-       {"codeblockhighlighter", "codeblockactions", "crosscopy", "presentation", "turndown"}) {
+       {"codeblockhighlighter", "codeblockactions", "presentation", "turndown"}) {
     QVERIFY(!resources.contains(QStringLiteral("/app/web/js/%1.js").arg(QLatin1String(name))));
   }
   static const QRegularExpression tags(QStringLiteral("<script\\b[^>]*>"));

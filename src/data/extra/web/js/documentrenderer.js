@@ -82,6 +82,7 @@ class DocumentRenderer extends VxWorker {
         this.xssFilter = null;
         this.nextResourceId = 0;
         this.resources = new Map();
+        this.nextContextId = 0;
     }
 
     registerInternal() {
@@ -230,6 +231,7 @@ class DocumentRenderer extends VxWorker {
             doc.anchors = new Map();
             doc.headingNodes = new Map();
             doc.listings = new WeakSet();
+            doc.imageSources = new WeakMap();
         }
         const headings = doc && new Map(doc.headings.map(h => [h.id, h]));
         const diagrams = doc && new Map(doc.diagrams.map(d => [d.line, d]));
@@ -277,8 +279,10 @@ class DocumentRenderer extends VxWorker {
                     } else {
                         pending.push(this.requestResource(p_generation, src).then(url => {
                             if (!this.isCurrentWork(p_generation)) return;
-                            if (url) node.src = url;
-                            else blockedImage(node);
+                            if (url) {
+                                if (!/^data:/i.test(src)) doc.imageSources.set(node, src);
+                                node.src = url;
+                            } else blockedImage(node);
                         }));
                     }
                     continue;
@@ -476,12 +480,77 @@ class DocumentRenderer extends VxWorker {
         }
     }
 
-    snapshot() {
-        // Clone the already filtered tree. Never serialize the shell, helper surfaces,
-        // worker scripts, graph source metadata or browser-resolved service URLs.
+    // Hold the actual DOM target for this document; a reflow must not retarget an action.
+    resolveReaderContext(x, y, selection) {
+        const doc = this.vxcore.asciiDoc;
         const root = this.vxcore.contentContainer;
-        const clone = root.cloneNode(true);
-        const links = root.querySelectorAll('a');
+        if (!doc || !root || this.vxcore.numOfOngoingWorkers || this.vxcore.roundOutcome) return null;
+        doc.context = null;
+        const id = ++this.nextContextId;
+        if (selection) {
+            const selected = window.getSelection();
+            if (!selected || selected.isCollapsed || selected.rangeCount !== 1) return null;
+            const range = selected.getRangeAt(0);
+            if (!root.contains(range.commonAncestorContainer)) return null;
+            const copy = new CrossCopy(this.vxcore);
+            doc.context = {id, range: range.cloneRange(), copy};
+            return {id, targets: Object.keys(copy.targets)};
+        }
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || !root.contains(hit)) return null;
+        if (hit.tagName === 'IMG' && hit.naturalWidth && DocumentRenderer.passiveImage(hit.src)) {
+            doc.context = {id, image: hit};
+            return {id, image: true, address: doc.imageSources.get(hit) || ''};
+        }
+        const pre = hit.closest('.listingblock pre');
+        const code = pre?.querySelector(':scope > code.source-line');
+        if (!code || doc.listings.has(code) || !/^(?:[^\n]*\n){3}[\s\S]+/.test(code.textContent)) return null;
+        const collapsed = pre.hasAttribute('data-vx-collapsed');
+        doc.context = {id, pre, collapsed};
+        return {id, collapsed};
+    }
+
+    activateReaderContext(id) {
+        const doc = this.vxcore.asciiDoc;
+        const action = doc?.context;
+        if (!action || action.id !== id) return;
+        doc.context = null;
+        const root = this.vxcore.contentContainer;
+        if (action.image && root.contains(action.image) && DocumentRenderer.passiveImage(action.image.src)) {
+            window.vxImageViewer.viewIMG(action.image);
+        } else if (action.pre && root.contains(action.pre)
+                   && action.pre.hasAttribute('data-vx-collapsed') === action.collapsed) {
+            action.pre.toggleAttribute('data-vx-collapsed', !action.collapsed);
+        }
+    }
+
+    async crossCopySelection({generation, id, target}) {
+        const doc = this.vxcore.asciiDoc;
+        const action = doc?.context;
+        if (!action || action.id !== id || generation !== this.vxcore.documentGeneration
+            || !action.range || !Object.hasOwn(action.copy.targets, target)) return null;
+        doc.context = null;
+        const {range, copy} = action;
+        const ancestor = range.commonAncestorContainer;
+        if (range.collapsed || !this.vxcore.contentContainer.contains(ancestor)) return null;
+        const clone = document.createElement('div');
+        // cloneContents omits the common ancestor. Keep a selection inside one link
+        // linked, without copying any unselected text or the shell's inert href.
+        const element = ancestor.nodeType === Node.ELEMENT_NODE ? ancestor : ancestor.parentElement;
+        const enclosingLink = element.closest('a');
+        const links = enclosingLink ? [enclosingLink] : [...element.querySelectorAll('a')]
+            .filter(link => range.intersectsNode(link));
+        const container = enclosingLink ? clone.appendChild(document.createElement('a')) : clone;
+        container.appendChild(range.cloneContents());
+        // Never pair a boundary fragment with another link's destination.
+        if (clone.querySelectorAll('a').length !== links.length) return null;
+        this.sanitizeClone(clone, links, true);
+        const html = await copy.executeRules(copy.targets[target].rules,
+            {inst: copy, baseUrl: 'about:blank'}, clone.innerHTML);
+        return doc === this.vxcore.asciiDoc && !html.includes(location.host) ? html : null;
+    }
+
+    sanitizeClone(clone, links, forCopy = false) {
         clone.querySelectorAll('a').forEach((node, i) => {
             const href = this.vxcore.navigationLinkDestinations.get(links[i]);
             if (href && href.startsWith('#')) {
@@ -496,6 +565,8 @@ class DocumentRenderer extends VxWorker {
         for (const svg of clone.querySelectorAll('svg')) DocumentRenderer.sanitizeProtectedSvg(svg, false);
         for (const node of clone.querySelectorAll('*')) {
             for (const attr of Array.from(node.attributes)) {
+                // Needed for matching the live formula during rasterization, then removed.
+                if (forCopy && attr.name === 'data-vx-katex-id') continue;
                 if (/^(?:on|data-|srcset$|ping$)/i.test(attr.name)
                     || (attr.name === 'src' && (node.tagName !== 'IMG' || !DocumentRenderer.passiveImage(attr.value)))
                     || (attr.name === 'style' && /url\s*\(|@import|\\/i.test(attr.value))) {
@@ -503,6 +574,13 @@ class DocumentRenderer extends VxWorker {
                 }
             }
         }
+    }
+
+    snapshot() {
+        // Clone only filtered content, never the private shell or its helper surfaces.
+        const root = this.vxcore.contentContainer;
+        const clone = root.cloneNode(true);
+        this.sanitizeClone(clone, root.querySelectorAll('a'));
         const css = [];
         for (const sheet of document.styleSheets) {
             if (!sheet.ownerNode || (sheet.ownerNode.id !== 'vx-syntax-style' && !(sheet.href
@@ -746,3 +824,7 @@ class DocumentRenderer extends VxWorker {
 }
 
 window.vxcore.registerWorker(new DocumentRenderer());
+if (window.vxOptions?.strictDocument && window.vxWebJobs) {
+    window.vxWebJobs.registerHandler('asciidoc.crossCopy', args =>
+        window.vxcore.getWorker('document').crossCopySelection(args));
+}

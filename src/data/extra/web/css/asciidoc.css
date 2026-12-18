@@ -58,6 +58,13 @@
     background-color: var(--vx-code-block-bg, var(--adoc-surface));
 }
 .vx-asciidoc pre > code { padding: 0; white-space: inherit; }
+@media screen {
+    .vx-asciidoc .listingblock pre[data-vx-collapsed] {
+        max-height: 3lh;
+        box-sizing: content-box;
+        overflow-y: hidden;
+    }
+}
 .vx-asciidoc :is(.listingblock, .imageblock) svg { max-width: 100%; height: auto; }
 .vx-asciidoc .image-placeholder { font-style: italic; opacity: .8; }
 .vx-asciidoc eqn { display: block; overflow-x: auto; text-align: center; }
