@@ -13,6 +13,10 @@
 #include <QLockFile>
 #include <QStandardPaths>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
 using namespace vnotex;
 
 const QString SingleInstanceGuard::c_serverName = "vnote";
@@ -314,6 +318,16 @@ bool SingleInstanceGuard::sendRequest(QLocalSocket *p_socket, OpCode p_code,
   if (!p_payload.isEmpty()) {
     out << p_payload;
   }
+
+#ifdef Q_OS_WIN
+  // The launcher may have foreground permission that the running instance lacks.
+  // Pass it to the pipe server before dispatch; denial must not block the open.
+  ULONG serverPid = 0;
+  const auto pipe = reinterpret_cast<HANDLE>(p_socket->socketDescriptor());
+  if (GetNamedPipeServerProcessId(pipe, &serverPid) && serverPid != 0 && serverPid != ASFW_ANY) {
+    AllowSetForegroundWindow(serverPid);
+  }
+#endif
 
   // A primary still installing bundled resources may not service IPC yet.
   // Share one bounded deadline across writing and acknowledgement; never retry
