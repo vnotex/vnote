@@ -469,6 +469,13 @@ void TestSettingsPersistence::test_shortcutRecordingAndRestart() {
   });
   QVERIFY(page.isRestartNeeded());
   QVERIFY(core.getConfiguredShortcuts().at(CoreConfig::SearchDock).isEmpty());
+  filter->setText(QStringLiteral("Links Graph"));
+  recordShortcut(page, [](QDialog &p_dialog) {
+    auto *field = p_dialog.findChild<QKeySequenceEdit *>();
+    QVERIFY(field);
+    field->setKeySequence(QKeySequence(QStringLiteral("Ctrl+G, Z")));
+    p_dialog.accept();
+  });
   filter->setText(QStringLiteral("TypeBold"));
   recordShortcut(page, [](QDialog &p_dialog) {
     auto *field = p_dialog.findChild<QKeySequenceEdit *>();
@@ -501,6 +508,8 @@ void TestSettingsPersistence::test_shortcutRecordingAndRestart() {
   fresh.init();
   QCOMPARE(fresh.getCoreConfig().getShortcut(CoreConfig::SearchDock), QStringLiteral("Ctrl+K, F"));
   QVERIFY(fresh.getEditorConfig().getShortcut(EditorConfig::TypeBold).isEmpty());
+  QCOMPARE(fresh.getEditorConfig().getShortcut(EditorConfig::LinksGraph),
+           QStringLiteral("Ctrl+G, Z"));
   QVERIFY(fresh.getCoreConfig().getShortcut(CoreConfig::Settings).isEmpty());
   QCOMPARE(fresh.getCoreConfig().getConfiguredShortcuts().at(CoreConfig::Settings),
            QStringLiteral("Ctrl+Alt+P"));

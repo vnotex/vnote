@@ -89,6 +89,7 @@ Find the next/previous match using the last search.
 Clear search highlights in Markdown and text notes, including Markdown read mode.
 - `Ctrl+G, O`  
 Open the Outline toolbar popup in Markdown or PDF. This is separate from the Outline dock shortcut `Ctrl+G, U`.
+- **Links Graph** opens the graph for the current indexed note. Assign a key in **Settings → Shortcuts**; none is assigned by default.
 - `Ctrl+=`/`Ctrl+-`  
 Zoom in/out.
 - `Ctrl+0`  

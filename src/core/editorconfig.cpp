@@ -287,6 +287,7 @@ const QStringList &EditorConfig::defaultShortcuts() {
     shortcuts[Shortcut::ToggleLayoutMode] = QStringLiteral("");
     shortcuts[Shortcut::PresentationMode] = QStringLiteral("F9");
     shortcuts[Shortcut::MindMap] = QStringLiteral("Ctrl+G, F");
+    shortcuts[Shortcut::LinksGraph] = QStringLiteral("");
     return shortcuts;
   }();
   return c_defaults;

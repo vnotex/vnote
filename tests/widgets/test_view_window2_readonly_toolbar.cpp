@@ -5,10 +5,12 @@
 #include <QFrame>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QToolBar>
 #include <QtTest>
 
 #include <core/configmgr2.h>
+#include <core/editorconfig.h>
 #include <core/nodeidentifier.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
@@ -306,6 +308,18 @@ void TestViewWindow2ReadOnlyToolbar::testGraphActionEnabledForReadOnlyNote() {
   const auto buffer = openBuffer(path);
   QVERIFY(buffer.isValid() && buffer.isReadOnly());
   const auto before = buffer.getContentRaw();
+  auto &editor = m_config->getEditorConfig();
+  const auto original = editor.toJson();
+  const auto restore = qScopeGuard([&] { editor.fromJson(original); });
+  const auto keys = QStringLiteral("Ctrl+G, Z");
+  auto configured = original;
+  auto core = configured.value(QStringLiteral("core")).toObject();
+  auto shortcuts = core.value(QStringLiteral("shortcuts")).toObject();
+  shortcuts.insert(QStringLiteral("LinksGraph"), keys);
+  core.insert(QStringLiteral("shortcuts"), shortcuts);
+  configured.insert(QStringLiteral("core"), core);
+  editor.fromJson(configured);
+
   TestViewWindow2 view(m_services, buffer);
   QToolBar toolbar(&view);
   auto *graph = view.addGraphToolBarAction(&toolbar);
@@ -315,10 +329,22 @@ void TestViewWindow2ReadOnlyToolbar::testGraphActionEnabledForReadOnlyNote() {
   QSignalSpy requests(&view, &ViewWindow2::graphRequested);
   graph->trigger();
   QCOMPARE(requests.size(), 1);
+  view.setFocusPolicy(Qt::StrongFocus);
+  view.resize(400, 240);
+  view.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&view));
+  view.activateWindow();
+  QApplication::setActiveWindow(&view);
+  view.setFocus();
+  QTRY_VERIFY(view.hasFocus());
+  const QKeySequence sequence(keys);
+  QVERIFY(graph->toolTip().contains(sequence.toString(QKeySequence::NativeText)));
+  QTest::keySequence(&view, sequence);
+  QCOMPARE(requests.size(), 2);
   view.switchMode(ViewWindowMode::Edit);
   QVERIFY(graph->isVisible() && graph->isEnabled());
   graph->trigger();
-  QCOMPARE(requests.size(), 2);
+  QCOMPARE(requests.size(), 3);
   QCOMPARE(buffer.getContentRaw(), before);
   QVERIFY(!buffer.isModified());
 }

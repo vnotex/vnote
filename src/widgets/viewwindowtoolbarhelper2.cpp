@@ -1,6 +1,7 @@
 #include "viewwindowtoolbarhelper2.h"
 
 #include <QAction>
+#include <QCoreApplication>
 #include <QDebug>
 #include <QMenu>
 #include <QShortcut>
@@ -138,9 +139,10 @@ QAction *ViewWindowToolBarHelper2::addAction(QToolBar *p_tb, Action p_action,
 
   case Action::Graph:
     act = p_tb->addAction(generateIcon(p_services, QStringLiteral("graph_star_editor.svg")),
-                          QObject::tr("Graph"));
+                          QCoreApplication::translate("vnotex::ViewWindow2", "Links Graph"));
     act->setObjectName(QStringLiteral("graphViewAction"));
     act->setProperty("iconName", QStringLiteral("graph_star_editor.svg"));
+    addActionShortcut(act, editorConfig.getShortcut(Shortcut::LinksGraph), p_shortcutWidget);
     break;
 
   case Action::MindMap:

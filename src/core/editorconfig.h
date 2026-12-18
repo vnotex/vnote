@@ -75,6 +75,7 @@ public:
     MindMap,
     TypeTextColor,
     TypeBackgroundColor,
+    LinksGraph,
     MaxShortcut
   };
   Q_ENUM(Shortcut)

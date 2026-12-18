@@ -1,5 +1,6 @@
 #include "shortcutspage.h"
 
+#include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QHeaderView>
@@ -213,6 +214,8 @@ ShortcutsPage::ShortcutsPage(ServiceLocator &p_services, QWidget *p_parent)
   editor(EditorConfig::ParseToMarkdownAndPaste, tr("Paste as Markdown"));
   editor(EditorConfig::ToggleLayoutMode, tr("Toggle Layout Mode"));
   editor(EditorConfig::PresentationMode, tr("Presentation Mode"));
+  editor(EditorConfig::LinksGraph,
+         QCoreApplication::translate("vnotex::ViewWindow2", "Links Graph"));
   editor(EditorConfig::MindMap, tr("Mind Map"));
 
   const MindMapShortcut::Shortcuts defaults;
