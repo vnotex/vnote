@@ -49,6 +49,7 @@
 #include "editors/rendereddocumentviewer.h"
 #include "encodingbutton.h"
 #include "outlinepopup.h"
+#include "propertydefs.h"
 #include "tableinsertpopup.h"
 #include "textviewwindowhelper.h"
 
@@ -774,6 +775,13 @@ void AsciiDocViewWindow::setupToolBar() {
   addAction(bar, Tool::EditRead);
   addLeftCommonToolBarActions(bar);
   std::tie(m_undo, m_redo) = TextViewWindowHelper::addUndoRedoActions(bar, getServices(), this);
+  const auto addEditSeparator = [this, bar]() {
+    auto *separator = bar->addSeparator();
+    separator->setVisible(m_mode == ViewWindowMode::Edit);
+    connect(this, &ViewWindow2::modeChanged, separator,
+            [this, separator]() { separator->setVisible(m_mode == ViewWindowMode::Edit); });
+  };
+  addEditSeparator();
   auto *heading = addAction(bar, Tool::TypeHeading);
   const auto setLabel = [](QAction *p_action, const QString &p_label) {
     const auto text = p_action->text();
@@ -787,18 +795,26 @@ void AsciiDocViewWindow::setupToolBar() {
       setLabel(action, marker == 1 ? tr("Document Title") : tr("Section %1").arg(marker - 1));
     }
   }
-  for (const auto action :
-       {Tool::TypeBold, Tool::TypeItalic, Tool::TypeMark, Tool::TypeCode, Tool::TypeUnorderedList,
-        Tool::TypeOrderedList, Tool::TypeTodoList, Tool::TypeCheckedTodoList, Tool::TypeQuote,
-        Tool::TypeLink, Tool::TypeImage}) {
-    addAction(bar, action);
-  }
+  addAction(bar, Tool::TypeBold);
+  addAction(bar, Tool::TypeItalic);
+  addAction(bar, Tool::TypeMark);
+  addEditSeparator();
+  addAction(bar, Tool::TypeUnorderedList);
+  addAction(bar, Tool::TypeOrderedList);
+  addAction(bar, Tool::TypeTodoList);
+  addAction(bar, Tool::TypeCheckedTodoList);
+  addEditSeparator();
+  addAction(bar, Tool::TypeCode);
   setLabel(addAction(bar, Tool::TypeCodeBlock), tr("Source Block"));
   setLabel(addAction(bar, Tool::TypeMath), tr("Inline STEM"));
   setLabel(addAction(bar, Tool::TypeMathBlock), tr("Block STEM"));
+  addAction(bar, Tool::TypeQuote);
+  addAction(bar, Tool::TypeLink);
+  addAction(bar, Tool::TypeImage);
   auto *table = addAction(bar, Tool::TypeTable);
   auto *button = qobject_cast<QToolButton *>(bar->widgetForAction(table));
   button->setPopupMode(QToolButton::InstantPopup);
+  button->setProperty(PropertyDefs::c_toolButtonWithoutMenuIndicator, true);
   auto *popup = new TableInsertPopup(button, bar);
   table->setMenu(popup);
   connect(popup, &TableInsertPopup::tableSelected, this,
