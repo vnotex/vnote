@@ -321,6 +321,7 @@ private slots:
   void initTestCase();
   void init();
   void cleanup();
+  void obsoleteImagesRespectSavedReferencesAndAttachments();
   void highlightInReaderAndEditor();
   void highlightSplitButton();
   void highlightTracksSavedSource();
@@ -602,6 +603,34 @@ void TestMarkdownViewWindowLazy::showWindow(Window &p_window) {
     QTRY_VERIFY(editor && editor->getTextEdit()->hasFocus());
   }
   QCoreApplication::processEvents();
+}
+
+void TestMarkdownViewWindowLazy::obsoleteImagesRespectSavedReferencesAndAttachments() {
+  auto note = openNote(QStringLiteral("images.md"), "initial");
+  QVERIFY(note.isValid());
+  const auto removed = note.insertAssetRaw(QStringLiteral("removed image.png"), "removed");
+  const auto kept = note.insertAssetRaw(QStringLiteral("kept.png"), "kept");
+  const auto attachment = note.insertAssetRaw(QStringLiteral("indexed.png"), "indexed");
+  QVERIFY(!removed.isEmpty() && !kept.isEmpty() && !attachment.isEmpty());
+  QVERIFY(note.registerAttachment(QStringLiteral("indexed.png")));
+  const auto source =
+      QStringLiteral("![remove](%1)\n\n![keep](%2)\n\n![attachment](%3)\n")
+          .arg(QString(removed).replace(QLatin1Char(' '), QStringLiteral("%20")), kept, attachment);
+  QVERIFY(note.setContentRaw(source.toUtf8()));
+  QVERIFY(note.save());
+  markdownConfig().setConfirmBeforeClearObsoleteImages(false);
+  Window window(m_services, note, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  editor->getTextEdit()->selectAll();
+  editor->getTextEdit()->insertPlainText(QStringLiteral("![live][id]\n\n[id]: ./%1\n").arg(kept));
+  QVERIFY(window.save());
+  QVERIFY(window.aboutToClose(false));
+  const QDir base(note.getResourceBasePath());
+  QVERIFY(!QFileInfo::exists(base.filePath(removed)));
+  QVERIFY(QFileInfo::exists(base.filePath(kept)));
+  QVERIFY(QFileInfo::exists(base.filePath(attachment)));
 }
 
 void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {

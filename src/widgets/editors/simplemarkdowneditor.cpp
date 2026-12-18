@@ -692,6 +692,7 @@ void SimpleMarkdownEditor::typeImage(const QMimeData *p_source) {
   m_textEdit->insertPlainText(link);
   if (self && toPlainText().indexOf(link, start) == start) {
     rollback.dismiss();
+    emit imageInserted(url);
   }
 }
 

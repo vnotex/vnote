@@ -1,6 +1,7 @@
 #ifndef VNOTEX_TODOVIEWWINDOW_H
 #define VNOTEX_TODOVIEWWINDOW_H
 
+#include "markdownimagetracker.h"
 #include "viewwindow2.h"
 
 #include <QJsonObject>
@@ -64,6 +65,8 @@ protected:
                      const QString &p_replaceText) override;
   void handleReplaceAll(const QString &p_text, FindOptions p_options,
                         const QString &p_replaceText) override;
+  BufferCleanup prepareBufferCleanup(bool p_force, bool p_discard) override;
+  QStringList getAttachmentScanExcludedPaths() const override;
   void prepareBufferReplacement() override;
   void releaseBufferResources() override;
   void bindBufferResources() override;
@@ -97,8 +100,8 @@ private:
   bool applyPersistentPosition(const QJsonObject &p_position);
   void scheduleTaskScroll();
   void finalizeBufferNoteLinks();
-  bool isLastWindowForBuffer() const;
 
+  MarkdownImageTracker m_images;
   BufferService *m_buffers = nullptr;
   TodoViewWindowController *m_controller = nullptr;
   NoteLinkController *m_noteLinkController = nullptr;

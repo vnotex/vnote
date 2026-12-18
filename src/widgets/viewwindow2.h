@@ -442,6 +442,11 @@ protected:
   // Memory-backed views offer only Discard/Cancel, never a nonexistent save destination.
   int questionSaveOrDiscard(const QString &p_text, const QString &p_information);
 
+  // A prompt may run before unregistering the writer. Its action runs only after all close
+  // or replacement gates accept; an aborted transition simply drops it.
+  using BufferCleanup = std::function<void()>;
+  virtual BufferCleanup prepareBufferCleanup(bool, bool) { return {}; }
+
   // Revoke document-bound operations before replacement confirmation can pump events.
   virtual void prepareBufferReplacement() {}
   virtual void releaseBufferResources() {}
@@ -783,6 +788,8 @@ private:
     FindOptions m_options;
   };
 
+  bool confirmBufferClose(bool p_force, BufferCleanup &p_cleanup);
+
   void setupUI();
 
   // Main handler for external file changes — shows dialog or auto-reloads.
@@ -814,6 +821,7 @@ private:
   Buffer2 m_buffer;
   QString m_fileType;
   bool m_bufferReplacementInProgress = false;
+  bool m_confirmingClose = false;
   quint64 m_bufferGeneration = 0;
   bool m_persistentRestoreAllowed = false;
   bool m_restoreOnShow = false;

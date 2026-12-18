@@ -1280,6 +1280,7 @@ void TodoEditor::ensureNoteEditor() {
   m_note->getTextEdit()->setUndoRedoEnabled(false);
   m_note->setMinimumHeight(144);
   m_note->setInsertionGuardFactory([this]() -> std::function<bool()> {
+    endTyping();
     const auto token = gesture();
     const QPointer<TodoEditor> self(this);
     return [self, token]() { return self && self->accepts(token); };
@@ -1295,6 +1296,11 @@ void TodoEditor::ensureNoteEditor() {
       const auto text = m_note->toPlainText();
       updateTask([&](TodoTaskFields &p_fields) { p_fields.m_note = text; }, m_note->getTextEdit());
     }
+  });
+  connect(m_note, &SimpleMarkdownEditor::imageInserted, this, [this](const QString &p_url) {
+    // Keep each insertion independent of adjacent typing, even without a focus change.
+    endTyping();
+    emit imageInserted(p_url);
   });
   connect(m_note, &SimpleMarkdownEditor::linkActivated, this, &TodoEditor::linkActivated);
   connect(m_note, &SimpleMarkdownEditor::createdLinkInserted, this,

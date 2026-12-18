@@ -1,13 +1,13 @@
 #ifndef MARKDOWNVIEWWINDOW2_H
 #define MARKDOWNVIEWWINDOW2_H
 
+#include "markdownimagetracker.h"
 #include "viewwindow2.h"
 
 #include <QColor>
 #include <QList>
 #include <QPointer>
 #include <QScopedPointer>
-#include <QSet>
 #include <QSharedPointer>
 #include <QVector>
 
@@ -150,6 +150,8 @@ protected:
   void addAdditionalMenuActions(QMenu *p_menu) Q_DECL_OVERRIDE;
 
   void syncEditorFromBuffer() Q_DECL_OVERRIDE;
+
+  BufferCleanup prepareBufferCleanup(bool p_force, bool p_discard) override;
 
   void releaseBufferResources() override;
 
@@ -296,18 +298,8 @@ private:
 
   bool isReadMode() const;
 
-  void snapshotInitialImages();
-
-  void clearObsoleteImages();
-
   void finalizeBufferImages();
   void finalizeBufferNoteLinks();
-
-  // Whether @p_url points at an image host rather than a notebook asset.
-  static bool isRemoteImageUrl(const QString &p_url);
-
-  // Settings -> Image Host -> "Clear obsolete images".
-  bool isClearObsoleteImageAtImageHostEnabled() const;
 
   // Legacy (vx_images / _v_images) image migration. Runs at most once per
   // bound document; originals are removed by the accepted-close/replacement gate.
@@ -316,8 +308,6 @@ private:
   void runLegacyImageCheck();
 
   void applyLegacyImageMigration();
-
-  bool isLastWindowForBuffer() const;
 
   void handleOpenFileRequest(const QString &p_filePath, bool p_fromContextMenu = false);
   void handleAnchorJump(const QString &p_anchor);
@@ -446,13 +436,7 @@ private:
   bool m_applyingOutlineSourceEdit = false;
   QSharedPointer<OutlineSourceEditReceipt> m_pendingOutlineSourceEdit;
 
-  // Image tracking for obsolete-image cleanup. Both sets hold the EXACT
-  // markdown destination string, which may be a note-relative local path or a
-  // remote image-host URL (http/https). Cleanup compares these spellings, so
-  // remote entries are additionally matched by ImageHostPath::remoteUrlIdentity()
-  // before anything is deleted at the host.
-  QSet<QString> m_initialImages;  // Present when the buffer was opened.
-  QSet<QString> m_insertedImages; // Inserted during this session.
+  MarkdownImageTracker m_images;
 
   // Legacy image migration state. The check runs at most once per bound document;
   // rewrites are consumed by accepted close or replacement.

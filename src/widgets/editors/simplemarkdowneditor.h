@@ -62,6 +62,7 @@ public slots:
 
 signals:
   void textChanged();
+  void imageInserted(const QString &p_url);
 
   // Parser-cleaned Markdown destination, before resource/path resolution.
   void linkActivated(const QString &p_url, LinkActivationType p_activationType);

@@ -83,6 +83,7 @@
 #include <core/hookevents.h>
 #include <core/hooknames.h>
 #include <core/mainconfig.h>
+#include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/configcoreservice.h>
@@ -1020,6 +1021,10 @@ private slots:
   void pasteNewlinesInDialogsAndSticker();
   void reportViewAndMoreMenuCopyExport();
   void noteImagesUseTodoAssetsAndSourceHistory();
+  void noteImageCleanup_data();
+  void noteImageCleanup();
+  void noteImagesSharedAcrossSplits();
+  void noteImageCleanupSkipsPendingSave();
   void noteLinkInsertContextAttachmentsAndGuards();
   void noteLinkActivationUsesPreviewForCtrlClickAndTabForContextMenu();
   void toolbarExposesOnlyAttachmentsAndGraph();
@@ -9968,6 +9973,201 @@ void TestTodoViewWindow::noteImagesUseTodoAssetsAndSourceHistory() {
   QCOMPARE(folder.entryList(QDir::Files).size(), before.size() + 1);
   window->setMode(ViewWindowMode::Read);
   QVERIFY(!image->isEnabled());
+}
+
+void TestTodoViewWindow::noteImageCleanup_data() {
+  QTest::addColumn<QString>("decision");
+  for (const auto *decision : {"yes", "no", "force", "discard", "cancel", "replace", "auto", "move",
+                               "indexed-during-confirmation"}) {
+    QTest::newRow(decision) << QString::fromLatin1(decision);
+  }
+}
+
+void TestTodoViewWindow::noteImageCleanup() {
+  QFETCH(QString, decision);
+  const bool confirm = decision != QLatin1String("auto") && decision != QLatin1String("replace");
+  m_config->getEditorConfig().getMarkdownEditorConfig().setConfirmBeforeClearObsoleteImages(
+      confirm);
+  m_config->getCoreConfig().setAlwaysOpenNotesInNewTabs(false);
+  createArea();
+  const auto path = m_directory->filePath(QStringLiteral("my.work.todo"));
+  const QDir folder(m_directory->filePath(QStringLiteral("my.work_assets")));
+  const auto asset = folder.filePath(QStringLiteral("example image.png"));
+  QVERIFY(QDir().mkpath(folder.path()));
+  QVERIFY(writeBytes(asset, "original"));
+  const auto note = QByteArray("![photo](./my.work_assets/example%20image.png)");
+  const bool move = decision == QLatin1String("move");
+  const bool indexDuringPrompt = decision == QLatin1String("indexed-during-confirmation");
+  Buffer2 buffer;
+  QString imagePath = asset;
+  if (move || indexDuringPrompt) {
+    const auto name = QStringLiteral("initial.todo");
+    QVERIFY(!m_notebooks->createFile(m_notebook, {}, name).isEmpty());
+    const auto dir = m_notebooks->getAttachmentsFolder(m_notebook, name);
+    QVERIFY(QDir().mkpath(dir));
+    imagePath = QDir(dir).filePath(QStringLiteral("initial.png"));
+    QVERIFY(writeBytes(imagePath, "original"));
+    const auto relative = QFileInfo(absolute(name)).dir().relativeFilePath(imagePath);
+    QVERIFY(writeBytes(absolute(name), QByteArray(c_source).replace(
+                                           "Existing **note**", "![](" + relative.toUtf8() + ")")));
+    buffer = m_buffers->openBuffer({m_notebook, name});
+  } else {
+    QVERIFY(writeBytes(path, QByteArray(c_source).replace("Existing **note**", note)));
+    buffer = m_buffers->openBuffer({{}, path});
+  }
+  QVERIFY(buffer.isValid());
+  auto *window = current();
+  QVERIFY(window);
+  focusTasks(window);
+  if (move) {
+    QVERIFY(!m_notebooks->createFolder(m_notebook, {}, QStringLiteral("moved")).isEmpty());
+    QVERIFY(
+        m_notebooks->moveFile(m_notebook, QStringLiteral("initial.todo"), QStringLiteral("moved")));
+    const auto moved = QStringLiteral("moved/initial.todo");
+    window->onNodeRenamed({m_notebook, moved});
+    const QDir movedAssets(m_notebooks->getAttachmentsFolder(m_notebook, moved));
+    imagePath = movedAssets.filePath(QStringLiteral("initial.png"));
+    QVERIFY(QFileInfo::exists(imagePath));
+    QVERIFY(writeBytes(movedAssets.filePath(QStringLiteral("other.txt")), "other"));
+    auto *popup = window->findChild<AttachmentPopup2 *>();
+    QVERIFY(popup);
+    for (auto *action : popup->findChildren<QAction *>()) {
+      if (action->text() == AttachmentPopup2::tr("Scan")) {
+        action->trigger();
+        break;
+      }
+    }
+    QCOMPARE(buffer.listAttachments(), QJsonArray{QStringLiteral("other.txt")});
+  }
+  QVERIFY(window->getController()->removeTask(QStringLiteral("id:alpha")));
+  const bool discard = decision == QLatin1String("discard");
+  const bool cancel = decision == QLatin1String("cancel");
+  const bool force = decision == QLatin1String("force");
+  if (!discard && !cancel) {
+    QVERIFY(window->save());
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()) && !window->isModified());
+  }
+  QVERIFY(QFileInfo::exists(imagePath));
+  QList<QMessageBox::StandardButton> answers;
+  if (discard || cancel) {
+    answers.append(discard ? QMessageBox::Discard : QMessageBox::Cancel);
+  } else if (confirm && !force) {
+    answers.append(decision == QLatin1String("no") ? QMessageBox::No : QMessageBox::Yes);
+  }
+  DialogAnswers dialogs(answers, [&](QMessageBox *box) {
+    if (box->button(QMessageBox::Yes)) {
+      QCOMPARE(box->defaultButton(), box->button(QMessageBox::No));
+      QVERIFY(box->detailedText().contains(QFileInfo(imagePath).fileName()));
+      if (indexDuringPrompt) {
+        QVERIFY(buffer.registerAttachment(QStringLiteral("initial.png")));
+      }
+    }
+  });
+  if (decision == QLatin1String("replace")) {
+    const auto incoming = openNote(QStringLiteral("second.todo"));
+    QVERIFY(incoming.isValid());
+    QCOMPARE(current(), window);
+    QCOMPARE(window->getBuffer().id(), incoming.id());
+  } else {
+    QCOMPARE(m_area->getController()->closeViewWindow(window->getViewWindowId(), force), !cancel);
+  }
+  QVERIFY(dialogs.accepted());
+  const bool removed = !confirm || move || decision == QLatin1String("yes");
+  QCOMPARE(QFileInfo::exists(imagePath), !removed);
+  if (discard) {
+    QVERIFY(readBytes(path).contains(note));
+  }
+}
+
+void TestTodoViewWindow::noteImagesSharedAcrossSplits() {
+  m_config->getEditorConfig().getMarkdownEditorConfig().setConfirmBeforeClearObsoleteImages(false);
+  createArea();
+  auto buffer = openNote(QStringLiteral("shared-images.todo"));
+  QVERIFY(buffer.isValid());
+  auto *views = m_area->getController();
+  auto *first = current();
+  QVERIFY(first);
+  focusTasks(first);
+  views->splitViewSplit(views->getCurrentWorkspaceId(), Direction::Right, true);
+  auto *second = current();
+  QVERIFY(second && second != first && openTask(second, QStringLiteral("id:alpha")));
+  auto *note = control<SimpleMarkdownEditor>(second, "todoNote");
+  QVERIFY(note);
+  const QDir base(buffer.getResourceBasePath());
+  auto paste = [&]() -> QString {
+    QImage pixels(12, 14, QImage::Format_RGB32);
+    pixels.fill(Qt::green);
+    QApplication::clipboard()->setImage(pixels);
+    note->getTextEdit()->selectAll();
+    QTimer::singleShot(0, note, []() {
+      auto *dialog = qobject_cast<ImageInsertDialog *>(QApplication::activeModalWidget());
+      QVERIFY(dialog);
+      dialog->accept();
+    });
+    note->getTextEdit()->paste();
+    const auto source = note->toPlainText();
+    if (!source.startsWith(QLatin1String("![](")))
+      return {};
+    return QUrl(source.mid(4, source.size() - 5)).path();
+  };
+  const auto shared = paste();
+  QVERIFY(!shared.isEmpty());
+  const auto removed = paste();
+  QVERIFY(!removed.isEmpty() && shared != removed);
+  second->undo();
+  QVERIFY(note->toPlainText().contains(shared));
+  second->redo();
+  QVERIFY(note->toPlainText().contains(removed));
+  auto *controller = second->getController();
+  auto beta = controller->getDocument().findItem(QStringLiteral("id:beta"))->m_fields;
+  beta.m_note = QStringLiteral("<img src=\"%1\" width=\"12\">").arg(shared);
+  QVERIFY(controller->updateTask(QStringLiteral("id:beta"), beta));
+  const auto archived = paste();
+  QVERIFY(!archived.isEmpty() && archived != removed);
+  auto done = controller->getDocument().findItem(QStringLiteral("id:done"))->m_fields;
+  done.m_note = note->toPlainText();
+  QVERIFY(controller->updateTask(QStringLiteral("id:done"), done));
+  QVERIFY(writeBytes(absolute(QStringLiteral("shared-images.archived.todo")), c_source));
+  QVERIFY(controller->archiveCompletedTasks());
+  QVERIFY(controller->removeTask(QStringLiteral("id:alpha")));
+  auto *timer = m_buffers->asQObject()->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+  QVERIFY(timer && QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+  QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()) && !second->isModified());
+  QVERIFY(!readBytes(buffer.resolvedPath()).contains(removed.toUtf8()));
+  QVERIFY(QFileInfo::exists(base.filePath(removed)));
+  QVERIFY(views->closeViewWindow(second->getViewWindowId(), false));
+  QVERIFY(QFileInfo::exists(base.filePath(removed)));
+  QVERIFY(views->closeViewWindow(first->getViewWindowId(), false));
+  QVERIFY(!QFileInfo::exists(base.filePath(removed)));
+  QVERIFY(QFileInfo::exists(base.filePath(shared)));
+  QVERIFY(QFileInfo::exists(base.filePath(archived)));
+}
+
+void TestTodoViewWindow::noteImageCleanupSkipsPendingSave() {
+  m_config->getEditorConfig().getMarkdownEditorConfig().setConfirmBeforeClearObsoleteImages(false);
+  createArea();
+  const auto path = m_directory->filePath(QStringLiteral("pending.todo"));
+  const auto asset = m_directory->filePath(QStringLiteral("pending_assets/photo.png"));
+  QVERIFY(QDir().mkpath(QFileInfo(asset).path()));
+  QVERIFY(writeBytes(asset, "original"));
+  QVERIFY(writeBytes(
+      path, QByteArray(c_source).replace("Existing **note**", "![](pending_assets/photo.png)")));
+  const auto buffer = m_buffers->openBuffer({{}, path});
+  QVERIFY(buffer.isValid());
+  auto *window = current();
+  QVERIFY(window);
+  focusTasks(window);
+  QVERIFY(window->getController()->removeTask(QStringLiteral("id:alpha")));
+  QVERIFY(window->save());
+  QVERIFY(quickAdd(window, QStringLiteral("Queued edit")));
+  auto *timer = m_buffers->asQObject()->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+  SaveGateBarrier barrier(*m_gate, buffer.nodeId().notebookId);
+  QVERIFY(timer && QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+  QVERIFY(m_buffers->isSaveQueueBusy(buffer.id()));
+  QVERIFY(window->aboutToClose(true));
+  barrier.release();
+  QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
+  QVERIFY(QFileInfo::exists(asset));
 }
 
 void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {

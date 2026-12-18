@@ -122,6 +122,7 @@ target_sources(vnote PRIVATE
     mainwindow2.cpp mainwindow2.h
     mainwindowtaskcontext.cpp mainwindowtaskcontext.h
     markdowncomments.cpp markdowncomments.h
+    markdownimagetracker.cpp markdownimagetracker.h
     markdownviewwindow2.cpp markdownviewwindow2.h
     messageboxhelper.cpp messageboxhelper.h
     mindmapviewwindow2.cpp mindmapviewwindow2.h

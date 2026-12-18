@@ -5,7 +5,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHideEvent>
-#include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QListView>
@@ -31,7 +30,6 @@
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notelinkservice.h>
-#include <core/services/workspacecoreservice.h>
 #include <gui/utils/externallinkconfirmation.h>
 #include <utils/urlutils.h>
 #include <vtextedit/textutils.h>
@@ -55,7 +53,7 @@ QString normalizedSource(QString p_source) {
 
 TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                QWidget *p_parent, ViewWindowMode p_mode)
-    : ViewWindow2(p_services, p_buffer, p_parent) {
+    : ViewWindow2(p_services, p_buffer, p_parent), m_images(p_services) {
   NoteOpenTrace perf("todo.construct", true);
   setObjectName(QStringLiteral("todoViewWindow"));
   setLayoutMode(ViewWindowLayoutMode::FullWidth);
@@ -129,6 +127,8 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   connect(m_todoEditor, &TodoEditor::redoRequested, this, &TodoViewWindow::redo);
   connect(m_todoEditor, &TodoEditor::messageRequested, this,
           [this](const QString &p_message) { showMessage(p_message); });
+  connect(m_todoEditor, &TodoEditor::imageInserted, this,
+          [this](const QString &p_url) { m_images.track(p_url); });
   connect(m_todoEditor, &TodoEditor::linkActivated, this,
           [this](const QString &p_url, SimpleMarkdownEditor::LinkActivationType p_activationType) {
             handleOpenLink(p_url, p_activationType ==
@@ -316,6 +316,7 @@ void TodoViewWindow::syncEditorFromBuffer() {
   m_sourceDocument->clearUndoRedoStacks();
   m_sourceDocument->setModified(m_sourceAvailable && getBuffer().isModified());
   if (m_sourceAvailable) {
+    m_images.bind(getBuffer(), &m_originalSource);
     m_bufferEpoch = after.bufferEpoch;
     m_sourceBufferRevision = after.coreRevision;
     m_sourceWriterToken = after.writerToken;
@@ -913,7 +914,8 @@ bool TodoViewWindow::applyPendingAnchor() {
 }
 
 void TodoViewWindow::finalizeBufferNoteLinks() {
-  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
+  if (getBuffer().isEncrypted() ||
+      !MarkdownImageTracker::isLastWindow(getServices(), getBuffer().id())) {
     return;
   }
   if (auto *links = getServices().get<NoteLinkService>()) {
@@ -921,29 +923,19 @@ void TodoViewWindow::finalizeBufferNoteLinks() {
   }
 }
 
-bool TodoViewWindow::isLastWindowForBuffer() const {
-  auto *wsSvc = getServices().get<WorkspaceCoreService>();
-  if (!wsSvc || !getBuffer().isValid()) {
-    return true;
-  }
-  const auto bufferId = getBuffer().id();
-  if (bufferId.isEmpty()) {
-    return true;
-  }
-  int count = 0;
-  for (const auto &workspaceValue : wsSvc->listWorkspaces()) {
-    const auto bufferIds = workspaceValue.toObject().value(QStringLiteral("bufferIds")).toArray();
-    for (const auto &bufferIdValue : bufferIds) {
-      if (bufferIdValue.toString() == bufferId && ++count > 1) {
-        return false;
-      }
-    }
-  }
-  return true;
+ViewWindow2::BufferCleanup TodoViewWindow::prepareBufferCleanup(bool p_force, bool p_discard) {
+  return m_images.prepareCleanup(*this, p_force, p_discard);
+}
+
+QStringList TodoViewWindow::getAttachmentScanExcludedPaths() const {
+  return m_sourceAvailable && !m_waitingForSource
+             ? m_images.excludedPaths(m_sourceDocument->toPlainText())
+             : QStringList();
 }
 
 void TodoViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
   Q_UNUSED(p_newNodeId);
+  m_images.retarget(getBuffer());
   updateNoteDocumentContext();
 }
 

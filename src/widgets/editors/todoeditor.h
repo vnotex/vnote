@@ -64,6 +64,7 @@ signals:
   void undoRequested();
   void redoRequested();
   void messageRequested(const QString &p_message);
+  void imageInserted(const QString &p_url);
   void linkActivated(const QString &p_url,
                      SimpleMarkdownEditor::LinkActivationType p_activationType);
   void createdLinkInserted(const QString &p_sourceBufferId, const NodeIdentifier &p_target);

@@ -282,7 +282,8 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     }
   }
   perf.checkpoint("save_and_close_begin");
-  if (!validTransition() || !ViewWindow2::aboutToClose(false) || !guard) {
+  BufferCleanup cleanup;
+  if (!validTransition() || !confirmBufferClose(false, cleanup) || !guard) {
     return false;
   }
   perf.checkpoint("save_and_close_done");
@@ -308,6 +309,10 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
                                     [this]() { return getLatestContent(); });
     }
     return false;
+  }
+
+  if (cleanup) {
+    cleanup();
   }
 
   m_persistentRestoreAllowed = false;
@@ -629,11 +634,37 @@ void ViewWindow2::setNoteConversionFrozen(bool p_frozen) {
 }
 
 bool ViewWindow2::aboutToClose(bool p_force) {
-  if (isOutlineSourceRetirementBlocked() || m_noteConversionFrozen || m_contentReplacementFrozen) {
+  BufferCleanup cleanup;
+  if (!confirmBufferClose(p_force, cleanup)) {
+    return false;
+  }
+  if (cleanup) {
+    cleanup();
+  }
+  return true;
+}
+
+bool ViewWindow2::confirmBufferClose(bool p_force, BufferCleanup &p_cleanup) {
+  if (m_confirmingClose || isOutlineSourceRetirementBlocked() || m_noteConversionFrozen ||
+      m_contentReplacementFrozen) {
     return false;
   }
   QPointer<ViewWindow2> guard(this);
+  // The close dialogs themselves move focus. Do not autosave a draft the user may discard.
+  m_confirmingClose = true;
+  const auto finishConfirmation = qScopeGuard([guard]() {
+    if (guard) {
+      guard->m_confirmingClose = false;
+    }
+  });
   const QString closingId = m_buffer.id();
+  const auto closingGeneration = getBufferGeneration();
+  const auto closingNode = m_buffer.nodeId();
+  const auto stillClosing = [&]() {
+    return guard && m_buffer.id() == closingId && m_buffer.nodeId() == closingNode &&
+           getBufferGeneration() == closingGeneration && !isOutlineSourceRetirementBlocked() &&
+           !m_noteConversionFrozen && !m_contentReplacementFrozen;
+  };
   const auto closeGenerated = m_closeGeneratedPreviews;
   if ((closeGenerated && !closeGenerated()) || !guard || m_buffer.id() != closingId) {
     return false;
@@ -645,13 +676,14 @@ bool ViewWindow2::aboutToClose(bool p_force) {
   // Restore normal window state before opening the Save/Discard dialog.
   setViewFullScreen(false);
 
+  bool discard = false;
   if (!p_force && isModified()) {
     const int ret = questionSaveOrDiscard(
         tr("Close note (%1) with unsaved changes?").arg(getName()),
         m_buffer.canSave()
             ? tr("Your changes will be lost if you don't save them.")
             : tr("This buffer has no save destination. Closing it will lose its changes."));
-    if (!guard || m_buffer.id() != closingId) {
+    if (!stillClosing()) {
       return false;
     }
 
@@ -659,17 +691,18 @@ bool ViewWindow2::aboutToClose(bool p_force) {
       return false;
     }
 
+    discard = ret == QMessageBox::Discard;
     if (ret == QMessageBox::Save) {
       // Attempt to save. On failure, offer Retry/Discard/Cancel (max 3 retries).
       static const int c_maxRetries = 3;
       for (int attempt = 0; attempt < c_maxRetries; ++attempt) {
         if (save()) {
-          if (!guard || m_buffer.id() != closingId) {
+          if (!stillClosing()) {
             return false;
           }
           break;
         }
-        if (!guard || m_buffer.id() != closingId) {
+        if (!stillClosing()) {
           return false;
         }
 
@@ -686,7 +719,7 @@ bool ViewWindow2::aboutToClose(bool p_force) {
         msgBox.setDefaultButton((attempt < c_maxRetries - 1) ? QMessageBox::Retry
                                                              : QMessageBox::Cancel);
         int failRet = msgBox.exec();
-        if (!guard || m_buffer.id() != closingId) {
+        if (!stillClosing()) {
           return false;
         }
 
@@ -694,26 +727,14 @@ bool ViewWindow2::aboutToClose(bool p_force) {
           return false;
         }
         if (failRet == QMessageBox::Discard) {
+          discard = true;
           break;
         }
         // QMessageBox::Retry => loop continues.
       }
     }
-
-    // Save path completed (or Discard chosen). Unregister and close.
-    if (m_buffer.isValid()) {
-      auto *bufferService = m_services.get<BufferService>();
-      if (bufferService) {
-        bufferService->unregisterActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this));
-      }
-    }
-    return true;
-  }
-
-  // Force close skips the prompt, not snapshot failure.
-
-  // Sync pending changes before close.
-  if (m_editorDirty && m_buffer.isValid()) {
+  } else if (m_editorDirty && m_buffer.isValid()) {
+    // Force close skips the prompt, not snapshot failure.
     auto *bufferService = m_services.get<BufferService>();
     if (bufferService) {
       if (m_buffer.isEncrypted() && bufferService->isProtectedLocking()) {
@@ -728,6 +749,14 @@ bool ViewWindow2::aboutToClose(bool p_force) {
       }
       m_editorDirty = false;
     }
+  }
+
+  if (!stillClosing()) {
+    return false;
+  }
+  p_cleanup = prepareBufferCleanup(p_force, discard);
+  if (!stillClosing()) {
+    return false;
   }
 
   // Unregister as active writer to prevent dangling pointer in BufferService.
@@ -1383,7 +1412,8 @@ void ViewWindow2::reinterpretWithEncoding(const QString &p_codecName) {
 }
 
 void ViewWindow2::onFocusGained() {
-  if (m_noteConversionFrozen || m_contentReplacementFrozen || m_bufferReplacementInProgress) {
+  if (m_confirmingClose || m_noteConversionFrozen || m_contentReplacementFrozen ||
+      m_bufferReplacementInProgress) {
     return;
   }
   if (!m_buffer.isValid()) {
@@ -1412,7 +1442,8 @@ void ViewWindow2::onFocusGained() {
 }
 
 void ViewWindow2::onFocusLost() {
-  if (m_noteConversionFrozen || m_contentReplacementFrozen || m_bufferReplacementInProgress) {
+  if (m_confirmingClose || m_noteConversionFrozen || m_contentReplacementFrozen ||
+      m_bufferReplacementInProgress) {
     return;
   }
   if (!m_buffer.isValid()) {

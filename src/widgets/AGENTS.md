@@ -296,6 +296,18 @@ the toolbar history buttons stay disabled when the host owns history and disable
 document's undo stack. Toolbar icons follow live themes. No configuration migration is needed:
 existing shortcut preferences are consumed without changing defaults or stored values.
 
+### Unused Markdown images
+
+Markdown notes and TODO files share the same image cleanup rules. Closing or replacing the
+last view checks images present at opening and images inserted in any split. Saving, switching
+between tasks, undo and redo never remove files. Attachment scans exclude tracked images.
+Only unused, unindexed image files in the note's own assets folder are eligible. A reference
+elsewhere in the document, including another task, or in a sibling TODO archive keeps the image.
+Discard protects the saved document. Unreadable source, pending saves and uncertain references
+favor keeping files. When **confirmBeforeClearObsoleteImages** is enabled, **No** keeps the
+files without cancelling close; forced closes never bypass confirmation. Image-host removal
+remains a separate Markdown-only opt-in. No settings or document migration is needed.
+
 `UpdateDialog` uses a read-only instance for nonempty `UpdateInfo::releaseNotes` when
 an update is available. It receives the locator from `UpdateController`; `UpdateService`
 provides source-specific notes after HEAD discovery. Up-to-date results instead show the

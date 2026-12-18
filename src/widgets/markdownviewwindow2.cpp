@@ -14,7 +14,6 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
@@ -26,6 +25,7 @@
 #include <QRadioButton>
 #include <QScopedValueRollback>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -72,7 +72,6 @@
 #include <core/services/bufferservice.h>
 #include <core/services/htmltemplateservice.h>
 #include <core/services/notebookcoreservice.h>
-#include <core/services/workspacecoreservice.h>
 #include <core/sessionconfig.h>
 #include <core/theme.h>
 #include <core/widgetconfig.h>
@@ -83,7 +82,6 @@
 #include <gui/utils/printutils.h>
 #include <gui/utils/widgetutils.h>
 #include <imagehost/iimagehostprovider.h>
-#include <imagehost/imagehostpath.h>
 #include <utils/fileutils2.h>
 #include <utils/pathutils.h>
 #include <utils/sectionnumberutils.h>
@@ -128,7 +126,7 @@ struct MarkdownViewWindow2::ProtectedView {
 
 MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                          QWidget *p_parent, ViewWindowMode p_initialMode)
-    : ViewWindow2(p_services, p_buffer, p_parent) {
+    : ViewWindow2(p_services, p_buffer, p_parent), m_images(p_services) {
   NoteOpenTrace perf("markdown.construct");
   // Start at Invalid so the first setMode() triggers full initialization.
   m_mode = ViewWindowMode::Invalid;
@@ -212,7 +210,7 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
   setupShortcuts();
   perf.checkpoint("shortcuts_done");
 
-  snapshotInitialImages();
+  m_images.bind(getBuffer());
   perf.checkpoint("initial_images_done");
   QTimer::singleShot(0, this, [this]() { updateInactiveReaderTimer(); });
 }
@@ -684,8 +682,6 @@ void MarkdownViewWindow2::releaseBufferResources() {
   m_legacyImageBar = nullptr;
   m_legacyImageCheckDone = false;
   m_pendingLegacyMigration.clear();
-  m_initialImages.clear();
-  m_insertedImages.clear();
   m_outlineProvider->setOutline(QSharedPointer<Outline>());
   m_outlineProvider->setCurrentHeadingIndex(-1);
   m_outlineProvider->setReorderSupported(false);
@@ -1274,7 +1270,11 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
   cancelEditorImageView();
   setPresentationMode(false);
   updateEditSectionNumberOptions(false);
+  const QPointer<MarkdownViewWindow2> self(this);
   const bool result = ViewWindow2::aboutToClose(p_force);
+  if (!self) {
+    return false;
+  }
   if (!result) {
     updateEditSectionNumberOptions(true);
     return false;
@@ -1303,11 +1303,10 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
 }
 
 void MarkdownViewWindow2::finalizeBufferImages() {
-  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
+  if (getBuffer().isEncrypted() ||
+      !MarkdownImageTracker::isLastWindow(getServices(), getBuffer().id())) {
     return;
   }
-  clearObsoleteImages();
-
   // Clear abandoned staged copies before finalizing the originals. This is an
   // accepted-close/replacement gate, never an auto-save or preview side effect.
   if (!m_pendingLegacyMigration.isEmpty() && m_legacyImageController) {
@@ -1322,7 +1321,8 @@ void MarkdownViewWindow2::finalizeBufferImages() {
 }
 
 void MarkdownViewWindow2::finalizeBufferNoteLinks() {
-  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
+  if (getBuffer().isEncrypted() ||
+      !MarkdownImageTracker::isLastWindow(getServices(), getBuffer().id())) {
     return;
   }
   if (auto *links = getServices().get<NoteLinkService>()) {
@@ -2169,6 +2169,7 @@ QSharedPointer<CommentProvider> MarkdownViewWindow2::getCommentProvider() const 
 }
 
 void MarkdownViewWindow2::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
+  m_images.retarget(getBuffer());
   m_comments->retarget(p_newNodeId);
 }
 
@@ -2852,12 +2853,7 @@ void MarkdownViewWindow2::connectEditorSignals() {
 
   // Track newly inserted images for obsolete-image cleanup.
   connect(m_editor, &MarkdownEditor::imageInserted, this,
-          [this](const QString &p_imagePath, const QString &p_urlInLink) {
-            Q_UNUSED(p_imagePath);
-            if (!p_urlInLink.isEmpty()) {
-              m_insertedImages.insert(p_urlInLink);
-            }
-          });
+          [this](const QString &, const QString &p_url) { m_images.track(p_url); });
 
   connect(m_editor, &MarkdownEditor::createdLinkInserted, this,
           &ViewWindow2::previewCreatedLinkTarget);
@@ -3017,7 +3013,7 @@ void MarkdownViewWindow2::setMode(ViewWindowMode p_mode) {
     if (m_editor) {
       m_editor->setInplacePreviewEnabled(m_inplacePreviewEnabled);
     }
-    snapshotInitialImages();
+    m_images.bind(getBuffer());
     m_webJobs->setSuspended(false);
     refreshEditorWebJobs();
   } else {
@@ -4880,179 +4876,12 @@ int MarkdownViewWindow2::getReadLineNumber() const {
 bool MarkdownViewWindow2::isReadMode() const { return m_mode == ViewWindowMode::Read; }
 
 QStringList MarkdownViewWindow2::getAttachmentScanExcludedPaths() const {
-  const auto &buffer = getBuffer();
-  const auto resolved = buffer.resolvedPath();
-  if (!m_sourceAvailable || m_rebindingBuffer || !buffer.isValid() || resolved.isEmpty()) {
-    return {};
-  }
-  const auto basePath = QFileInfo(resolved).path();
-  const int flags = vte::MarkdownLink::LocalRelativeInternal |
-                    vte::MarkdownLink::LocalRelativeExternal | vte::MarkdownLink::LocalAbsolute;
-  const auto images = vte::MarkdownUtils::fetchImageLinks(
-      getLatestContent(), basePath, static_cast<vte::MarkdownLink::TypeFlags>(flags));
-  QStringList paths;
-  paths.reserve(images.size() + m_initialImages.size() + m_insertedImages.size());
-  for (const auto &image : images) {
-    paths.append(image.m_path);
-  }
-  const auto appendTracked = [&paths, &basePath](const QSet<QString> &p_images) {
-    for (const auto &url : p_images) {
-      const auto path = vte::MarkdownUtils::linkUrlToPath(basePath, url);
-      const QFileInfo info(path);
-      if (!path.isEmpty() && info.isAbsolute() && info.isNativePath()) {
-        paths.append(path);
-      }
-    }
-  };
-  appendTracked(m_initialImages);
-  appendTracked(m_insertedImages);
-  return paths;
+  return m_sourceAvailable && !m_rebindingBuffer ? m_images.excludedPaths(getLatestContent())
+                                                 : QStringList();
 }
 
-void MarkdownViewWindow2::snapshotInitialImages() {
-  if (getBuffer().isEncrypted()) {
-    return;
-  }
-  auto content = getBuffer().decode(getBuffer().getContentRaw());
-  auto resolved = getBuffer().resolvedPath();
-  if (content.isEmpty() || resolved.isEmpty()) {
-    return;
-  }
-
-  auto resourcePath = QFileInfo(resolved).path();
-  // Remote images must be tracked too: a remote URL still referenced by the
-  // content must never be classified obsolete by clearObsoleteImages().
-  int linkFlags =
-      vte::MarkdownLink::TypeFlag::LocalRelativeInternal | vte::MarkdownLink::TypeFlag::Remote;
-  // Collection, not rewriting: reference-style images have no destination span
-  // and are still returned, so a reference-style image is no longer mistaken
-  // for one this note stopped using.
-  auto images = vte::MarkdownUtils::fetchImageLinks(
-      content, resourcePath, static_cast<vte::MarkdownLink::TypeFlags>(linkFlags));
-  for (const auto &img : images) {
-    if (!img.m_urlInLink.isEmpty()) {
-      m_initialImages.insert(img.m_urlInLink);
-    }
-  }
-}
-
-bool MarkdownViewWindow2::isRemoteImageUrl(const QString &p_url) {
-  return ImageHostPath::isRemoteUrl(p_url);
-}
-
-bool MarkdownViewWindow2::isClearObsoleteImageAtImageHostEnabled() const {
-  auto *configMgr = getServices().get<ConfigMgr2>();
-  if (!configMgr) {
-    return false;
-  }
-  return configMgr->getEditorConfig().isClearObsoleteImageAtImageHostEnabled();
-}
-
-void MarkdownViewWindow2::clearObsoleteImages() {
-  if (!getBuffer().isFileBacked() || getBuffer().isEncrypted()) {
-    return;
-  }
-  auto buffer = getBuffer();
-  if (!buffer.isValid()) {
-    return;
-  }
-
-  const auto content = buffer.decode(buffer.getContentRaw());
-  const auto resourcePath = QFileInfo(buffer.resolvedPath()).path();
-  // Remote links MUST be collected here. m_insertedImages holds the remote URLs
-  // of images uploaded to an image host during this session; if the scan only
-  // returned local links, every one of those URLs would be missing from
-  // currentImages and therefore treated as obsolete -> deleted at the host on
-  // close, even though the note still references it.
-  const int linkFlags =
-      vte::MarkdownLink::TypeFlag::LocalRelativeInternal | vte::MarkdownLink::TypeFlag::Remote;
-  const auto images = vte::MarkdownUtils::fetchImageLinks(
-      content, resourcePath, static_cast<vte::MarkdownLink::TypeFlags>(linkFlags));
-
-  QSet<QString> currentImages;
-  // An HTML `src` whose value still contains an `&` after decoding holds a
-  // character reference this tree does not resolve the way the RENDERER does.
-  // cmark's decoder (which scanHtmlImgTags() uses) requires the terminating
-  // semicolon and applies CommonMark's numeric rules; an HTML attribute parser
-  // additionally accepts semicolon-less legacy names (`&copy.png`) and remaps
-  // C1 numeric references. The destination the browser actually loads may
-  // therefore differ from the one recorded here.
-  //
-  // That is harmless for preview and export -- an image simply does not
-  // resolve -- but NOT for deletion. So an unresolved `&` anywhere in the note
-  // disarms obsolete-image deletion entirely for this pass, exactly as the
-  // raw-content net below disarms it per url. Nothing is lost by keeping an
-  // asset; an asset deleted out from under a rendered image is unrecoverable.
-  bool ambiguousReference = false;
-  for (const auto &img : images) {
-    if (!img.m_urlInLink.isEmpty()) {
-      currentImages.insert(img.m_urlInLink);
-    }
-    if (img.m_syntax == vte::MarkdownLink::Syntax::Html &&
-        img.m_urlInLink.contains(QLatin1Char('&'))) {
-      ambiguousReference = true;
-    }
-  }
-
-  QSet<QString> obsoleteImages = m_initialImages;
-  obsoleteImages.unite(m_insertedImages);
-  for (auto it = obsoleteImages.begin(); it != obsoleteImages.end();) {
-    if (currentImages.contains(*it)) {
-      it = obsoleteImages.erase(it);
-    } else {
-      ++it;
-    }
-  }
-
-  if (ambiguousReference) {
-    qWarning() << "MarkdownViewWindow2: skipped obsolete-image cleanup; a src holds an "
-                  "unresolved character reference";
-    obsoleteImages.clear();
-  }
-
-  for (const auto &obsoleteUrl : obsoleteImages) {
-    if (obsoleteUrl.isEmpty() || obsoleteUrl.startsWith(QStringLiteral("..")) ||
-        QDir::isAbsolutePath(obsoleteUrl) || isRemoteImageUrl(obsoleteUrl)) {
-      // A remote URL is not an asset of this notebook. QDir::isAbsolutePath()
-      // does not catch it on Windows, so it must be excluded explicitly;
-      // otherwise deleteAsset() is handed a bogus "<notebookDir>/https:/..."
-      // path and fails.
-      continue;
-    }
-
-    if (content.contains(obsoleteUrl)) {
-      // The Markdown scan misses valid forms (angle-bracket destinations,
-      // reference-style links), so a raw-text hit means "still referenced".
-      continue;
-    }
-
-    // obsoleteUrl is file-parent-relative (from markdown link).
-    // deleteAsset expects notebook-root-relative.
-    const auto parentPath = buffer.nodeId().parentPath();
-    const auto assetRelPath = parentPath.isEmpty()
-                                  ? obsoleteUrl
-                                  : QDir::cleanPath(parentPath + QStringLiteral("/") + obsoleteUrl);
-
-    const bool deleteOk = buffer.deleteAsset(assetRelPath);
-    if (!deleteOk) {
-      qWarning() << "MarkdownViewWindow2: failed to delete obsolete image:" << obsoleteUrl;
-    }
-  }
-
-  // Remote image cleanup via image host controller. This is destructive and
-  // IRREVERSIBLE, so both the "Clear obsolete images" setting and the
-  // conservative liveness rules are applied by the unit-tested
-  // ImageHostPath::remoteUrlsToDelete().
-  if (m_imageHostController) {
-    const auto toDelete = ImageHostPath::remoteUrlsToDelete(
-        isClearObsoleteImageAtImageHostEnabled(), obsoleteImages, currentImages, content);
-    for (const auto &imgUrl : toDelete) {
-      m_imageHostController->removeAsync(imgUrl);
-    }
-  }
-
-  m_insertedImages.clear();
-  m_initialImages = currentImages;
+ViewWindow2::BufferCleanup MarkdownViewWindow2::prepareBufferCleanup(bool p_force, bool p_discard) {
+  return m_images.prepareCleanup(*this, p_force, p_discard, m_imageHostController);
 }
 
 // ============ Legacy image folder migration ============
@@ -5127,7 +4956,7 @@ void MarkdownViewWindow2::runLegacyImageCheck() {
     return;
   }
 
-  // Same basePath convention as snapshotInitialImages().
+  // Use the same base path as the image tracker.
   const auto refs = LegacyImageMigrationController::detect(
       m_editor->getTextEdit()->document()->toPlainText(), QFileInfo(resolved).path(), assetsFolder);
   if (refs.isEmpty()) {
@@ -5226,14 +5055,10 @@ void MarkdownViewWindow2::applyLegacyImageMigration() {
     }
   }
 
-  // Keep the image-tracking sets in step so clearObsoleteImages() can never
-  // race the finalize: afterwards it can only conclude that the STAGED COPIES
-  // are obsolete (the undo case), never the originals.
+  // Only the staged copies can become obsolete on undo. Migration owns the originals.
   QSet<QString> distinctDestinations;
   for (const auto &rw : rewrites) {
-    m_initialImages.remove(rw.oldUrlInLink);
-    m_initialImages.insert(rw.newUrlInLink);
-    m_insertedImages.insert(rw.newUrlInLink);
+    m_images.migrate(rw.oldUrlInLink, rw.newUrlInLink);
     if (!rw.destAbsolutePath.isEmpty()) {
       distinctDestinations.insert(rw.destAbsolutePath);
     }
@@ -5376,34 +5201,6 @@ void MarkdownViewWindow2::onTaskListItemToggleRequested(const QString &p_generat
     // call VTextEditor::setText(), which wipes the undo stack.
     m_textEditorBufferRevision = rev;
   }
-}
-
-bool MarkdownViewWindow2::isLastWindowForBuffer() const {
-  auto *wsSvc = getServices().get<WorkspaceCoreService>();
-  if (!wsSvc || !getBuffer().isValid()) {
-    return true;
-  }
-
-  const auto bufferId = getBuffer().id();
-  if (bufferId.isEmpty()) {
-    return true;
-  }
-
-  int count = 0;
-  const auto workspaces = wsSvc->listWorkspaces();
-  for (const auto &workspaceValue : workspaces) {
-    const auto bufferIds = workspaceValue.toObject().value(QStringLiteral("bufferIds")).toArray();
-    for (const auto &bufferIdValue : bufferIds) {
-      if (bufferIdValue.toString() == bufferId) {
-        ++count;
-        if (count > 1) {
-          return false;
-        }
-      }
-    }
-  }
-
-  return true;
 }
 
 int MarkdownViewWindow2::getCursorPosition() const {
