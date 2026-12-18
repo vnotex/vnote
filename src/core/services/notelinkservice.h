@@ -18,6 +18,7 @@
 namespace vnotex {
 
 class Buffer2;
+class MarkdownLinkRewriter;
 class ServiceLocator;
 
 struct NoteLinkBinding {
@@ -86,6 +87,7 @@ struct NoteLinkRepairPlan {
   QVector<NoteLinkReplacement> replacements;
   QString error;
 
+  MarkdownLinkRewriter rewriter() const;
   bool isEmpty() const { return replacements.isEmpty(); }
 };
 
@@ -116,7 +118,8 @@ public:
   ~NoteLinkService() override;
 
   bool supports(const Buffer2 &p_buffer) const;
-  QVector<NoteLinkOccurrence> parseLinks(const QString &p_text, QString *p_error = nullptr) const;
+  static QVector<NoteLinkOccurrence> parseMarkdownLinks(const QString &p_text,
+                                                        QString *p_error = nullptr);
   QVector<NoteLinkOccurrence> parseLinks(const QString &p_fileTypeName, const QString &p_text,
                                          QString *p_error = nullptr) const;
   QVector<NoteLinkBinding> bindings(const Buffer2 &p_buffer, QString *p_error = nullptr) const;
@@ -135,7 +138,6 @@ public:
   // Retains both forward and inverse identities through autosave and undo/redo.
   bool rememberRepair(const Buffer2 &p_buffer, const NoteLinkRepairPlan &p_plan,
                       QString *p_error = nullptr);
-  static QString repairedText(const NoteLinkRepairPlan &p_plan);
 
   void registerDraftHistory(const QString &p_bufferId, QObject *p_owner, quint64 p_writerKey,
                             std::function<NoteLinkHistory()> p_provider);

@@ -16,10 +16,10 @@
 #include <buffer/filetypehelper.h>
 
 #include <vtextedit/markdownutils.h>
-#include <vtextedit/textutils.h>
 
 #include <utils/fileutils2.h>
 #include <utils/imagedestinationrewriter.h>
+#include <utils/markdownlinkrewriter.h>
 #include <utils/pathutils.h>
 
 #ifdef Q_OS_WIN
@@ -194,13 +194,8 @@ void ContentMediaUtils::copyMediaFiles(const QString &p_filePath, INotebookBacke
 void ContentMediaUtils::copyMarkdownMediaFiles(const QString &p_content, const QString &p_basePath,
                                                INotebookBackend *p_backend,
                                                const QString &p_destFilePath) {
-  auto content = p_content;
-
-  // Images. Every local image is COPIED, including reference-style ones, which
-  // the old text-search implementation dropped -- silently omitting them from
-  // the exported bundle. Only the rewriting below needs a destination span.
-  const auto images = vte::MarkdownUtils::fetchImageLinks(
-      content, p_basePath, vte::MarkdownLink::TypeFlag::LocalRelativeInternal);
+  MarkdownLinkRewriter edits(p_content);
+  const auto images = relativeImagesForRewrite(p_content, p_basePath, false);
 
   // Handle the images that CANNOT be rewritten first.
   //
@@ -225,23 +220,13 @@ void ContentMediaUtils::copyMarkdownMediaFiles(const QString &p_content, const Q
   QDir destDir(PathUtils::parentDirPath(p_destFilePath));
   QSet<QString> handledImages;
   QHash<QString, QString> renamedImages;
-  bool rewrote = false;
-  int lastPos = content.size();
   for (const auto &link : ordered) {
-    // Spanned entries descend, so rewriting one never disturbs a span still to
-    // be visited. Spanless entries carry no ordering constraint and were all
-    // consumed above, so the assertion only applies once spans start.
-    if (link.hasUrlSpan()) {
-      Q_ASSERT(link.m_urlStart < lastPos);
-      lastPos = link.m_urlStart;
-    }
-
     qDebug() << "link" << link.m_path << link.m_urlInLink;
 
     if (handledImages.contains(link.m_path)) {
       auto it = renamedImages.find(link.m_path);
-      if (it != renamedImages.end()) {
-        rewrote = rewriteImageDestination(content, link, it.value()) || rewrote;
+      if (it != renamedImages.end() && link.hasUrlSpan()) {
+        addImageDestination(edits, link, it.value());
       }
       continue;
     }
@@ -254,8 +239,8 @@ void ContentMediaUtils::copyMarkdownMediaFiles(const QString &p_content, const Q
     }
 
     // Get the relative path of the image and apply it to the dest file path.
-    const auto decodedUrlInLink = vte::TextUtils::decodeUrl(link.m_urlInLink);
-    const auto oldDestFilePath = destDir.filePath(decodedUrlInLink);
+    const auto relative = QDir(p_basePath).relativeFilePath(link.m_path);
+    const auto oldDestFilePath = destDir.filePath(relative);
     QString error;
     const auto destFilePath = copyImageFile(link.m_path, oldDestFilePath, p_backend, true, &error);
     if (destFilePath.isEmpty()) {
@@ -269,26 +254,12 @@ void ContentMediaUtils::copyMarkdownMediaFiles(const QString &p_content, const Q
       qWarning() << QStringLiteral("image name conflicts when copy, renamed from (%1) to (%2)")
                         .arg(oldFileName, newFileName);
 
-      // Update the text content.
-      const auto encodedOldFileName = PathUtils::fileName(link.m_urlInLink);
-      const auto encodedNewFileName = vte::TextUtils::encodeUrl(newFileName);
-      auto newUrlInLink(link.m_urlInLink);
-      newUrlInLink.replace(newUrlInLink.size() - encodedOldFileName.size(),
-                           encodedOldFileName.size(), encodedNewFileName);
-
-      // Replace the RAW destination span, and use its length -- never the
-      // cleaned url's. `a\_b.png` occupies 8 source characters and cleans to 7;
-      // measuring the replacement with the cleaned length would eat the
-      // character after it.
+      const auto newUrlInLink =
+          MarkdownLinkRewriter::encodePath(destDir.relativeFilePath(destFilePath));
       if (link.hasUrlSpan()) {
-        rewrote = rewriteImageDestination(content, link, newUrlInLink) || rewrote;
+        addImageDestination(edits, link, newUrlInLink);
       } else {
-        // A reference-style image whose destination lives in a link reference
-        // definition this record cannot locate. The pass ordering above means
-        // this is only reachable when two such images collide with each other,
-        // which no rewrite could resolve either. Copy the bytes and say so.
-        qWarning() << "renamed an image whose link cannot be updated; the exported note will "
-                      "still point at"
+        qWarning() << "renamed an image whose definition cannot be safely rewritten"
                    << link.m_urlInLink;
       }
       // The SOURCE-NEUTRAL url, so a later occurrence in the other syntax gets
@@ -297,7 +268,8 @@ void ContentMediaUtils::copyMarkdownMediaFiles(const QString &p_content, const Q
     }
   }
 
-  if (rewrote) {
+  if (!edits.isEmpty() && edits.isValid()) {
+    const auto content = edits.rewritten();
     if (p_backend) {
       p_backend->writeFile(p_destFilePath, content);
     } else {

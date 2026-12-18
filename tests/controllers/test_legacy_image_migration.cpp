@@ -7,12 +7,12 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
-#include <QTextCursor>
 #include <QTextDocument>
 #include <QUrl>
 #include <QVector>
 
 #include <controllers/legacyimagemigrationcontroller.h>
+#include <utils/markdownlinkrewriter.h>
 
 #include "../helpers/temp_dir_fixture.h"
 
@@ -65,7 +65,7 @@ private slots:
   void testReferencedSourceKeysCollapseAliases();
   void testHtmlImageIsNotMigratedButCountsAsAReference();
 
-  // The descending QTextCursor rewrite loop.
+  // A complete migration is one native undo step.
   void testDescendingRewriteLoopProducesExpectedText();
 
 private:
@@ -661,7 +661,7 @@ void TestLegacyImageMigration::testHtmlImageIsNotMigratedButCountsAsAReference()
   }
 }
 
-// ============ The descending rewrite loop ============
+// ============ Apply parsed destinations ============
 void TestLegacyImageMigration::testDescendingRewriteLoopProducesExpectedText() {
   TempDirFixture dir;
   const QString base = dir.createDir(QStringLiteral("notes"));
@@ -682,19 +682,12 @@ void TestLegacyImageMigration::testDescendingRewriteLoopProducesExpectedText() {
   QTextDocument doc;
   doc.setPlainText(text);
 
-  // Same loop as MarkdownViewWindow2::applyLegacyImageMigration(): the refs are
-  // already descending, so every earlier offset stays valid. Sorting ascending
-  // would silently corrupt the document.
-  QTextCursor cur(&doc);
-  cur.beginEditBlock();
+  vnotex::MarkdownLinkRewriter edits(text);
   for (const auto &ref : refs) {
-    const QString newUrl =
-        QStringLiteral("vx_assets/uuid/") + QFileInfo(ref.srcAbsolutePath).fileName();
-    cur.setPosition(ref.urlStart);
-    cur.setPosition(ref.urlEnd, QTextCursor::KeepAnchor);
-    cur.insertText(newUrl);
+    const auto url = QStringLiteral("vx_assets/uuid/") + QFileInfo(ref.srcAbsolutePath).fileName();
+    QVERIFY(edits.replaceDestination(ref.urlStart, ref.urlEnd, url));
   }
-  cur.endEditBlock();
+  QVERIFY(edits.apply(&doc));
 
   const QString expected = QStringLiteral("Intro café ![a](vx_assets/uuid/a.png)\n"
                                           "\n"

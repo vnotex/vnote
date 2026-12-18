@@ -39,7 +39,7 @@ struct References {
   QStringList sources;
   bool ambiguous = false;
 
-  void add(const QString &p_source, const QString &p_base, NoteLinkService *p_links = nullptr,
+  void add(const QString &p_source, const QString &p_base, bool p_scanLinks = false,
            bool p_sibling = false) {
     if (p_source.contains(QChar::Null) || p_source.contains(QChar::ReplacementCharacter)) {
       ambiguous = true;
@@ -49,9 +49,9 @@ struct References {
     // original path in a legacy archive protects that original.
     if (!p_sibling)
       sources.append(p_source);
-    if (p_links) {
+    if (p_scanLinks) {
       QString error;
-      const auto links = p_links->parseLinks(p_source, &error);
+      const auto links = NoteLinkService::parseMarkdownLinks(p_source, &error);
       if (!error.isEmpty()) {
         ambiguous = true;
         return;
@@ -171,10 +171,7 @@ public:
       return {};
     }
     References refs;
-    auto *links = p_services.get<NoteLinkService>();
-    if (!archived.isEmpty() && !links)
-      return {};
-    refs.add(saved, base, archived.isEmpty() ? nullptr : links);
+    refs.add(saved, base, !archived.isEmpty());
     // Discard leaves draft bytes in core. Only the on-disk version survives that decision.
     if (!p_discard) {
       VxCoreError error = VXCORE_OK;
@@ -184,7 +181,7 @@ public:
       }
       const auto current = live.decode(raw);
       if (current != saved) {
-        refs.add(current, base, archived.isEmpty() ? nullptr : links);
+        refs.add(current, base, !archived.isEmpty());
       }
     }
     auto obsolete = tracked;
@@ -205,7 +202,7 @@ public:
         if (sibling.isSymLink() || !readSource(live, sibling.absoluteFilePath(), archive)) {
           return {};
         }
-        refs.add(archive, base, links, links != nullptr);
+        refs.add(archive, base, true, true);
         if (refs.ambiguous) {
           return {};
         }

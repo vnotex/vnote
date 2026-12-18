@@ -16,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -59,6 +60,7 @@
 
 #include <controllers/markdownrendercontroller.h>
 #include <controllers/markdownwebjobcontroller.h>
+#include <core/clipboarddata.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
 #include <core/hooknames.h>
@@ -86,9 +88,11 @@
 #include <gui/services/webengineprofileservice.h>
 #include <gui/services/webviewservice.h>
 #include <vtextedit/markdownhighlighter.h>
+#include <vtextedit/markdownutils.h>
 #include <vtextedit/vtextedit.h>
 #include <vxcore/vxcore.h>
 #include <widgets/commentprovider.h>
+#include <widgets/dialogs/selectdialog.h>
 #include <widgets/dialogs/tableinsertdialog.h>
 #include <widgets/editors/markdowneditor.h>
 #include <widgets/editors/markdownviewer.h>
@@ -322,6 +326,8 @@ private slots:
   void init();
   void cleanup();
   void obsoleteImagesRespectSavedReferencesAndAttachments();
+  void pasteLinkedImagesRewritesOnlyImageDestinations();
+  void fetchImagesPreservesMarkdownAndHtmlAttributes();
   void highlightInReaderAndEditor();
   void highlightSplitButton();
   void highlightTracksSavedSource();
@@ -603,6 +609,99 @@ void TestMarkdownViewWindowLazy::showWindow(Window &p_window) {
     QTRY_VERIFY(editor && editor->getTextEdit()->hasFocus());
   }
   QCoreApplication::processEvents();
+}
+
+void TestMarkdownViewWindowLazy::pasteLinkedImagesRewritesOnlyImageDestinations() {
+  markdownConfig().setRichPasteByDefaultEnabled(true);
+  const auto buffer = openNote(QStringLiteral("paste.md"), "before");
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  auto *edit = editor->getTextEdit();
+  edit->selectAll();
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  QImage pixels(3, 5, QImage::Format_RGB32);
+  pixels.fill(Qt::blue);
+  QVERIFY(pixels.save(directory.filePath(QStringLiteral("a_b.png"))));
+  const auto source =
+      QStringLiteral("前\U0001F600 ![a](a\\_b.png \"caption\") ![b][id] ![c][id]\n\n"
+                     "<img src=a_b.png class='keep'>\n\n"
+                     "[id]: <a_b.png> \"title\"\n\n"
+                     "![d][shared] [download][shared]\n\n[shared]: a_b.png\n");
+  auto *mime = new QMimeData();
+  mime->setData(c_contentSourceMimeType, directory.path().toUtf8());
+  mime->setText(source);
+  QApplication::clipboard()->setMimeData(mime);
+  bool chose = false, summary = false;
+  QTimer answer;
+  connect(&answer, &QTimer::timeout, this, [&]() {
+    auto *modal = QApplication::activeModalWidget();
+    if (auto *dialog = qobject_cast<SelectDialog *>(modal)) {
+      auto *list = dialog->findChild<QListWidget *>();
+      if (list) {
+        chose = true;
+        QTest::keyClick(list, Qt::Key_A);
+      } else {
+        dialog->reject();
+      }
+    } else if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+      summary = box->detailedText().contains(QLatin1String("reference-style link"));
+      box->accept();
+    }
+  });
+  answer.start(10);
+  QVERIFY(edit->canPaste());
+  edit->paste();
+  answer.stop();
+  QVERIFY(chose && summary);
+  const auto text = edit->toPlainText();
+  const auto images = vte::MarkdownUtils::fetchImageLinks(text, buffer.getResourceBasePath(),
+                                                          vte::MarkdownLink::LocalRelativeInternal);
+  QVERIFY(!images.isEmpty());
+  const auto url = images.first().m_urlInLink;
+  QVERIFY(images.first().m_exists && url != QLatin1String("a_b.png"));
+  QCOMPARE(QImage(images.first().m_path).size(), pixels.size());
+  QCOMPARE(QDir(buffer.getAssetsFolder()).entryList({QStringLiteral("*.png")}, QDir::Files).size(),
+           1);
+  QCOMPARE(text, QStringLiteral("前\U0001F600 ![a](%1 \"caption\") ![b][id] ![c][id]\n\n"
+                                "<img src=\"%1\" class='keep'>\n\n[id]: <%1> \"title\"\n\n"
+                                "![d][shared] [download][shared]\n\n[shared]: a_b.png\n")
+                     .arg(url));
+  edit->undo();
+  QCOMPARE(edit->toPlainText(), QStringLiteral("before"));
+}
+
+void TestMarkdownViewWindowLazy::fetchImagesPreservesMarkdownAndHtmlAttributes() {
+  markdownConfig().setFetchImagesInParseAndPaste(true);
+  const auto buffer = openNote(QStringLiteral("fetch.md"), "before");
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  const auto path = directory.filePath(QStringLiteral("picture.png"));
+  QImage pixels(3, 5, QImage::Format_RGB32);
+  pixels.fill(Qt::blue);
+  QVERIFY(pixels.save(path));
+  editor->getTextEdit()->selectAll();
+  const auto source = QStringLiteral("![a *caption*](<%1> \"title\")\n\n"
+                                     "<img src='%1' width='42' data-note='keep'>")
+                          .arg(path);
+  editor->handleHtmlToMarkdownData(0, 0, source);
+  const auto text = editor->getTextEdit()->toPlainText();
+  const auto images = vte::MarkdownUtils::fetchImageLinks(text, buffer.getResourceBasePath(),
+                                                          vte::MarkdownLink::LocalRelativeInternal);
+  QCOMPARE(images.size(), 2);
+  for (const auto &image : images)
+    QVERIFY(image.m_exists);
+  QVERIFY(text.startsWith(QLatin1String("![a *caption*](<")));
+  QVERIFY(text.contains(QLatin1String("> \"title\")")));
+  QVERIFY(text.endsWith(QLatin1String("width='42' data-note='keep'>")));
 }
 
 void TestMarkdownViewWindowLazy::obsoleteImagesRespectSavedReferencesAndAttachments() {

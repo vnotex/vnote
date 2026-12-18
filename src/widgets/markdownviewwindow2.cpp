@@ -83,6 +83,7 @@
 #include <gui/utils/widgetutils.h>
 #include <imagehost/iimagehostprovider.h>
 #include <utils/fileutils2.h>
+#include <utils/markdownlinkrewriter.h>
 #include <utils/pathutils.h>
 #include <utils/sectionnumberutils.h>
 #include <utils/urlutils.h>
@@ -329,37 +330,18 @@ bool MarkdownViewWindow2::applyNoteLinkRepair(const NoteLinkRepairPlan &p_plan) 
   }
   const auto text = m_editor->getText();
   const auto generation = getBufferGeneration();
-  auto replacements = p_plan.replacements;
-  std::sort(replacements.begin(), replacements.end(),
-            [](const NoteLinkReplacement &left, const NoteLinkReplacement &right) {
-              return left.start > right.start;
-            });
-  int previous = text.size();
-  for (const auto &replacement : replacements) {
-    if (replacement.start < 0 || replacement.end <= replacement.start ||
-        replacement.end > previous ||
-        QStringView(text).mid(replacement.start, replacement.end - replacement.start) !=
-            replacement.rawBefore) {
-      showMessage(tr("The Markdown destination changed; no repair was applied"));
-      return false;
-    }
-    previous = replacement.start;
+  const auto edits = p_plan.rewriter();
+  if (!edits.isValid() || edits.source() != text || m_editor->document()->toPlainText() != text) {
+    showMessage(tr("The Markdown destination changed; no repair was applied"));
+    return false;
   }
-  if (replacements.isEmpty() ||
+  if (edits.isEmpty() ||
       !m_noteLinkController->acceptRepair(getBuffer(), text, generation, p_plan)) {
     return false;
   }
   // No modal work or snapshot recapture between remembering the transition and this edit.
   m_lastKnownRevision = getBuffer().getRevision();
-  QTextCursor cursor(m_editor->document());
-  cursor.beginEditBlock();
-  for (const auto &replacement : replacements) {
-    cursor.setPosition(replacement.start);
-    cursor.setPosition(replacement.end, QTextCursor::KeepAnchor);
-    cursor.insertText(replacement.rawAfter);
-  }
-  cursor.endEditBlock();
-  return true;
+  return edits.apply(m_editor->document());
 }
 
 void MarkdownViewWindow2::registerNoteLinkHistory() {
@@ -5007,8 +4989,9 @@ void MarkdownViewWindow2::applyLegacyImageMigration() {
   auto *doc = m_editor->getTextEdit()->document();
 
   // Re-run detection: the user may have typed since the bar appeared.
+  MarkdownLinkRewriter edits(doc->toPlainText());
   const auto refs = LegacyImageMigrationController::detect(
-      doc->toPlainText(), QFileInfo(resolved).path(), assetsFolder);
+      edits.source(), QFileInfo(resolved).path(), assetsFolder);
   if (refs.isEmpty()) {
     if (m_legacyImageBar) {
       m_legacyImageBar->deleteLater();
@@ -5029,20 +5012,14 @@ void MarkdownViewWindow2::applyLegacyImageMigration() {
     return;
   }
 
-  // One undoable edit. The rewrites are already sorted DESCENDING by urlStart,
-  // which keeps every earlier offset valid — never sort ascending.
-  {
-    QTextCursor cur(doc);
-    cur.beginEditBlock();
-    for (const auto &rw : rewrites) {
-      // The span, never oldUrlInLink.size(): the source spelling of a
-      // destination can be longer than its resolved value, and measuring the
-      // replacement with the resolved length would eat the following character.
-      cur.setPosition(rw.urlStart);
-      cur.setPosition(rw.urlEnd, QTextCursor::KeepAnchor);
-      cur.insertText(rw.newUrlInLink);
-    }
-    cur.endEditBlock();
+  for (const auto &rw : rewrites) {
+    edits.replaceDestination(rw.urlStart, rw.urlEnd, rw.newUrlInLink);
+  }
+  if (!edits.apply(doc)) {
+    for (const auto &rw : rewrites)
+      m_images.track(rw.newUrlInLink);
+    showMessage(tr("The Markdown destination changed; no repair was applied"));
+    return;
   }
 
   // Push the rewritten text into the vxcore buffer so the in-memory state is

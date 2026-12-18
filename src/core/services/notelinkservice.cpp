@@ -23,6 +23,7 @@
 #include <core/services/nodetransferservice.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
+#include <utils/markdownlinkrewriter.h>
 #include <vxcore/notebook_json_keys.h>
 #include <vxcore/vxcore_results.h>
 
@@ -95,37 +96,14 @@ bool samePath(const QString &p_left, const QString &p_right) {
   return QDir::cleanPath(p_left).compare(QDir::cleanPath(p_right), sensitivity) == 0;
 }
 
-QString relocatedUrl(const QString &p_old, const QString &p_base, const QString &p_absolute) {
-  qsizetype suffixStart = p_old.indexOf(QLatin1Char('#'));
-  const auto query = p_old.indexOf(QLatin1Char('?'));
-  if (query >= 0 && (suffixStart < 0 || query < suffixStart))
-    suffixStart = query;
-  const QString suffix = suffixStart < 0 ? QString() : p_old.mid(suffixStart);
-  const QUrl old(p_old, QUrl::StrictMode);
-  if (old.isLocalFile())
-    return QUrl::fromLocalFile(p_absolute).toString(QUrl::FullyEncoded) + suffix;
-  QUrl destination;
-  if (QDir::isAbsolutePath(old.path(QUrl::FullyDecoded))) {
-    destination.setPath(QDir::fromNativeSeparators(p_absolute));
-  } else {
-    destination.setPath(QDir::fromNativeSeparators(QDir(p_base).relativeFilePath(p_absolute)));
-  }
-  return destination.toString(QUrl::FullyEncoded) + suffix;
-}
-
-QString spellDestination(QString p_url, const QString &p_oldRaw, const QString &p_fileTypeName) {
+QString spellRepairDestination(QString p_url, const QString &p_oldRaw,
+                               const QString &p_fileTypeName) {
   if (p_fileTypeName.compare(QLatin1String("Typst"), Qt::CaseInsensitive) == 0) {
     p_url.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
     p_url.replace(QLatin1Char('"'), QStringLiteral("\\\""));
     return QLatin1Char('"') + p_url + QLatin1Char('"');
   }
-  p_url.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
-  p_url.replace(QLatin1Char('<'), QStringLiteral("\\<"));
-  p_url.replace(QLatin1Char('>'), QStringLiteral("\\>"));
-  if (p_oldRaw.startsWith(QLatin1Char('<')) || p_url.contains(QLatin1Char(' ')) ||
-      p_url.contains(QLatin1Char('(')) || p_url.contains(QLatin1Char(')')))
-    return QLatin1Char('<') + p_url + QLatin1Char('>');
-  return p_url;
+  return MarkdownLinkRewriter::spellDestination(std::move(p_url), p_oldRaw);
 }
 } // namespace
 
@@ -160,21 +138,17 @@ bool NoteLinkService::supports(const Buffer2 &p_buffer) const {
          notebooks->isNoteLinkTrackable(p_buffer.nodeId().relativePath);
 }
 
-QVector<NoteLinkOccurrence> NoteLinkService::parseLinks(const QString &p_text,
-                                                        QString *p_error) const {
-  return parseLinks(QStringLiteral("Markdown"), p_text, p_error);
-}
-
-QVector<NoteLinkOccurrence> NoteLinkService::parseLinks(const QString &p_fileTypeName,
-                                                        const QString &p_text,
-                                                        QString *p_error) const {
+namespace {
+QVector<NoteLinkOccurrence> parseOccurrences(NotebookCoreService *p_notebooks,
+                                             const QString &p_fileTypeName, const QString &p_text,
+                                             QString *p_error) {
   if (p_error)
     p_error->clear();
   const auto bytes = p_text.toUtf8();
   VxCoreNoteLinkParseResult *raw = nullptr;
   VxCoreError error = VXCORE_OK;
-  if (auto *notebooks = m_services.get<NotebookCoreService>()) {
-    error = notebooks->parseNoteLinksForType(p_fileTypeName, bytes, &raw);
+  if (p_notebooks) {
+    error = p_notebooks->parseNoteLinksForType(p_fileTypeName, bytes, &raw);
   } else if (p_fileTypeName.compare(QLatin1String("Markdown"), Qt::CaseInsensitive) == 0) {
     error = vxcore_note_links_parse(bytes.constData(), static_cast<size_t>(bytes.size()), &raw);
   } else {
@@ -247,12 +221,24 @@ QVector<NoteLinkOccurrence> NoteLinkService::parseLinks(const QString &p_fileTyp
     if (occurrence.nodeId.isEmpty() &&
         (occurrence.sourceStart < 0 || occurrence.sourceEnd < occurrence.sourceStart)) {
       if (p_error)
-        *p_error = tr("The note link positions do not match the displayed text.");
+        *p_error = NoteLinkService::tr("The note link positions do not match the displayed text.");
       return {};
     }
     result.append(std::move(occurrence));
   }
   return result;
+}
+} // namespace
+
+QVector<NoteLinkOccurrence> NoteLinkService::parseMarkdownLinks(const QString &p_text,
+                                                                QString *p_error) {
+  return parseOccurrences(nullptr, QStringLiteral("Markdown"), p_text, p_error);
+}
+
+QVector<NoteLinkOccurrence> NoteLinkService::parseLinks(const QString &p_fileTypeName,
+                                                        const QString &p_text,
+                                                        QString *p_error) const {
+  return parseOccurrences(m_services.get<NotebookCoreService>(), p_fileTypeName, p_text, p_error);
 }
 
 QVector<NoteLinkBinding> NoteLinkService::bindings(const Buffer2 &p_buffer,
@@ -733,7 +719,7 @@ NoteLinkRepairPlan NoteLinkService::prepareRepair(const Buffer2 &p_buffer, const
     if (absolute.isEmpty() || oldPath.isEmpty() || samePath(oldPath, absolute))
       continue;
     const auto replacementUrl =
-        relocatedUrl(binding.key(), p_buffer.getResourceBasePath(), absolute);
+        MarkdownLinkRewriter::relocatedUrl(binding.key(), p_buffer.getResourceBasePath(), absolute);
     if (resulting.contains(replacementUrl) && resulting.value(replacementUrl) != binding.value()) {
       plan.error = tr("A repaired URL would conflict with another registered note identity.");
       plan.replacements.clear();
@@ -761,7 +747,8 @@ NoteLinkRepairPlan NoteLinkService::prepareRepair(const Buffer2 &p_buffer, const
       replacement.start = occurrence.destinationStart;
       replacement.end = occurrence.destinationEnd;
       replacement.rawBefore = p_text.mid(replacement.start, replacement.end - replacement.start);
-      replacement.rawAfter = spellDestination(replacementUrl, replacement.rawBefore, typeName);
+      replacement.rawAfter =
+          spellRepairDestination(replacementUrl, replacement.rawBefore, typeName);
       for (const auto &use : occurrences) {
         if (use.destinationStart == replacement.start && use.destinationEnd == replacement.end) {
           ++replacement.occurrenceCount;
@@ -825,7 +812,8 @@ bool NoteLinkService::validateRepair(const Buffer2 &p_buffer, const QString &p_t
         target.status == NoteLinkStatus::Unique
             ? notebooks->buildAbsolutePath(target.node.notebookId, target.node.relativePath)
             : QString();
-    if (absolute.isEmpty() || relocatedUrl(replacement.oldUrl, p_buffer.getResourceBasePath(),
+    if (absolute.isEmpty() ||
+        MarkdownLinkRewriter::relocatedUrl(replacement.oldUrl, p_buffer.getResourceBasePath(),
                                            absolute) != replacement.newUrl)
       return fail(
           tr("A linked note moved again. Review the new destinations before applying them."));
@@ -841,18 +829,21 @@ bool NoteLinkService::rememberRepair(const Buffer2 &p_buffer, const NoteLinkRepa
   auto *state = draftState(p_buffer, p_error);
   if (!state)
     return false;
-  state->repairFingerprint = fingerprint(repairedText(p_plan));
+  state->repairFingerprint = fingerprint(p_plan.rewriter().rewritten());
   state->repairBindings.clear();
   for (const auto &binding : p_plan.bindings)
     state->repairBindings.insert(binding.url, binding.targetId);
   return true;
 }
 
-QString NoteLinkService::repairedText(const NoteLinkRepairPlan &p_plan) {
-  QString result = p_plan.expectedText;
-  for (const auto &replacement : p_plan.replacements)
-    result.replace(replacement.start, replacement.end - replacement.start, replacement.rawAfter);
-  return result;
+MarkdownLinkRewriter NoteLinkRepairPlan::rewriter() const {
+  MarkdownLinkRewriter edits(expectedText);
+  for (const auto &replacement : replacements) {
+    if (!edits.replace(replacement.start, replacement.end, replacement.rawAfter,
+                       replacement.rawBefore))
+      break;
+  }
+  return edits;
 }
 
 void NoteLinkService::forgetBuffer(const QString &p_bufferId) {

@@ -55,6 +55,7 @@ set(SERVICES_SOURCES
   ${CMAKE_SOURCE_DIR}/src/core/htmltemplateutils.cpp
   ${CMAKE_SOURCE_DIR}/src/core/searchresulttypes.cpp
   ${CMAKE_SOURCE_DIR}/src/utils/fileutils2.cpp
+  ${CMAKE_SOURCE_DIR}/src/utils/markdownlinkrewriter.cpp
   ${CMAKE_SOURCE_DIR}/src/utils/pathutils.cpp
   ${CMAKE_SOURCE_DIR}/src/utils/utils.cpp
   ${CMAKE_SOURCE_DIR}/src/utils/webutils.cpp
@@ -120,6 +121,7 @@ set(SERVICES_HEADERS
   updateservice.h
   ${CMAKE_SOURCE_DIR}/src/core/logging.h
   ${CMAKE_SOURCE_DIR}/src/core/notebookresulttypes.h
+  ${CMAKE_SOURCE_DIR}/src/utils/markdownlinkrewriter.h
 )
 
 add_library(core_services STATIC ${SERVICES_SOURCES} ${SERVICES_HEADERS})

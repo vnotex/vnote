@@ -65,6 +65,7 @@
 #include <utils/htmlutils.h>
 #include <utils/imagedestinationrewriter.h>
 #include <utils/markdownhtmlrenderer.h>
+#include <utils/markdownlinkrewriter.h>
 #include <utils/pathutils.h>
 #include <utils/urlutils.h>
 #include <utils/webutils.h>
@@ -865,10 +866,7 @@ bool MarkdownEditor::processRelativeImagesFromMimeData(const QMimeData *p_source
   }
 
   // 4. Resolve relative images.
-  const auto images =
-      vte::MarkdownUtils::fetchImageLinks(text, sourceBasePath,
-                                          vte::MarkdownLink::TypeFlag::LocalRelativeInternal |
-                                              vte::MarkdownLink::TypeFlag::LocalRelativeExternal);
+  const auto images = relativeImagesForRewrite(text, sourceBasePath, true);
   if (images.isEmpty()) {
     return false;
   }
@@ -900,7 +898,7 @@ bool MarkdownEditor::processRelativeImagesFromMimeData(const QMimeData *p_source
   if (selection == 1) {
     // Paste as plain text.
     enterInsertModeIfApplicable();
-    m_textEdit->insertPlainText(p_source->text());
+    m_textEdit->insertPlainText(text);
     return true;
   }
 
@@ -911,10 +909,8 @@ bool MarkdownEditor::processRelativeImagesFromMimeData(const QMimeData *p_source
   // Deduplication: track already-copied source paths -> new URL.
   QHash<QString, QString> copiedPaths;
 
-  // Process images in descending destination order, so rewriting one never
-  // disturbs a span still to be visited. An image with no destination span
-  // (reference-style) sorts last and is skipped rather than mis-rewritten --
-  // the documented safe direction: it stays pointing at the original location.
+  MarkdownLinkRewriter edits(text);
+  // Check for an unsafe shared definition even when another occurrence was copied already.
   for (const auto &img : images) {
     if (!img.hasUrlSpan()) {
       m_lastPastedImagesSkipped.append(
@@ -927,16 +923,10 @@ bool MarkdownEditor::processRelativeImagesFromMimeData(const QMimeData *p_source
       continue;
     }
 
-    // Always measure the replacement with the RAW span. The cleaned
-    // destination may be shorter (`a\_b.png` occupies 8 characters, cleans to
-    // 7), and using its length would eat the character after it.
-    // rewriteImageDestination() enforces that, and additionally replaces the
-    // WHOLE `src` attribute for an HTML image.
-
     // Check dedup — same source image already copied.
     auto it = copiedPaths.find(img.m_path);
     if (it != copiedPaths.end()) {
-      rewriteImageDestination(text, img, it.value());
+      addImageDestination(edits, img, it.value());
       continue;
     }
 
@@ -954,15 +944,17 @@ bool MarkdownEditor::processRelativeImagesFromMimeData(const QMimeData *p_source
     // syntaxes, and each occurrence spells it its own way.
     copiedPaths.insert(img.m_path, urlInLink);
 
-    // Rewrite URL in text.
-    rewriteImageDestination(text, img, urlInLink);
+    addImageDestination(edits, img, urlInLink);
 
     m_lastPastedImagesCopied.append(img.m_urlInLink);
   }
 
-  // Insert the rewritten text.
+  if (!edits.isValid()) {
+    emit statusMessageRequested(tr("Could not safely update the pasted image links"));
+    return true;
+  }
   enterInsertModeIfApplicable();
-  m_textEdit->insertPlainText(text);
+  m_textEdit->insertPlainText(edits.rewritten());
 
   // Show info dialog if any images were processed.
   if (!m_lastPastedImagesCopied.isEmpty() || !m_lastPastedImagesSkipped.isEmpty()) {
@@ -1843,6 +1835,7 @@ void MarkdownEditor::fetchImagesToLocalAndReplace(QString &p_text) {
     infos = outermost;
   }
 
+  MarkdownLinkRewriter edits(p_text);
   QProgressDialog proDlg(tr("Fetching images to local..."), tr("Abort"), 0, infos.size(), this);
   proDlg.setWindowModality(Qt::WindowModal);
   proDlg.setWindowTitle(tr("Fetch Images To Local"));
@@ -1888,7 +1881,7 @@ void MarkdownEditor::fetchImagesToLocalAndReplace(QString &p_text) {
       }
 
       tex = "$" + tex + "$";
-      p_text.replace(info.m_regionStart, info.m_regionEnd - info.m_regionStart, tex);
+      edits.replace(info.m_regionStart, info.m_regionEnd, tex);
       continue;
     }
 
@@ -1941,23 +1934,24 @@ void MarkdownEditor::fetchImagesToLocalAndReplace(QString &p_text) {
       continue;
     }
 
-    if (info.m_syntax == vte::MarkdownLink::Syntax::Html) {
-      // Rewrite ONLY the `src` attribute (D9). Regenerating the tag from the
-      // fields VNote knows about would silently destroy `class`, `style`,
-      // `data-*`, `loading` and anything else the user wrote.
-      rewriteImageDestination(p_text, info, urlInLink);
+    if (info.hasUrlSpan()) {
+      // Preserve inline Markdown labels, titles and all non-src HTML attributes.
+      addImageDestination(edits, info, urlInLink);
       continue;
     }
 
-    // Replace URL in link.
+    // Fetch converts reference images to inline images without altering a shared definition.
     QString titleText;
     if (!info.m_title.isEmpty()) {
       titleText = QStringLiteral(" \"%1\"").arg(info.m_title);
     }
-    QString newLink = QStringLiteral("![%1](%2%3)").arg(imageTitle, urlInLink, titleText);
-    p_text.replace(info.m_regionStart, info.m_regionEnd - info.m_regionStart, newLink);
+    const auto newLink =
+        QStringLiteral("![%1](%2%3)")
+            .arg(imageTitle, MarkdownLinkRewriter::spellDestination(urlInLink), titleText);
+    edits.replace(info.m_regionStart, info.m_regionEnd, newLink);
   }
 
+  p_text = edits.rewritten();
   proDlg.setValue(infos.size());
 }
 

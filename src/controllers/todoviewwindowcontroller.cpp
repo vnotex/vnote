@@ -5,7 +5,6 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
-#include <QMap>
 #include <QScopeGuard>
 #include <QTextCursor>
 #include <QTextDocumentFragment>
@@ -24,6 +23,7 @@
 #include <core/services/noteoperationservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <cstdlib>
+#include <utils/markdownlinkrewriter.h>
 #include <utils/pathutils.h>
 #include <vtextedit/markdowntext.h>
 #include <vtextedit/markdownutils.h>
@@ -381,12 +381,7 @@ bool planArchiveAssets(ServiceLocator &p_services, const QString &p_archive,
   p_assets.sourceFolder = NoteArchiveAssets::folder(*notebooks, p_assets.source.nodeId());
   if (base.isEmpty() || p_assets.sourceFolder.isEmpty())
     return false;
-  struct Destination {
-    int end;
-    QString name;
-    bool dot;
-  };
-  QMap<int, Destination> edits;
+  MarkdownLinkRewriter edits(p_archive);
   const auto add = [&](const QString &p_url, int p_start, int p_end, bool p_html) {
     const QUrl url(p_url);
     if (!url.isLocalFile() && (!url.isRelative() || !url.authority().isEmpty()))
@@ -397,30 +392,8 @@ bool planArchiveAssets(ServiceLocator &p_services, const QString &p_archive,
     const QFileInfo file(QDir(base), QDir::cleanPath(path));
     if (!PathUtils::areSamePaths(file.absolutePath(), p_assets.sourceFolder))
       return true;
-    if (p_start < 0 || p_end <= p_start || p_end > p_archive.size() ||
-        (p_html && path.contains(QLatin1Char('&'))))
+    if (p_html && path.contains(QLatin1Char('&')))
       return false;
-    // Replace only the path. Keep angle brackets, titles, query and fragment as authored;
-    // a fragment containing spaces may only be valid inside the original brackets.
-    if (!p_html && p_archive.at(p_start) == QLatin1Char('<') &&
-        p_archive.at(p_end - 1) == QLatin1Char('>')) {
-      ++p_start;
-      --p_end;
-    }
-    const auto raw = QStringView(p_archive).mid(p_start, p_end - p_start);
-    if (url.hasQuery()) {
-      const auto query = raw.indexOf(QLatin1Char('?'));
-      if (query < 0)
-        return false;
-      p_end = p_start + query;
-    } else if (url.hasFragment()) {
-      const auto fragment = raw.indexOf(QLatin1Char('#'));
-      if (fragment < 0)
-        return false;
-      p_end = p_start + fragment;
-    }
-    if (edits.contains(p_start))
-      return edits.value(p_start).end == p_end;
     auto name = file.fileName();
 #ifdef Q_OS_WIN
     // URLs differing only in case may resolve to the same on-disk entry.
@@ -429,11 +402,10 @@ bool planArchiveAssets(ServiceLocator &p_services, const QString &p_archive,
       name = actual;
 #endif
     p_assets.names.insert(name);
-    edits.insert(p_start, {p_end, name, p_url.startsWith(QLatin1String("./"))});
-    return true;
+    return edits.replacePath(p_start, p_end, url, name);
   };
   QString error;
-  const auto links = p_services.get<NoteLinkService>()->parseLinks(p_archive, &error);
+  const auto links = NoteLinkService::parseMarkdownLinks(p_archive, &error);
   if (!error.isEmpty())
     return false;
   for (const auto &link : links) {
@@ -452,17 +424,8 @@ bool planArchiveAssets(ServiceLocator &p_services, const QString &p_archive,
   }
   if (edits.isEmpty())
     return true;
-  p_assets.render = [edits = std::move(edits), p_archive, p_encode](const QString &p_folder) {
-    QString body = p_archive;
-    const auto prefix =
-        QString::fromLatin1(QUrl::toPercentEncoding(p_folder, "/")) + QLatin1Char('/');
-    for (auto it = edits.cend(); it != edits.cbegin();) {
-      --it;
-      const auto url = (it->dot ? QStringLiteral("./") : QString()) + prefix +
-                       QString::fromLatin1(QUrl::toPercentEncoding(it->name));
-      body.replace(it.key(), it->end - it.key(), url);
-    }
-    return p_encode(body);
+  p_assets.render = [edits = std::move(edits), p_encode](const QString &p_folder) {
+    return p_encode(edits.rewritten(p_folder));
   };
   return true;
 }
@@ -622,8 +585,7 @@ bool TodoViewWindowController::canArchiveCompletedTasks() const {
   return !m_archiving && m_editable && m_archiveWriterKey && m_encodeArchive &&
          m_buffer.isFileBacked() && !m_buffer.isEncrypted() && bufferIsWritable() &&
          m_snapshot.isValid() && m_snapshot.getCompletedTaskCount() > 0 &&
-         m_services.get<NotebookCoreService>() && m_services.get<NoteLinkService>() &&
-         m_services.get<SyncWorkQueueManager>();
+         m_services.get<NotebookCoreService>() && m_services.get<SyncWorkQueueManager>();
 }
 
 bool TodoViewWindowController::archiveCompletedTasks() {

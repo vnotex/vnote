@@ -40,6 +40,7 @@
 #include <utils/clipboardutils.h>
 #include <utils/editorthemecache.h>
 #include <utils/fileutils2.h>
+#include <utils/markdownlinkrewriter.h>
 #include <utils/pathutils.h>
 #include <utils/urlutils.h>
 #include <utils/widgetutils.h>
@@ -682,7 +683,7 @@ void SimpleMarkdownEditor::typeImage(const QMimeData *p_source) {
     MessageBoxHelper::notify(MessageBoxHelper::Warning, tr("Failed to resolve image path."), this);
     return;
   }
-  auto url = QString::fromLatin1(QUrl::toPercentEncoding(relative, "/"));
+  auto url = MarkdownLinkRewriter::encodePath(relative);
   if (config.getMarkdownEditorConfig().getPrependDotInRelativeLink()) {
     PathUtils::prependDotIfRelative(url);
   }

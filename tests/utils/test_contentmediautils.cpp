@@ -48,6 +48,9 @@ private slots:
   void htmlImageIsCopied();
   void htmlRenameReplacesTheWholeSrcAttribute();
   void oneAssetReferencedFromBothSyntaxesIsSpelledPerOccurrence();
+  void collisionRewritesOnlyTheSelectedReferenceDefinition();
+  void sharedLinkDefinitionIsNotRetargetedByImageExport();
+  void collisionKeepsEachImageSuffix();
   void nativeNestedImageBytesAreCopied();
   void nativeDecodedNamesAreNotUrlDecoded_data();
   void nativeDecodedNamesAreNotUrlDecoded();
@@ -316,6 +319,67 @@ void TestContentMediaUtils::oneAssetReferencedFromBothSyntaxesIsSpelledPerOccurr
            qPrintable(links.first().m_urlInLink));
   // An HTML src is never spelled with Markdown's angle brackets.
   QVERIFY2(!rewritten.contains(QStringLiteral("src=\"<")), qPrintable(rewritten));
+}
+
+void TestContentMediaUtils::collisionRewritesOnlyTheSelectedReferenceDefinition() {
+  QTemporaryDir src, dst;
+  QVERIFY(src.isValid() && dst.isValid());
+  makeFile(src.path(), QStringLiteral("file.png"), "source");
+  makeFile(dst.path(), QStringLiteral("file.png"), "existing");
+  const auto content = QStringLiteral("前\U0001F600 ![a][r] and ![b][R]\n\n"
+                                      "[r]: <file.png> \"title\"\n\n[r]: file.png\n\n"
+                                      "`![literal](file.png)`\n");
+  makeFile(dst.path(), QStringLiteral("note.md"), content.toUtf8());
+  const auto note = dst.filePath(QStringLiteral("note.md"));
+  vnotex::ContentMediaUtils::copyMarkdownMediaFiles(content, src.path(), nullptr, note);
+  const auto rewritten = readAll(note);
+  const auto images = vte::MarkdownUtils::fetchImageLinks(rewritten, dst.path(),
+                                                          vte::MarkdownLink::LocalRelativeInternal);
+  QCOMPARE(images.size(), 2);
+  const auto renamed = images.first().m_urlInLink;
+  QVERIFY(renamed != QLatin1String("file.png"));
+  QCOMPARE(images.last().m_urlInLink, renamed);
+  QCOMPARE(readAll(images.first().m_path), QStringLiteral("source"));
+  QCOMPARE(readAll(dst.filePath(QStringLiteral("file.png"))), QStringLiteral("existing"));
+  QCOMPARE(rewritten, QString(content).replace(QStringLiteral("<file.png>"),
+                                               QLatin1Char('<') + renamed + QLatin1Char('>')));
+}
+
+void TestContentMediaUtils::sharedLinkDefinitionIsNotRetargetedByImageExport() {
+  QTemporaryDir src, dst;
+  QVERIFY(src.isValid() && dst.isValid());
+  makeFile(src.path(), QStringLiteral("file.png"));
+  makeFile(dst.path(), QStringLiteral("file.png"), "existing");
+  const auto content = QStringLiteral("![image][r] [download][r]\n\n[r]: file.png\n");
+  makeFile(dst.path(), QStringLiteral("note.md"), content.toUtf8());
+  const auto note = dst.filePath(QStringLiteral("note.md"));
+  vnotex::ContentMediaUtils::copyMarkdownMediaFiles(content, src.path(), nullptr, note);
+  QCOMPARE(readAll(note), content);
+  QCOMPARE(readAll(dst.filePath(QStringLiteral("file.png"))), QStringLiteral("existing"));
+  const auto files = QDir(dst.path()).entryList({QStringLiteral("*.png")}, QDir::Files);
+  QCOMPARE(files.size(), 2);
+  for (const auto &file : files) {
+    if (file != QLatin1String("file.png"))
+      QCOMPARE(readAll(dst.filePath(file)), QStringLiteral("image-bytes"));
+  }
+}
+
+void TestContentMediaUtils::collisionKeepsEachImageSuffix() {
+  QTemporaryDir src, dst;
+  QVERIFY(src.isValid() && dst.isValid());
+  makeFile(src.path(), QStringLiteral("file.png"));
+  makeFile(dst.path(), QStringLiteral("file.png"), "existing");
+  const auto content = QStringLiteral("![one](file.png?size=2#part \"title\")\n\n"
+                                      "<img src='file.png?a=1&amp;b=2' class='kept'>\n");
+  makeFile(dst.path(), QStringLiteral("note.md"), content.toUtf8());
+  const auto note = dst.filePath(QStringLiteral("note.md"));
+  vnotex::ContentMediaUtils::copyMarkdownMediaFiles(content, src.path(), nullptr, note);
+  auto files = QDir(dst.path()).entryList({QStringLiteral("*.png")}, QDir::Files);
+  files.removeAll(QStringLiteral("file.png"));
+  QCOMPARE(files.size(), 1);
+  QCOMPARE(readAll(note), QStringLiteral("![one](%1?size=2#part \"title\")\n\n"
+                                         "<img src=\"%1?a=1&amp;b=2\" class='kept'>\n")
+                              .arg(files.first()));
 }
 
 void TestContentMediaUtils::nativeNestedImageBytesAreCopied() {

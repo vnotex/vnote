@@ -136,6 +136,12 @@ add_qt_test(test_urlutils
   GUILESS
 )
 
+add_qt_test(test_markdownlinkrewriter
+  SOURCES test_markdownlinkrewriter.cpp
+  LINKS core_services
+  GUILESS
+)
+
 # copyMarkdownMediaFiles() is what fills an exported bundle. Two behaviours are
 # easy to lose silently: a reference-style image must still be copied (it has no
 # destination span, and the old text-search implementation dropped it), and a
@@ -146,20 +152,18 @@ add_qt_test(test_contentmediautils
     test_contentmediautils.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/contentmediautils.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/imagedestinationrewriter.cpp
-    ${CMAKE_SOURCE_DIR}/src/utils/pathutils.cpp
-    ${CMAKE_SOURCE_DIR}/src/utils/fileutils2.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/error.cpp
-    ${CMAKE_SOURCE_DIR}/src/utils/utils.cpp
     ${CMAKE_SOURCE_DIR}/src/core/global.cpp
-    # Only reached by copyMediaFiles(), which the tests do not call; needed to
-    # link the translation unit.
     ${CMAKE_SOURCE_DIR}/src/core/buffer/filetypehelper.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/services/filetype.cpp
     ${CMAKE_SOURCE_DIR}/src/core/coreconfig.cpp
   LINKS
+    core_services
     Qt6::Gui
     VTextEdit
   GUILESS
+)
+add_custom_command(TARGET test_contentmediautils POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_FILE:VTextEdit> $<TARGET_FILE_DIR:test_contentmediautils>
 )
 
 add_qt_test(test_fileutils2_staging

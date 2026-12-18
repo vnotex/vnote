@@ -7980,14 +7980,15 @@ void TestTodoViewWindow::archiveAssets() {
   alpha.m_note = QStringLiteral("![keep](%1shared.png)").arg(prefix);
   QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), alpha));
   auto done = controller->getDocument().findItem(QStringLiteral("id:done"))->m_fields;
-  done.m_note =
-      QStringLiteral("[report](%1details%20file.txt#part \"title\")\n\n"
-                     "![photo](%1photo.png) ![shared](%1shared.png)\n\n"
-                     "<img src=\"%1photo.png\" width=\"45\">\n\n"
-                     "[again][r]\n\n[r]: <%1details%20file.txt?view=full#section 1 (draft)>\n\n"
-                     "[other](other.md) [web](https://example.com/file)\n\n"
-                     "`[not copied](%1spare.txt)`")
-          .arg(prefix);
+  done.m_note = QStringLiteral("[report](%1details%20file.txt#part \"title\")\n\n"
+                               "![photo](%1photo.png) ![shared](%1shared.png)\n\n"
+                               "<img src=\"%1photo.png\" width=\"45\">\n\n"
+                               "[again][r] ![cover][pic] ![again][pic]\n\n"
+                               "[r]: <%1details%20file.txt?view=full#section 1 (draft)>\n\n"
+                               "[pic]: %1photo.png \"small\"\n\n"
+                               "[other](other.md) [web](https://example.com/file)\n\n"
+                               "`[not copied](%1spare.txt)`")
+                    .arg(prefix);
   QVERIFY(controller->updateTask(QStringLiteral("id:done"), done));
   const auto previous = base.filePath(QStringLiteral("My tasks.work.archived.todo"));
   const auto legacy = scenario == QLatin1String("legacy");
@@ -8040,6 +8041,8 @@ void TestTodoViewWindow::archiveAssets() {
   QVERIFY(text.contains(QStringLiteral("![photo](%1photo.png)").arg(archivedPrefix)));
   QVERIFY(
       text.contains(QStringLiteral("<img src=\"%1photo.png\" width=\"45\">").arg(archivedPrefix)));
+  QVERIFY(text.contains(QStringLiteral("![cover][pic] ![again][pic]")));
+  QVERIFY(text.contains(QStringLiteral("[pic]: %1photo.png \"small\"").arg(archivedPrefix)));
   QVERIFY(text.contains(QStringLiteral("![shared](%1shared.png)").arg(archivedPrefix)));
   QVERIFY(text.contains(QStringLiteral("[other](other.md) [web](https://example.com/file)")));
   QVERIFY(text.contains(QStringLiteral("`[not copied](%1spare.txt)`").arg(prefix)));

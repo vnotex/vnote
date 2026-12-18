@@ -19,6 +19,7 @@
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/notelinkservice.h>
+#include <utils/markdownlinkrewriter.h>
 #include <vxcore/notebook_json_keys.h>
 #include <vxcore/vxcore.h>
 
@@ -32,6 +33,7 @@ private slots:
   void cleanup();
   void ordinarySaveRegistersExistingTargetsAndRebuildPreservesThem();
   void unicodeReferenceSpansUseEditorCoordinates();
+  void repairSharedDefinitionAndInlineLink();
   void renameIsLazyAndUndoAfterSaveRetainsIdentity_data();
   void renameIsLazyAndUndoAfterSaveRetainsIdentity();
   void queuedSnapshotKeepsItsCapturedTarget();
@@ -278,7 +280,7 @@ void TestNoteLinkService::unicodeReferenceSpansUseEditorCoordinates() {
   const QString text = QString::fromUtf8("前😀 [标题][r]\n\n> [r]: <target.md#heading> \"保留\"\n"
                                          "> [r]: wrong.md\n");
   QString error;
-  const auto spans = m_links->parseLinks(text, &error);
+  const auto spans = NoteLinkService::parseMarkdownLinks(text, &error);
   QVERIFY2(error.isEmpty(), qPrintable(error));
   QCOMPARE(spans.size(), 1);
   const auto &span = spans.first();
@@ -288,6 +290,26 @@ void TestNoteLinkService::unicodeReferenceSpansUseEditorCoordinates() {
            QStringLiteral("<target.md#heading>"));
   QCOMPARE(span.url, QStringLiteral("target.md#heading"));
   QVERIFY(span.isReference);
+}
+
+void TestNoteLinkService::repairSharedDefinitionAndInlineLink() {
+  const auto source = QStringLiteral("[one][r] ![photo][r] [two](target.md#heading)\n\n"
+                                     "[r]: <target.md#heading> \"title\"\n\n"
+                                     "`[example](target.md#heading)`\n");
+  edit(source, {1, 0, 1});
+  QVERIFY(save());
+  QVERIFY(m_links->syncBufferLinks(m_source));
+  QVERIFY(m_notebooks->renameFile(m_notebook, QStringLiteral("target.md"),
+                                  QStringLiteral("moved (1).md")));
+  const auto plan = m_links->prepareRepair(m_source, m_text, 1);
+  QVERIFY2(plan.error.isEmpty(), qPrintable(plan.error));
+  QCOMPARE(plan.replacements.size(), 2);
+  QCOMPARE(plan.replacements.first().occurrenceCount, 2);
+  QCOMPARE(plan.replacements.first().imageCount, 1);
+  QCOMPARE(plan.rewriter().rewritten(),
+           QStringLiteral("[one][r] ![photo][r] [two](<moved%20(1).md#heading>)\n\n"
+                          "[r]: <moved%20(1).md#heading> \"title\"\n\n"
+                          "`[example](target.md#heading)`\n"));
 }
 
 void TestNoteLinkService::renameIsLazyAndUndoAfterSaveRetainsIdentity_data() {
@@ -316,7 +338,7 @@ void TestNoteLinkService::renameIsLazyAndUndoAfterSaveRetainsIdentity() {
   QCOMPARE(plan.replacements.size(), 1);
   QString error;
   QVERIFY2(m_links->rememberRepair(m_source, plan, &error), qPrintable(error));
-  edit(NoteLinkService::repairedText(plan), {1, 0, 1});
+  edit(plan.rewriter().rewritten(), {1, 0, 1});
   QVERIFY(save());
   QVERIFY(m_links->syncBufferLinks(m_source));
   QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("url")).toString(),
@@ -332,7 +354,7 @@ void TestNoteLinkService::renameIsLazyAndUndoAfterSaveRetainsIdentity() {
   QVERIFY(registered);
   QCOMPARE(target.status, NoteLinkStatus::Unique);
   QCOMPARE(target.node.relativePath, QStringLiteral("moved.md"));
-  edit(NoteLinkService::repairedText(plan), {1, 0, 1});
+  edit(plan.rewriter().rewritten(), {1, 0, 1});
   QVERIFY(save());
   QVERIFY(m_links->syncBufferLinks(m_source));
   QCOMPARE(storedLinks().first().toObject().value(QStringLiteral("targetId")).toString(), m_target);
