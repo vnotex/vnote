@@ -5,6 +5,7 @@
 
 #include <QStringList>
 #include <functional>
+#include <optional>
 
 class QLabel;
 class QToolButton;
@@ -25,7 +26,8 @@ public:
 
   void setBuffer(Buffer2 *p_buffer);
 
-  void setScanExclusionProvider(std::function<QStringList()> p_provider);
+  using ScanExclusionProvider = std::function<std::optional<QStringList>()>;
+  void setScanExclusionProvider(ScanExclusionProvider p_provider);
 
 private slots:
   void onProtectedLockingChanged(bool p_locking);
@@ -46,7 +48,7 @@ private:
 
   ServiceLocator &m_services;
   Buffer2 *m_buffer = nullptr;
-  std::function<QStringList()> m_scanExclusionProvider;
+  ScanExclusionProvider m_scanExclusionProvider;
 
   // Managed by QObject.
   AttachmentListModel *m_model = nullptr;

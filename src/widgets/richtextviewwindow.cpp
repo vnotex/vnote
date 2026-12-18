@@ -23,6 +23,8 @@
 #include <QSignalBlocker>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextFragment>
+#include <QTextImageFormat>
 #include <QTextLayout>
 #include <QTimer>
 #include <QToolBar>
@@ -1805,6 +1807,41 @@ void RichTextViewWindow::applyReadableWidth() {
     return;
   }
   m_editor->getTextEdit()->setMaxContentWidth(getEditorMaxContentWidth());
+}
+
+std::optional<QStringList> RichTextViewWindow::getAttachmentScanExcludedPaths() const {
+  if (!m_sourceAvailable || !m_propagateEditorToBuffer) {
+    return std::nullopt;
+  }
+  const auto base = getBuffer().getResourceBasePath();
+  if (base.isEmpty()) {
+    return std::nullopt;
+  }
+  const auto origin = vte::VRichTextEditor::opaqueResourceBaseUrl();
+  QStringList paths;
+  // Walk the live document, including table cells, without serializing or loading images.
+  for (auto block = m_editor->document()->begin(); block.isValid(); block = block.next()) {
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+      const auto format = it.fragment().charFormat();
+      if (!format.isImageFormat()) {
+        continue;
+      }
+      auto source = format.toImageFormat().name();
+      if (source.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)) {
+        continue;
+      }
+      // Like the document loader, resolve /foo against vxnote://note/, not the drive root.
+      const auto resolved = origin.resolved(QUrl(source));
+      if (resolved.scheme() == origin.scheme() && resolved.authority() == origin.authority()) {
+        source = resolved.path(QUrl::FullyEncoded).mid(1);
+      }
+      const auto path = imagePathForAttachmentScan(source, base);
+      if (!path.isEmpty()) {
+        paths.append(path);
+      }
+    }
+  }
+  return paths;
 }
 
 QString RichTextViewWindow::getLatestContent() const {

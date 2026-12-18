@@ -104,6 +104,8 @@ protected slots:
   void handleFindAndReplaceWidgetClosed() override;
 
 protected:
+  std::optional<QStringList> getAttachmentScanExcludedPaths() const override;
+
   void addAdditionalRightToolBarActions(QToolBar *p_toolBar) override;
 
   void addAdditionalViewToolBarActions(QToolBar *p_toolBar) override;

@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QSet>
 #include <QUrl>
+#include <optional>
 
 #include <core/fileopensettings.h>
 #include <core/services/buffer2.h>
@@ -32,6 +33,7 @@ public:
   // Both current and saved source must prove absence; uncertainty retains every asset.
   void snapshotInitialImages(const QString &p_source);
   void trackInsertedImage(const QString &p_assetIdentifier);
+  std::optional<QStringList> attachmentScanExcludedPaths(const QString &p_source) const;
   void clearObsoleteImages();
 
   void requestOpenSource(const QString &p_file, int p_start, int p_end, bool p_focus = true);

@@ -14,6 +14,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 
 #include <core/fileopensettings.h>
 #include <core/global.h>
@@ -283,6 +284,10 @@ public:
   // Capture the latest editor content, reporting snapshot errors without throwing.
   bool tryGetLatestContent(QString *p_content, QString *p_error = nullptr) const;
 
+  // Resolve a local image URL without fetching it. The attachment controller compares
+  // absolute paths; languages with literal file paths (Typst) must not URL-decode them.
+  static QString imagePathForAttachmentScan(const QString &p_source, const QString &p_base);
+
   // Whether this window has unsaved modifications.
   virtual bool isModified() const;
 
@@ -456,10 +461,14 @@ protected:
   static ViewPositionState decodePosition(const QJsonObject &p_state);
   bool persistentRestoreAllowed() const { return m_persistentRestoreAllowed; }
 
+  // No external images (e.g. text/PDF) is a successful empty list. Editors with images
+  // must return nullopt if they cannot safely inspect the current document.
   // Defined INLINE on purpose: several tests link a hand-written stub of
   // viewwindow2.cpp rather than compiling it, so an out-of-line default would
   // make every one of them fail to link on an unresolved symbol.
-  virtual QStringList getAttachmentScanExcludedPaths() const { return {}; }
+  virtual std::optional<QStringList> getAttachmentScanExcludedPaths() const {
+    return QStringList();
+  }
 
   // Apply readable-width constraints to the editor.
   // Subclasses override to use editor-native line width instead of content margins.

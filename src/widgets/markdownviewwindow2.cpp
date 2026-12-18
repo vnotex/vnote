@@ -4857,9 +4857,12 @@ int MarkdownViewWindow2::getReadLineNumber() const {
 
 bool MarkdownViewWindow2::isReadMode() const { return m_mode == ViewWindowMode::Read; }
 
-QStringList MarkdownViewWindow2::getAttachmentScanExcludedPaths() const {
-  return m_sourceAvailable && !m_rebindingBuffer ? m_images.excludedPaths(getLatestContent())
-                                                 : QStringList();
+std::optional<QStringList> MarkdownViewWindow2::getAttachmentScanExcludedPaths() const {
+  QString source;
+  if (m_rebindingBuffer || !tryGetLatestContent(&source)) {
+    return std::nullopt;
+  }
+  return m_images.excludedPaths({source}, getBuffer().getResourceBasePath());
 }
 
 ViewWindow2::BufferCleanup MarkdownViewWindow2::prepareBufferCleanup(bool p_force, bool p_discard) {

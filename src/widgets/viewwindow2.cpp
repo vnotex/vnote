@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDebug>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -25,6 +26,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWidgetAction>
@@ -900,6 +902,23 @@ QToolBar *ViewWindow2::createToolBar(QWidget *p_parent) {
   return toolBar;
 }
 
+QString ViewWindow2::imagePathForAttachmentScan(const QString &p_source, const QString &p_base) {
+  if (p_source.isEmpty() || p_source.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)) {
+    return {};
+  }
+  const QUrl url(p_source);
+  if (!url.isValid() || !url.authority().isEmpty() || (!url.isRelative() && !url.isLocalFile())) {
+    return {};
+  }
+  const auto path = QDir::fromNativeSeparators(url.isLocalFile() ? url.toLocalFile()
+                                                                 : url.path(QUrl::FullyDecoded));
+  if (path.isEmpty() || path.contains(QChar::Null) || path.startsWith(QLatin1String("//")) ||
+      path.startsWith(QLatin1Char('\\'))) {
+    return {};
+  }
+  return QDir(p_base).absoluteFilePath(path);
+}
+
 void ViewWindow2::addLeftCommonToolBarActions(QToolBar *p_toolBar) {
   // The read-only indicator lives on the view-window TAB (a pen-off badge to the
   // left of the title, see ViewSplit2::effectiveTabIcon), not in this toolbar.
@@ -1216,8 +1235,13 @@ QAction *ViewWindow2::addAction(QToolBar *p_toolBar, ViewWindowToolBarHelper2::A
     auto *attachmentPopup = dynamic_cast<AttachmentPopup2 *>(toolBtn->menu());
     if (attachmentPopup) {
       attachmentPopup->setBuffer(&getBuffer());
-      attachmentPopup->setScanExclusionProvider(
-          [this]() { return getAttachmentScanExcludedPaths(); });
+      attachmentPopup->setScanExclusionProvider([this]() {
+        auto paths = getAttachmentScanExcludedPaths();
+        if (!paths) {
+          showMessage(tr("Attachments unchanged: could not determine all image references"));
+        }
+        return paths;
+      });
       m_attachmentPopup = attachmentPopup;
     }
     m_attachmentAction = act;

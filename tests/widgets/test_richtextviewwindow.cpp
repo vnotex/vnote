@@ -68,6 +68,7 @@ private slots:
   void testReadOnlyBufferRefusesEdits();
   void testStatusBarViModeTransitionsAndDestruction();
   void testResourceDenialAndBufferReplacementIsolation();
+  void testAttachmentScanUsesLiveImageObjects();
   void testToolBarOrderAndCheckedTaskList();
   void testToolBarFonts();
   void testToolBarColors();
@@ -169,6 +170,42 @@ struct TestEnv {
     }
   }
 };
+
+void TestRichTextViewWindow::testAttachmentScanUsesLiveImageObjects() {
+  TestEnv env;
+  QVERIFY(env.init());
+  const auto name = QStringLiteral("scan.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, {}, name).isEmpty());
+  auto buffer = env.bufferSvc->openBuffer({env.notebookId, name});
+  QVERIFY(buffer.isValid());
+  const auto live = buffer.insertAssetRaw(QStringLiteral("a #1.png"), "live");
+  const auto nested = buffer.insertAssetRaw(QStringLiteral("table.png"), "nested");
+  const auto rooted = buffer.insertAssetRaw(QStringLiteral("rooted.png"), "rooted");
+  QVERIFY(!rooted.isEmpty());
+  const auto loose = buffer.insertAssetRaw(QStringLiteral("loose.png"), "loose");
+  const auto indexed = buffer.insertAssetRaw(QStringLiteral("indexed.png"), "indexed");
+  QVERIFY(!live.isEmpty() && !nested.isEmpty() && !loose.isEmpty() && !indexed.isEmpty());
+  QVERIFY(buffer.registerAttachment(QStringLiteral("indexed.png")));
+  RichTextViewWindow window(env.services, buffer);
+  auto *editor = window.findChild<RichTextEditor *>();
+  auto *scan = window.findChild<QAction *>(QStringLiteral("scanAttachments"));
+  QVERIFY(editor && scan);
+  const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(live, "/"));
+  editor->setHtml(QStringLiteral("<p><img src='./%1?size=3#preview'><img src='%2'>"
+                                 "<a href='%3'>link</a><img src='https://example.org/%3'></p>"
+                                 "<table><tr><td><img src='vxnote://note/%4'></td></tr></table>"
+                                 "<p><img src='/%5'></p>")
+                      .arg(encoded, indexed, loose, nested, rooted));
+  const auto html = window.getLatestContent();
+  const int revision = editor->document()->revision();
+  const QJsonArray expected{QStringLiteral("indexed.png"), QStringLiteral("loose.png")};
+  scan->trigger();
+  QCOMPARE(buffer.listAttachments(), expected);
+  scan->trigger();
+  QCOMPARE(buffer.listAttachments(), expected);
+  QCOMPARE(window.getLatestContent(), html);
+  QCOMPARE(editor->document()->revision(), revision);
+}
 
 void TestRichTextViewWindow::testFactoryCreatesRichTextWindowAndRoundTripsUtf8() {
   TestEnv env;

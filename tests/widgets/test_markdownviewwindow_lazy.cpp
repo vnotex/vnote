@@ -326,6 +326,8 @@ private slots:
   void init();
   void cleanup();
   void obsoleteImagesRespectSavedReferencesAndAttachments();
+  void attachmentScanUsesLiveMarkdown_data();
+  void attachmentScanUsesLiveMarkdown();
   void pasteLinkedImagesRewritesOnlyImageDestinations();
   void fetchImagesPreservesMarkdownAndHtmlAttributes();
   void highlightInReaderAndEditor();
@@ -703,6 +705,53 @@ void TestMarkdownViewWindowLazy::fetchImagesPreservesMarkdownAndHtmlAttributes()
   QVERIFY(text.startsWith(QLatin1String("![a *caption*](<")));
   QVERIFY(text.contains(QLatin1String("> \"title\")")));
   QVERIFY(text.endsWith(QLatin1String("width='42' data-note='keep'>")));
+}
+
+void TestMarkdownViewWindowLazy::attachmentScanUsesLiveMarkdown_data() {
+  QTest::addColumn<bool>("protectedNote");
+  QTest::newRow("ordinary") << false;
+  QTest::newRow("unlocked") << true;
+}
+
+void TestMarkdownViewWindowLazy::attachmentScanUsesLiveMarkdown() {
+  QFETCH(bool, protectedNote);
+  auto note =
+      protectedNote ? openProtectedNote("initial") : openNote(QStringLiteral("scan.md"), "initial");
+  QVERIFY(note.isValid());
+  const auto live = note.insertAssetRaw(QStringLiteral("live #1.png"), "live");
+  const auto loose = note.insertAssetRaw(QStringLiteral("loose.png"), "loose");
+  const auto htmlImage = note.insertAssetRaw(QStringLiteral("embedded.png"), "inline");
+  auto mixed = note.insertAssetRaw(QStringLiteral("space #2.png"), "mixed");
+  QVERIFY(!mixed.isEmpty());
+  mixed.replace(QLatin1Char(' '), QStringLiteral("%20"));
+  QVERIFY(!htmlImage.isEmpty());
+  QVERIFY(!live.isEmpty() && !loose.isEmpty());
+  Window window(m_services, note, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  auto *scan = window.findChild<QAction *>(QStringLiteral("scanAttachments"));
+  QVERIFY(editor && scan);
+  const auto source =
+      QStringLiteral("![live][id]\n\n[id]: ./%1#preview\n\n[link](%2)\n\n"
+                     "<img src='./%3?size=1'>\n\n`![code](%2)`\n\n![mixed](./%4)")
+          .arg(QString::fromLatin1(QUrl::toPercentEncoding(live, "/")), loose, htmlImage, mixed);
+  QVERIFY(ViewWindow2::imagePathForAttachmentScan(QStringLiteral("file://server/share/loose.png"),
+                                                  note.getResourceBasePath())
+              .isEmpty());
+  QVERIFY(ViewWindow2::imagePathForAttachmentScan(
+              QStringLiteral("%5C%5Cserver%5Cshare%5Cloose.png"), note.getResourceBasePath())
+              .isEmpty());
+  editor->getTextEdit()->selectAll();
+  editor->getTextEdit()->insertPlainText(source);
+  if (protectedNote) {
+    QVERIFY(m_buffers->beginProtectedLocking());
+    scan->trigger();
+    m_buffers->cancelProtectedLocking();
+    QVERIFY(note.listAttachments().isEmpty());
+  }
+  scan->trigger();
+  QCOMPARE(note.listAttachments(), QJsonArray{QStringLiteral("loose.png")});
+  QCOMPARE(window.getLatestContent(), source);
 }
 
 void TestMarkdownViewWindowLazy::obsoleteImagesRespectSavedReferencesAndAttachments() {

@@ -2014,6 +2014,13 @@ bool TypstViewWindow::isLastWindowForBuffer() const {
   return true;
 }
 
+std::optional<QStringList> TypstViewWindow::getAttachmentScanExcludedPaths() const {
+  if (m_binding || !m_sourceAvailable) {
+    return std::nullopt;
+  }
+  return m_controller->attachmentScanExcludedPaths(getLatestContent());
+}
+
 QString TypstViewWindow::getLatestContent() const {
   if (!m_sourceAvailable || !m_editor) {
     throw std::runtime_error("Typst source is unavailable");

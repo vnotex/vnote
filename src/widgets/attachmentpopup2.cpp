@@ -129,13 +129,20 @@ void AttachmentPopup2::setupUI() {
     auto *act = new QAction(IconUtils::fetchIconWithDisabledState(
                                 themeService->getIconFile(QStringLiteral("file_scan.svg"))),
                             tr("Scan"), m_scanBtn);
+    act->setObjectName(QStringLiteral("scanAttachments"));
     connect(act, &QAction::triggered, this, [this]() {
       if (!m_buffer || !m_buffer->isValid() || !m_buffer->isAttachmentSupported() ||
           m_buffer->isReadOnly() || !m_scanExclusionProvider) {
         return;
       }
+      const auto *buffers = m_services.get<BufferService>();
+      if (m_buffer->isEncrypted() && buffers && buffers->isProtectedLocking()) {
+        return;
+      }
       const auto paths = m_scanExclusionProvider();
-      m_controller->scanAttachments(paths);
+      if (paths) {
+        m_controller->scanAttachments(*paths);
+      }
     });
     m_scanBtn->setDefaultAction(act);
     buttonsLayout->addWidget(m_scanBtn);
@@ -263,9 +270,9 @@ void AttachmentPopup2::setupUI() {
             hide();
             bool accepted = false;
             const auto name = QInputDialog::getText(dialogParent(), tr("Rename"), oldName,
-                                                     QLineEdit::Normal, oldName, &accepted);
-            if (!guard || !accepted || !index.isValid() || !m_buffer ||
-                !m_buffer->isValid() || m_buffer->id() != bufferId) {
+                                                    QLineEdit::Normal, oldName, &accepted);
+            if (!guard || !accepted || !index.isValid() || !m_buffer || !m_buffer->isValid() ||
+                m_buffer->id() != bufferId) {
               return;
             }
             if (!m_model->setData(index, name, Qt::EditRole) || !guard || !index.isValid()) {
@@ -277,8 +284,8 @@ void AttachmentPopup2::setupUI() {
             for (int row = 0; row < m_model->rowCount(); ++row) {
               if (m_model->attachmentAt(row) == renamedName) {
                 const auto renamedIndex = m_model->index(row, 0);
-                m_listView->selectionModel()->setCurrentIndex(
-                    renamedIndex, QItemSelectionModel::ClearAndSelect);
+                m_listView->selectionModel()->setCurrentIndex(renamedIndex,
+                                                              QItemSelectionModel::ClearAndSelect);
                 m_listView->scrollTo(renamedIndex);
                 m_listView->setFocus(Qt::PopupFocusReason);
                 break;
@@ -312,7 +319,7 @@ void AttachmentPopup2::setBuffer(Buffer2 *p_buffer) {
   m_controller->setBuffer(p_buffer);
 }
 
-void AttachmentPopup2::setScanExclusionProvider(std::function<QStringList()> p_provider) {
+void AttachmentPopup2::setScanExclusionProvider(ScanExclusionProvider p_provider) {
   m_scanExclusionProvider = std::move(p_provider);
 }
 

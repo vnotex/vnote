@@ -135,7 +135,7 @@ protected slots:
   void onNativeProtectedLockingChanged(bool p_locking);
 
 protected:
-  QStringList getAttachmentScanExcludedPaths() const override;
+  std::optional<QStringList> getAttachmentScanExcludedPaths() const override;
 
   void handleThemeChanged() override;
 

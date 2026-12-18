@@ -70,6 +70,7 @@ protected slots:
   void handleFindAndReplaceWidgetOpened() override;
 
 protected:
+  std::optional<QStringList> getAttachmentScanExcludedPaths() const override;
   void paintEvent(QPaintEvent *p_event) override;
   void releaseBufferResources() override;
   void bindBufferResources() override;

@@ -10,7 +10,13 @@
 #include <QSet>
 #include <QUrl>
 
+#include <memory>
 #include <utility>
+
+#include <cmark.h>
+#include <vtextedit/htmlimgscanner.h>
+#include <vtextedit/markdownutils.h>
+#include <vtextedit/textutils.h>
 
 #include <controllers/imagehostcontroller.h>
 #include <core/configmgr2.h>
@@ -24,7 +30,6 @@
 #include <core/services/workspacecoreservice.h>
 #include <imagehost/imagehostpath.h>
 #include <utils/pathutils.h>
-#include <vtextedit/markdownutils.h>
 
 #include "viewwindow2.h"
 
@@ -321,24 +326,82 @@ void MarkdownImageTracker::trackArchive(const QVector<ArchivedAsset> &p_assets) 
   }
 }
 
-QStringList MarkdownImageTracker::excludedPaths(const QString &p_source) const {
-  if (!m_session || m_session->path.isEmpty()) {
-    return {};
+std::optional<QStringList> MarkdownImageTracker::excludedPaths(const QStringList &p_sources,
+                                                               const QString &p_base) const {
+  if (p_base.isEmpty()) {
+    return std::nullopt;
   }
-  const auto base = QFileInfo(m_session->path).absolutePath();
-  const auto images = vte::MarkdownUtils::fetchImageLinks(
-      p_source, base,
-      Link::LocalRelativeInternal | Link::LocalRelativeExternal | Link::LocalAbsolute);
+  // Scan syntax only. fetchImageLinks() probes the filesystem before applying its
+  // type filter, which can contact network shares mentioned in untrusted notes.
   QStringList paths;
-  for (const auto &image : images) {
-    paths.append(image.m_path);
-  }
-  for (const auto &url : std::as_const(m_session->tracked)) {
-    const auto path = vte::MarkdownUtils::linkUrlToPath(base, url);
-    const QFileInfo info(path);
-    if (info.isAbsolute() && info.isNativePath()) {
+  const auto addImage = [&](const QString &p_url) {
+    const auto path = ViewWindow2::imagePathForAttachmentScan(p_url, p_base);
+    if (!path.isEmpty()) {
       paths.append(path);
     }
+    // Native Markdown previews can use literal '#' and '%' in addition to the
+    // URL interpretation above. Keep those spellings without probing for existence.
+    if (p_url.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)) {
+      return;
+    }
+    const auto addNative = [&](const QString &p_spelling) {
+      const auto native = QDir::fromNativeSeparators(p_spelling);
+      if (native.isEmpty() || native.contains(QChar::Null) ||
+          native.startsWith(QLatin1Char('\\')) || native.startsWith(QLatin1String("//")) ||
+          (!QDir::isAbsolutePath(native) && !QUrl(native).isRelative())) {
+        return;
+      }
+      const auto absolute = QDir(p_base).absoluteFilePath(native);
+      if (absolute != path) {
+        paths.append(absolute);
+      }
+    };
+    const auto literal = vte::TextUtils::purifyUrl(p_url);
+    addNative(literal);
+    // The editor encodes spaces but can leave '#' literal in the filename.
+    const auto decoded = vte::TextUtils::decodeUrl(p_url);
+    if (decoded != literal) {
+      addNative(decoded);
+    }
+  };
+  for (const auto &source : p_sources) {
+    if (source.isEmpty()) {
+      continue;
+    }
+    const auto utf8 = source.toUtf8();
+    const std::unique_ptr<cmark_node, decltype(&cmark_node_free)> root(
+        cmark_parse_document(utf8.constData(), size_t(utf8.size()), CMARK_OPT_DEFAULT),
+        cmark_node_free);
+    if (!root) {
+      return std::nullopt;
+    }
+    const std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> iter(cmark_iter_new(root.get()),
+                                                                       cmark_iter_free);
+    vte::RawTextState rawText;
+    for (auto event = cmark_iter_next(iter.get()); event != CMARK_EVENT_DONE;
+         event = cmark_iter_next(iter.get())) {
+      if (event != CMARK_EVENT_ENTER) {
+        continue;
+      }
+      auto *node = cmark_iter_get_node(iter.get());
+      const auto type = cmark_node_get_type(node);
+      if (type == CMARK_NODE_IMAGE) {
+        addImage(QString::fromUtf8(cmark_node_get_url(node)));
+      } else if (type == CMARK_NODE_HTML_INLINE || type == CMARK_NODE_HTML_BLOCK) {
+        const auto html = QString::fromUtf8(cmark_node_get_literal(node));
+        const auto tags = vte::scanHtmlImgTags(html, 0, &rawText);
+        for (const auto &tag : tags) {
+          addImage(tag.src());
+        }
+      }
+    }
+  }
+  // Unlocked protected notes have no cleanup session. Inspect only the live text above.
+  if (!m_session) {
+    return paths;
+  }
+  for (const auto &url : std::as_const(m_session->tracked)) {
+    addImage(url);
   }
   for (const auto &copy : std::as_const(m_session->archived))
     paths.append(copy.sourcePath);

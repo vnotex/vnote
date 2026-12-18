@@ -388,6 +388,43 @@ void TypstViewWindowController::trackInsertedImage(const QString &p_assetIdentif
   }
 }
 
+std::optional<QStringList>
+TypstViewWindowController::attachmentScanExcludedPaths(const QString &p_source) const {
+  if (!resourceAvailable()) {
+    return std::nullopt;
+  }
+  QStringList sources{p_source};
+  if (m_initialImagesSnapshotted && m_initialImageSource != p_source) {
+    sources.append(m_initialImageSource);
+  }
+  const auto scans =
+      vte::TypstCompiler::collectImageReferences(sources, m_services.get<vte::TypstRuntime>());
+  if (scans.size() != sources.size() || !scans.first().m_complete) {
+    return std::nullopt;
+  }
+  QStringList paths;
+  for (const auto &scan : scans) {
+    for (const auto &literal : scan.m_images) {
+      // Typst filenames are literal, not URLs. A leading slash names the project root.
+      const auto relative = literal.startsWith(QLatin1Char('/')) ? literal.mid(1) : literal;
+      const auto path = imageResourcePath(QDir::cleanPath(relative));
+      if (!path.isEmpty()) {
+        paths.append(path);
+      }
+    }
+  }
+  if (!m_insertedImages.isEmpty()) {
+    const auto folder = resourceFolder(m_services, m_buffer);
+    if (folder.isEmpty()) {
+      return std::nullopt;
+    }
+    for (const auto &id : m_insertedImages) {
+      paths.append(QDir(folder).filePath(QFileInfo(id).fileName()));
+    }
+  }
+  return paths;
+}
+
 void TypstViewWindowController::clearObsoleteImages() {
   const auto retire = qScopeGuard([this] {
     m_initialImageSource.clear();

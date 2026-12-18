@@ -1024,6 +1024,7 @@ private slots:
   void pasteNewlinesInDialogsAndSticker();
   void reportViewAndMoreMenuCopyExport();
   void noteImagesUseTodoAssetsAndSourceHistory();
+  void attachmentScanResolvesEachTaskNote();
   void noteImageCleanup_data();
   void noteImageCleanup();
   void noteImagesSharedAcrossSplits();
@@ -10136,6 +10137,31 @@ void TestTodoViewWindow::noteImagesUseTodoAssetsAndSourceHistory() {
   QCOMPARE(folder.entryList(QDir::Files).size(), before.size() + 1);
   window->setMode(ViewWindowMode::Read);
   QVERIFY(!image->isEnabled());
+}
+
+void TestTodoViewWindow::attachmentScanResolvesEachTaskNote() {
+  createArea();
+  const auto name = QStringLiteral("scan.todo");
+  QVERIFY(!m_notebooks->createFile(m_notebook, {}, name).isEmpty());
+  const auto folder = m_notebooks->getAttachmentsFolder(m_notebook, name);
+  QVERIFY(!folder.isEmpty() && QDir().mkpath(folder));
+  for (const auto *file : {"one.png", "two.png", "loose.png"}) {
+    QVERIFY(writeBytes(QDir(folder).filePath(QString::fromLatin1(file)), "image"));
+  }
+  const auto relative = QFileInfo(absolute(name)).dir().relativeFilePath(folder).toUtf8();
+  const auto source = QByteArray("## Work\n\n- [ ] One\n  > ![a][image]\n  >\n  > [image]: ") +
+                      relative +
+                      "/one.png\n\n- [ ] Two\n  > ![b][image]\n  >\n  > [image]: " + relative +
+                      "/two.png#preview\n";
+  QVERIFY(writeBytes(absolute(name), source));
+  const auto note = m_buffers->openBuffer({m_notebook, name});
+  QVERIFY(note.isValid());
+  auto *window = current();
+  QVERIFY(window && window->getController()->getDocument().isValid());
+  auto *scan = window->findChild<QAction *>(QStringLiteral("scanAttachments"));
+  QVERIFY(scan);
+  scan->trigger();
+  QCOMPARE(note.listAttachments(), QJsonArray{QStringLiteral("loose.png")});
 }
 
 void TestTodoViewWindow::noteImageCleanup_data() {

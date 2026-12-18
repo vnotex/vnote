@@ -4,7 +4,10 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDir>
 #include <QGraphicsView>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QMenu>
@@ -19,8 +22,10 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include <memory>
 #include <utility>
 
+#include <m3/m3.h>
 #include <vxcore/vxcore.h>
 
 #include <QShortcut>
@@ -905,6 +910,43 @@ void MindMapViewWindow2::printDocument(const QSharedPointer<QPrinter> &p_printer
                     ? tr("Printing completed")
                     : tr("Failed to print"));
   }
+}
+
+std::optional<QStringList> MindMapViewWindow2::getAttachmentScanExcludedPaths() const {
+  if (!m_contentLoaded || !m_propagateEditorToBuffer) {
+    return std::nullopt;
+  }
+  const auto base = getBuffer().getResourceBasePath();
+  if (base.isEmpty()) {
+    return std::nullopt;
+  }
+  // contentForSave() commits the active text draft. Scan the native model without doing so.
+  const auto json = m_editor->toJson();
+  char *raw = nullptr;
+  const auto status = m3_mindmap_collect_image_references(json.constData(), &raw);
+  const std::unique_ptr<char, decltype(&m3_string_free)> images(raw, m3_string_free);
+  if (status != M3_OK) {
+    return std::nullopt;
+  }
+  const auto document = QJsonDocument::fromJson(QByteArray(images.get()));
+  if (!document.isArray()) {
+    return std::nullopt;
+  }
+  QStringList paths;
+  for (const auto &value : document.array()) {
+    const auto source = value.toString();
+    // The map loader checks native absolute paths before URL parsing. In these paths
+    // '#' and '%' are literal filename characters, even on a Windows drive.
+    const auto native = QDir::fromNativeSeparators(source);
+    const auto path = !getBuffer().isEncrypted() && QDir::isAbsolutePath(native) &&
+                              !native.startsWith(QLatin1String("//"))
+                          ? native
+                          : imagePathForAttachmentScan(source, base);
+    if (!path.isEmpty()) {
+      paths.append(path);
+    }
+  }
+  return paths;
 }
 
 QString MindMapViewWindow2::getLatestContent() const { return m_editor->contentForSave(); }

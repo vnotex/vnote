@@ -228,6 +228,7 @@ private slots:
   void outlineRejectsProtectedLocking();
   void insertionActionTooltipsReflectShortcuts();
   void colorShortcutsFormatSelectedNode();
+  void attachmentScanUsesNativeForest();
 
 private:
   Buffer2 openNote(const QString &p_name, const QByteArray &p_content, bool p_readOnly = false);
@@ -319,6 +320,38 @@ void TestMindMapViewWindowPrint::cleanup() {
   }
   m_notebookId.clear();
   QDir::setSearchPaths(QStringLiteral("app"), m_appSearchPaths);
+}
+
+void TestMindMapViewWindowPrint::attachmentScanUsesNativeForest() {
+  auto buffer = openNote(QStringLiteral("scan.mmm"), fixture());
+  QVERIFY(buffer.isValid());
+  const auto folded = buffer.insertAssetRaw(QStringLiteral("folded image.png"), "folded");
+  const auto orphan = buffer.insertAssetRaw(QStringLiteral("orphan.png"), "orphan");
+  const auto loose = buffer.insertAssetRaw(QStringLiteral("loose.png"), "loose");
+  const auto native = buffer.insertAssetRaw(QStringLiteral("native#100%.png"), "native");
+  QVERIFY(!native.isEmpty());
+  QVERIFY(!folded.isEmpty() && !orphan.isEmpty() && !loose.isEmpty());
+  Window window(m_services, buffer);
+  auto *editor = window.findChild<MindMapEditor *>();
+  auto *scan = window.findChild<QAction *>(QStringLiteral("scanAttachments"));
+  QVERIFY(editor && scan);
+  const auto image = [](const QString &p_url) {
+    return QJsonDocument(
+               QJsonObject{{QStringLiteral("image"), QJsonObject{{QStringLiteral("url"), p_url},
+                                                                 {QStringLiteral("width"), 80},
+                                                                 {QStringLiteral("height"), 40}}}})
+        .toJson();
+  };
+  QVERIFY(editor->updateNode(QStringLiteral("b"),
+                             image(QString::fromLatin1(QUrl::toPercentEncoding(folded, "/")))));
+  QVERIFY(editor->setExpanded(QStringLiteral("a"), false));
+  QVERIFY(editor->updateNode(QStringLiteral("o"), image(orphan)));
+  const auto absolute = QDir(buffer.getResourceBasePath()).absoluteFilePath(native);
+  QVERIFY(editor->updateNode(QStringLiteral("a"), image(QDir::toNativeSeparators(absolute))));
+  const auto before = editor->toJson();
+  scan->trigger();
+  QCOMPARE(buffer.listAttachments(), QJsonArray{QStringLiteral("loose.png")});
+  QCOMPARE(editor->toJson(), before);
 }
 
 Buffer2 TestMindMapViewWindowPrint::openNote(const QString &p_name, const QByteArray &p_content,

@@ -296,6 +296,14 @@ the toolbar history buttons stay disabled when the host owns history and disable
 document's undo stack. Toolbar icons follow live themes. No configuration migration is needed:
 existing shortcut preferences are consumed without changing defaults or stored values.
 
+### Attachment scans
+
+**Attachments → Scan** registers loose files in a bundled note's asset folder, including unused
+images and ordinary link targets. It skips images used by Markdown, TODO, Rich Text, Mind Map
+and Typst. Existing attachments stay registered even if also displayed as images. If the current
+document cannot be inspected reliably (for example, dynamic Typst image references), Scan
+leaves the attachment list unchanged. Use **Add** to attach a specific file explicitly.
+
 ### Unused Markdown images
 
 Markdown notes and TODO files share the same image cleanup rules. Closing or replacing the

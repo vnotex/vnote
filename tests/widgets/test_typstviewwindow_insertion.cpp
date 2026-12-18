@@ -980,6 +980,7 @@ private slots:
   void obsoleteImagesKeepBindingBoundaries_data();
   void obsoleteImagesKeepBindingBoundaries();
   void imageReferenceScanUsesNativeParser();
+  void attachmentScanRespectsImageOwnership();
 
 private:
   CleanupImages openCleanupNote(const QString &location = QStringLiteral("root"),
@@ -5333,6 +5334,30 @@ void TestTypstViewWindowInsertion::obsoleteImagesKeepBindingBoundaries() {
   }
 }
 
+void TestTypstViewWindowInsertion::attachmentScanRespectsImageOwnership() {
+  auto images = openCleanupNote(QStringLiteral("subfolder"));
+  QVERIFY(images.buffer.isValid());
+  show(images.buffer);
+  auto *scan = m_window->findChild<QAction *>(QStringLiteral("scanAttachments"));
+  QVERIFY(scan);
+  const auto project = QFileInfo(images.buffer.resolvedPath()).dir();
+  const auto folder = QFileInfo(images.livePath).dir();
+  const auto literal = folder.filePath(QStringLiteral("live%20new#1.png"));
+  const auto tracked = folder.filePath(QStringLiteral("another.png"));
+  QVERIFY(writeBytes(literal, png()));
+  QVERIFY(writeBytes(tracked, png()));
+  const auto source = QStringLiteral("#image(\"./%1\")\n#image(\"%2/../%3\")\n")
+                          .arg(project.relativeFilePath(literal), folder.dirName(),
+                               project.relativeFilePath(tracked));
+  replaceSource(m_edit, QStringLiteral("#let load = image\n#load(\"dynamic.png\")"));
+  scan->trigger();
+  QVERIFY(images.buffer.listAttachments().isEmpty());
+  replaceSource(m_edit, source);
+  scan->trigger();
+  QCOMPARE(images.buffer.listAttachments(), QJsonArray{QStringLiteral("unrelated.png")});
+  QCOMPARE(m_window->getLatestContent(), source);
+}
+
 void TestTypstViewWindowInsertion::imageReferenceScanUsesNativeParser() {
   show(openNote());
   m_editor->setLivePreviewEnabled(false);
@@ -5402,7 +5427,8 @@ QTEST_MAIN_WRAPPER(
           continue;
         }
         const char *testGroup = "insertion";
-        if (name.startsWith("obsolete") || name == "imageReferenceScanUsesNativeParser") {
+        if (name.startsWith("obsolete") || name == "imageReferenceScanUsesNativeParser" ||
+            name == "attachmentScanRespectsImageOwnership") {
           testGroup = "cleanup";
         } else if (name.startsWith("resource")) {
           testGroup = "resources";

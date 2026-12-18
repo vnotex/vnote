@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QStringList>
 #include <functional>
+#include <optional>
 
 namespace vnotex {
 struct ArchivedAsset;
@@ -26,7 +27,8 @@ public:
   void track(const QString &p_url);
   void trackArchive(const QVector<ArchivedAsset> &p_assets);
   void migrate(const QString &p_oldUrl, const QString &p_newUrl);
-  QStringList excludedPaths(const QString &p_source) const;
+  std::optional<QStringList> excludedPaths(const QStringList &p_sources,
+                                           const QString &p_base) const;
 
   // Only run the returned action after the close or replacement is committed.
   std::function<void()> prepareCleanup(ViewWindow2 &p_view, bool p_force, bool p_discard,

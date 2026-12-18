@@ -929,10 +929,23 @@ ViewWindow2::BufferCleanup TodoViewWindow::prepareBufferCleanup(bool p_force, bo
   return m_images.prepareCleanup(*this, p_force, p_discard);
 }
 
-QStringList TodoViewWindow::getAttachmentScanExcludedPaths() const {
-  return m_sourceAvailable && !m_waitingForSource
-             ? m_images.excludedPaths(m_sourceDocument->toPlainText())
-             : QStringList();
+std::optional<QStringList> TodoViewWindow::getAttachmentScanExcludedPaths() const {
+  if (!m_sourceAvailable || m_waitingForSource || m_loading ||
+      m_controller->getSnapshotRevision() != m_sourceDocument->revision()) {
+    return std::nullopt;
+  }
+  const auto &document = m_controller->getDocument();
+  QStringList sources{document.m_source};
+  // The task editor renders each note independently. Reference labels can be reused
+  // across tasks even though the full Markdown source resolves only the first one.
+  for (const auto &list : document.m_lists) {
+    for (const auto &item : list.m_items) {
+      if (!item.m_fields.m_note.isEmpty()) {
+        sources.append(item.m_fields.m_note);
+      }
+    }
+  }
+  return m_images.excludedPaths(sources, getBuffer().getResourceBasePath());
 }
 
 void TodoViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {

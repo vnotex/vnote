@@ -66,7 +66,7 @@ protected:
   void handleReplaceAll(const QString &p_text, FindOptions p_options,
                         const QString &p_replaceText) override;
   BufferCleanup prepareBufferCleanup(bool p_force, bool p_discard) override;
-  QStringList getAttachmentScanExcludedPaths() const override;
+  std::optional<QStringList> getAttachmentScanExcludedPaths() const override;
   void prepareBufferReplacement() override;
   void releaseBufferResources() override;
   void bindBufferResources() override;
