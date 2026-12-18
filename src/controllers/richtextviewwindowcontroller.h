@@ -251,6 +251,12 @@ public:
   static int findCurrentHeadingIndex(const QVector<OutlineHeading> &p_headings,
                                      int p_cursorBlockNumber);
 
+  // Apply only to a current extraction of this document. Join an outline command when requested.
+  static bool numberHeadings(QTextDocument *p_document, const QVector<OutlineHeading> &p_headings,
+                             const EditorConfig &p_config, bool p_joinPrevious);
+  static bool headingsHaveSectionNumbers(const QVector<OutlineHeading> &p_headings,
+                                         bool p_detectHeading1);
+
   static RichTextHeadingEditResult
   renameOutlineHeading(QTextDocument *p_document, const QVector<OutlineHeading> &p_headings,
                        int p_headingIndex, const QString &p_topic, int p_cursorPosition,

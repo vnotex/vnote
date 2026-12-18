@@ -120,8 +120,8 @@ void EditorPage::setupUI() {
 
   {
     m_sectionNumberPatternComboBox = WidgetsFactory::createComboBox(this);
-    m_sectionNumberPatternComboBox->setToolTip(
-        tr("Pattern used for automatic section numbers in outlines, Markdown and mind maps"));
+    m_sectionNumberPatternComboBox->setToolTip(tr("Pattern used for automatic section numbers in "
+                                                  "outlines, Markdown, rich text and mind maps"));
 
     for (const auto &pattern : SectionNumberUtils::getSupportedPatterns()) {
       m_sectionNumberPatternComboBox->addItem(pattern, pattern);

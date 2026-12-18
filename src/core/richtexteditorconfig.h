@@ -46,6 +46,9 @@ public:
   bool getHighlightCursorLine() const;
   void setHighlightCursorLine(bool p_enabled);
 
+  bool getAutoSectionNumberEnabled() const;
+  void setAutoSectionNumberEnabled(bool p_enabled);
+
 private:
   friend class MainConfig;
 
@@ -76,6 +79,8 @@ private:
   bool m_codeBlockLineWrapEnabled = false;
 
   bool m_highlightCursorLine = false;
+
+  bool m_autoSectionNumberEnabled = false;
 };
 } // namespace vnotex
 

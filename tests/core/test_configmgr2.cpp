@@ -4273,6 +4273,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
   QCOMPARE(defaultObj.value(QStringLiteral("codeBlockLanguageSelectorEnabled")).toBool(), true);
   QCOMPARE(defaultObj.value(QStringLiteral("codeBlockLineWrapEnabled")).toBool(), false);
   QCOMPARE(defaultObj.value(QStringLiteral("highlightCursorLine")).toBool(), false);
+  QCOMPARE(defaultObj.value(QStringLiteral("autoSectionNumber")), QJsonValue(false));
 
   {
     ConfigMgr2 settings(m_configService);
@@ -4287,6 +4288,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
     richConfig.setCodeBlockLanguageSelectorEnabled(false);
     richConfig.setCodeBlockLineWrapEnabled(true);
     richConfig.setHighlightCursorLine(true);
+    richConfig.setAutoSectionNumberEnabled(true);
   }
 
   {
@@ -4302,6 +4304,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
     QCOMPARE(richConfig.getCodeBlockLanguageSelectorEnabled(), false);
     QCOMPARE(richConfig.getCodeBlockLineWrapEnabled(), true);
     QCOMPARE(richConfig.getHighlightCursorLine(), true);
+    QVERIFY(richConfig.getAutoSectionNumberEnabled());
   }
 
   const QJsonObject invalidObj{
@@ -4313,6 +4316,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
       {QStringLiteral("maxImageWidth"), -50},
       {QStringLiteral("codeBlockLanguageSelectorEnabled"), 0},
       {QStringLiteral("codeBlockLineWrapEnabled"), QStringLiteral("true")},
+      {QStringLiteral("autoSectionNumber"), QStringLiteral("true")},
       {QStringLiteral("highlightCursorLine"), QStringLiteral("true")}};
   const auto normalized = loadThroughMergePath(QJsonObject{
       {QStringLiteral("editor"), QJsonObject{{QStringLiteral("richTextEditor"), invalidObj}}}});
@@ -4326,6 +4330,7 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
   QCOMPARE(normalizedObj.value(QStringLiteral("codeBlockLanguageSelectorEnabled")).toBool(), true);
   QCOMPARE(normalizedObj.value(QStringLiteral("codeBlockLineWrapEnabled")).toBool(), false);
   QCOMPARE(normalizedObj.value(QStringLiteral("highlightCursorLine")).toBool(), false);
+  QCOMPARE(normalizedObj.value(QStringLiteral("autoSectionNumber")), QJsonValue(false));
 }
 
 } // namespace tests

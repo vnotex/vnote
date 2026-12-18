@@ -188,6 +188,21 @@ void RichTextEditorPage::setupUI() {
             &RichTextEditorPage::pageIsChanged);
   }
 
+  {
+    const QString label(tr("Auto Section Number"));
+    m_autoSectionNumberCheckBox = WidgetsFactory::createCheckBox(label, this);
+    m_autoSectionNumberCheckBox->setObjectName(QStringLiteral("richTextAutoSectionNumber"));
+    m_autoSectionNumberCheckBox->setToolTip(
+        tr("Write section numbers into headings and update existing numbers. Turning this off "
+           "leaves the numbers in the note"));
+    cardLayout->addWidget(SettingsPageHelper::createSeparator(this));
+    cardLayout->addWidget(SettingsPageHelper::createCheckBoxRow(
+        m_autoSectionNumberCheckBox, m_autoSectionNumberCheckBox->toolTip(), this));
+    addSearchItem(label, m_autoSectionNumberCheckBox->toolTip(), m_autoSectionNumberCheckBox);
+    connect(m_autoSectionNumberCheckBox, &QCheckBox::stateChanged, this,
+            &RichTextEditorPage::pageIsChanged);
+  }
+
   mainLayout->addStretch();
 }
 
@@ -214,6 +229,7 @@ void RichTextEditorPage::loadInternal() {
   m_maxImageWidthSpinBox->setValue(richConfig.getMaxImageWidth());
   m_codeBlockLanguageSelectorCheckBox->setChecked(richConfig.getCodeBlockLanguageSelectorEnabled());
   m_codeBlockLineWrapCheckBox->setChecked(richConfig.getCodeBlockLineWrapEnabled());
+  m_autoSectionNumberCheckBox->setChecked(richConfig.getAutoSectionNumberEnabled());
 }
 
 bool RichTextEditorPage::saveInternal() {
@@ -237,6 +253,7 @@ bool RichTextEditorPage::saveInternal() {
   richConfig.setCodeBlockLanguageSelectorEnabled(m_codeBlockLanguageSelectorCheckBox->isChecked());
 
   richConfig.setCodeBlockLineWrapEnabled(m_codeBlockLineWrapCheckBox->isChecked());
+  richConfig.setAutoSectionNumberEnabled(m_autoSectionNumberCheckBox->isChecked());
   EditorPage::notifyEditorConfigChange(m_services.get<HookManager>());
 
   return true;

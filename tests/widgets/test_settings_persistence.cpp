@@ -732,6 +732,8 @@ void TestSettingsPersistence::test_richTextEditorPreferencesPersistAndPreservePr
   auto *maxImgWidth = page.findChild<QSpinBox *>(QStringLiteral("richTextMaxImageWidth"));
   auto *codeLang = page.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLanguageSelector"));
   auto *codeWrap = page.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLineWrap"));
+  auto *numbering = page.findChild<QCheckBox *>(QStringLiteral("richTextAutoSectionNumber"));
+  QVERIFY(numbering && !numbering->isChecked());
   QVERIFY(centerCursor && wrapMode && tabStop && lineSpacing && highlightLine && constrainImg &&
           maxImgWidth && codeLang && codeWrap);
 
@@ -758,7 +760,9 @@ void TestSettingsPersistence::test_richTextEditorPreferencesPersistAndPreservePr
   maxImgWidth->setValue(1400);
   codeLang->setChecked(false);
   codeWrap->setChecked(true);
+  numbering->setChecked(true);
   QVERIFY(page.save());
+  QVERIFY(config.getAutoSectionNumberEnabled());
 
   const auto persisted = [&] {
     return m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"))
@@ -796,21 +800,25 @@ void TestSettingsPersistence::test_richTextEditorPreferencesPersistAndPreservePr
                  ->isChecked());
     QVERIFY(
         freshPage.findChild<QCheckBox *>(QStringLiteral("richTextCodeBlockLineWrap"))->isChecked());
+    QVERIFY(
+        freshPage.findChild<QCheckBox *>(QStringLiteral("richTextAutoSectionNumber"))->isChecked());
     m_services->registerService<ConfigMgr2>(m_configMgr);
   }
 
   for (const auto &query :
        {QStringLiteral("wrap"), QStringLiteral("spacing"), QStringLiteral("cursor"),
-        QStringLiteral("image"), QStringLiteral("code block")}) {
+        QStringLiteral("image"), QStringLiteral("code block"), QStringLiteral("section number")}) {
     QVERIFY(page.search(query));
   }
 
   // Unsaved edits revert on reset().
   tabStop->setValue(2);
   highlightLine->setChecked(false);
+  numbering->setChecked(false);
   page.reset();
   QCOMPARE(tabStop->value(), 8);
   QVERIFY(highlightLine->isChecked());
+  QVERIFY(numbering->isChecked());
 }
 
 } // namespace tests

@@ -34,6 +34,7 @@
 #include <utils/editorthemecache.h>
 #include <utils/fileutils2.h>
 #include <utils/pathutils.h>
+#include <utils/sectionnumberutils.h>
 #include <vxcore/notebook_json_keys.h>
 
 using namespace vnotex;
@@ -980,6 +981,19 @@ RichTextViewWindowController::resolveLink(const QString &p_href,
 #endif
   const bool isUncPath =
       trimmed.startsWith(QLatin1String("//")) || trimmed.startsWith(QLatin1String("\\\\"));
+  // Heading links copied from rich text notes use absolute file URLs. Keep remote file
+  // hosts, UNC paths and ordinary external links on the external-confirmation path.
+  if (parsed.isLocalFile() && parsed.host().isEmpty() && !parsed.fragment().isEmpty() &&
+      !parsed.hasQuery() && parsed.path().endsWith(QLatin1String(".vhtml"), Qt::CaseInsensitive)) {
+    const QString path = QDir::fromNativeSeparators(parsed.toLocalFile());
+    if (!path.startsWith(QLatin1String("//")) && QDir::isAbsolutePath(path) &&
+        QFileInfo(path).isFile()) {
+      result.action = LinkAction::OpenInternalFile;
+      result.targetPath = path;
+      result.fragment = parsed.fragment(QUrl::FullyDecoded);
+      return result;
+    }
+  }
   if (!scheme.isEmpty() && !isDrivePath) {
     result.action = LinkAction::OpenExternalUrl;
     result.externalUrl = parsed;
@@ -1194,6 +1208,74 @@ RichTextViewWindowController::extractOutlineHeadings(QTextDocument *p_document,
     headings.append(item);
   }
   return headings;
+}
+
+namespace {
+int numberedLevel(const RichTextViewWindowController::OutlineHeading &p_heading) {
+  return p_heading.name.isEmpty() ? 0 : p_heading.level;
+}
+} // namespace
+
+bool RichTextViewWindowController::headingsHaveSectionNumbers(
+    const QVector<OutlineHeading> &p_headings, bool p_detectHeading1) {
+  const auto analysis =
+      SectionNumberUtils::analyzeStructure(p_headings, numberedLevel, p_detectHeading1);
+  if (analysis.m_skip) {
+    return false;
+  }
+  for (int i = analysis.m_firstNumberedHeading; i < p_headings.size(); ++i) {
+    if (numberedLevel(p_headings[i]) &&
+        !SectionNumberUtils::hasSectionNumberPrefix(p_headings[i].name)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool RichTextViewWindowController::numberHeadings(QTextDocument *p_document,
+                                                  const QVector<OutlineHeading> &p_headings,
+                                                  const EditorConfig &p_config,
+                                                  bool p_joinPrevious) {
+  const auto numbers =
+      SectionNumberUtils::generate(p_headings, numberedLevel, p_config.getSectionNumberPattern(),
+                                   p_config.getDetectHeading1ForSectionNumber());
+  QTextCursor edit(p_document);
+  bool changed = false;
+  // Work backwards so a replacement never invalidates another heading's start position.
+  for (int i = numbers.size() - 1; i >= 0; --i) {
+    if (numbers[i].isEmpty()) {
+      continue;
+    }
+    const auto &heading = p_headings[i];
+    const auto text = p_document->findBlock(heading.startPos).text();
+    // Outline titles are trimmed and flatten soft breaks. Match the original first line
+    // so a numeric title or Shift+Enter cannot be consumed as separator whitespace.
+    const auto lineEnd = text.indexOf(QChar::LineSeparator);
+    const auto firstLine = QStringView(text).left(lineEnd < 0 ? text.size() : lineEnd);
+    int length = SectionNumberUtils::sectionNumberPrefixLength(firstLine);
+    if (length == firstLine.size() && !firstLine.isEmpty() && !firstLine.back().isSpace()) {
+      length = 0;
+    }
+    const QString replacement = numbers[i] + QLatin1Char(' ');
+    if (firstLine.left(length) == replacement) {
+      continue;
+    }
+    if (!changed) {
+      if (p_joinPrevious) {
+        edit.joinPreviousEditBlock();
+      } else {
+        edit.beginEditBlock();
+      }
+      changed = true;
+    }
+    edit.setPosition(heading.startPos);
+    edit.setPosition(heading.startPos + length, QTextCursor::KeepAnchor);
+    edit.insertText(replacement, headingCharFormatForLevel(heading.level));
+  }
+  if (changed) {
+    edit.endEditBlock();
+  }
+  return changed;
 }
 
 int RichTextViewWindowController::findCurrentHeadingIndex(const QVector<OutlineHeading> &p_headings,

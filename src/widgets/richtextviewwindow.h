@@ -46,11 +46,15 @@ public:
   QSharedPointer<OutlineSourceEditReceipt> applyOutlineSourceEdit(const OutlineSourceEdit &p_edit,
                                                                   bool p_focus) override;
 
-  bool isOutlineSourceEditBusy() const override { return m_applyingOutlineSourceEdit; }
+  bool isOutlineSourceEditBusy() const override {
+    return m_applyingOutlineSourceEdit || m_applyingSectionNumbers;
+  }
 
   bool isEncodingSupported() const override { return false; }
 
   bool supportsBufferReplacement() const override { return true; }
+
+  bool save() override;
 
   bool aboutToClose(bool p_force) override;
 
@@ -80,6 +84,9 @@ public slots:
   void clearHighlights() override;
 
   void applyFileOpenSettings(const FileOpenSettings &p_settings) override;
+
+private slots:
+  void onBufferContentSynced(const QString &p_bufferId);
 
 protected slots:
   void setModified(bool p_modified) override;
@@ -131,6 +138,9 @@ private:
   void setupToolBar();
   void setupOutlineProvider();
   void clearOutlineAnchors();
+  void scheduleSectionNumbers();
+  void applySectionNumbers(bool p_joinPrevious = false);
+  void addHeadingLinkAction(QContextMenuEvent *p_event, QMenu *p_menu);
   void updateOutline();
   void updateCurrentOutlineHeading();
   bool navigateToOutlineHeading(int p_index, bool p_focus);
@@ -194,6 +204,11 @@ private:
   QSharedPointer<OutlineProvider> m_outlineProvider;
   QVector<RichTextViewWindowController::OutlineHeading> m_outlineHeadings;
   QTimer *m_outlineTimer = nullptr;
+  QTimer *m_sectionNumberTimer = nullptr;
+  bool m_applyingSectionNumbers = false;
+  bool m_sectionNumbersUndone = false;
+  QString m_sectionNumberPattern;
+  bool m_detectHeading1 = false;
   // Distinct high-bit range so outline anchor IDs never collide with BlockFloatingWidgetMgr IDs.
   quint64 m_nextOutlineAnchorId = (quint64(1) << 62) + 1;
   quint64 m_outlineContentGeneration = 0;

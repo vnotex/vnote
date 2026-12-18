@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDropEvent>
@@ -22,6 +23,7 @@
 #include <QSignalBlocker>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -53,6 +55,7 @@
 #include <gui/utils/widgetutils.h>
 #include <utils/clipboardutils.h>
 #include <utils/fileutils2.h>
+#include <utils/headingslugger.h>
 #include <utils/pathutils.h>
 
 #include "dialogs/imageinsertdialog.h"
@@ -164,6 +167,18 @@ void wireRichTextImageAcquisition(const QPointer<RichTextViewWindow> &p_viewGuar
           }
         }
       });
+}
+
+QStringList
+headingAnchors(const QVector<RichTextViewWindowController::OutlineHeading> &p_headings) {
+  HeadingSlugger slugger;
+  QStringList anchors;
+  anchors.reserve(p_headings.size());
+  for (const auto &heading : p_headings) {
+    const auto slug = heading.name.isEmpty() ? QString() : slugger.slug(heading.name);
+    anchors.append(slug.isEmpty() ? heading.name : slug);
+  }
+  return anchors;
 }
 } // namespace
 
@@ -451,8 +466,22 @@ void RichTextViewWindow::paintEvent(QPaintEvent *p_event) {
 }
 
 void RichTextViewWindow::connectEditorSignals() {
+  if (auto *buffers = getServices().get<BufferService>()) {
+    connect(buffers->asQObject(), SIGNAL(bufferContentSynced(QString)), this,
+            SLOT(onBufferContentSynced(QString)));
+  }
   connect(m_editor, &vte::VRichTextEditor::focusIn, this, [this]() { emit focused(this); });
 
+  connect(m_editor, &vte::VRichTextEditor::focusIn, this,
+          &RichTextViewWindow::scheduleSectionNumbers);
+  connect(m_editor->document(), &QTextDocument::undoCommandAdded, this,
+          [this]() { m_sectionNumbersUndone = false; });
+  connect(m_editor->getTextEdit(), &vte::VTextEdit::contextMenuEventRequested, this,
+          [this](QContextMenuEvent *p_event, bool *, QScopedPointer<QMenu> *p_menu) {
+            if (p_menu && *p_menu) {
+              addHeadingLinkAction(p_event, p_menu->data());
+            }
+          });
   connect(m_editor->getTextEdit(), &vte::VTextEdit::contentsChanged, this, [this]() {
     if (m_propagateEditorToBuffer && m_sourceAvailable) {
       onEditorContentsChanged();
@@ -468,6 +497,13 @@ void RichTextViewWindow::connectEditorSignals() {
             }
             if (p_removed != 0 || p_added != 0 || m_applyingOutlineSourceEdit) {
               ++m_outlineContentGeneration;
+              if (!m_applyingSectionNumbers && !m_applyingOutlineSourceEdit) {
+                if (m_editor->document()->isRedoAvailable()) {
+                  // Leave undo/redo intact until the user starts a new edit.
+                  m_sectionNumbersUndone = true;
+                }
+                scheduleSectionNumbers();
+              }
               if (!m_applyingOutlineSourceEdit) {
                 invalidateOutlineSourceHistory();
                 emit outlineSourceChanged();
@@ -568,6 +604,8 @@ void RichTextViewWindow::syncEditorFromBuffer() {
     m_outlineTimer->stop();
   }
   updateOutline();
+  m_sectionNumbersUndone = false;
+  scheduleSectionNumbers();
 }
 
 void RichTextViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
@@ -1658,6 +1696,50 @@ void RichTextViewWindow::handleInsertTableDialog() {
   m_editor->insertTable(dialog.getRowCount() + 1, dialog.getColumnCount());
 }
 
+void RichTextViewWindow::addHeadingLinkAction(QContextMenuEvent *p_event, QMenu *p_menu) {
+  if (!p_event || !m_sourceAvailable || getBuffer().nodeId().isVirtual() ||
+      getBuffer().resolvedPath().isEmpty() ||
+      p_menu->findChild<QAction *>(QStringLiteral("CopyLink"))) {
+    return;
+  }
+  auto *edit = m_editor->getTextEdit();
+  const auto cursor = p_event->reason() == QContextMenuEvent::Keyboard
+                          ? edit->textCursor()
+                          : edit->cursorForPosition(p_event->pos());
+  if (cursor.blockFormat().headingLevel() <= 0 ||
+      vte::VRichTextEditor::isCodeBlockFormat(cursor.blockFormat())) {
+    return;
+  }
+  const auto headings =
+      m_outlinePublishedGeneration == m_outlineContentGeneration
+          ? m_outlineHeadings
+          : RichTextViewWindowController::extractOutlineHeadings(edit->document());
+  const int index =
+      RichTextViewWindowController::findCurrentHeadingIndex(headings, cursor.blockNumber());
+  if (index < 0 || headings[index].blockNumber != cursor.blockNumber()) {
+    return;
+  }
+  const auto anchor = headingAnchors(headings).at(index);
+  if (anchor.isEmpty()) {
+    return;
+  }
+  auto *first = p_menu->actions().value(0);
+  auto *action = new QAction(tr("Copy Link"), p_menu);
+  action->setObjectName(QStringLiteral("richTextCopyHeadingLink"));
+  connect(action, &QAction::triggered, this,
+          [this, anchor, epoch = m_operationEpoch, generation = m_outlineContentGeneration]() {
+            if (epoch != m_operationEpoch || generation != m_outlineContentGeneration ||
+                !m_sourceAvailable || !isEnabled()) {
+              return;
+            }
+            auto url = QUrl::fromLocalFile(getBuffer().resolvedPath());
+            url.setFragment(anchor, QUrl::DecodedMode);
+            ClipboardUtils::setLinkToClipboard(url.toString(QUrl::FullyEncoded));
+          });
+  p_menu->insertAction(first, action);
+  p_menu->insertSeparator(first);
+}
+
 void RichTextViewWindow::handleLinkActivated(const QString &p_href, bool p_fromContextMenu) {
   const quint64 epoch = m_operationEpoch;
   const FileOpenSettings openSettings = getLinkOpenSettings(p_fromContextMenu);
@@ -1674,6 +1756,10 @@ void RichTextViewWindow::handleLinkActivated(const QString &p_href, bool p_fromC
   }
 
   if (resolved.action == RichTextViewWindowController::LinkAction::OpenInternalFile) {
+    if (!resolved.fragment.isEmpty() && resolved.targetPath == getBuffer().resolvedPath()) {
+      navigateToAnchor(resolved.fragment);
+      return;
+    }
     m_controller->openInternalFile(resolved.targetPath, resolved.fragment, openSettings);
     return;
   }
@@ -1743,6 +1829,10 @@ void RichTextViewWindow::setupOutlineProvider() {
   m_outlineProvider = QSharedPointer<OutlineProvider>::create();
   m_outlineProvider->setOutline(QSharedPointer<Outline>::create());
   m_outlineProvider->setAutoSectionNumberAllowed(false);
+  m_sectionNumberTimer = new QTimer(this);
+  m_sectionNumberTimer->setSingleShot(true);
+  m_sectionNumberTimer->setInterval(500);
+  connect(m_sectionNumberTimer, &QTimer::timeout, this, [this]() { applySectionNumbers(); });
   connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this,
           [this](int p_idx) { navigateToOutlineHeading(p_idx, true); });
   connect(m_outlineProvider.data(), &OutlineProvider::moveRequested, this,
@@ -1763,6 +1853,83 @@ void RichTextViewWindow::setupOutlineProvider() {
   m_outlineTimer->setSingleShot(true);
   m_outlineTimer->setInterval(250);
   connect(m_outlineTimer, &QTimer::timeout, this, &RichTextViewWindow::updateOutline);
+}
+
+void RichTextViewWindow::scheduleSectionNumbers() {
+  if (!m_sectionNumberPattern.isEmpty() && !m_sectionNumbersUndone && canFormatText()) {
+    m_sectionNumberTimer->start();
+  } else {
+    m_sectionNumberTimer->stop();
+  }
+}
+
+void RichTextViewWindow::onBufferContentSynced(const QString &p_bufferId) {
+  if (!m_sourceAvailable || p_bufferId != getBuffer().id()) {
+    return;
+  }
+  auto *buffers = getServices().get<BufferService>();
+  if (!buffers->isActiveWriter(p_bufferId, reinterpret_cast<quintptr>(this))) {
+    return;
+  }
+  // In-memory sync installs a writer snapshot without emitting bufferAutoSaved. Don't
+  // acknowledge queued saves, reloads or a different writer's revision as our base.
+  const auto publication = buffers->snapshotPublication(p_bufferId);
+  if (publication.live && !publication.busy && publication.editorRevision != 0 &&
+      publication.editorRevision == buffers->currentRevision(p_bufferId)) {
+    m_lastKnownRevision = publication.coreRevision;
+  }
+}
+
+void RichTextViewWindow::applySectionNumbers(bool p_joinPrevious) {
+  m_sectionNumberTimer->stop();
+  const auto &config = getServices().get<ConfigMgr2>()->getEditorConfig();
+  if (!config.getRichTextEditorConfig().getAutoSectionNumberEnabled() || m_applyingSectionNumbers ||
+      !m_propagateEditorToBuffer || !canFormatText() ||
+      !m_editor->document()->isUndoRedoEnabled()) {
+    return;
+  }
+  auto *edit = m_editor->getTextEdit();
+  auto *doc = edit->document();
+  if (!p_joinPrevious) {
+    auto *buffers = getServices().get<BufferService>();
+    const auto &buffer = getBuffer();
+    if (m_sectionNumbersUndone || m_applyingOutlineSourceEdit || m_pendingOutlineSourceEdit ||
+        !isEnabled() || !edit->isEnabled() || isNoteConversionFrozen() || !buffers ||
+        !buffers->isActiveWriter(buffer.id(), reinterpret_cast<quintptr>(this)) ||
+        buffers->isContentReplacementActive(buffer.id()) ||
+        (m_lastKnownRevision != buffer.getRevision() && !outlineSourceWriterCurrent())) {
+      return;
+    }
+    const auto *layout = edit->textCursor().block().layout();
+    if ((layout && !layout->preeditAreaText().isEmpty()) || QApplication::activePopupWidget() ||
+        QApplication::activeModalWidget() ||
+        !edit->getSelections().getAdditionalSelections().isEmpty()) {
+      m_sectionNumberTimer->start();
+      return;
+    }
+  }
+
+  QScopedValueRollback<bool> applying(m_applyingSectionNumbers, true);
+  const int scroll = edit->verticalScrollBar()->value();
+  const auto &overridden = edit->getSelections().getOverriddenSelection();
+  QTextCursor selection(doc);
+  if (overridden.isValid()) {
+    selection.setPosition(overridden.start());
+    selection.setPosition(overridden.end(), QTextCursor::KeepAnchor);
+  }
+  const auto &headings = m_outlinePublishedGeneration == m_outlineContentGeneration
+                             ? m_outlineHeadings
+                             : RichTextViewWindowController::extractOutlineHeadings(doc);
+  if (RichTextViewWindowController::numberHeadings(doc, headings, config, p_joinPrevious)) {
+    if (selection.hasSelection()) {
+      edit->setOverriddenSelection(selection.selectionStart(), selection.selectionEnd());
+    }
+    edit->verticalScrollBar()->setValue(scroll);
+    if (!p_joinPrevious) {
+      m_outlineTimer->stop();
+      updateOutline();
+    }
+  }
 }
 
 void RichTextViewWindow::clearOutlineAnchors() {
@@ -1818,7 +1985,9 @@ void RichTextViewWindow::updateOutline() {
                                                                            &m_nextOutlineAnchorId);
   auto outline = QSharedPointer<Outline>::create();
   outline->m_maxLevel = 6;
-  outline->m_hasSectionNumber = false;
+  outline->m_hasSectionNumber = RichTextViewWindowController::headingsHaveSectionNumbers(
+      m_outlineHeadings,
+      getServices().get<ConfigMgr2>()->getEditorConfig().getDetectHeading1ForSectionNumber());
   const auto &buffer = getBuffer();
   outline->m_reorderSupported = !m_editor->isReadOnly() && buffer.isValid() && !buffer.isReadOnly();
   outline->m_headings.reserve(m_outlineHeadings.size());
@@ -2215,7 +2384,6 @@ RichTextViewWindow::applyOutlineSourceEdit(const OutlineSourceEdit &p_edit, bool
       receipt->m_trackedHeadingStarts[i].setPosition(pos);
       receipt->m_trackedHeadingStarts[i].setKeepPositionOnInsert(true);
     }
-    receipt->m_afterUndoSteps = document->availableUndoSteps();
     QTextCursor restored(document);
     restored.setPosition(result.cursorAnchor);
     restored.setPosition(result.cursorPosition, QTextCursor::KeepAnchor);
@@ -2223,6 +2391,8 @@ RichTextViewWindow::applyOutlineSourceEdit(const OutlineSourceEdit &p_edit, bool
     if (result.selectionStart >= 0 && result.selectionEnd > result.selectionStart) {
       textEdit->setOverriddenSelection(result.selectionStart, result.selectionEnd);
     }
+    applySectionNumbers(true);
+    receipt->m_afterUndoSteps = document->availableUndoSteps();
     textEdit->verticalScrollBar()->setValue(scroll);
   }
   // m_applyingOutlineSourceEdit is now false so updateOutline() settles the receipt cleanly.
@@ -2279,6 +2449,8 @@ bool RichTextViewWindow::replayOutlineSourceEdit(
     getServices().get<BufferService>()->registerActiveWriter(
         p_bufferId, reinterpret_cast<quintptr>(this), [this]() { return getLatestContent(); });
     p_receipt->m_pending = true;
+    m_sectionNumberTimer->stop();
+    m_sectionNumbersUndone = true;
     p_receipt->m_stale = false;
     p_receipt->m_awaitingBefore = p_undo;
     m_pendingOutlineSourceEdit = p_receipt;
@@ -2414,6 +2586,20 @@ void RichTextViewWindow::updateEditorFromConfig() {
   const auto snapshot = m_controller->currentEditorConfig();
   m_editor->zoom(snapshot.zoomDelta);
 
+  const auto &config = getServices().get<ConfigMgr2>()->getEditorConfig();
+  const auto pattern = config.getRichTextEditorConfig().getAutoSectionNumberEnabled()
+                           ? config.getSectionNumberPattern()
+                           : QString();
+  if (pattern != m_sectionNumberPattern ||
+      m_detectHeading1 != config.getDetectHeading1ForSectionNumber()) {
+    m_sectionNumberPattern = pattern;
+    m_detectHeading1 = config.getDetectHeading1ForSectionNumber();
+    m_sectionNumbersUndone = false;
+    if (m_sectionNumberTimer) {
+      scheduleSectionNumbers();
+    }
+  }
+
   vte::Key leaderKey(snapshot.shortcutLeaderKey);
   m_editor->setLeaderKeyToSkip(leaderKey.m_key, leaderKey.m_modifiers);
 }
@@ -2517,6 +2703,10 @@ bool RichTextViewWindow::navigateToAnchor(const QString &p_anchor) {
     m_outlineTimer->stop();
     updateOutline();
   }
+  const int slugIndex = headingAnchors(m_outlineHeadings).indexOf(p_anchor);
+  if (slugIndex >= 0) {
+    return navigateToOutlineHeading(slugIndex, true);
+  }
   for (int i = 0; i < m_outlineHeadings.size(); ++i) {
     if (m_outlineHeadings.at(i).name.compare(p_anchor, Qt::CaseInsensitive) == 0) {
       return navigateToOutlineHeading(i, true);
@@ -2525,9 +2715,19 @@ bool RichTextViewWindow::navigateToAnchor(const QString &p_anchor) {
   return false;
 }
 
+bool RichTextViewWindow::save() {
+  if (m_sectionNumberTimer->isActive() && getBuffer().canSave()) {
+    applySectionNumbers();
+  }
+  return ViewWindow2::save();
+}
+
 bool RichTextViewWindow::aboutToClose(bool p_force) {
   if (isOutlineSourceEditBusy()) {
     return false;
+  }
+  if (m_editorDirty && m_sectionNumberTimer->isActive()) {
+    applySectionNumbers();
   }
   const QPointer<RichTextViewWindow> guard(this);
   const auto generation = getBufferGeneration();

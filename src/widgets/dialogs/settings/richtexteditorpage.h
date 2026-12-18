@@ -43,6 +43,8 @@ private:
   QCheckBox *m_codeBlockLanguageSelectorCheckBox = nullptr;
 
   QCheckBox *m_codeBlockLineWrapCheckBox = nullptr;
+
+  QCheckBox *m_autoSectionNumberCheckBox = nullptr;
 };
 } // namespace vnotex
 

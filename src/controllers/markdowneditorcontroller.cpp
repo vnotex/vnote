@@ -37,30 +37,11 @@ QVector<QString>
 MarkdownEditorController::generateSectionNumbers(const QVector<vte::md::HeadingInfo> &p_headings,
                                                  const QString &p_pattern,
                                                  bool p_detectHeading1ForSectionNumber) {
-  QVector<QString> result(p_headings.size());
   const auto levelFor = [](const vte::md::HeadingInfo &p_heading) {
     return p_heading.m_isEmpty || p_heading.m_isSetext ? 0 : p_heading.m_level;
   };
-  const auto analysis =
-      SectionNumberUtils::analyzeStructure(p_headings, levelFor, p_detectHeading1ForSectionNumber);
-  if (analysis.m_skip) {
-    return result;
-  }
-  const auto pattern = SectionNumberUtils::normalizePattern(p_pattern);
-  int maximumLevel = analysis.m_baseLevel;
-  for (int i = analysis.m_firstNumberedHeading; i < p_headings.size(); ++i) {
-    maximumLevel = qMax(maximumLevel, levelFor(p_headings[i]));
-  }
-  QVector<int> numbers(maximumLevel + 1, 0);
-  for (int i = analysis.m_firstNumberedHeading; i < p_headings.size(); ++i) {
-    const int level = levelFor(p_headings[i]);
-    if (level <= 0) {
-      continue;
-    }
-    SectionNumberUtils::increaseSectionNumber(numbers, level, analysis.m_baseLevel);
-    result[i] = SectionNumberUtils::joinSectionNumber(numbers, pattern);
-  }
-  return result;
+  return SectionNumberUtils::generate(p_headings, levelFor, p_pattern,
+                                      p_detectHeading1ForSectionNumber);
 }
 
 namespace {

@@ -80,11 +80,40 @@ public:
     return result;
   }
 
+  // A zero level excludes a heading without consuming a number (e.g. an empty title).
+  template <class T, class LevelFor>
+  static QVector<QString> generate(const QVector<T> &p_headings, LevelFor p_levelFor,
+                                   const QString &p_pattern, bool p_detectHeading1) {
+    QVector<QString> result(p_headings.size());
+    const auto analysis = analyzeStructure(p_headings, p_levelFor, p_detectHeading1);
+    if (analysis.m_skip) {
+      return result;
+    }
+    const auto pattern = normalizePattern(p_pattern);
+    int maximumLevel = analysis.m_baseLevel;
+    for (int i = analysis.m_firstNumberedHeading; i < p_headings.size(); ++i) {
+      maximumLevel = qMax(maximumLevel, p_levelFor(p_headings[i]));
+    }
+    QVector<int> numbers(maximumLevel + 1, 0);
+    for (int i = analysis.m_firstNumberedHeading; i < p_headings.size(); ++i) {
+      const int level = p_levelFor(p_headings[i]);
+      if (level > 0) {
+        increaseSectionNumber(numbers, level, analysis.m_baseLevel);
+        result[i] = joinSectionNumber(numbers, pattern);
+      }
+    }
+    return result;
+  }
+
   static bool hasSectionNumberPrefix(const QString &p_text) {
+    return sectionNumberPrefixLength(p_text) > 0;
+  }
+
+  static int sectionNumberPrefixLength(QStringView p_text) {
     static const QRegularExpression prefix(
         QStringLiteral("^\\s*[0-9]+(?:\\.[0-9]+)*[.)]?(?:\\s+|$)"),
         QRegularExpression::UseUnicodePropertiesOption);
-    return prefix.match(p_text).hasMatch();
+    return int(prefix.matchView(p_text).capturedLength());
   }
 
   static const QStringList &getSupportedPatterns() {

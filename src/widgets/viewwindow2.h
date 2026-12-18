@@ -321,7 +321,7 @@ public:
   // Trigger a manual save of the buffer content to disk.
   // Syncs editor content to vxcore buffer, then saves to disk.
   // Returns true on success.
-  bool save();
+  virtual bool save();
 
   // Reload buffer content from disk, prompting Save/Discard/Cancel on unsaved
   // changes. Preserves current mode (does not switch Read<->Edit). Returns true

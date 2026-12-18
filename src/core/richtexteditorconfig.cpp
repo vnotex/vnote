@@ -48,6 +48,8 @@ void RichTextEditorConfig::fromJson(const QJsonObject &p_jobj) {
     const auto val = p_jobj.value(QStringLiteral("highlightCursorLine"));
     m_highlightCursorLine = val.isBool() ? val.toBool() : false;
   }
+
+  m_autoSectionNumberEnabled = p_jobj.value(QStringLiteral("autoSectionNumber")).toBool();
 }
 
 QJsonObject RichTextEditorConfig::toJson() const {
@@ -61,6 +63,7 @@ QJsonObject RichTextEditorConfig::toJson() const {
   obj[QStringLiteral("maxImageWidth")] = m_maxImageWidth;
   obj[QStringLiteral("codeBlockLanguageSelectorEnabled")] = m_codeBlockLanguageSelectorEnabled;
   obj[QStringLiteral("highlightCursorLine")] = m_highlightCursorLine;
+  obj[QStringLiteral("autoSectionNumber")] = m_autoSectionNumberEnabled;
   return obj;
 }
 
@@ -188,4 +191,12 @@ bool RichTextEditorConfig::getHighlightCursorLine() const { return m_highlightCu
 
 void RichTextEditorConfig::setHighlightCursorLine(bool p_enabled) {
   updateConfig(m_highlightCursorLine, p_enabled, this);
+}
+
+bool RichTextEditorConfig::getAutoSectionNumberEnabled() const {
+  return m_autoSectionNumberEnabled;
+}
+
+void RichTextEditorConfig::setAutoSectionNumberEnabled(bool p_enabled) {
+  updateConfig(m_autoSectionNumberEnabled, p_enabled, this);
 }

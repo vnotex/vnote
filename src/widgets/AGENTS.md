@@ -1997,6 +1997,12 @@ leaves the permission OFF so the user can re-toggle to retry. Read mode uses the
 document, commits its encoded content and updates the viewer text in place, preserving undo
 history and the top line rather than resetting the page.
 
+Rich Text Editor → **Auto Section Number** writes editable numbers into nonempty headings.
+It follows the shared pattern and leading-title preference, replacing existing numbers in one
+undo step. Turning it off leaves the saved text alone. It is off by default, including for
+existing profiles without this preference. **Copy Link** on a heading copies a file URL with
+a heading anchor; right-clicking a hyperlink in the heading still copies that hyperlink.
+
 Markdown read-mode numbering lives in `src/data/extra/web/js/sectionnumber.js`, not the parser.
 `MarkdownViewerAdapter::sectionNumberOptions` retains per-view enablement and the shared
 `EditorConfig::sectionNumberPattern` across page resets. Edit previews disable decoration;

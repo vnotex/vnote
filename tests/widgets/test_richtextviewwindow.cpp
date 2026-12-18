@@ -73,6 +73,8 @@ private slots:
   void testToolBarColors();
   void testToolBarClearFormatting();
   void testKeystrokesAndFormattingMarkWindowModified();
+  void testAutoSectionNumber();
+  void testCopyHeadingLink();
   void testRichTextConfigAppliesOnLoadRefreshAndThemeChange();
   void testOutlineSourceSnapshotEditAndPairedUndoRedo();
   void testOutlineProviderNavigationDebounceAndReset();
@@ -790,6 +792,156 @@ void TestRichTextViewWindow::testRichTextConfigAppliesOnLoadRefreshAndThemeChang
   win.handleEditorConfigChange();
   QVERIFY(editor->document()->isUndoAvailable());
   QCOMPARE(editor->getTextEdit()->wordWrapMode(), QTextOption::WrapAnywhere);
+}
+
+void TestRichTextViewWindow::testAutoSectionNumber() {
+  TestEnv env;
+  QVERIFY(env.init());
+  const QString path = QStringLiteral("sections.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  auto buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.setContentRaw(QByteArray("<h1>Book</h1><h2>42) <i>Alpha</i></h2><p>Body</p>"
+                                       "<h4>Child</h4><h2>2024<br>Results</h2>")));
+  QVERIFY(buf.save());
+  auto &config = env.configMgr->getEditorConfig();
+  config.setSectionNumberPattern(QStringLiteral("1.1)"));
+  config.setDetectHeading1ForSectionNumber(true);
+  auto &rich = config.getRichTextEditorConfig();
+  rich.setAutoSectionNumberEnabled(true);
+  RichTextViewWindow win(env.services, buf);
+  env.bufferSvc->registerActiveWriter(buf.id(), reinterpret_cast<quintptr>(&win),
+                                      [&win]() { return win.getLatestContent(); });
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor);
+  auto *edit = editor->getTextEdit();
+  auto *doc = editor->document();
+  const auto original = win.getLatestContent();
+  edit->setTextCursor(doc->find(QStringLiteral("Alpha")));
+  QTRY_COMPARE(doc->findBlockByNumber(1).text(), QStringLiteral("1) Alpha"));
+  QCOMPARE(doc->firstBlock().text(), QStringLiteral("Book"));
+  QCOMPARE(doc->findBlockByNumber(2).text(), QStringLiteral("Body"));
+  QCOMPARE(doc->findBlockByNumber(3).text(), QStringLiteral("1.1.1) Child"));
+  QCOMPARE(doc->lastBlock().text(), QStringLiteral("2) 2024\u2028Results"));
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("Alpha"));
+  QVERIFY(doc->find(QStringLiteral("Alpha")).charFormat().fontItalic());
+  QVERIFY(win.isModified());
+  QVERIFY(win.getOutlineProvider()->getOutline()->m_hasSectionNumber);
+  const auto numbered = win.getLatestContent();
+  edit->undo();
+  QCOMPARE(win.getLatestContent(), original);
+  QTest::qWait(650);
+  QCOMPARE(win.getLatestContent(), original);
+  QVERIFY(doc->isRedoAvailable());
+  edit->redo();
+  QCOMPARE(win.getLatestContent(), numbered);
+
+  config.setDetectHeading1ForSectionNumber(false);
+  config.setSectionNumberPattern(QStringLiteral("1.1"));
+  win.handleEditorConfigChange();
+  QTRY_COMPARE(doc->firstBlock().text(), QStringLiteral("1 Book"));
+  QCOMPARE(doc->findBlockByNumber(1).text(), QStringLiteral("1.1 Alpha"));
+  // AutoSavePolicy::None advances the buffer revision without a focus change or disk save.
+  QVERIFY(env.bufferSvc->syncNow(buf.id()));
+  edit->setTextCursor(doc->find(QStringLiteral("1.1 Alpha")));
+  edit->insertPlainText(QStringLiteral("Renamed"));
+  QTRY_COMPARE(doc->findBlockByNumber(1).text(), QStringLiteral("1.1 Renamed"));
+  QVERIFY(env.bufferSvc->syncNow(buf.id()));
+  edit->setTextCursor(doc->find(QStringLiteral("Body")));
+  editor->setHeadingLevel(2);
+  // Save before the debounce expires. A fresh view must already see the new numbers.
+  ViewWindow2 *base = &win;
+  QVERIFY(base->save());
+  QVERIFY(!win.isModified());
+  RichTextViewWindow reopened(env.services, buf);
+  auto *reloaded = reopened.findChild<RichTextEditor *>();
+  QVERIFY(reloaded);
+  QCOMPARE(reloaded->document()->findBlockByNumber(2).text(), QStringLiteral("1.2 Body"));
+  QCOMPARE(reloaded->document()->lastBlock().text(), QStringLiteral("1.3 2024\u2028Results"));
+  QTest::qWait(650);
+  QVERIFY(!win.isModified());
+  QVERIFY(!reloaded->document()->isUndoAvailable());
+
+  // Outline commands and their resulting renumbering share one history receipt.
+  const auto snapshot = win.outlineSourceSnapshot();
+  QVERIFY(snapshot.m_revision >= 0);
+  OutlineSourceEdit rename;
+  rename.m_kind = OutlineSourceEdit::Kind::Rename;
+  rename.m_placement.m_sourceHeadingIndex = 2;
+  rename.m_expectedRevision = snapshot.m_revision;
+  rename.m_expectedFingerprint = snapshot.m_outline->navigationFingerprint();
+  rename.m_topic = QStringLiteral("Revised");
+  const auto receipt = win.applyOutlineSourceEdit(rename, false);
+  QVERIFY(receipt && !receipt->m_pending && !receipt->m_stale);
+  QCOMPARE(doc->findBlockByNumber(2).text(), QStringLiteral("1.2 Revised"));
+  QVERIFY(receipt->m_undo());
+  QCOMPARE(doc->findBlockByNumber(2).text(), QStringLiteral("1.2 Body"));
+  QVERIFY(receipt->m_redo());
+  QCOMPARE(doc->findBlockByNumber(2).text(), QStringLiteral("1.2 Revised"));
+
+  rich.setAutoSectionNumberEnabled(false);
+  win.handleEditorConfigChange();
+  edit->setTextCursor(doc->find(QStringLiteral("1.2 Revised")));
+  edit->insertPlainText(QStringLiteral("Manual"));
+  QTest::qWait(650);
+  QCOMPARE(doc->findBlockByNumber(2).text(), QStringLiteral("Manual"));
+  QCOMPARE(doc->firstBlock().text(), QStringLiteral("1 Book"));
+}
+
+void TestRichTextViewWindow::testCopyHeadingLink() {
+  TestEnv env;
+  QVERIFY(env.init());
+  const QString path = QStringLiteral("my headings.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  auto buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.setContentRaw(QByteArray("<p>Body</p><h2>1. Same title</h2>"
+                                       "<h2>2. Same title</h2><h2><a href='https://example.com'>"
+                                       "Link</a></h2>")));
+  QVERIFY(buf.save());
+  RichTextViewWindow win(env.services, buf);
+  win.resize(900, 500);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor);
+  auto *edit = editor->getTextEdit();
+  auto *doc = edit->document();
+  edit->setTextCursor(QTextCursor(doc));
+  QScopedPointer<QMenu> menu;
+  auto menuAt = [&](int p_block) -> QAction * {
+    QTextCursor target(doc->findBlockByNumber(p_block));
+    target.movePosition(QTextCursor::NextCharacter);
+    QContextMenuEvent event(QContextMenuEvent::Mouse, edit->cursorRect(target).center());
+    bool handled = false;
+    emit edit->contextMenuEventRequested(&event, &handled, &menu);
+    return menu->findChild<QAction *>(QStringLiteral("richTextCopyHeadingLink"));
+  };
+  QVERIFY(!menuAt(0));
+  QVERIFY(!menuAt(3));
+  QVERIFY(menu->findChild<QAction *>(QStringLiteral("CopyLink")));
+  auto *copy = menuAt(2);
+  QVERIFY(copy);
+  copy->trigger();
+  const QUrl url(QApplication::clipboard()->text());
+  QCOMPARE(url.toLocalFile(), buf.resolvedPath());
+  QCOMPARE(url.fragment(), QStringLiteral("same-title-1"));
+  QCOMPARE(edit->textCursor().blockNumber(), 0);
+  emit editor->linkActivated(url.toString());
+  QCOMPARE(edit->textCursor().blockNumber(), 2);
+
+  editor->setReadOnly(true);
+  edit->setTextCursor(QTextCursor(doc->findBlockByNumber(1)));
+  QContextMenuEvent keyboard(QContextMenuEvent::Keyboard, QPoint());
+  bool handled = false;
+  emit edit->contextMenuEventRequested(&keyboard, &handled, &menu);
+  copy = menu->findChild<QAction *>(QStringLiteral("richTextCopyHeadingLink"));
+  QVERIFY(copy);
+  copy->trigger();
+  QCOMPARE(QUrl(QApplication::clipboard()->text()).fragment(), QStringLiteral("same-title"));
+  FileOpenSettings settings;
+  settings.m_anchor = url.fragment();
+  win.applyFileOpenSettings(settings);
+  QCOMPARE(edit->textCursor().blockNumber(), 2);
+  QVERIFY(!win.isModified());
 }
 
 void TestRichTextViewWindow::testOutlineProviderNavigationDebounceAndReset() {
