@@ -147,8 +147,6 @@ private:
   void updateCurrentOutlineHeading();
   bool navigateToOutlineHeading(int p_index, bool p_focus);
   bool navigateToAnchor(const QString &p_anchor);
-  void finalizeBufferNoteLinks();
-  bool isLastWindowForBuffer() const;
   bool outlineSourceWriterCurrent() const;
   void invalidateOutlineSourceHistory();
   void reconcileOutlineSourceEdit();

@@ -465,6 +465,11 @@ protected:
   virtual void prepareBufferReplacement() {}
   virtual void releaseBufferResources() {}
   virtual void bindBufferResources() {}
+
+  // Call only after accepting close or replacement, while the outgoing buffer is bound.
+  void finalizeBufferNoteLinks();
+  bool isLastWindowForBuffer() const;
+
   quint64 getBufferGeneration() const { return m_bufferGeneration; }
   static QJsonObject encodePosition(const ViewPositionState &p_state);
   static ViewPositionState decodePosition(const QJsonObject &p_state);

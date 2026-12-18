@@ -38,7 +38,6 @@
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
 
-#include <QJsonArray>
 #include <QJsonObject>
 #include <controllers/locationinputsearchcontroller.h>
 #include <controllers/richtextviewwindowcontroller.h>
@@ -48,8 +47,6 @@
 #include <core/richtexteditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
-#include <core/services/notelinkservice.h>
-#include <core/services/workspacecoreservice.h>
 #include <core/widgetconfig.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/externallinkconfirmation.h>
@@ -2778,36 +2775,6 @@ bool RichTextViewWindow::aboutToClose(bool p_force) {
 void RichTextViewWindow::releaseBufferResources() {
   finalizeBufferNoteLinks();
   ViewWindow2::releaseBufferResources();
-}
-
-void RichTextViewWindow::finalizeBufferNoteLinks() {
-  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
-    return;
-  }
-  if (auto *links = getServices().get<NoteLinkService>()) {
-    links->syncBufferLinks(getBuffer());
-  }
-}
-
-bool RichTextViewWindow::isLastWindowForBuffer() const {
-  auto *wsSvc = getServices().get<WorkspaceCoreService>();
-  if (!wsSvc || !getBuffer().isValid()) {
-    return true;
-  }
-  const auto bufferId = getBuffer().id();
-  if (bufferId.isEmpty()) {
-    return true;
-  }
-  int count = 0;
-  for (const auto &workspaceValue : wsSvc->listWorkspaces()) {
-    const auto bufferIds = workspaceValue.toObject().value(QStringLiteral("bufferIds")).toArray();
-    for (const auto &bufferIdValue : bufferIds) {
-      if (bufferIdValue.toString() == bufferId && ++count > 1) {
-        return false;
-      }
-    }
-  }
-  return true;
 }
 
 void RichTextViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {

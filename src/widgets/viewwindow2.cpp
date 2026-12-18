@@ -7,6 +7,7 @@
 #include <QDragEnterEvent>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
@@ -40,6 +41,8 @@
 #include <core/services/bufferservice.h>
 #include <core/services/commentservice.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notelinkservice.h>
+#include <core/services/workspacecoreservice.h>
 #include <core/widgetconfig.h>
 
 #include <gui/services/themeservice.h>
@@ -736,6 +739,34 @@ void ViewWindow2::setNoteConversionFrozen(bool p_frozen) {
     }
   }
   emit statusChanged();
+}
+
+bool ViewWindow2::isLastWindowForBuffer() const {
+  auto *workspaces = m_services.get<WorkspaceCoreService>();
+  if (!workspaces || !m_buffer.isValid() || m_buffer.id().isEmpty()) {
+    return true;
+  }
+  const QJsonValue bufferId(m_buffer.id());
+  int count = 0;
+  for (const auto &workspace : workspaces->listWorkspaces()) {
+    const auto ids = workspace.toObject().value(QStringLiteral("bufferIds")).toArray();
+    for (const auto &id : ids) {
+      if (id == bufferId && ++count > 1) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+void ViewWindow2::finalizeBufferNoteLinks() {
+  if (isOutlineMindMapPreview() || m_buffer.isEncrypted()) {
+    return;
+  }
+  auto *links = m_services.get<NoteLinkService>();
+  if (links && isLastWindowForBuffer()) {
+    links->syncBufferLinks(m_buffer);
+  }
 }
 
 bool ViewWindow2::aboutToClose(bool p_force) {

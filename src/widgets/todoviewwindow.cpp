@@ -29,7 +29,6 @@
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
-#include <core/services/notelinkservice.h>
 #include <gui/utils/externallinkconfirmation.h>
 #include <utils/urlutils.h>
 #include <vtextedit/textutils.h>
@@ -913,16 +912,6 @@ bool TodoViewWindow::applyPendingAnchor() {
     return true;
   }
   return false;
-}
-
-void TodoViewWindow::finalizeBufferNoteLinks() {
-  if (getBuffer().isEncrypted() ||
-      !MarkdownImageTracker::isLastWindow(getServices(), getBuffer().id())) {
-    return;
-  }
-  if (auto *links = getServices().get<NoteLinkService>()) {
-    links->syncBufferLinks(getBuffer());
-  }
 }
 
 ViewWindow2::BufferCleanup TodoViewWindow::prepareBufferCleanup(bool p_force, bool p_discard) {

@@ -3,7 +3,6 @@
 
 #include <QAction>
 #include <QFileInfo>
-#include <QJsonArray>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSharedPointer>
@@ -15,9 +14,7 @@
 #include <utility>
 
 #include <core/servicelocator.h>
-#include <core/services/notelinkservice.h>
 #include <core/services/snippetcoreservice.h>
-#include <core/services/workspacecoreservice.h>
 #include <core/texteditorconfig.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/widgetutils.h>
@@ -40,31 +37,6 @@ class TextEditorConfig;
 class TextViewWindowHelper {
 public:
   TextViewWindowHelper() = delete;
-
-  static bool isLastWindowForBuffer(ServiceLocator &p_services, const Buffer2 &p_buffer) {
-    auto *workspaces = p_services.get<WorkspaceCoreService>();
-    if (!workspaces || !p_buffer.isValid() || p_buffer.id().isEmpty()) {
-      return true;
-    }
-    int count = 0;
-    for (const auto &workspace : workspaces->listWorkspaces()) {
-      const auto ids = workspace.toObject().value(QStringLiteral("bufferIds")).toArray();
-      for (const auto &id : ids) {
-        if (id.toString() == p_buffer.id() && ++count > 1) {
-          return false;
-        }
-      }
-    }
-    return true;
-  }
-
-  // Only after an accepted close or replacement, while the outgoing buffer is still bound.
-  static void finalizeBufferNoteLinks(ServiceLocator &p_services, const Buffer2 &p_buffer) {
-    auto *links = p_services.get<NoteLinkService>();
-    if (links && !p_buffer.isEncrypted() && isLastWindowForBuffer(p_services, p_buffer)) {
-      links->syncBufferLinks(p_buffer);
-    }
-  }
 
   static std::pair<QAction *, QAction *>
   addUndoRedoActions(QToolBar *p_toolBar, ServiceLocator &p_services, ViewWindow2 *p_window) {

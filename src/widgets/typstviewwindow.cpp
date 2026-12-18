@@ -48,8 +48,6 @@
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
-#include <core/services/notelinkservice.h>
-#include <core/services/workspacecoreservice.h>
 #include <core/sessionconfig.h>
 #include <core/texteditorconfig.h>
 #include <core/widgetconfig.h>
@@ -1982,36 +1980,6 @@ void TypstViewWindow::finalizeBufferImages() {
   if (m_sourceAvailable && m_typstEditor && m_controller) {
     m_controller->clearObsoleteImages();
   }
-}
-
-void TypstViewWindow::finalizeBufferNoteLinks() {
-  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
-    return;
-  }
-  if (auto *links = getServices().get<NoteLinkService>()) {
-    links->syncBufferLinks(getBuffer());
-  }
-}
-
-bool TypstViewWindow::isLastWindowForBuffer() const {
-  auto *wsSvc = getServices().get<WorkspaceCoreService>();
-  if (!wsSvc || !getBuffer().isValid()) {
-    return true;
-  }
-  const auto bufferId = getBuffer().id();
-  if (bufferId.isEmpty()) {
-    return true;
-  }
-  int count = 0;
-  for (const auto &workspaceValue : wsSvc->listWorkspaces()) {
-    const auto bufferIds = workspaceValue.toObject().value(QStringLiteral("bufferIds")).toArray();
-    for (const auto &bufferIdValue : bufferIds) {
-      if (bufferIdValue.toString() == bufferId && ++count > 1) {
-        return false;
-      }
-    }
-  }
-  return true;
 }
 
 std::optional<QStringList> TypstViewWindow::getAttachmentScanExcludedPaths() const {

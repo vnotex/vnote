@@ -864,8 +864,10 @@ Ordinary saves and autosaves are completely decoupled from note-link metadata:
 `BufferService::supportsPreparedSnapshots()` is disabled and `BufferManager::SaveBuffer()`
 writes note bodies directly without scanning notebooks or mutating `vx.json`. Bidirectional
 links are synchronized best-effort via `NoteLinkService::syncBufferLinks()` on accepted
-last-view close/replacement (`TextViewWindowHelper::finalizeBufferNoteLinks()` for
-Markdown and AsciiDoc) and before opening Graph View (`ViewAreaController::openGraphViewPreview()`).
+last-view close/replacement (`ViewWindow2::finalizeBufferNoteLinks()`) and before opening
+Graph View (`ViewAreaController::openGraphViewPreview()`). Markdown, AsciiDoc, Rich Text,
+Typst, TODO and Mind Map call the shared finalizer while the outgoing buffer is still bound.
+Generated outline Mind Map previews never synchronize links.
 AsciiDoc uses VTextEdit's native inline spans, not rendered HTML. Preserve resolved destinations
 for identity and authored ranges for navigation, without enabling Markdown source repair.
 Synchronization acquires

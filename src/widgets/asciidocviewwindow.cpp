@@ -167,7 +167,7 @@ void AsciiDocViewWindow::releaseBufferResources() {
   const bool syncLinks = m_sourceAvailable;
   clearBufferResources();
   if (syncLinks) {
-    TextViewWindowHelper::finalizeBufferNoteLinks(getServices(), getBuffer());
+    finalizeBufferNoteLinks();
   }
 }
 

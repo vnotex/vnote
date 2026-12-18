@@ -99,7 +99,6 @@ private:
   bool applyPendingAnchor();
   bool applyPersistentPosition(const QJsonObject &p_position);
   void scheduleTaskScroll();
-  void finalizeBufferNoteLinks();
 
   MarkdownImageTracker m_images;
   BufferService *m_buffers = nullptr;

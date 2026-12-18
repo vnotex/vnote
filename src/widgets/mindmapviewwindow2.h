@@ -106,8 +106,6 @@ private:
   void updateCurrentHeading();
   void applyEditorPalette();
   void findText(const QString &p_text, FindOptions p_options, bool p_incremental);
-  void finalizeBufferNoteLinks();
-  bool isLastWindowForBuffer() const;
   void cancelPendingCameraRestore();
   void clearPendingAnchor();
   void schedulePendingAnchor();

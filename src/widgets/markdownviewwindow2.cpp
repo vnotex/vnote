@@ -72,6 +72,7 @@
 #include <core/services/bufferservice.h>
 #include <core/services/htmltemplateservice.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notelinkservice.h>
 #include <core/sessionconfig.h>
 #include <core/theme.h>
 #include <core/widgetconfig.h>
@@ -656,7 +657,7 @@ void MarkdownViewWindow2::releaseBufferResources() {
     menu->close();
   }
   finalizeBufferImages();
-  TextViewWindowHelper::finalizeBufferNoteLinks(getServices(), getBuffer());
+  finalizeBufferNoteLinks();
   if (getBuffer().isEncrypted()) {
     retireReader();
   }
@@ -1279,14 +1280,13 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
     return true;
   }
   finalizeBufferImages();
-  TextViewWindowHelper::finalizeBufferNoteLinks(getServices(), getBuffer());
+  finalizeBufferNoteLinks();
 
   return true;
 }
 
 void MarkdownViewWindow2::finalizeBufferImages() {
-  if (getBuffer().isEncrypted() ||
-      !TextViewWindowHelper::isLastWindowForBuffer(getServices(), getBuffer())) {
+  if (getBuffer().isEncrypted() || !isLastWindowForBuffer()) {
     return;
   }
   // Clear abandoned staged copies before finalizing the originals. This is an
