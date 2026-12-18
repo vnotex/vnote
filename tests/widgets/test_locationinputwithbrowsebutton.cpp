@@ -271,6 +271,8 @@ private slots:
   void testTabAutoCompleteAndFolderChildrenListing();
   void testLinkInsertDialogAutoCompletedTextUpdatesWithUrl();
   void testFileOutlineExtractorMarkdownAndMindMap();
+  void testFileOutlineExtractorAsciiDoc();
+  void testHeadingSearchUnopenedAsciiDoc();
   void testHeadingSearchBareCurrentBufferAndUnsavedWriter();
   void testHeadingSearchFileAndAttachmentEnterAndTabPaths();
   void testHeadingSearchFilenameWithHashAmbiguity();
@@ -2811,6 +2813,86 @@ void TestLocationInputWithBrowseButton::testFileOutlineExtractorMarkdownAndMindM
     QCOMPARE(items[3].anchor, QStringLiteral("o1"));
     QCOMPARE(items[3].level, 1);
   }
+}
+
+void TestLocationInputWithBrowseButton::testFileOutlineExtractorAsciiDoc() {
+  using Format = FileOutlineExtractor::Format;
+  QCOMPARE(FileOutlineExtractor::detectFormat({}, nullptr, QStringLiteral("aSCiIDoc")),
+           Format::AsciiDoc);
+  for (const auto &path :
+       {QStringLiteral("note.ADOC"), QStringLiteral("note.asciidoc"), QStringLiteral("note.Asc")}) {
+    QCOMPARE(FileOutlineExtractor::detectFormat(path), Format::AsciiDoc);
+  }
+  // An available registry that has no association wins over all suffix fallbacks.
+  FileTypeCoreService noMappings(nullptr, QStringLiteral("en_US"));
+  QCOMPARE(FileOutlineExtractor::detectFormat(QStringLiteral("note.asc"), &noMappings),
+           Format::Unsupported);
+
+  QString error;
+  const QByteArray source = QStringLiteral("= Caf\u00e9\r\n\r\n[[_doctitle]]\r\n== First\r\n\r\n"
+                                           "=== Nested\r\n\r\n----\r\n== Not a section\r\n----\r\n")
+                                .toUtf8();
+  const auto items = FileOutlineExtractor::extractFromBytes(Format::AsciiDoc, source, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(items.size(), 3);
+  QCOMPARE(items[0].title, QStringLiteral("Caf\u00e9"));
+  QCOMPARE(items[0].anchor, QStringLiteral("_doctitle"));
+  QCOMPARE(items[0].level, 1);
+  QCOMPARE(items[1].title, QStringLiteral("First"));
+  QCOMPARE(items[1].anchor, QStringLiteral("_doctitle-2"));
+  QCOMPARE(items[1].level, 2);
+  QCOMPARE(items[2].anchor, QStringLiteral("_nested"));
+  QCOMPARE(items[2].level, 3);
+
+  const auto untitled =
+      FileOutlineExtractor::extractFromBytes(Format::AsciiDoc, "== First\n\n=== Nested\n", &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(untitled.size(), 2);
+  QCOMPARE(untitled[0].anchor, QStringLiteral("_first"));
+  QCOMPARE(untitled[0].level, 1);
+  QCOMPARE(untitled[1].anchor, items[2].anchor);
+  QCOMPARE(untitled[1].level, 2);
+  QVERIFY(FileOutlineExtractor::extractFromBytes(Format::AsciiDoc, {}, &error).isEmpty());
+  QVERIFY(error.isEmpty());
+}
+
+void TestLocationInputWithBrowseButton::testHeadingSearchUnopenedAsciiDoc() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+  const QString path = fixture.tempDir.filePath(QStringLiteral("guide.adoc"));
+  QFile file(path);
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  const QByteArray source = "= Guide\n\n[[stable-id]]\n== Setup Instructions\n\n== Other\n";
+  QCOMPARE(file.write(source), source.size());
+  file.close();
+
+  QVector<LocationSearchCandidate> candidates;
+  LocationInputSearchController controller;
+  controller.setContext(&fixture.services, fixture.nb1Id);
+  connect(&controller, &LocationInputSearchController::candidatesReady,
+          [&](const QVector<LocationSearchCandidate> &p_items) { candidates = p_items; });
+  controller.requestCandidates(path + QStringLiteral("#setup"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!candidates.isEmpty() &&
+                               candidates.first().kind == LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(candidates.size(), 1);
+  QCOMPARE(candidates.first().headingTitle, QStringLiteral("Setup Instructions"));
+  QCOMPARE(candidates.first().headingAnchor, QStringLiteral("stable-id"));
+  QCOMPARE(candidates.first().headingLevel, 2);
+  const auto confirmed = controller.confirmCandidate(candidates.first());
+  QVERIFY(confirmed.accepted);
+  QCOMPARE(confirmed.updatedInputText, path + QStringLiteral("#stable-id"));
+
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  QVERIFY(file.resize(FileOutlineExtractor::kMaxFileSizeBytes + 1));
+  file.close();
+  QString error;
+  QVERIFY(
+      FileOutlineExtractor::extractFromFile(path, FileOutlineExtractor::Format::AsciiDoc, &error)
+          .isEmpty());
+  QVERIFY(!error.isEmpty());
 }
 
 void TestLocationInputWithBrowseButton::testHeadingSearchBareCurrentBufferAndUnsavedWriter() {

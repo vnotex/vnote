@@ -6,6 +6,7 @@
 #include <atomic>
 #include <memory>
 
+class QEventLoop;
 class QWidget;
 
 namespace vnotex {
@@ -40,6 +41,9 @@ public:
   bool renderHtml(const ExportInput &p_input, const ExportHtmlRequest &p_request,
                   const QString &p_outputFile) override;
 
+  bool renderPdf(const ExportInput &p_input, const ExportOption &p_option,
+                 const QString &p_outputFile) override;
+
   void stop() override;
 
 private:
@@ -50,6 +54,11 @@ private:
   // the same diagram, 2x is visibly soft, 4x is clean at print and at a 6x on-screen zoom, and 6x
   // costs another 75% in file size for a difference that only shows under magnification.
   static constexpr int c_diagramRasterDpi = 384;
+
+  bool prepareSyntaxHighlighting(const ExportOption &p_option);
+
+  bool renderAsciiDoc(const ExportInput &p_input, const ExportOption &p_option,
+                      const QString &p_outputFile, const QPageLayout *p_layout);
 
   bool prepare(const ExportHtmlRequest &p_request);
 
@@ -91,6 +100,7 @@ private:
   bool m_askedToStop = false;
   quint64 m_nativeGeneration = 0;
   std::shared_ptr<std::atomic_bool> m_nativeCancelled;
+  QPointer<QEventLoop> m_asciiDocLoop;
 
   bool m_exportOngoing = false;
 

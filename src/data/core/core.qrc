@@ -44,6 +44,7 @@
         <file>icons/notebook_default.svg</file>
         <file>icons/file_node.svg</file>
         <file>icons/file_markdown.svg</file>
+        <file>icons/file_asciidoc.svg</file>
         <file>icons/file_text.svg</file>
         <file>icons/file_todo.svg</file>
         <file>icons/file_typst.svg</file>

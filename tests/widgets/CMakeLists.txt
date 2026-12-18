@@ -1899,6 +1899,7 @@ get_target_property(_markdown_window_links vnote LINK_LIBRARIES)
 find_package(Qt6 REQUIRED COMPONENTS Pdf)
 # Dock and window regressions execute the production presentation dependencies.
 foreach(_view_window_test
+    test_asciidocviewwindow
     test_todoviewwindow
     test_viewsplit2_reload_menu
     test_view_window2_readonly_toolbar
@@ -1959,6 +1960,15 @@ if(WIN32)
   set_property(TEST test_markdownviewwindow_lazy APPEND PROPERTY
     ENVIRONMENT "PATH=${_markdown_job_path}")
 endif()
+target_compile_definitions(test_asciidocviewwindow PRIVATE
+  VNOTE_SRC_DIR="${CMAKE_SOURCE_DIR}/src"
+  VNOTE_TEST_EXTRA_RCC="${_markdown_job_resource_dir}/vnote_extra.rcc"
+)
+add_dependencies(test_asciidocviewwindow VX_EXTRA_RESOURCE)
+get_property(_reader_environment TEST test_markdownviewwindow_lazy PROPERTY ENVIRONMENT)
+set_tests_properties(test_asciidocviewwindow PROPERTIES
+  ENVIRONMENT "${_reader_environment}" TIMEOUT 300 RUN_SERIAL TRUE)
+unset(_reader_environment)
 target_compile_definitions(test_todoviewwindow PRIVATE
   VNOTE_SRC_DIR="${CMAKE_SOURCE_DIR}/src"
   VNOTE_TRANSLATIONS_DIR="${CMAKE_BINARY_DIR}/src/translations"

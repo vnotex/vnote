@@ -80,6 +80,8 @@ class DocumentRenderer extends VxWorker {
         this.codeNodesStore = new CodeNodeStoreByLang();
         this.codeNodesCollected = false;
         this.xssFilter = null;
+        this.nextResourceId = 0;
+        this.resources = new Map();
     }
 
     registerInternal() {
@@ -151,9 +153,9 @@ class DocumentRenderer extends VxWorker {
         this.codeNodesStore.clearNodes();
         this.codeNodesCollected = false;
         this.preNodes = null;
-        if (window.vxOptions.protectedView) {
+        if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
             this.vxcore.navigationLinkDestinations = new WeakMap();
-            return this.renderProtected(p_node, p_html, p_generation);
+            return this.renderRestricted(p_node, p_html, p_generation);
         }
         if (window.vxOptions.protectFromXss) {
             p_node.replaceChildren(this.sanitizeFragment(p_html));
@@ -208,7 +210,8 @@ class DocumentRenderer extends VxWorker {
 
     // Parse into inert template contents. Nothing from a note enters the live DOM
     // (including data images) until its element, attributes and bytes are accepted.
-    renderProtected(p_node, p_html, p_generation) {
+    renderRestricted(p_node, p_html, p_generation) {
+        const doc = this.vxcore.asciiDoc;
         const template = document.createElement('template');
         template.innerHTML = p_html;
         const tags = new Set(['A', 'ABBR', 'B', 'BLOCKQUOTE', 'BR', 'CAPTION', 'CODE',
@@ -221,17 +224,35 @@ class DocumentRenderer extends VxWorker {
             'colspan', 'rowspan', 'align', 'start', 'reversed', 'open', 'role',
             'aria-label', 'aria-hidden', 'data-source-line', 'data-source-line-end',
             'data-sourcepos', 'vx-data-anchor-icon']);
+        if (doc) {
+            tags.add('TFOOT');
+            tags.add('U');
+            doc.anchors = new Map();
+            doc.headingNodes = new Map();
+            doc.listings = new WeakSet();
+        }
+        const headings = doc && new Map(doc.headings.map(h => [h.id, h]));
+        const diagrams = doc && new Map(doc.diagrams.map(d => [d.line, d]));
         const origin = location.protocol + '//' + location.host;
         const pending = [];
         const blockedImage = (image) => {
             const label = document.createElement('span');
+            if (doc) {
+                label.className = 'image-placeholder';
+                label.textContent = image.alt || '\uFFFC';
+                image.replaceWith(label);
+                return;
+            }
             label.className = 'vx-protected-blocked';
             label.textContent = '[Image blocked — use Insert as Base64 to embed it]';
             image.replaceWith(label);
         };
         for (const node of Array.from(template.content.querySelectorAll('*'))) {
             if (node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || !tags.has(node.tagName)) {
-                node.remove();
+                Element.prototype.remove.call(node);
+                continue;
+            }
+            if (!template.content.contains(node)) {
                 continue;
             }
             const src = node.getAttribute('src') || '';
@@ -240,8 +261,31 @@ class DocumentRenderer extends VxWorker {
                 && node.classList.contains('task-list-item-checkbox');
             const checked = checkbox && node.hasAttribute('checked');
             for (const attr of Array.from(node.attributes)) {
-                if (!attrs.has(attr.name) || (attr.name === 'id' && /^vx-/i.test(attr.value))) {
+                if (!attrs.has(attr.name) || (!doc && attr.name === 'id' && /^vx-/i.test(attr.value))) {
                     node.removeAttribute(attr.name);
+                }
+            }
+            if (doc) {
+                this.filterDocumentNode(node, doc, headings, diagrams);
+                if (node.tagName === 'INPUT') {
+                    node.remove();
+                    continue;
+                }
+                if (node.tagName === 'IMG') {
+                    if (!src) {
+                        blockedImage(node);
+                    } else {
+                        pending.push(this.requestResource(p_generation, src).then(url => {
+                            if (!this.isCurrentWork(p_generation)) return;
+                            if (url) node.src = url;
+                            else blockedImage(node);
+                        }));
+                    }
+                    continue;
+                }
+                if (node.tagName === 'A') {
+                    this.bindDocumentLink(node, href, p_generation);
+                    continue;
                 }
             }
             if (node.tagName === 'INPUT') {
@@ -316,10 +360,160 @@ class DocumentRenderer extends VxWorker {
             if (!this.isCurrentWork(p_generation)) {
                 return;
             }
+            if (doc) {
+                document.getElementById('vx-syntax-style').textContent = doc.css;
+            }
             p_node.textContent = '';
             p_node.appendChild(template.content);
             this.documentInstalled(p_node, p_generation);
         });
+    }
+
+    // Neither a note-supplied URL nor a language class grants access to native
+    // services. The adapter checks the binding and independently authorizes bytes.
+    requestResource(generation, source, language = '') {
+        const adapter = window.vxMarkdownAdapter;
+        if (!generation || generation !== this.vxcore.documentGeneration ||
+            (language && !adapter.requestDocumentPlantUml)) return Promise.resolve('');
+        const id = String(++this.nextResourceId);
+        return new Promise(resolve => {
+            this.resources.set(id, {generation, resolve});
+            if (language) adapter.requestDocumentPlantUml(generation, id, language, source);
+            else adapter.requestDocumentImage(generation, id, source);
+        });
+    }
+
+    resourceReady(generation, id, url) {
+        const request = this.resources.get(id);
+        if (!request || request.generation !== generation || generation !== this.vxcore.documentGeneration) return;
+        this.resources.delete(id);
+        request.resolve(DocumentRenderer.passiveImage(url) ? url : '');
+    }
+
+    cancelResources() {
+        for (const request of this.resources.values()) request.resolve('');
+        this.resources.clear();
+    }
+
+    static passiveImage(url) {
+        return /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+=*$/.test(url);
+    }
+
+    bindDocumentLink(node, href, generation) {
+        if (!href || href !== href.trim() || /[\u0000-\u001f\u007f\\]/.test(href)
+            || href.startsWith('/') || (/^[a-z][a-z0-9+.-]*:/i.test(href)
+                && !/^(?:https?:\/\/|mailto:)/i.test(href))) return;
+        // Keep even HTTPS links inert in Chromium. The native navigation policy
+        // receives the original spelling, including fragments and relative paths.
+        this.vxcore.navigationLinkDestinations.set(node, href);
+        node.setAttribute('href', '#');
+        node.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.isTrusted && this.vxcore.documentGeneration === generation) {
+                window.vxMarkdownAdapter.activateLink(generation, href);
+            }
+        }, true);
+    }
+
+    filterDocumentNode(node, doc, headings, diagrams) {
+        const tag = node.tagName;
+        const line = node.getAttribute('data-source-line');
+        const end = node.getAttribute('data-source-line-end');
+        const mapped = /^\d+$/.test(line) && /^\d+$/.test(end) && +line <= +end && +end <= 2147483647;
+        if (!mapped) {
+            node.removeAttribute('data-source-line');
+            node.removeAttribute('data-source-line-end');
+        }
+        node.removeAttribute('data-sourcepos');
+        for (const name of Array.from(node.classList)) {
+            // Presentation classes cannot opt into folding, comments, tasks or other UI.
+            if (/^(?:sect[0-5]|sectionbody|sectnum|title|content|paragraph|toc)$/.test(name)
+                || /^(?:listing|literal|example|admonition|sidebar|open|quote|verse|image|stem|table)block$/.test(name)
+                || /^(?:ulist|olist|dlist|colist|checklist|icon|note|warning|caution|tip|important)$/.test(name)
+                || /^(?:attribution|conum|footnote|footnoteref|image|halign-(?:left|center|right)|valign-(?:top|middle|bottom))$/.test(name)
+                || (name === 'source-line' && mapped)
+                || (tag === 'PRE' && /^(?:vx-codeblock|vx-theme-[a-f0-9]+)$/.test(name))
+                || (tag === 'SPAN' && /^vx-syntax-[a-f0-9]+$/.test(name))
+                || (tag === 'CODE' && /^lang-[\w.+#-]+$/.test(name))
+                || (tag === 'A' && name === 'vx-header-anchor')
+                || ((tag === 'EQ' || tag === 'EQN') && /^(tex|asciimath)-to-render$/.test(name))) continue;
+            node.classList.remove(name);
+        }
+        const id = node.id;
+        if (id) {
+            const heading = headings.get(id);
+            if (heading && mapped && heading.line === +line && tag === 'H' + heading.level
+                && !doc.headingNodes.has(id)) {
+                doc.headingNodes.set(id, node);
+            } else if (heading || doc.anchors.has(id)) {
+                node.removeAttribute('id');
+                return;
+            }
+            doc.anchors.set(id, node);
+            // Avoid clobbering the shell and globals used by optional/lazy workers.
+            if (/^(?:vx|body-container$|katex$|mermaid$|flowchart$|Raphael$|WaveDrom$|Mark$|Viz$|htmlToImage$)/i.test(id)) {
+                node.id = 'vx-adoc-' + id;
+            }
+        }
+        if (mapped && tag === 'CODE' && node.parentElement?.tagName === 'PRE') {
+            const listing = diagrams.get(+line);
+            if (listing && !node.childElementCount && node.textContent === listing.body
+                && node.classList.contains('lang-' + listing.language)) {
+                // Workers that choose an engine from classList must see only the matched one.
+                node.className = 'source-line lang-' + listing.language;
+                doc.listings.add(node);
+                diagrams.delete(+line);
+                // Graph workers replace the pre/code pair. Keep the inclusive range on
+                // the native listing container so navigation still works after rendering.
+                const wrapper = node.closest('.listingblock');
+                if (wrapper) {
+                    wrapper.classList.add('source-line');
+                    wrapper.dataset.sourceLine = line;
+                    wrapper.dataset.sourceLineEnd = end;
+                }
+            }
+        }
+    }
+
+    snapshot() {
+        // Clone the already filtered tree. Never serialize the shell, helper surfaces,
+        // worker scripts, graph source metadata or browser-resolved service URLs.
+        const root = this.vxcore.contentContainer;
+        const clone = root.cloneNode(true);
+        const links = root.querySelectorAll('a');
+        clone.querySelectorAll('a').forEach((node, i) => {
+            const href = this.vxcore.navigationLinkDestinations.get(links[i]);
+            if (href && href.startsWith('#')) {
+                let id = href.slice(1);
+                try { id = decodeURIComponent(id); } catch (_) {}
+                const target = this.vxcore.asciiDoc.anchors.get(id);
+                node.setAttribute('href', target ? '#' + encodeURIComponent(target.id) : href);
+            } else if (href) node.setAttribute('href', href);
+            else node.removeAttribute('href');
+        });
+        for (const node of clone.querySelectorAll('script,style,button,input,iframe,object,embed,link,base')) node.remove();
+        for (const svg of clone.querySelectorAll('svg')) DocumentRenderer.sanitizeProtectedSvg(svg, false);
+        for (const node of clone.querySelectorAll('*')) {
+            for (const attr of Array.from(node.attributes)) {
+                if (/^(?:on|data-|srcset$|ping$)/i.test(attr.name)
+                    || (attr.name === 'src' && (node.tagName !== 'IMG' || !DocumentRenderer.passiveImage(attr.value)))
+                    || (attr.name === 'style' && /url\s*\(|@import|\\/i.test(attr.value))) {
+                    node.removeAttribute(attr.name);
+                }
+            }
+        }
+        const css = [];
+        for (const sheet of document.styleSheets) {
+            if (!sheet.ownerNode || (sheet.ownerNode.id !== 'vx-syntax-style' && !(sheet.href
+                && sheet.ownerNode.parentNode === document.head && new URL(sheet.href).pathname.startsWith('/app/')))) continue;
+            if (sheet.href?.endsWith('/katex.min.css') && !root.querySelector('.katex')) continue;
+            for (const rule of sheet.cssRules) {
+                const text = rule.cssText;
+                if (!/<\/style|@import|vxnote:|url\((?!["']?data:font\/woff2;base64,)/i.test(text)) css.push(text);
+            }
+        }
+        return {html: clone.outerHTML, css: css.join('\n')};
     }
 
     static sanitizeProtectedSvg(p_root, p_preserveComputedStyle = true) {
@@ -444,6 +638,9 @@ class DocumentRenderer extends VxWorker {
         const nodes = [p_root, ...Array.from(p_root.querySelectorAll('*'))];
 
         // Pass 1: preserve presentation attributes BEFORE removing <style> or inline style.
+        // Computed style is live. Interleaving reads with writes invalidates the whole
+        // SVG reference tree for every property of every WaveDrom skin definition.
+        const presentation = [];
         for (const node of nodes) {
             if (node.namespaceURI !== 'http://www.w3.org/2000/svg') {
                 continue;
@@ -458,12 +655,15 @@ class DocumentRenderer extends VxWorker {
                     const value = style.getPropertyValue(property);
                     const safeVal = DocumentRenderer._normalizeSafeSvgPropValue(value, true);
                     if (safeVal !== null) {
-                        node.setAttribute(property, safeVal);
+                        presentation.push(node, property, safeVal);
                     }
                 }
             } else if (p_ordinaryMode) {
                 DocumentRenderer._copySafeInlineStyle(node, preservedPropSet);
             }
+        }
+        for (let i = 0; i < presentation.length; i += 3) {
+            presentation[i].setAttribute(presentation[i + 1], presentation[i + 2]);
         }
 
         // Pass 2: remove disallowed elements, unwrap unsafe anchors, and strip disallowed attrs.
@@ -533,7 +733,10 @@ class DocumentRenderer extends VxWorker {
             // Collect code nodes.
             this.codeNodesCollected = true;
             for (let i = 0; i < this.preNodes.length; ++i) {
-                this.codeNodesStore.addNode(this.preNodes[i].firstElementChild);
+                const code = this.preNodes[i].firstElementChild;
+                if (!this.vxcore.asciiDoc || this.vxcore.asciiDoc.listings.has(code)) {
+                    this.codeNodesStore.addNode(code);
+                }
             }
         }
 

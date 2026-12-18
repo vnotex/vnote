@@ -1,0 +1,1414 @@
+#include "asciidocviewwindow.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QContextMenuEvent>
+#include <QDialogButtonBox>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QPrinter>
+#include <QScopedValueRollback>
+#include <QScrollBar>
+#include <QShowEvent>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QTextBlock>
+#include <QToolBar>
+#include <QToolButton>
+#include <QUrl>
+
+#include <algorithm>
+#include <stdexcept>
+#include <utility>
+
+#include <controllers/asciidocrendercontroller.h>
+#include <controllers/asciidocresourcecontroller.h>
+#include <controllers/asciidocviewwindowcontroller.h>
+#include <core/configmgr2.h>
+#include <core/editorconfig.h>
+#include <core/servicelocator.h>
+#include <core/services/bufferservice.h>
+#include <core/sessionconfig.h>
+#include <core/widgetconfig.h>
+#include <gui/services/themeservice.h>
+#include <gui/services/webviewjobs.h>
+#include <gui/utils/printutils.h>
+#include <gui/utils/widgetutils.h>
+#include <vtextedit/vasciidoceditor.h>
+#include <vtextedit/vtextedit.h>
+
+#include "dialogs/linkinsertdialog.h"
+#include "editors/asciidocpreviewhelper.h"
+#include "editors/editorstatusbarbinder.h"
+#include "editors/rendereddocumentadapter.h"
+#include "editors/rendereddocumentviewer.h"
+#include "encodingbutton.h"
+#include "outlinepopup.h"
+#include "tableinsertpopup.h"
+#include "textviewwindowhelper.h"
+
+using namespace vnotex;
+
+namespace {
+bool isResourceMime(const QMimeData *p_data) {
+  if (!p_data || p_data->hasImage() || p_data->hasUrls()) {
+    return p_data != nullptr;
+  }
+  for (const auto &format : p_data->formats()) {
+    if (format.startsWith(QLatin1String("image/"))) {
+      return true;
+    }
+  }
+  return false;
+}
+} // namespace
+
+AsciiDocViewWindow::AsciiDocViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer,
+                                       QWidget *p_parent, ViewWindowMode p_initialMode)
+    : ViewWindow2(p_services, p_buffer, p_parent), m_splitter(new QSplitter(this)),
+      m_statusBinder(new EditorStatusBarBinder(this)), m_outline(new OutlineProvider()) {
+  m_mode = ViewWindowMode::Invalid;
+  m_splitter->setChildrenCollapsible(false);
+  setCentralWidget(m_splitter);
+  auto columns = m_statusBinder->buildDef();
+  if (p_buffer.isFileBacked()) {
+    StatusBarColumn encoding;
+    encoding.type = StatusBarColumnType::Widget;
+    columns.append(encoding);
+  }
+  setStatusBarDef(columns);
+  if (statusBar()) {
+    connect(statusBar(), &StatusBar::messageVisibilityChanged, this, [this](bool p_visible) {
+      if (m_mode == ViewWindowMode::Read) {
+        statusBar()->setVisible(p_visible);
+      }
+    });
+  }
+  if (p_buffer.isFileBacked() && statusBar()) {
+    statusBar()->setColumnWidget(columns.size() - 1, ensureEncodingButton());
+  }
+  m_outline->setAutoSectionNumberAllowed(false);
+  connect(m_outline.data(), &OutlineProvider::headingClicked, this, [this](int p_index) {
+    const int line = m_headingLines.value(p_index, -1);
+    if (line < 0) {
+      return;
+    }
+    if (m_mode == ViewWindowMode::Edit && m_editor->currentDocument()) {
+      m_editor->scrollToLine(line, true);
+    } else if (readerCurrent()) {
+      scrollReader(line, m_headingIds.value(p_index));
+    }
+  });
+  setupToolBar();
+  setupShortcuts();
+  bindBufferResources();
+  if (auto *buffers = getServices().get<BufferService>()) {
+    connect(buffers->asQObject(), SIGNAL(bufferPublicationChanged(QString)), this,
+            SLOT(onBufferPublicationChanged(QString)), Qt::QueuedConnection);
+  }
+  syncEditorFromBuffer();
+  setMode(p_initialMode);
+}
+
+AsciiDocViewWindow::~AsciiDocViewWindow() { releaseBufferResources(); }
+
+bool AsciiDocViewWindow::acceptsBufferReplacement(const Buffer2 &p_buffer) const {
+  return !p_buffer.isEncrypted();
+}
+
+void AsciiDocViewWindow::bindPreviewResources() {
+  m_resources = new AsciiDocResourceController(getServices(), getBuffer(), this);
+  m_preview = new AsciiDocPreviewHelper(getServices(), getBuffer(), m_resources, this);
+  connect(m_resources, &AsciiDocResourceController::message, this,
+          &AsciiDocViewWindow::showMessage);
+  connect(m_preview, &AsciiDocPreviewHelper::sessionRequested, this, [this]() {
+    if (!m_suspended && m_sourceAvailable && ensureViewer()) {
+      m_preview->setSession(m_viewer->jobSession());
+    }
+  });
+}
+
+void AsciiDocViewWindow::bindBufferResources() {
+  m_controller = new AsciiDocViewWindowController(getServices(), this);
+  m_controller->checkAndUpdateConfigRevision();
+  bindPreviewResources();
+  m_render = new AsciiDocRenderController(getServices(), getBuffer(), this);
+  connect(m_controller, &AsciiDocViewWindowController::message, this,
+          &AsciiDocViewWindow::showMessage);
+  connect(m_render, &AsciiDocRenderController::rendered, this,
+          [this](const QString &p_token, const vte::AsciiDocDocumentPtr &p_document,
+                 const vte::AsciiDocHtmlResult &p_result) {
+            if (!m_viewer || !wantsReader() || p_token != m_token ||
+                !m_render->isCurrent(p_token)) {
+              return;
+            }
+            if (!p_document || p_result.m_html.isNull()) {
+              m_pendingPrinter.clear();
+              m_token.clear();
+              showMessage(tr("Unable to render AsciiDoc"));
+              return;
+            }
+            m_document = p_document;
+            m_headingIds = p_result.m_headingIds;
+            if (m_mode == ViewWindowMode::Read) {
+              publishHeadings(p_document->headings());
+            }
+            m_viewer->adapter()->setAsciiDoc(p_token, p_document, p_result, m_pendingLine);
+          });
+}
+
+void AsciiDocViewWindow::releaseBufferResources() {
+  if (!m_controller) {
+    return;
+  }
+  m_sourceAvailable = false;
+  m_mode = ViewWindowMode::Invalid;
+  ++m_sourceEpoch;
+  m_pendingLine = m_persistentLine = -1;
+  m_pendingAnchor.clear();
+  m_pendingFind = {};
+  m_remoteImages->setChecked(false);
+  m_plantUml->setChecked(false);
+  m_pendingPrinter.clear();
+  m_resources->invalidate();
+  m_preview->invalidate();
+  retireViewer();
+  if (m_editor) {
+    m_editor->setDocumentRetentionEnabled(false);
+    m_editor->setInplacePreviewEnabled(false);
+    m_editor->setInputMode(vte::NormalMode);
+    m_statusBinder->attach(nullptr, statusBar());
+    delete std::exchange(m_editor, nullptr);
+  }
+  delete std::exchange(m_preview, nullptr);
+  delete std::exchange(m_resources, nullptr);
+  delete std::exchange(m_render, nullptr);
+  delete std::exchange(m_controller, nullptr);
+  m_document.clear();
+  m_headingIds.clear();
+  publishHeadings({});
+}
+
+bool AsciiDocViewWindow::aboutToClose(bool p_force) {
+  const QPointer<AsciiDocViewWindow> guard(this);
+  if (!ViewWindow2::aboutToClose(p_force)) {
+    return false;
+  }
+  if (guard) {
+    releaseBufferResources();
+  }
+  return true;
+}
+
+void AsciiDocViewWindow::handleNodeRetargeted(const NodeIdentifier &) {
+  if (!m_controller) {
+    return;
+  }
+  ++m_sourceEpoch;
+  m_remoteImages->setChecked(false);
+  m_plantUml->setChecked(false);
+  m_resources->invalidate();
+  m_preview->invalidate();
+  retireViewer();
+  delete std::exchange(m_preview, nullptr);
+  delete std::exchange(m_resources, nullptr);
+  bindPreviewResources();
+  m_preview->setEditor(m_editor);
+  configureEditor();
+  refreshLayout();
+  showMessage(tr("Relative links and images were preserved, not rewritten"));
+}
+
+void AsciiDocViewWindow::syncEditorFromBuffer() {
+  ++m_sourceEpoch;
+  m_pendingAnchor.clear();
+  m_pendingLine = m_persistentLine = -1;
+  m_pendingFind = {};
+  m_document.clear();
+  m_headingIds.clear();
+  m_pendingPrinter.clear();
+  m_preview->invalidate();
+  m_resources->invalidate();
+  retireViewer();
+  publishHeadings({});
+  m_sourceAvailable = m_controller->load(getBuffer());
+  m_lastKnownRevision = getBuffer().getRevision();
+  if (m_editor) {
+    loadEditor();
+  }
+  if (!m_sourceAvailable) {
+    showMessage(tr("Unable to read the AsciiDoc source"));
+  } else if (m_mode != ViewWindowMode::Invalid) {
+    refreshLayout();
+  }
+}
+
+void AsciiDocViewWindow::loadEditor() {
+  const QScopedValueRollback<bool> loading(m_loading, true);
+  m_editor->setReadOnly(!m_sourceAvailable || getBuffer().isReadOnly());
+  m_editor->setText(m_controller->source());
+  m_editor->document()->clearUndoRedoStacks();
+  m_editor->setModified(m_sourceAvailable && getBuffer().isModified());
+}
+
+QString AsciiDocViewWindow::editorSource() const {
+  if (!m_editor) {
+    return m_controller->source();
+  }
+  // toPlainText() folds non-breaking spaces. Match VTextEdit's native parser exactly.
+  QString text = m_editor->document()->toRawText();
+  text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+  return text;
+}
+
+QString AsciiDocViewWindow::getLatestContent() const {
+  if (!m_sourceAvailable || hasPendingEdits()) {
+    throw std::runtime_error("AsciiDoc source is not ready for saving");
+  }
+  return m_controller->serialize(editorSource(), m_editor ? m_editor->getConfig().m_lineEndingPolicy
+                                                          : vte::LineEndingPolicy::File);
+}
+
+bool AsciiDocViewWindow::saveAs(const QString &p_path) {
+  QString source;
+  return !p_path.isEmpty() && tryGetLatestContent(&source) &&
+         m_controller->saveAs(getBuffer(), p_path, source);
+}
+
+bool AsciiDocViewWindow::hasPendingEdits() const { return m_editor && m_editor->hasPendingEdits(); }
+
+bool AsciiDocViewWindow::flushPendingEdits() {
+  if (!m_editor) {
+    return true;
+  }
+  const QPointer<AsciiDocViewWindow> guard(this);
+  const auto outcome = m_editor->flushPendingEdits();
+  if (!guard) {
+    return false;
+  }
+  using Outcome = vte::VAsciiDocEditor::FlushOutcome;
+  if (outcome == Outcome::Settled) {
+    return !hasPendingEdits();
+  }
+  showMessage(outcome == Outcome::Deferred
+                  ? tr("Finish editing the table before continuing")
+                  : tr("The table edit could not be applied to the source"));
+  return false;
+}
+
+void AsciiDocViewWindow::setModified(bool p_modified) {
+  if (m_editor) {
+    m_editor->setModified(p_modified);
+  }
+}
+
+bool AsciiDocViewWindow::writable() const {
+  return m_mode == ViewWindowMode::Edit && m_sourceAvailable && m_editor && isEnabled() &&
+         !m_editor->isReadOnly() && !getBuffer().isReadOnly();
+}
+
+QSharedPointer<vte::AsciiDocEditorConfig> AsciiDocViewWindow::editorConfig() const {
+  const auto *themes = getServices().get<ThemeService>();
+  const auto &settings = getServices().get<ConfigMgr2>()->getEditorConfig();
+  auto config = QSharedPointer<vte::AsciiDocEditorConfig>::create(
+      TextViewWindowController::buildTextEditorConfigFromContent(
+          settings, settings.getTextEditorConfig(), themes->fetchTextEditorStyle(),
+          themes->getEditorHighlightTheme(), WidgetUtils::calculateScaleFactor()));
+  m_preview->configure(*config);
+  config->m_concealMarkup = m_conceal->isChecked();
+  return config;
+}
+
+void AsciiDocViewWindow::ensureEditor() {
+  if (m_editor) {
+    return;
+  }
+  const auto &settings = getServices().get<ConfigMgr2>()->getEditorConfig();
+  m_editor = new vte::VAsciiDocEditor(
+      editorConfig(),
+      m_controller->buildTextEditorParameters(settings, settings.getTextEditorConfig()), this);
+  m_editor->setObjectName(QStringLiteral("asciidocEditor"));
+  m_splitter->insertWidget(0, m_editor);
+  m_preview->setEditor(m_editor);
+  m_editor->setInplacePreviewEnabled(isInplacePreviewEnabled());
+  const auto snapshot = m_controller->currentEditorConfig();
+  const vte::Key leader(snapshot.shortcutLeaderKey);
+  m_editor->setLeaderKeyToSkip(leader.m_key, leader.m_modifiers);
+  if (snapshot.zoomDelta) {
+    m_editor->zoom(snapshot.zoomDelta);
+  }
+  m_editor->enableInternalContextMenu();
+  auto *edit = m_editor->getTextEdit();
+  m_statusBinder->attach(m_editor, statusBar());
+  TextViewWindowHelper::connectUndoRedoActions(this, edit, m_undo, m_redo);
+  connect(m_editor, &vte::VTextEditor::focusIn, this, [this]() { emit focused(this); });
+  connect(m_editor, &vte::VAsciiDocEditor::pendingEditsChanged, this,
+          [this](bool) { emit statusChanged(); });
+  connect(edit, &vte::VTextEdit::contentsChanged, this, [this]() {
+    if (m_loading || !m_sourceAvailable) {
+      return;
+    }
+    ++m_sourceEpoch;
+    m_document.clear();
+    m_headingIds.clear();
+    m_pendingAnchor.clear();
+    m_pendingLine = m_persistentLine = -1;
+    m_pendingFind = {};
+    invalidateRender();
+    m_resources->cancelImageRequests();
+    // Retention publishes the latest full tree after the native parser's own debounce.
+    m_waitingForDocument = wantsReader();
+    onEditorContentsChanged();
+  });
+  connect(m_editor, &vte::VAsciiDocEditor::headingsUpdated, this,
+          [this](const QVector<vte::adoc::HeadingInfo> &p_headings) {
+            if (m_mode == ViewWindowMode::Edit) {
+              publishHeadings(p_headings);
+              if (!m_pendingAnchor.isEmpty()) {
+                navigateAnchor(std::exchange(m_pendingAnchor, {}));
+              }
+            }
+          });
+  connect(m_editor, &vte::VAsciiDocEditor::documentReady, this,
+          [this](const vte::AsciiDocDocumentPtr &p_document, quint64) {
+            if (!m_waitingForDocument || !wantsReader() || !m_editor) {
+              return;
+            }
+            if (!p_document) {
+              m_waitingForDocument = false;
+              showMessage(tr("Unable to render AsciiDoc"));
+              return;
+            }
+            if (m_editor->currentDocument() == p_document) {
+              m_waitingForDocument = false;
+              renderDocument(p_document);
+            }
+          });
+  connect(edit, &vte::VTextEdit::cursorLineChanged, this,
+          &AsciiDocViewWindow::updateCurrentHeading);
+  connect(m_editor, &vte::VTextEditor::topLineChanged, this, &AsciiDocViewWindow::syncScroll);
+  connect(m_editor, &vte::VAsciiDocEditor::linkActivated, this,
+          [this](const QString &p_target) { openLink(p_target, false); });
+  edit->viewport()->installEventFilter(this);
+  connect(edit, &vte::VTextEdit::canInsertFromMimeDataRequested, this,
+          [this](const QMimeData *p_data, bool *p_handled, bool *p_allowed) {
+            if (isResourceMime(p_data)) {
+              *p_handled = true;
+              *p_allowed = writable();
+            }
+          });
+  connect(edit, &vte::VTextEdit::insertFromMimeDataRequested, this,
+          [this](const QMimeData *p_data, bool *p_handled) {
+            if (!*p_handled && writable()) {
+              *p_handled = m_resources->insertMimeData(m_editor, p_data);
+            }
+          });
+  connect(edit, &vte::VTextEdit::contextMenuEventRequested, this,
+          [this, edit](QContextMenuEvent *p_event, bool *, QScopedPointer<QMenu> *p_menu) {
+            if (!*p_menu) {
+              return;
+            }
+            auto *menu = p_menu->data();
+            if (writable()) {
+              menu->addSeparator();
+              menu->addAction(tr("Insert Snippet"), this, [this]() { applySnippet(); });
+            }
+            const auto doc = m_editor->currentDocument();
+            if (!doc) {
+              return;
+            }
+            const auto pos = edit->cursorForPosition(p_event->pos()).position();
+            using Kind = vte::adoc::InlineKind;
+            for (const auto &span : doc->inlines()) {
+              if (pos >= span.m_start && pos < span.m_end &&
+                  (span.m_kind == Kind::Link || span.m_kind == Kind::Xref ||
+                   span.m_kind == Kind::Image || span.m_kind == Kind::Attribute)) {
+                menu->addAction(tr("Open Link"), m_editor, [this, pos, doc]() {
+                  if (m_editor->currentDocument() == doc) {
+                    m_editor->activateReferenceAt(pos);
+                  }
+                });
+                break;
+              }
+            }
+          });
+  loadEditor();
+}
+
+bool AsciiDocViewWindow::ensureViewer() {
+  if (m_viewer) {
+    return true;
+  }
+  if (!m_sourceAvailable || getBuffer().isEncrypted()) {
+    return false;
+  }
+  const auto zoom = getServices().get<ConfigMgr2>()->getSessionConfig().getAsciiDocZoomFactor();
+  m_viewer = RenderedDocumentViewer::createAsciiDoc(
+      getServices(), m_resources, getServices().get<ThemeService>()->getBaseBackground(), zoom,
+      this);
+  if (!m_viewer) {
+    showMessage(tr("Unable to load the AsciiDoc reader"));
+    return false;
+  }
+  m_viewer->setObjectName(QStringLiteral("asciidocViewer"));
+  m_viewer->setPlantUmlEnabled(m_plantUml->isChecked());
+  m_splitter->addWidget(m_viewer);
+  m_viewer->setVisible(wantsReader());
+  m_preview->setSession(m_viewer->jobSession());
+  auto *adapter = m_viewer->adapter();
+  connect(adapter, &RenderedDocumentAdapter::workFinished, this, &AsciiDocViewWindow::readerReady);
+  connect(adapter, &RenderedDocumentAdapter::workFailed, this, [this]() {
+    m_pendingPrinter.clear();
+    showMessage(tr("Unable to render AsciiDoc"));
+  });
+  connect(adapter, &RenderedDocumentAdapter::currentHeadingChanged, this,
+          &AsciiDocViewWindow::updateCurrentHeading);
+  connect(adapter, &WebViewAdapter::findTextReady, this, &AsciiDocViewWindow::showFindResult);
+  const auto open = [this](const QString &p_link) {
+    if (readerCurrent()) {
+      openLink(p_link, false);
+    }
+  };
+  connect(adapter, &RenderedDocumentAdapter::linkRequested, this, open);
+  connect(m_viewer, &RenderedDocumentViewer::linkOpenRequested, this, open);
+  connect(m_viewer, &RenderedDocumentViewer::contextLinkOpenRequested, this,
+          [this](const QString &p_link) {
+            if (readerCurrent()) {
+              openLink(p_link, true);
+            }
+          });
+  connect(m_viewer, &RenderedDocumentViewer::editRequested, this,
+          [this]() { setMode(ViewWindowMode::Edit); });
+  connect(m_viewer, &RenderedDocumentViewer::exportRequested, this, &ViewWindow2::exportRequested);
+  connect(m_viewer, &RenderedDocumentViewer::zoomFactorChanged, this, [this](qreal p_factor) {
+    getServices().get<ConfigMgr2>()->getSessionConfig().setAsciiDocZoomFactor(p_factor);
+    showZoomFactor(p_factor);
+  });
+  return true;
+}
+
+void AsciiDocViewWindow::retireViewer() {
+  invalidateRender();
+  if (!m_viewer) {
+    return;
+  }
+  m_preview->setSession(nullptr);
+  m_viewer->jobSession()->invalidate();
+  auto *viewer = std::exchange(m_viewer, nullptr);
+  disconnect(viewer, nullptr, this, nullptr);
+  disconnect(viewer->adapter(), nullptr, this, nullptr);
+  viewer->hide();
+  viewer->stop();
+  delete viewer;
+}
+
+bool AsciiDocViewWindow::wantsReader() const {
+  return m_sourceAvailable && !m_suspended &&
+         (m_mode == ViewWindowMode::Read ||
+          (m_mode == ViewWindowMode::Edit && isLivePreviewEnabled()));
+}
+
+bool AsciiDocViewWindow::readerCurrent() const {
+  return wantsReader() && m_viewer && m_render->isCurrent(m_token) &&
+         m_viewer->adapter()->documentGeneration() == m_token &&
+         m_viewer->adapter()->isDocumentReady();
+}
+
+bool AsciiDocViewWindow::eventFilter(QObject *p_watched, QEvent *p_event) {
+  if (p_event->type() == QEvent::Drop && writable() &&
+      p_watched == m_editor->getTextEdit()->viewport()) {
+    auto *drop = static_cast<QDropEvent *>(p_event);
+    if (isResourceMime(drop->mimeData())) {
+      auto *edit = m_editor->getTextEdit();
+      edit->setTextCursor(edit->cursorForPosition(drop->position().toPoint()));
+      if (m_resources->insertMimeData(m_editor, drop->mimeData())) {
+        drop->setDropAction(Qt::CopyAction);
+        drop->accept();
+        return true;
+      }
+    }
+  }
+  return ViewWindow2::eventFilter(p_watched, p_event);
+}
+
+void AsciiDocViewWindow::invalidateRender() {
+  m_token.clear();
+  m_waitingForDocument = false;
+  m_render->invalidate();
+  if (m_viewer) {
+    m_viewer->adapter()->invalidateDocument();
+  }
+}
+
+void AsciiDocViewWindow::onBufferPublicationChanged(const QString &p_id) {
+  if (!wantsReader() || p_id != getBuffer().id() || m_token.isEmpty() ||
+      m_render->isCurrent(m_token)) {
+    return;
+  }
+  // A save can advance the core revision before the worker delivers its result.
+  // Never adopt an earlier worker's token, even when the source didn't change.
+  invalidateRender();
+  if (m_editorDirty || hasPendingEdits() || m_lastKnownRevision == getBuffer().getRevision()) {
+    requestRender();
+  } else if (!getBuffer().getBuffer().isEmpty()) {
+    syncEditorFromBufferPreservingPosition();
+  }
+}
+
+void AsciiDocViewWindow::requestRender() {
+  if (!wantsReader() || !ensureViewer() || !m_token.isEmpty()) {
+    return;
+  }
+  if (m_document || !m_editor) {
+    renderDocument(m_document);
+  } else {
+    m_waitingForDocument = true;
+    m_editor->requestDocument();
+  }
+}
+
+void AsciiDocViewWindow::renderDocument(const vte::AsciiDocDocumentPtr &p_doc) {
+  if (!wantsReader() || !m_viewer) {
+    return;
+  }
+  if (!m_options.m_syntaxTheme.isValid()) {
+    m_options = m_controller->renderOptions();
+  }
+  m_token = m_render->render(p_doc ? p_doc->source() : m_controller->source(), m_options, p_doc);
+}
+
+void AsciiDocViewWindow::readerReady() {
+  if (!readerCurrent()) {
+    return;
+  }
+  if (!m_pendingAnchor.isEmpty() || m_pendingLine >= 0) {
+    scrollReader(std::exchange(m_pendingLine, -1), std::exchange(m_pendingAnchor, {}));
+  } else if (m_persistentLine >= 0 && persistentRestoreAllowed()) {
+    m_viewer->adapter()->restorePersistentLine(m_persistentLine);
+  } else {
+    syncScroll();
+  }
+  m_persistentLine = -1;
+  if (m_pendingFind.m_isValid) {
+    const auto highlight = std::exchange(m_pendingFind, {});
+    m_viewer->adapter()->findText(highlight.m_patterns, highlight.m_options,
+                                  highlight.m_currentMatchLine);
+  }
+  updateCurrentHeading();
+  if (m_pendingPrinter) {
+    printDocument(std::exchange(m_pendingPrinter, {}));
+  }
+}
+
+void AsciiDocViewWindow::setMode(ViewWindowMode p_mode) {
+  if (!m_controller || m_mode == p_mode || !settlePendingEdits()) {
+    return;
+  }
+  const bool edit = p_mode == ViewWindowMode::Edit;
+  const bool initial = m_mode == ViewWindowMode::Invalid;
+  const auto previousLine = initial ? -1 : getScrollPosition();
+  if (!initial) {
+    emit persistentViewStateRequested();
+    clearHighlights();
+  }
+  if (!edit && m_sourceAvailable && !ensureViewer()) {
+    if (!initial) {
+      return;
+    }
+    p_mode = ViewWindowMode::Edit;
+  }
+  if (m_editor && !edit) {
+    m_pendingLine = m_editor->getTopLine();
+  }
+  m_mode = p_mode == ViewWindowMode::Edit ? ViewWindowMode::Edit : ViewWindowMode::Read;
+  if (m_mode == ViewWindowMode::Edit) {
+    ensureEditor();
+    if (previousLine >= 0) {
+      m_editor->scrollToLine(previousLine, false);
+    }
+    if (const auto current = m_editor->currentDocument()) {
+      publishHeadings(current->headings());
+    }
+  } else if (m_document) {
+    publishHeadings(m_document->headings());
+  }
+  refreshLayout();
+  if (readerCurrent()) {
+    readerReady();
+  }
+  emit modeChanged();
+  emit statusChanged();
+  if (!initial && isVisible()) {
+    m_splitter->setFocus();
+  }
+}
+
+void AsciiDocViewWindow::refreshLayout() {
+  const bool edit = m_mode == ViewWindowMode::Edit;
+  const bool read = wantsReader();
+  const bool enteringSplit =
+      edit && read && m_editor && (m_editor->isHidden() || !m_viewer || m_viewer->isHidden());
+  if (m_editor) {
+    m_editor->setVisible(edit);
+    m_editor->setDocumentRetentionEnabled(read);
+    m_editor->setInplacePreviewEnabled(edit && isInplacePreviewEnabled());
+  }
+  if (read) {
+    requestRender();
+  } else {
+    invalidateRender();
+    m_document.clear();
+  }
+  if (m_viewer) {
+    m_viewer->setVisible(read);
+    if (enteringSplit) {
+      // A new splitter can still have zero available width before the first show.
+      // Equal weights avoid using the very different native/web size hints.
+      const int width = qMax(m_splitter->width(), m_splitter->minimumSizeHint().width());
+      m_splitter->setSizes({width, width});
+    }
+  }
+  m_splitter->setFocusProxy(edit ? static_cast<QWidget *>(m_editor) : m_viewer);
+  setStatusBarFixed(edit);
+  if (statusBar()) {
+    statusBar()->setVisible(edit || statusBar()->isMessageVisible());
+  }
+  setFindAndReplaceReplaceEnabled(writable());
+  applyReadableWidth();
+  updateCurrentHeading();
+}
+
+void AsciiDocViewWindow::showEvent(QShowEvent *p_event) {
+  ViewWindow2::showEvent(p_event);
+  if (m_suspended && m_controller) {
+    m_suspended = false;
+    refreshLayout();
+  }
+}
+
+void AsciiDocViewWindow::hideEvent(QHideEvent *p_event) {
+  if (m_controller && !m_suspended) {
+    if (readerCurrent()) {
+      m_pendingLine = m_viewer->adapter()->getTopLineNumber();
+    }
+    m_suspended = true;
+    invalidateRender();
+    m_preview->invalidate();
+    m_resources->cancelImageRequests();
+    if (m_editor) {
+      m_editor->setDocumentRetentionEnabled(false);
+    }
+  }
+  ViewWindow2::hideEvent(p_event);
+}
+
+void AsciiDocViewWindow::configureEditor() {
+  if (!m_editor) {
+    return;
+  }
+  const QScopedValueRollback<bool> loading(m_loading, true);
+  const bool modified = m_editor->isModified();
+  m_editor->setConfig(editorConfig());
+  const auto snapshot = m_controller->currentEditorConfig();
+  const vte::Key leader(snapshot.shortcutLeaderKey);
+  m_editor->setLeaderKeyToSkip(leader.m_key, leader.m_modifiers);
+  if (m_editor->zoomDelta() != snapshot.zoomDelta) {
+    m_editor->zoom(snapshot.zoomDelta);
+  }
+  m_editor->setModified(modified);
+}
+
+void AsciiDocViewWindow::refreshPresentation() {
+  if (!m_controller || !settlePendingEdits()) {
+    return;
+  }
+  if (readerCurrent()) {
+    m_pendingLine = m_viewer->adapter()->getTopLineNumber();
+  }
+  m_preview->invalidate();
+  m_resources->invalidate();
+  retireViewer();
+  m_options = {};
+  configureEditor();
+  refreshLayout();
+}
+
+void AsciiDocViewWindow::handleThemeChanged() {
+  ViewWindow2::handleThemeChanged();
+  refreshPresentation();
+}
+
+void AsciiDocViewWindow::handleEditorConfigChange() {
+  ViewWindow2::handleEditorConfigChange();
+  if (m_controller && m_controller->checkAndUpdateConfigRevision()) {
+    const auto &settings = getServices().get<ConfigMgr2>()->getEditorConfig();
+    m_live->setChecked(settings.getAsciiDocLivePreviewEnabled());
+    m_inplace->setChecked(settings.getAsciiDocInplacePreviewEnabled());
+    m_conceal->setChecked(settings.getAsciiDocConcealMarkup());
+    m_plantUml->setChecked(false);
+    m_preview->setPlantUmlEnabled(false);
+    refreshPresentation();
+  }
+}
+
+void AsciiDocViewWindow::applyReadableWidth() {
+  if (m_editor) {
+    const int width =
+        getLayoutMode() == ViewWindowLayoutMode::ReadableWidth
+            ? getServices().get<ConfigMgr2>()->getWidgetConfig().getReadableWidthMaxPx()
+            : 0;
+    m_editor->getTextEdit()->setMaxContentWidth(width);
+  }
+  ViewWindow2::applyReadableWidth();
+}
+
+void AsciiDocViewWindow::setupToolBar() {
+  auto *bar = createToolBar(this);
+  addToolBar(bar);
+  using Tool = ViewWindowToolBarHelper2;
+  addAction(bar, Tool::EditRead);
+  addLeftCommonToolBarActions(bar);
+  std::tie(m_undo, m_redo) = TextViewWindowHelper::addUndoRedoActions(bar, getServices(), this);
+  auto *heading = addAction(bar, Tool::TypeHeading);
+  const auto setLabel = [](QAction *p_action, const QString &p_label) {
+    const auto text = p_action->text();
+    const auto shortcut = text.indexOf('\t');
+    p_action->setText(shortcut < 0 ? p_label : p_label + text.mid(shortcut));
+  };
+  setLabel(heading, tr("Document Title"));
+  for (auto *action : heading->menu()->actions()) {
+    const int marker = action->data().toInt();
+    if (marker > 0) {
+      setLabel(action, marker == 1 ? tr("Document Title") : tr("Section %1").arg(marker - 1));
+    }
+  }
+  for (const auto action :
+       {Tool::TypeBold, Tool::TypeItalic, Tool::TypeMark, Tool::TypeCode, Tool::TypeUnorderedList,
+        Tool::TypeOrderedList, Tool::TypeTodoList, Tool::TypeCheckedTodoList, Tool::TypeQuote,
+        Tool::TypeLink, Tool::TypeImage}) {
+    addAction(bar, action);
+  }
+  setLabel(addAction(bar, Tool::TypeCodeBlock), tr("Source Block"));
+  setLabel(addAction(bar, Tool::TypeMath), tr("Inline STEM"));
+  setLabel(addAction(bar, Tool::TypeMathBlock), tr("Block STEM"));
+  auto *table = addAction(bar, Tool::TypeTable);
+  auto *button = qobject_cast<QToolButton *>(bar->widgetForAction(table));
+  button->setPopupMode(QToolButton::InstantPopup);
+  auto *popup = new TableInsertPopup(button, bar);
+  table->setMenu(popup);
+  connect(popup, &TableInsertPopup::tableSelected, this,
+          [this](int p_rows, int p_columns) { insertTable(QSize(p_columns, p_rows)); });
+  connect(popup, &TableInsertPopup::dialogRequested, this,
+          [this]() { handleTypeAction(TypeTable); });
+  addRightCommonToolBarActions(bar);
+}
+
+void AsciiDocViewWindow::addAdditionalRightToolBarActions(QToolBar *p_bar) {
+  addAction(p_bar, ViewWindowToolBarHelper2::MindMap);
+  auto *outline = addAction(p_bar, ViewWindowToolBarHelper2::Outline);
+  auto *button = qobject_cast<QToolButton *>(p_bar->widgetForAction(outline));
+  qobject_cast<OutlinePopup *>(button->menu())->setOutlineProvider(m_outline);
+}
+
+void AsciiDocViewWindow::addAdditionalMenuActions(QMenu *p_menu) {
+  const auto &settings = getServices().get<ConfigMgr2>()->getEditorConfig();
+  m_live = addAction(p_menu, ViewWindowToolBarHelper2::ToggleLivePreview);
+  m_live->setObjectName(QStringLiteral("asciidocLivePreview"));
+  m_live->setChecked(settings.getAsciiDocLivePreviewEnabled());
+  connect(m_live, &QAction::triggered, this, &AsciiDocViewWindow::setLivePreviewEnabled);
+  m_inplace = addAction(p_menu, ViewWindowToolBarHelper2::InplacePreview);
+  m_inplace->setObjectName(QStringLiteral("asciidocInplacePreview"));
+  m_inplace->setChecked(settings.getAsciiDocInplacePreviewEnabled());
+  connect(m_inplace, &QAction::triggered, this, &AsciiDocViewWindow::setInplacePreviewEnabled);
+  m_conceal = p_menu->addAction(tr("Conceal Markup"));
+  m_conceal->setObjectName(QStringLiteral("asciidocConceal"));
+  m_conceal->setCheckable(true);
+  m_conceal->setChecked(settings.getAsciiDocConcealMarkup());
+  connect(this, &ViewWindow2::modeChanged, this, [this]() {
+    m_conceal->setVisible(m_mode == ViewWindowMode::Edit);
+    m_live->setEnabled(m_mode == ViewWindowMode::Edit);
+  });
+  connect(m_conceal, &QAction::triggered, this, [this](bool p_enabled) {
+    if (!settlePendingEdits()) {
+      m_conceal->setChecked(!p_enabled);
+      return;
+    }
+    getServices().get<ConfigMgr2>()->getEditorConfig().setAsciiDocConcealMarkup(p_enabled);
+    configureEditor();
+    applyReadableWidth();
+  });
+  p_menu->addSeparator();
+  m_remoteImages = p_menu->addAction(tr("Allow Remote Images"));
+  m_remoteImages->setCheckable(true);
+  connect(m_remoteImages, &QAction::triggered, this, [this](bool p_enabled) {
+    if (!settlePendingEdits()) {
+      m_remoteImages->setChecked(!p_enabled);
+      return;
+    }
+    m_resources->setRemoteImagesEnabled(p_enabled);
+    refreshPresentation();
+  });
+  m_plantUml = p_menu->addAction(tr("Allow PlantUML Rendering"));
+  m_plantUml->setCheckable(true);
+  connect(p_menu, &QMenu::aboutToShow, this, [this]() {
+    m_plantUml->setVisible(!AsciiDocPreviewHelper::plantUmlEndpoint(getServices()).isEmpty());
+  });
+  connect(m_plantUml, &QAction::triggered, this, [this](bool p_enabled) {
+    if (!settlePendingEdits()) {
+      m_plantUml->setChecked(!p_enabled);
+      return;
+    }
+    if (p_enabled) {
+      m_plantUml->setChecked(false);
+      const auto endpoint = AsciiDocPreviewHelper::plantUmlEndpoint(getServices());
+      const QPointer<AsciiDocViewWindow> guard(this);
+      const auto generation = getBufferGeneration();
+      const auto node = getNodeId();
+      if (endpoint.isEmpty() ||
+          QMessageBox::question(this, tr("Allow PlantUML Rendering"),
+                                tr("Send PlantUML blocks in this note to %1 for rendering?")
+                                    .arg(endpoint.toDisplayString().toHtmlEscaped()),
+                                QMessageBox::Yes | QMessageBox::No,
+                                QMessageBox::No) != QMessageBox::Yes ||
+          !guard || !m_controller || generation != getBufferGeneration() || getNodeId() != node ||
+          endpoint != AsciiDocPreviewHelper::plantUmlEndpoint(getServices())) {
+        return;
+      }
+      m_plantUml->setChecked(true);
+    }
+    m_preview->setPlantUmlEnabled(p_enabled);
+    refreshPresentation();
+  });
+  p_menu->addAction(tr("Save As…"), this, [this]() {
+    const QPointer<AsciiDocViewWindow> guard(this);
+    const auto generation = getBufferGeneration();
+    const auto path = QFileDialog::getSaveFileName(this, tr("Save As…"), getName(),
+                                                   tr("AsciiDoc (*.adoc *.asciidoc *.asc)"),
+                                                   nullptr, QFileDialog::DontConfirmOverwrite);
+    if (guard && m_controller && generation == getBufferGeneration() && !path.isEmpty()) {
+      if (!saveAs(path)) {
+        showMessage(tr("Could not save a copy. Choose a new AsciiDoc filename"));
+      } else {
+        showMessage(tr("Saved a source copy without moving linked files"));
+      }
+    }
+  });
+}
+
+bool AsciiDocViewWindow::isLivePreviewEnabled() const { return m_live->isChecked(); }
+
+void AsciiDocViewWindow::setLivePreviewEnabled(bool p_enabled) {
+  m_live->setChecked(p_enabled);
+  getServices().get<ConfigMgr2>()->getEditorConfig().setAsciiDocLivePreviewEnabled(p_enabled);
+  if (m_mode == ViewWindowMode::Edit) {
+    refreshLayout();
+    syncScroll();
+  }
+}
+
+bool AsciiDocViewWindow::isInplacePreviewEnabled() const { return m_inplace->isChecked(); }
+
+void AsciiDocViewWindow::setInplacePreviewEnabled(bool p_enabled) {
+  if (!settlePendingEdits()) {
+    m_inplace->setChecked(
+        getServices().get<ConfigMgr2>()->getEditorConfig().getAsciiDocInplacePreviewEnabled());
+    return;
+  }
+  m_inplace->setChecked(p_enabled);
+  getServices().get<ConfigMgr2>()->getEditorConfig().setAsciiDocInplacePreviewEnabled(p_enabled);
+  if (!p_enabled) {
+    m_preview->invalidate();
+  }
+  if (m_editor && m_mode == ViewWindowMode::Edit) {
+    m_editor->setInplacePreviewEnabled(p_enabled);
+  }
+}
+
+void AsciiDocViewWindow::insertTable(const QSize &p_size) {
+  if (writable()) {
+    m_editor->handleTypeAction(vte::AsciiDocAction::Table, p_size);
+  }
+}
+
+void AsciiDocViewWindow::handleTypeAction(int p_action) {
+  if (!writable()) {
+    return;
+  }
+  using Action = vte::AsciiDocAction;
+  const QPointer<vte::VAsciiDocEditor> editor(m_editor);
+  const auto epoch = m_sourceEpoch;
+  const auto current = [this, editor, epoch]() {
+    return editor && editor == m_editor && epoch == m_sourceEpoch && writable();
+  };
+  const auto type = [editor](Action p_type, const QVariant &p_data = {}) {
+    editor->handleTypeAction(p_type, p_data);
+  };
+  switch (p_action) {
+  case TypeHeadingNone:
+    type(Action::ClearHeading);
+    break;
+  case TypeHeading1:
+    type(Action::DocumentTitle);
+    break;
+  case TypeHeading2:
+  case TypeHeading3:
+  case TypeHeading4:
+  case TypeHeading5:
+  case TypeHeading6:
+    type(Action::Section, p_action - 1);
+    break;
+  case TypeBold:
+    type(Action::Bold);
+    break;
+  case TypeItalic:
+    type(Action::Italic);
+    break;
+  case TypeMark:
+    type(Action::Mark);
+    break;
+  case TypeCode:
+    type(Action::Code);
+    break;
+  case TypeUnorderedList:
+    type(Action::UnorderedList);
+    break;
+  case TypeOrderedList:
+    type(Action::OrderedList);
+    break;
+  case TypeTodoList:
+  case TypeCheckedTodoList:
+    type(Action::Checklist, p_action == TypeCheckedTodoList);
+    break;
+  case TypeQuote:
+    type(Action::Quote);
+    break;
+  case TypeMath:
+    type(Action::Stem);
+    break;
+  case TypeMathBlock:
+    type(Action::StemBlock);
+    break;
+  case TypeImage:
+    m_resources->insertImage(editor);
+    break;
+  case TypeLink: {
+    QPointer<LinkInsertDialog> dialog(
+        new LinkInsertDialog(tr("Insert Link"), selectedText(), {}, true, this));
+    dialog->setLocationSearchContext(&getServices(), getNodeId().notebookId,
+                                     getBuffer().getResourceBasePath(), false, getBuffer().id());
+    if (dialog->exec() == QDialog::Accepted && current() && dialog) {
+      type(Action::Link, QStringList{dialog->getLinkText(), dialog->getLinkUrl()});
+    }
+    delete dialog.data();
+    break;
+  }
+  case TypeCodeBlock: {
+    auto languages = AsciiDocRenderController::diagramLanguages();
+    for (const auto &language : vte::SyntaxHighlighting::languages()) {
+      if (!language.second.contains(' ')) {
+        languages.append(language.second);
+      }
+    }
+    languages.removeDuplicates();
+    languages.sort(Qt::CaseInsensitive);
+    languages.prepend(QString());
+    bool ok = false;
+    const auto language =
+        QInputDialog::getItem(this, tr("Source Block"), tr("Language"), languages, 0, true, &ok)
+            .trimmed();
+    if (ok && current() && !editor->handleTypeAction(Action::SourceBlock, language)) {
+      showMessage(tr("Invalid source language"));
+    }
+    break;
+  }
+  case TypeTable: {
+    // The shared grid is the quick path. Its Markdown dialog also exposes alignment,
+    // which the native AsciiDoc insertion action does not accept.
+    QPointer<QDialog> dialog(new QDialog(this));
+    dialog->setWindowTitle(tr("Insert Table"));
+    auto *form = new QFormLayout(dialog);
+    auto *columns = new QSpinBox(dialog);
+    auto *rows = new QSpinBox(dialog);
+    for (auto *field : {columns, rows}) {
+      field->setRange(1, 256);
+      field->setValue(2);
+    }
+    form->addRow(tr("Columns"), columns);
+    form->addRow(tr("Rows"), rows);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    if (dialog->exec() == QDialog::Accepted && current() && dialog) {
+      insertTable(QSize(columns->value(), rows->value()));
+    }
+    delete dialog.data();
+    break;
+  }
+  }
+}
+
+void AsciiDocViewWindow::publishHeadings(const QVector<vte::adoc::HeadingInfo> &p_headings) {
+  auto outline = QSharedPointer<Outline>::create();
+  const bool title = !p_headings.isEmpty() && p_headings.first().m_documentTitle;
+  outline->m_headings.reserve(p_headings.size());
+  m_headingLines.clear();
+  m_headingLines.reserve(p_headings.size());
+  for (const auto &heading : p_headings) {
+    outline->m_headings.append(Outline::Heading(
+        heading.m_title, heading.m_documentTitle ? 1 : qMax(1, heading.m_level + int(title))));
+    m_headingLines.append(heading.m_line);
+  }
+  m_outline->setOutline(outline);
+  updateCurrentHeading();
+}
+
+void AsciiDocViewWindow::updateCurrentHeading() {
+  int index = -1;
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    const auto line = m_editor->getCursorPosition().first;
+    const auto it = std::upper_bound(m_headingLines.cbegin(), m_headingLines.cend(), line);
+    index = int(it - m_headingLines.cbegin()) - 1;
+  } else if (readerCurrent()) {
+    index = m_headingIds.indexOf(m_viewer->adapter()->currentHeadingAnchor());
+  }
+  m_outline->setCurrentHeadingIndex(index);
+}
+
+void AsciiDocViewWindow::scrollReader(int p_line, const QString &p_anchor) {
+  m_persistentLine = -1;
+  if (readerCurrent()) {
+    m_viewer->adapter()->scrollToPosition({p_line, p_anchor});
+  } else {
+    m_pendingLine = p_line;
+    m_pendingAnchor = p_anchor;
+  }
+}
+
+void AsciiDocViewWindow::syncScroll() {
+  if (!m_loading && m_mode == ViewWindowMode::Edit && m_editor && wantsReader()) {
+    scrollReader(m_editor->getTopLine());
+  }
+}
+
+void AsciiDocViewWindow::navigateAnchor(const QString &p_anchor) {
+  if (m_mode == ViewWindowMode::Read) {
+    scrollReader(-1, p_anchor);
+    return;
+  }
+  const auto doc = m_editor->currentDocument();
+  if (!doc) {
+    m_pendingAnchor = p_anchor;
+    return;
+  }
+  const auto index = doc->effectiveHeadingIds().indexOf(p_anchor);
+  if (index >= 0) {
+    m_editor->scrollToLine(doc->headings().at(index).m_line, true);
+  } else if (const int pos = doc->targetPosition(p_anchor); pos >= 0) {
+    m_editor->scrollToLine(m_editor->document()->findBlock(pos).blockNumber(), true);
+    applySourcePosition(m_editor->getTextEdit(), {pos, pos});
+  }
+}
+
+void AsciiDocViewWindow::openLink(const QString &p_link, bool p_contextMenu) {
+  if (!m_sourceAvailable || !isEnabled() || m_suspended) {
+    return;
+  }
+  if (p_link.startsWith('#')) {
+    navigateAnchor(QUrl(p_link).fragment(QUrl::FullyDecoded));
+    return;
+  }
+  m_controller->openLink(getBuffer(), p_link, getLinkOpenSettings(p_contextMenu), this);
+}
+
+bool AsciiDocViewWindow::navigateToSourcePosition(const SourcePosition &p_position) {
+  if (!m_sourceAvailable || !p_position.isValid()) {
+    return false;
+  }
+  if (m_mode == ViewWindowMode::Edit) {
+    return applySourcePosition(m_editor->getTextEdit(), p_position);
+  }
+  const auto text = editorSource();
+  if (p_position.m_end > text.size() ||
+      (p_position.m_start < text.size() && text.at(p_position.m_start).isLowSurrogate()) ||
+      (p_position.m_end < text.size() && text.at(p_position.m_end).isLowSurrogate())) {
+    return false;
+  }
+  scrollReader(QStringView(text).left(p_position.m_start).count(QLatin1Char('\n')));
+  return true;
+}
+
+void AsciiDocViewWindow::fetchNavigationTargets(NavigationTargetsCallback p_callback) {
+  if (!p_callback) {
+    return;
+  }
+  QVector<NavigationTarget> targets;
+  if (m_editor && m_mode == ViewWindowMode::Edit && m_sourceAvailable) {
+    const auto doc = m_editor->currentDocument();
+    if (doc) {
+      auto *edit = m_editor->getTextEdit();
+      const auto add = [this, &targets, edit, &doc](int p_pos) {
+        QTextCursor cursor(edit->document());
+        cursor.setPosition(p_pos);
+        const auto rect = edit->cursorRect(cursor);
+        if (cursor.block().isVisible() && rect.intersects(edit->viewport()->rect())) {
+          const QPointer<vte::VAsciiDocEditor> editor(m_editor);
+          targets.append({edit->viewport(), rect, [editor, doc, p_pos]() {
+                            if (editor && editor->isVisible() && editor->currentDocument() == doc) {
+                              editor->activateReferenceAt(p_pos);
+                            }
+                          }});
+        }
+      };
+      using Kind = vte::adoc::InlineKind;
+      for (const auto &span : doc->inlines()) {
+        if (span.m_kind == Kind::Link || span.m_kind == Kind::Xref || span.m_kind == Kind::Image ||
+            span.m_kind == Kind::Attribute) {
+          add(span.m_start);
+        }
+      }
+      for (const auto &block : doc->blocks()) {
+        if (block.m_kind == vte::adoc::BlockKind::Image) {
+          add(block.m_start);
+        }
+      }
+    }
+  }
+  if (!readerCurrent()) {
+    p_callback(std::move(targets));
+    return;
+  }
+  m_viewer->fetchNavigationTargets([targets = std::move(targets), callback = std::move(p_callback)](
+                                       QVector<NavigationTarget> p_more) mutable {
+    targets.append(std::move(p_more));
+    callback(std::move(targets));
+  });
+}
+
+int AsciiDocViewWindow::getCursorPosition() const {
+  return m_mode == ViewWindowMode::Edit && m_editor ? m_editor->getCursorPosition().first : -1;
+}
+
+int AsciiDocViewWindow::getScrollPosition() const {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    return m_editor->getTextEdit()->verticalScrollBar()->value();
+  }
+  return readerCurrent() ? m_viewer->adapter()->getTopLineNumber() : m_pendingLine;
+}
+
+ViewWindow2::ViewPositionState AsciiDocViewWindow::capturePositionState() const {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    return captureEditorPositionState(m_editor->getTextEdit());
+  }
+  ViewPositionState state;
+  state.m_topLineNumber = getScrollPosition();
+  return state;
+}
+
+void AsciiDocViewWindow::restorePositionState(const ViewPositionState &p_state) {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    applyEditorPositionState(m_editor->getTextEdit(), p_state);
+    syncScroll();
+  } else if (p_state.m_topLineNumber >= 0) {
+    scrollReader(p_state.m_topLineNumber);
+  }
+}
+
+QJsonObject AsciiDocViewWindow::capturePersistentViewStates() const {
+  if (!m_sourceAvailable || !getBuffer().isValid() || !isEnabled()) {
+    return {};
+  }
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    return {{QStringLiteral("asciidoc.edit"), encodePosition(capturePositionState())}};
+  }
+  if (!readerCurrent() || m_persistentLine >= 0 || getScrollPosition() < 0) {
+    return {};
+  }
+  return {{QStringLiteral("asciidoc.read"), encodePosition(capturePositionState())}};
+}
+
+void AsciiDocViewWindow::restorePersistentViewStates(const QJsonObject &p_states) {
+  if (!m_sourceAvailable || !m_pendingAnchor.isEmpty() || m_pendingLine >= 0) {
+    return;
+  }
+  if (m_mode == ViewWindowMode::Edit) {
+    restorePositionState(
+        decodePosition(p_states.value(QStringLiteral("asciidoc.edit")).toObject()));
+  } else {
+    m_persistentLine =
+        decodePosition(p_states.value(QStringLiteral("asciidoc.read")).toObject()).m_topLineNumber;
+    if (readerCurrent() && m_persistentLine >= 0) {
+      m_viewer->adapter()->restorePersistentLine(std::exchange(m_persistentLine, -1));
+    }
+  }
+}
+
+void AsciiDocViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
+  if (!m_sourceAvailable) {
+    return;
+  }
+  if (p_settings.m_sourcePosition.isValid()) {
+    navigateToSourcePosition(p_settings.m_sourcePosition);
+    return;
+  }
+  const auto &search = p_settings.m_searchHighlight;
+  if (!p_settings.m_anchor.isEmpty()) {
+    navigateAnchor(p_settings.m_anchor);
+  } else if (p_settings.m_lineNumber >= 0) {
+    if (m_mode == ViewWindowMode::Edit) {
+      m_editor->scrollToLine(p_settings.m_lineNumber, true);
+    } else if (!search.m_isValid) {
+      scrollReader(p_settings.m_lineNumber);
+    }
+  }
+  if (writable() && p_settings.m_cursorOffset >= 0) {
+    WidgetUtils::applyCursorOffset(m_editor->getTextEdit(), p_settings.m_cursorOffset);
+  }
+  if (search.m_isValid) {
+    if (m_mode == ViewWindowMode::Edit) {
+      const auto result = m_editor->findText(
+          search.m_patterns, TextViewWindowHelper::toEditorFindFlags(search.m_options), 0, -1,
+          search.m_currentMatchLine);
+      showFindResult(search.m_patterns, result.m_totalMatches, result.m_currentMatchIndex);
+    } else if (readerCurrent()) {
+      m_viewer->adapter()->findText(search.m_patterns, search.m_options, search.m_currentMatchLine);
+    } else {
+      m_pendingFind = search;
+    }
+  }
+}
+
+void AsciiDocViewWindow::handleFindTextChanged(const QString &p_text, FindOptions p_options) {
+  if (m_mode == ViewWindowMode::Edit) {
+    TextViewWindowHelper::handleFindTextChanged(this, p_text, p_options);
+  } else if (p_options & FindOption::IncrementalSearch) {
+    handleFindNext({p_text}, p_options);
+  }
+}
+
+void AsciiDocViewWindow::handleFindNext(const QStringList &p_texts, FindOptions p_options) {
+  if (m_mode == ViewWindowMode::Edit) {
+    TextViewWindowHelper::handleFindNext(this, p_texts, p_options);
+  } else if (readerCurrent()) {
+    m_viewer->adapter()->findText(p_texts, p_options);
+  } else {
+    m_pendingFind = {p_texts, p_options, -1, true};
+  }
+}
+
+void AsciiDocViewWindow::handleReplace(const QString &p_text, FindOptions p_options,
+                                       const QString &p_replace) {
+  if (writable() && settlePendingEdits()) {
+    TextViewWindowHelper::handleReplace(this, p_text, p_options, p_replace);
+  }
+}
+
+void AsciiDocViewWindow::handleReplaceAll(const QString &p_text, FindOptions p_options,
+                                          const QString &p_replace) {
+  if (writable() && settlePendingEdits()) {
+    TextViewWindowHelper::handleReplaceAll(this, p_text, p_options, p_replace);
+  }
+}
+
+void AsciiDocViewWindow::handleFindAndReplaceWidgetOpened() {
+  setFindAndReplaceReplaceEnabled(writable());
+}
+
+void AsciiDocViewWindow::handleFindAndReplaceWidgetClosed() { clearHighlights(); }
+
+void AsciiDocViewWindow::clearHighlights() {
+  m_pendingFind = {};
+  if (m_editor) {
+    TextViewWindowHelper::clearSearchHighlights(this);
+  }
+  if (readerCurrent()) {
+    m_viewer->adapter()->findText({}, FindOption::FindNone);
+  }
+}
+
+void AsciiDocViewWindow::applySnippet(const QString &p_name) {
+  if (writable() && settlePendingEdits()) {
+    TextViewWindowHelper::applySnippetByName2(this, p_name);
+  }
+}
+
+void AsciiDocViewWindow::applySnippet() {
+  if (writable() && settlePendingEdits()) {
+    TextViewWindowHelper::applySnippetPrompt2(this);
+  }
+}
+
+QString AsciiDocViewWindow::selectedText() const {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    return m_editor->getTextEdit()->selectedText();
+  }
+  return readerCurrent() ? m_viewer->selectedText() : QString();
+}
+
+QPoint AsciiDocViewWindow::getFloatingWidgetPosition() {
+  return m_mode == ViewWindowMode::Edit ? TextViewWindowHelper::getFloatingWidgetPosition(this)
+                                        : ViewWindow2::getFloatingWidgetPosition();
+}
+
+void AsciiDocViewWindow::scrollUp() { scroll(true); }
+void AsciiDocViewWindow::scrollDown() { scroll(false); }
+
+void AsciiDocViewWindow::scroll(bool p_up) {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    m_editor->getTextEdit()->verticalScrollBar()->triggerAction(
+        p_up ? QAbstractSlider::SliderSingleStepAdd : QAbstractSlider::SliderSingleStepSub);
+  } else if (readerCurrent()) {
+    m_viewer->adapter()->scroll(p_up);
+  }
+}
+
+void AsciiDocViewWindow::zoom(bool p_zoomIn) { setZoom(p_zoomIn ? 1 : -1); }
+void AsciiDocViewWindow::resetZoom() { setZoom(0); }
+
+void AsciiDocViewWindow::setZoom(int p_steps) {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    m_editor->zoom(p_steps ? m_editor->zoomDelta() + p_steps : 0);
+    showZoomDelta(m_controller->persistZoomDelta(m_editor->zoomDelta()));
+  } else if (m_viewer) {
+    const auto factor = p_steps ? qBound(0.25, m_viewer->zoomFactor() + 0.1 * p_steps, 5.0) : 1.0;
+    m_viewer->setZoomFactor(factor);
+    getServices().get<ConfigMgr2>()->getSessionConfig().setAsciiDocZoomFactor(factor);
+    showZoomFactor(factor);
+  }
+}
+
+void AsciiDocViewWindow::handlePrint() {
+  if (!m_sourceAvailable || !settlePendingEdits()) {
+    return;
+  }
+  const QPointer<AsciiDocViewWindow> guard(this);
+  const auto epoch = m_sourceEpoch;
+  const auto mode = m_mode;
+  const auto printer = PrintUtils::promptForPrint(!selectedText().isEmpty(), this);
+  if (guard && epoch == m_sourceEpoch && mode == m_mode) {
+    printDocument(printer);
+  }
+}
+
+void AsciiDocViewWindow::printDocument(const QSharedPointer<QPrinter> &p_printer) {
+  if (!p_printer || !m_sourceAvailable || !isEnabled() || !settlePendingEdits()) {
+    return;
+  }
+  if (m_mode == ViewWindowMode::Edit) {
+    m_editor->getTextEdit()->print(p_printer.get());
+  } else if (readerCurrent()) {
+    // WebEngine retains a raw printer pointer until printFinished.
+    connect(
+        m_viewer, &QWebEngineView::printFinished, m_viewer,
+        [printer = p_printer](bool) { Q_UNUSED(printer); }, Qt::SingleShotConnection);
+    m_viewer->print(p_printer.get());
+  } else {
+    m_pendingPrinter = p_printer;
+    requestRender();
+  }
+}

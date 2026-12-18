@@ -19,10 +19,12 @@
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtGlobal>
+#include <algorithm>
 #include <atomic>
 #include <exception>
 #include <limits>
 #include <new>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -655,8 +657,9 @@ bool BufferService::beginSyncApply(const QString &p_notebookId, QStringList *p_p
       return false;
     reserved.insert(id, path);
     // Do not inspect mutex-less buffer content while a save worker is using it.
-    const bool unsaved = isDirty(id) || currentRevision(id) != lastSavedRevision(id) ||
-                         isSaveQueueBusy(id) || BufferCoreService::isModified(id);
+    const bool unsaved = !isWriterReady(id) || isDirty(id) ||
+                         currentRevision(id) != lastSavedRevision(id) || isSaveQueueBusy(id) ||
+                         BufferCoreService::isModified(id);
     if (unsaved)
       protectedPaths.append(path);
     else
@@ -707,7 +710,8 @@ void BufferService::endSyncApply(const QString &p_notebookId, const QStringList 
     bool reloaded = false;
     try {
       if (p_changedPaths.contains(it.value()) && !isSaveQueueBusy(id)) {
-        const bool clean = !isDirty(id) && currentRevision(id) == lastSavedRevision(id) &&
+        const bool clean = isWriterReady(id) && !isDirty(id) &&
+                           currentRevision(id) == lastSavedRevision(id) &&
                            !BufferCoreService::isModified(id);
         if (clean) {
           const auto buffer = getBufferHandle(id);
@@ -1104,6 +1108,12 @@ void BufferService::startContentReplacement(int p_token) {
         m_syncApplyReservedBuffers.contains(buffer.id()) ||
         (m_bufferFlags.value(buffer.id()) & Converting) != 0) {
       fail(tr("The note is unavailable, protected, read-only, or already being replaced."));
+      return;
+    }
+    // A service capture must never commit a native editor or freeze it mid-composition.
+    if (!isWriterReady(buffer.id())) {
+      fail(tr("Finish the pending edit before replacing content."),
+           QStringLiteral("unsaved_changes"));
       return;
     }
     request->revision = currentRevision(buffer.id());
@@ -3018,7 +3028,7 @@ bool BufferService::captureWriterSnapshot(const QString &p_bufferId, QString *p_
     }
   }
   QString error;
-  if (!fetchEditorContent(writer.callback, p_content, &error)) {
+  if (!writer.fetch(p_content, &error)) {
     emit saveError(p_bufferId, error);
     emit bufferPublicationChanged(p_bufferId);
     return false;
@@ -3035,8 +3045,8 @@ bool BufferService::captureWriterSnapshot(const QString &p_bufferId, QString *p_
   const auto now = snapshotPublication(p_bufferId, context.writerToken);
   if (!now.live || now.bufferEpoch != context.bufferEpoch ||
       currentRevision(p_bufferId) != context.editorRevision ||
-      (context.writerToken &&
-       (m_activeWriters.value(p_bufferId).key != writer.key || now.foreignPending)))
+      m_activeWriters.value(p_bufferId).key != writer.key || !isWriterReady(p_bufferId) ||
+      (context.writerToken && now.foreignPending))
     return false;
   if (context.writerToken && context.expectedBaseRevision != now.coreRevision &&
       !(now.writerToken == context.writerToken &&
@@ -3288,7 +3298,7 @@ bool BufferService::saveOrdinaryBuffer(const QString &p_bufferId, VxCoreError *p
     if (p_error)
       *p_error = error;
   });
-  if (QThread::currentThread() != thread())
+  if (QThread::currentThread() != thread() || !isWriterReady(p_bufferId))
     return false;
   const auto initial = snapshotPublication(p_bufferId);
   if (!initial.live)
@@ -3332,7 +3342,7 @@ bool BufferService::saveOrdinaryBuffer(const QString &p_bufferId, VxCoreError *p
     return now.live && now.bufferEpoch == initial.bufferEpoch &&
            currentRevision(p_bufferId) == revision &&
            (activeToken == 0 || m_snapshotProvenance->writers.contains(activeToken)) &&
-           m_activeWriters.value(p_bufferId).key == activeKey;
+           m_activeWriters.value(p_bufferId).key == activeKey && isWriterReady(p_bufferId);
   };
   const auto outcome = connect(m_saveQueue, &BufferSaveQueue::snapshotFinished, &loop,
                                [&](const QString &id, quint64 edit, quint64 token, quint64 epoch,
@@ -3514,8 +3524,20 @@ bool BufferService::saveBuffer(const Buffer2 &p_buffer, VxCoreError *p_error) {
   return error == VXCORE_OK;
 }
 
-bool BufferService::reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error) {
-  if (!p_buffer.isEncrypted() && ordinarySaveBusy(p_buffer.id())) {
+bool BufferService::reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error,
+                                 quintptr p_discardWriter) {
+  if (QThread::currentThread() != thread()) {
+    if (p_error)
+      *p_error = VXCORE_ERR_INVALID_STATE;
+    return false;
+  }
+  const auto id = p_buffer.id();
+  const auto editorRevision = currentRevision(id);
+  const auto canReload = [&]() {
+    return currentRevision(id) == editorRevision &&
+           (p_discardWriter ? isActiveWriter(id, p_discardWriter) : isWriterReady(id));
+  };
+  if (!canReload() || (!p_buffer.isEncrypted() && ordinarySaveBusy(id))) {
     if (p_error)
       *p_error = VXCORE_ERR_INVALID_STATE;
     return false;
@@ -3546,7 +3568,7 @@ bool BufferService::reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error) 
       result = VXCORE_ERR_CANCELLED;
       return false;
     }
-    if (!alive || !state->current)
+    if (!alive || !state->current || !canReload())
       return false;
     const bool ok = BufferCoreService::reloadBuffer(p_buffer.id(), &result);
     if (ok) {
@@ -3571,7 +3593,7 @@ bool BufferService::reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error) 
   // Fire FileBeforeReload hook (cancellable).
   BufferEvent event;
   event.bufferId = p_bufferId;
-  if (m_hookMgr->doAction(HookNames::FileBeforeReload, event)) {
+  if (m_hookMgr->doAction(HookNames::FileBeforeReload, event) || !canReload()) {
     return false; // Cancelled by plugin.
   }
 
@@ -3604,6 +3626,9 @@ bool BufferService::reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error) 
   }
 
   if (ok) {
+    // An explicit reload discards the outstanding editor revision, not edits made
+    // by callbacks observing the reload. Do not let the timer replay the old draft.
+    markRevisionSaved(p_bufferId, editorRevision);
     // Fire FileAfterReload hook (informational).
     m_hookMgr->doAction(HookNames::FileAfterReload, event);
   }
@@ -4034,7 +4059,7 @@ bool BufferService::syncNow(const QString &p_bufferId) {
       m_syncApplyReservedBuffers.contains(p_bufferId))
     return true;
   if (!m_dirtyBuffers.contains(p_bufferId)) {
-    return true;
+    return isWriterReady(p_bufferId);
   }
 
   // Virtual buffers have no file content to sync.
@@ -4074,9 +4099,8 @@ bool BufferService::pullActiveWriterContent(const QString &p_bufferId) {
   QString content;
   QString errorMessage;
   BufferSnapshotContext snapshot;
-  const bool captured = writer.encrypted
-                            ? fetchEditorContent(writer.callback, &content, &errorMessage)
-                            : captureWriterSnapshot(p_bufferId, &content, &snapshot);
+  const bool captured = writer.encrypted ? writer.fetch(&content, &errorMessage)
+                                         : captureWriterSnapshot(p_bufferId, &content, &snapshot);
   if (!captured) {
     if (!errorMessage.isEmpty())
       emit saveError(p_bufferId, errorMessage);
@@ -4170,7 +4194,7 @@ bool BufferService::saveForSnapshot(const QString &p_bufferId, int p_gateTimeout
     const bool hasWriter = bool(writer.callback);
     QString content;
     QString errorMessage;
-    if (hasWriter && !fetchEditorContent(writer.callback, &content, &errorMessage)) {
+    if (hasWriter && !writer.fetch(&content, &errorMessage)) {
       return fail(errorMessage);
     }
     const auto revision = currentRevision(p_bufferId);
@@ -4302,6 +4326,28 @@ bool BufferService::fetchEditorContent(const ContentFetchCallback &p_callback, Q
   return false;
 }
 
+bool BufferService::ActiveWriter::fetch(QString *p_content, QString *p_error) const {
+  // Keep the same exception boundary as an editor rejecting an invalid snapshot.
+  // Empty content is a valid document and cannot represent unsettled input.
+  return fetchEditorContent(
+      [this]() {
+        if (!isReady())
+          throw std::runtime_error(
+              tr("Finish the pending edit before reading the document.").toStdString());
+        return callback();
+      },
+      p_content, p_error);
+}
+
+bool BufferService::isWriterReady(const QString &p_bufferId) const {
+  const auto writer = m_activeWriters.constFind(p_bufferId);
+  return writer == m_activeWriters.cend() || writer->isReady();
+}
+
+bool BufferService::hasActiveWriter(const QString &p_bufferId) const {
+  return QThread::currentThread() == thread() && m_activeWriters.contains(p_bufferId);
+}
+
 bool BufferService::isActiveWriter(const QString &p_bufferId, quintptr p_writerKey) const {
   if (QThread::currentThread() != thread() || !p_writerKey)
     return false;
@@ -4331,7 +4377,7 @@ bool BufferService::captureActiveWriterContent(const QString &p_bufferId, QStrin
     return false;
   if (p_hasWriter)
     *p_hasWriter = true;
-  return fetchEditorContent(writer.callback, p_outText);
+  return writer.fetch(p_outText);
 }
 
 bool BufferService::beginNoteConversion(const QString &p_bufferId, QByteArray *p_outBody) {
@@ -4339,7 +4385,7 @@ bool BufferService::beginNoteConversion(const QString &p_bufferId, QByteArray *p
     return false;
   if (QThread::currentThread() != thread() || p_bufferId.isEmpty() ||
       isBufferReadOnly(p_bufferId) || m_virtualBufferIds.contains(p_bufferId) ||
-      isSaveQueueBusy(p_bufferId)) {
+      !isWriterReady(p_bufferId) || isSaveQueueBusy(p_bufferId)) {
     return false;
   }
   if (m_noteConversions && m_noteConversions->entries.contains(p_bufferId))
@@ -4456,14 +4502,27 @@ void BufferService::endNoteConversion(const QString &p_bufferId, bool p_committe
 }
 
 void BufferService::registerActiveWriter(const QString &p_bufferId, quintptr p_writerKey,
-                                         ContentFetchCallback p_callback) {
-  if (p_bufferId.isEmpty() || !p_callback || isContentReplacementActive(p_bufferId)) {
+                                         ContentFetchCallback p_callback,
+                                         std::function<bool()> p_ready) {
+  if (QThread::currentThread() != thread() || p_bufferId.isEmpty() || !p_callback ||
+      isContentReplacementActive(p_bufferId)) {
     return;
   }
   const bool encrypted = (m_bufferFlags.value(p_bufferId) & Encrypted) != 0;
   if (encrypted && m_protectedLocking)
     return;
-  m_activeWriters[p_bufferId] = ActiveWriter{p_writerKey, std::move(p_callback), encrypted};
+  if (!isActiveWriter(p_bufferId, p_writerKey) && !isWriterReady(p_bufferId))
+    return;
+  m_activeWriters[p_bufferId] =
+      ActiveWriter{p_writerKey, std::move(p_callback), encrypted, std::move(p_ready)};
+  notifyActiveWriterReady(p_bufferId, p_writerKey);
+}
+
+void BufferService::notifyActiveWriterReady(const QString &p_bufferId, quintptr p_writerKey) {
+  // Cancellation can make an older dirty source capturable without a new markDirty().
+  if (isActiveWriter(p_bufferId, p_writerKey) && !m_autoSaveTimer->isActive() &&
+      m_dirtyBuffers.contains(p_bufferId) && isWriterReady(p_bufferId))
+    m_autoSaveTimer->start();
 }
 
 void BufferService::unregisterActiveWriter(const QString &p_bufferId, quintptr p_writerKey) {
@@ -4493,15 +4552,19 @@ void BufferService::onAutoSaveTimerTick() {
     return;
   }
 
-  // Copy the set to iterate safely (executeSyncForBuffer may modify it indirectly).
-  const auto dirtyBuffersCopy = m_dirtyBuffers - m_failedReplacements - m_syncApplyReservedBuffers;
-  m_dirtyBuffers.subtract(dirtyBuffersCopy);
-
+  // A pending writer remains dirty but does not fail an autosave attempt or keep
+  // the shared timer spinning. Other writers continue to save independently.
+  const auto eligible = [this](const QString &id) {
+    return !m_failedReplacements.contains(id) && !m_syncApplyReservedBuffers.contains(id) &&
+           isWriterReady(id);
+  };
+  const auto dirtyBuffersCopy = m_dirtyBuffers;
   for (const auto &bufferId : dirtyBuffersCopy) {
-    executeSyncForBuffer(bufferId);
+    if (eligible(bufferId) && m_dirtyBuffers.remove(bufferId))
+      executeSyncForBuffer(bufferId);
   }
 
-  if ((m_dirtyBuffers - m_failedReplacements - m_syncApplyReservedBuffers).isEmpty()) {
+  if (std::none_of(m_dirtyBuffers.cbegin(), m_dirtyBuffers.cend(), eligible)) {
     m_autoSaveTimer->stop();
   }
 
@@ -4567,7 +4630,10 @@ bool BufferService::executeSyncForBuffer(const QString &p_bufferId, bool *p_snap
   if (!writer.encrypted && !ordinaryBusy) {
     BufferState state = BufferCoreService::getState(p_bufferId);
     if (state == BufferState::FileChanged || state == BufferState::FileMissing) {
-      return true;
+      // An explicit Save in the external-change dialog must still capture the
+      // editor; automatic sync is not allowed to resolve the conflict for it.
+      m_dirtyBuffers.insert(p_bufferId);
+      return false;
     }
   }
 
@@ -4575,9 +4641,8 @@ bool BufferService::executeSyncForBuffer(const QString &p_bufferId, bool *p_snap
   QString content;
   QString errorMessage;
   BufferSnapshotContext snapshot;
-  const bool captured = writer.encrypted
-                            ? fetchEditorContent(writer.callback, &content, &errorMessage)
-                            : captureWriterSnapshot(p_bufferId, &content, &snapshot);
+  const bool captured = writer.encrypted ? writer.fetch(&content, &errorMessage)
+                                         : captureWriterSnapshot(p_bufferId, &content, &snapshot);
   if (!captured) {
     if (p_snapshotOk)
       *p_snapshotOk = false;

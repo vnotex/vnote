@@ -55,8 +55,8 @@ public:
 
   // Original source bytes, or the configured JPEG/PNG for a clipboard QImage saved as a file.
   // JPEG uses quality 100 and composites alpha onto white; PNG (the default) preserves it.
-  // Base64 keeps lossless PNG and alpha, except Typst always uses image files. Never staged on
-  // disk.
+  // Base64 keeps lossless PNG and alpha. Typst and AsciiDoc always use files.
+  // Never staged on disk.
   QByteArray getImageData() const;
 
   // Encrypted notes default to Base64 and only preview validated passive bytes.
@@ -74,6 +74,9 @@ public:
   // and delegates every path to the host without interpreting project-relative input.
   void setTypstMode();
 
+  // Image macros support a file and alt text only. The host supplies passive bytes.
+  void setAsciiDocMode();
+
   // Call before supplying a source. Keeps title/alt/size/storage choices (width/height remain
   // enabled for Base64 HTML images) and delegates every path/URL to the host via
   // imageSourceRequested() so passive-raster validation happens before preview decoding.
@@ -84,8 +87,8 @@ signals:
   // then recheck both and the host operation before replying with setSourceImageData().
   void imageDataUrlRequested(const QString &p_url);
 
-  // Synchronous Typst acquisition, serialized while the callback pumps events.
-  // Recheck source revision, exact source and host operation before supplying bytes.
+  // Host acquisition. Recheck source revision, exact source and host operation before
+  // supplying bytes, even for synchronous requests that pump events.
   // Finishing the dialog retires pending requests and refuses later source updates.
   void imageSourceRequested(const QString &p_source);
 
@@ -106,16 +109,20 @@ private:
                const QString &p_imagePath);
 
   void setImageControlsVisible(bool p_visible);
+  void setFileOnlyMode(bool p_allowSize);
+  bool usesHostSource() const { return m_hostFileMode || m_richTextMode; }
 
   bool m_browserEnabled = true;
   bool m_fileOnly = false;
   bool m_encryptedNote = false;
   bool m_mindMapMode = false;
-  bool m_typstMode = false;
+  bool m_hostFileMode = false;
   bool m_richTextMode = false;
-  bool m_typstSourceRequestActive = false;
-  bool m_typstSourceRequestPending = false;
-  bool m_typstSourceRequestsFinished = false;
+  struct {
+    bool active = false;
+    bool pending = false;
+    bool finished = false;
+  } m_requests;
 
   quint64 m_imageSourceRevision = 0;
 
@@ -136,8 +143,10 @@ private:
 
   QLineEdit *m_imageAltEdit = nullptr;
 
+  QLabel *m_imageWidthLabel = nullptr;
   QLineEdit *m_imageWidthEdit = nullptr;
 
+  QLabel *m_imageHeightLabel = nullptr;
   QLineEdit *m_imageHeightEdit = nullptr;
 
   QLabel *m_insertLabel = nullptr;

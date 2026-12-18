@@ -1,0 +1,86 @@
+/* Inherit the bundled theme's type, link colors and code/table palette. */
+#vx-content.vx-asciidoc {
+    --adoc-border: color-mix(in srgb, currentColor 24%, transparent);
+    --adoc-surface: color-mix(in srgb, currentColor 5%, transparent);
+    overflow-wrap: anywhere;
+}
+
+.vx-asciidoc > h1:first-child {
+    margin-top: 0;
+    padding-bottom: .35em;
+    border-bottom: 1px solid var(--adoc-border);
+}
+
+.vx-asciidoc .sect1 > h2 { margin-top: 1.35em; }
+.vx-asciidoc .sectionbody > :first-child { margin-top: 0; }
+.vx-asciidoc .sectionbody > :last-child { margin-bottom: 0; }
+.vx-asciidoc .title {
+    font-weight: 600;
+    margin: .5em 0 .25em;
+    text-align: start;
+}
+
+.vx-asciidoc :is(.listingblock, .literalblock, .exampleblock, .sidebarblock,
+                  .admonitionblock, .quoteblock, .verseblock, .imageblock) {
+    margin-block: 1em;
+    min-width: 0;
+}
+
+.vx-asciidoc :is(.exampleblock, .sidebarblock) > .content {
+    border: 1px solid var(--adoc-border);
+    border-radius: .3em;
+    padding: .65em 1em;
+}
+
+.vx-asciidoc .sidebarblock > .content,
+.vx-asciidoc .admonitionblock { background: var(--adoc-surface); }
+.vx-asciidoc .admonitionblock { border-inline-start: .25em solid var(--adoc-border); }
+.vx-asciidoc :is(.admonitionblock.warning, .admonitionblock.caution, .admonitionblock.important) {
+    border-inline-start-color: #c58635;
+}
+.vx-asciidoc .admonitionblock.tip { border-inline-start-color: #439d78; }
+.vx-asciidoc .admonitionblock.note { border-inline-start-color: #528dcc; }
+.vx-asciidoc .admonitionblock > table { width: 100%; margin: 0; }
+.vx-asciidoc .admonitionblock > table > tbody > tr,
+.vx-asciidoc .admonitionblock > table > tbody > tr > td {
+    background: transparent;
+    border: 0;
+}
+.vx-asciidoc .admonitionblock td.icon { width: 1%; white-space: nowrap; }
+.vx-asciidoc .admonitionblock td.icon .title { margin: 0; }
+
+.vx-asciidoc .attribution { text-align: end; font-style: italic; }
+.vx-asciidoc :is(.listingblock, .literalblock) pre {
+    margin: .25em 0;
+    padding: .8em 1em;
+    overflow: auto;
+    white-space: pre;
+    background-color: var(--vx-code-block-bg, var(--adoc-surface));
+}
+.vx-asciidoc pre > code { padding: 0; white-space: inherit; }
+.vx-asciidoc :is(.listingblock, .imageblock) svg { max-width: 100%; height: auto; }
+.vx-asciidoc .image-placeholder { font-style: italic; opacity: .8; }
+.vx-asciidoc eqn { display: block; overflow-x: auto; text-align: center; }
+.vx-asciidoc .asciimath-to-render { font-family: monospace; white-space: pre-wrap; }
+
+.vx-asciidoc :is(li, dd) > p { margin-block: .15em; }
+.vx-asciidoc dt { font-weight: 600; }
+.vx-asciidoc dd { margin-inline-start: 1.5em; }
+.vx-asciidoc .colist ol { list-style: none; padding-inline-start: .5em; }
+.vx-asciidoc .conum { font-weight: 600; font-variant-numeric: tabular-nums; }
+.vx-asciidoc table.tableblock { width: 100%; }
+.vx-asciidoc .halign-left { text-align: left; }
+.vx-asciidoc .halign-center { text-align: center; }
+.vx-asciidoc .halign-right { text-align: right; }
+.vx-asciidoc .valign-top { vertical-align: top; }
+.vx-asciidoc .valign-middle { vertical-align: middle; }
+.vx-asciidoc .valign-bottom { vertical-align: bottom; }
+.vx-asciidoc #footnotes { margin-top: 2em; }
+.vx-asciidoc div.footnote { font-size: .9em; padding-inline-start: 1em; text-indent: -1em; }
+
+@media print {
+    .vx-asciidoc .vx-header-anchor { display: none; }
+    .vx-asciidoc :is(h1, h2, h3, h4, h5, h6, .title) { break-after: avoid; }
+    .vx-asciidoc :is(.admonitionblock, tr, .imageblock) { break-inside: avoid; }
+    .vx-asciidoc :is(.listingblock, .literalblock) pre { white-space: pre-wrap; }
+}

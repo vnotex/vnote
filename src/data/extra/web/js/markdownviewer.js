@@ -8,7 +8,8 @@ function installTaskListHandler() {
     if (window.vxTaskListHandlerInstalled) {
         return;
     }
-    if (!window.vxMarkdownAdapter || !window.vxcore || !window.vxcore.contentContainer) {
+    if (!window.vxMarkdownAdapter || !window.vxMarkdownAdapter.toggleTaskListItem
+        || !window.vxcore || !window.vxcore.contentContainer) {
         return;
     }
     window.vxTaskListHandlerInstalled = true;
@@ -483,7 +484,8 @@ new QWebChannel(qt.webChannelTransport,
         // Bind native Typst before either reader kickoff or the jobs-ready handshake.
         // The channel can arrive before workers register; resolve the worker on reply.
         if (adapter.typstReady && typeof adapter.typstReady.connect === 'function'
-            && typeof adapter.renderTypstMath === 'function'
+            && ((window.vxOptions && window.vxOptions.strictDocument)
+                || typeof adapter.renderTypstMath === 'function')
             && typeof adapter.renderTypstBlock === 'function'
             && typeof adapter.cancelTypst === 'function') {
             adapter.typstReady.connect(function(p_id, p_result) {
@@ -510,7 +512,28 @@ new QWebChannel(qt.webChannelTransport,
         window.vxWebJobs.bind(p_channel.objects.vxJobs);
 
         // Connect signals from CPP side.
-        adapter.presentationModeRequested.connect(function(p_active, p_darkTheme) {
+        const connect = (signal, callback) => {
+            if (signal) signal.connect(callback);
+        };
+        if (window.vxOptions && window.vxOptions.strictDocument) {
+            const core = window.vxcore;
+            adapter.asciiDocUpdated.connect((html, generation, css, headings, diagrams) => {
+                core.setAsciiDoc(html, generation, css, headings, diagrams);
+            });
+            adapter.documentInvalidated.connect(generation => core.invalidateDocument(generation));
+            adapter.documentImageReady.connect((generation, id, url) => {
+                core.getWorker('document').resourceReady(generation, id, url);
+            });
+            connect(adapter.documentPlantUmlReady, (generation, id, url) => {
+                core.getWorker('document').resourceReady(generation, id, url);
+            });
+            adapter.documentScrollRequested.connect((generation, line, anchor) => {
+                if (!generation || generation !== core.documentGeneration) return;
+                if (line >= 0) core.scrollToLine(line);
+                else if (anchor) core.scrollToAnchor(anchor);
+            });
+        }
+        connect(adapter.presentationModeRequested, function(p_active, p_darkTheme) {
             if (window.vxPresentation) {
                 window.vxPresentation.setActive(p_active, p_darkTheme);
             } else if (p_active) {
@@ -518,7 +541,7 @@ new QWebChannel(qt.webChannelTransport,
             }
         });
 
-        adapter.htmlUpdated.connect(function(p_html, p_generation) {
+        connect(adapter.htmlUpdated, function(p_html, p_generation) {
             window.vxcore.setRenderedHtml(p_html, p_generation);
         });
 
@@ -541,7 +564,7 @@ new QWebChannel(qt.webChannelTransport,
             });
         }
 
-        adapter.editLineNumberUpdated.connect(function(p_lineNumber) {
+        connect(adapter.editLineNumberUpdated, function(p_lineNumber) {
             window.vxcore.scrollToLine(p_lineNumber);
         });
 
@@ -551,11 +574,11 @@ new QWebChannel(qt.webChannelTransport,
             });
         }
 
-        adapter.anchorScrollRequested.connect(function(p_anchor) {
+        connect(adapter.anchorScrollRequested, function(p_anchor) {
             window.vxcore.scrollToAnchor(p_anchor);
         });
 
-        adapter.sourcePositionRequested.connect(function(p_generation, p_sourcepos, p_lineNumber) {
+        connect(adapter.sourcePositionRequested, function(p_generation, p_sourcepos, p_lineNumber) {
             window.vxcore.navigateToSourcePosition(p_generation, p_sourcepos, p_lineNumber);
         });
 
@@ -563,7 +586,7 @@ new QWebChannel(qt.webChannelTransport,
             window.vxcore.scroll(p_up);
         });
 
-        adapter.crossCopyRequested.connect(function(p_id, p_timeStamp, p_target, p_baseUrl, p_html) {
+        connect(adapter.crossCopyRequested, function(p_id, p_timeStamp, p_target, p_baseUrl, p_html) {
             window.vxcore.crossCopy(p_id, p_timeStamp, p_target, p_baseUrl, p_html);
         });
 
@@ -575,11 +598,11 @@ new QWebChannel(qt.webChannelTransport,
             window.vxcore.saveContent(p_generation);
         });
 
-        adapter.graphRenderDataReady.connect(function(p_id, p_index, p_format, p_data, p_success) {
+        connect(adapter.graphRenderDataReady, function(p_id, p_index, p_format, p_data, p_success) {
             window.vxcore.graphRenderDataReady(p_id, p_index, p_format, p_data, p_success);
         });
 
-        adapter.taskListToggleRejected.connect(function(p_generation, p_lineNumber) {
+        connect(adapter.taskListToggleRejected, function(p_generation, p_lineNumber) {
             revertTaskListItem(p_generation, p_lineNumber);
         });
         // Publish the channel prerequisite only after every native signal is

@@ -164,6 +164,9 @@ public:
   qreal getMarkdownZoomFactorInReadMode() const;
   void setMarkdownZoomFactorInReadMode(qreal p_factor);
 
+  qreal getAsciiDocZoomFactor() const;
+  void setAsciiDocZoomFactor(qreal p_factor);
+
   int getTextEditorZoomDelta() const;
   void setTextEditorZoomDelta(int p_delta);
 
@@ -301,6 +304,7 @@ private:
   bool m_hasConfirmedMarkdownEditorConcealment = false;
 
   qreal m_markdownZoomFactorInReadMode = 1.0;
+  qreal m_asciiDocZoomFactor = 1.0;
 
   int m_textEditorZoomDelta = 0;
   int m_richTextEditorZoomDelta = 0;

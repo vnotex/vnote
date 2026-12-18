@@ -35,6 +35,7 @@ private slots:
   void testFillPdfResources_skipsDisabledAndGlobal();
   void testProtectedTemplate_bundledAllowlist();
   void testProtectedTemplate_invalidIdentityAndMissingBundleFailClosed();
+  void testAsciiDocTemplate_strictBundle();
   void testFillScriptTagOrInline_inlinesSafeScriptsAndRespectsBudget();
 
 #ifdef VNOTE_TEST_WEB_TRANSLATIONS
@@ -327,6 +328,44 @@ void TestHtmlTemplateService::testProtectedTemplate_bundledAllowlist() {
       token, nonce, QStringLiteral("pure"), false, QStringLiteral("typst"), typstResources);
   QVERIFY(typst.contains(policy.toHtmlEscaped()));
   QCOMPARE(typstResources, resources);
+}
+
+void TestHtmlTemplateService::testAsciiDocTemplate_strictBundle() {
+  const QFileInfo bundle(QStringLiteral(VNOTE_TEST_EXTRA_RCC));
+  QVERIFY(bundle.isFile());
+  const auto oldPaths = QDir::searchPaths(QStringLiteral("app"));
+  const auto restore =
+      qScopeGuard([&]() { QDir::setSearchPaths(QStringLiteral("app"), oldPaths); });
+  QDir::setSearchPaths(QStringLiteral("app"), {bundle.absolutePath()});
+  vnotex::HtmlTemplateService service(nullptr);
+  const auto token = QStringLiteral("0123456789abcdef0123456789abcdef");
+  const auto nonce = QStringLiteral("fedcba9876543210fedcba9876543210");
+  QHash<QString, QByteArray> resources;
+  const auto html =
+      service.asciiDocViewerTemplate(token, nonce, QStringLiteral("../custom"), true, resources);
+  QVERIFY(html.contains(service.protectedContentSecurityPolicy(nonce).toHtmlEscaped()));
+  QVERIFY(html.contains(QStringLiteral("vxOptions.strictDocument = true")));
+  QVERIFY(!html.contains(QStringLiteral("vxOptions.protectedView")));
+  QVERIFY(!html.contains(QStringLiteral("file:")));
+  QVERIFY(!html.contains(QStringLiteral("/files/")));
+  QVERIFY(resources.contains(QStringLiteral("/app/themes/vscode-dark/web.css")));
+  QVERIFY(resources.contains(QStringLiteral("/app/web/css/asciidoc.css")));
+  QVERIFY(resources.contains(QStringLiteral("/app/web/js/markdownwebjobs.js")));
+  const auto css = resources.value(QStringLiteral("/app/web/js/katex/katex.min.css"));
+  QVERIFY(css.contains("data:font/woff2;base64,"));
+  QVERIFY(!css.contains("url(fonts/"));
+  for (const auto *name :
+       {"codeblockhighlighter", "codeblockactions", "crosscopy", "presentation", "turndown"}) {
+    QVERIFY(!resources.contains(QStringLiteral("/app/web/js/%1.js").arg(QLatin1String(name))));
+  }
+  static const QRegularExpression tags(QStringLiteral("<script\\b[^>]*>"));
+  auto matches = tags.globalMatch(html);
+  QVERIFY(matches.hasNext());
+  while (matches.hasNext())
+    QVERIFY(matches.next().captured().contains(QStringLiteral("nonce=\"%1\"").arg(nonce)));
+  QVERIFY(service.asciiDocViewerTemplate(token, nonce + QLatin1Char('\n'), {}, false, resources)
+              .isEmpty());
+  QVERIFY(resources.isEmpty());
 }
 
 void TestHtmlTemplateService::testProtectedTemplate_invalidIdentityAndMissingBundleFailClosed() {

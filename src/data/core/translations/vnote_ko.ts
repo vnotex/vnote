@@ -2151,6 +2151,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::EditorPage</name>
     <message>
+        <source>AsciiDoc previews and markup</source>
+        <translation>AsciiDoc 미리보기 및 마크업</translation>
+    </message>
+    <message>
+        <source>In Edit mode, use Live Preview beside the source, In-Place Preview inside the editor, and Conceal Markup to hide formatting marks</source>
+        <translation>편집 모드에서 실시간 미리보기는 원본 옆에, 제자리 미리보기는 편집기 안에 표시됩니다. 마크업 숨기기로 서식 기호를 숨길 수 있습니다</translation>
+    </message>
+    <message>
         <location filename="../../../widgets/dialogs/settings/editorpage.cpp" line="-8"/>
         <source>Editor Toolbar Options</source>
         <translation>편집기 도구 모음 옵션</translation>
@@ -17476,6 +17484,10 @@ Continue?</source>
 <context>
     <name>vnotex::WebViewExporter</name>
     <message>
+        <source>Failed or cancelled while exporting AsciiDoc for (%1).</source>
+        <translation>AsciiDoc (%1) 내보내기가 실패했거나 취소되었습니다.</translation>
+    </message>
+    <message>
         <location filename="../../../export/webviewexporter.cpp" line="+634"/>
         <source>Native syntax rendering failed: %1</source>
         <translation>네이티브 구문 렌더링 실패: %1</translation>
@@ -17710,6 +17722,296 @@ Continue?</source>
         <location line="+1"/>
         <source>Fit Page</source>
         <translation>페이지에 맞추기</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocViewWindow</name>
+    <message>
+        <source>Unable to render AsciiDoc</source>
+        <translation>AsciiDoc을 렌더링할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Unable to read the AsciiDoc source</source>
+        <translation>AsciiDoc 원본을 읽을 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Unable to load the AsciiDoc reader</source>
+        <translation>AsciiDoc 뷰어를 불러올 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Relative links and images were preserved, not rewritten</source>
+        <translation>상대 링크와 이미지를 변경하지 않고 유지했습니다</translation>
+    </message>
+    <message>
+        <source>Finish editing the table before continuing</source>
+        <translation>계속하려면 표 편집을 마치세요</translation>
+    </message>
+    <message>
+        <source>The table edit could not be applied to the source</source>
+        <translation>표 편집 내용을 원본에 적용할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Insert Snippet</source>
+        <translation>스니펫 삽입</translation>
+    </message>
+    <message>
+        <source>Open Link</source>
+        <translation>링크 열기</translation>
+    </message>
+    <message>
+        <source>Document Title</source>
+        <translation>문서 제목</translation>
+    </message>
+    <message>
+        <source>Section %1</source>
+        <translation>%1단계 섹션</translation>
+    </message>
+    <message>
+        <source>Source Block</source>
+        <translation>소스 블록</translation>
+    </message>
+    <message>
+        <source>Inline STEM</source>
+        <translation>인라인 STEM</translation>
+    </message>
+    <message>
+        <source>Block STEM</source>
+        <translation>블록 STEM</translation>
+    </message>
+    <message>
+        <source>Conceal Markup</source>
+        <translation>마크업 숨기기</translation>
+    </message>
+    <message>
+        <source>Allow Remote Images</source>
+        <translation>원격 이미지 허용</translation>
+    </message>
+    <message>
+        <source>Allow PlantUML Rendering</source>
+        <translation>PlantUML 렌더링 허용</translation>
+    </message>
+    <message>
+        <source>Send PlantUML blocks in this note to %1 for rendering?</source>
+        <translation>렌더링을 위해 이 노트의 PlantUML 블록을 %1에 보내시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>다른 이름으로 저장…</translation>
+    </message>
+    <message>
+        <source>AsciiDoc (*.adoc *.asciidoc *.asc)</source>
+        <translation>AsciiDoc (*.adoc *.asciidoc *.asc)</translation>
+    </message>
+    <message>
+        <source>Could not save a copy. Choose a new AsciiDoc filename</source>
+        <translation>복사본을 저장할 수 없습니다. 새 AsciiDoc 파일 이름을 선택하세요</translation>
+    </message>
+    <message>
+        <source>Saved a source copy without moving linked files</source>
+        <translation>연결된 파일을 이동하지 않고 원본의 복사본을 저장했습니다</translation>
+    </message>
+    <message>
+        <source>Insert Link</source>
+        <translation>링크 삽입</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>언어</translation>
+    </message>
+    <message>
+        <source>Invalid source language</source>
+        <translation>잘못된 소스 언어입니다</translation>
+    </message>
+    <message>
+        <source>Insert Table</source>
+        <translation>표 삽입</translation>
+    </message>
+    <message>
+        <source>Columns</source>
+        <translation>열 수</translation>
+    </message>
+    <message>
+        <source>Rows</source>
+        <translation>행 수</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocViewWindowController</name>
+    <message>
+        <source>Link target is unavailable</source>
+        <translation>링크 대상을 사용할 수 없습니다</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocResourceController</name>
+    <message>
+        <source>Remote Images</source>
+        <translation>원격 이미지</translation>
+    </message>
+    <message>
+        <source>Allow this document to load images from https://%1?</source>
+        <translation>이 문서에서 https://%1의 이미지를 불러오도록 허용하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Save the document before inserting an image file</source>
+        <translation>이미지 파일을 삽입하기 전에 문서를 저장하세요</translation>
+    </message>
+    <message>
+        <source>Unable to read the clipboard image</source>
+        <translation>클립보드 이미지를 읽을 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Insert Resource</source>
+        <translation>리소스 삽입</translation>
+    </message>
+    <message>
+        <source>Insert As Image</source>
+        <translation>이미지로 삽입</translation>
+    </message>
+    <message>
+        <source>Insert As Relative Image Link</source>
+        <translation>상대 이미지 링크로 삽입</translation>
+    </message>
+    <message>
+        <source>Insert As Link</source>
+        <translation>링크로 삽입</translation>
+    </message>
+    <message>
+        <source>Insert As Relative Link</source>
+        <translation>상대 링크로 삽입</translation>
+    </message>
+    <message>
+        <source>Attach And Insert Link</source>
+        <translation>첨부 후 링크 삽입</translation>
+    </message>
+    <message>
+        <source>Insert As Text</source>
+        <translation>텍스트로 삽입</translation>
+    </message>
+    <message>
+        <source>Insert Image</source>
+        <translation>이미지 삽입</translation>
+    </message>
+    <message>
+        <source>The image is unavailable, unsafe or too large.</source>
+        <translation>이미지를 사용할 수 없거나 안전하지 않거나 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>Image dimensions exceed the supported limit</source>
+        <translation>이미지 크기가 지원 한도를 초과했습니다</translation>
+    </message>
+    <message>
+        <source>Unable to resolve the document's image directory</source>
+        <translation>문서의 이미지 디렉터리를 확인할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>The imagesdir attribute must resolve to a local directory inside the note directory or notebook</source>
+        <translation>imagesdir 속성은 노트 디렉터리 또는 노트북 내의 로컬 디렉터리를 가리켜야 합니다</translation>
+    </message>
+    <message>
+        <source>The resource folder is not available inside this note or notebook</source>
+        <translation>이 노트 또는 노트북에서 리소스 폴더를 사용할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>The selected resource cannot be inserted</source>
+        <translation>선택한 리소스를 삽입할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Unable to remove an uncommitted resource: %1</source>
+        <translation>저장되지 않은 리소스를 삭제할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>Unable to store the selected resource</source>
+        <translation>선택한 리소스를 저장할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>The selected resource cannot be inserted here</source>
+        <translation>여기에 선택한 리소스를 삽입할 수 없습니다</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::RenderedDocumentViewer</name>
+    <message>
+        <source>&amp;Edit</source>
+        <translation>편집(&amp;E)</translation>
+    </message>
+    <message>
+        <source>&amp;Export</source>
+        <translation>내보내기(&amp;E)</translation>
+    </message>
+    <message>
+        <source>Copy Link</source>
+        <translation>링크 복사</translation>
+    </message>
+    <message>
+        <source>Open Link</source>
+        <translation>링크 열기</translation>
+    </message>
+    <message>
+        <source>Copy Image Address</source>
+        <translation>이미지 주소 복사</translation>
+    </message>
+    <message>
+        <source>Copy Ima&amp;ge</source>
+        <translation>이미지 복사(&amp;G)</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::RenderedDocumentAdapter</name>
+    <message>
+        <source>AsciiDoc rendering failed.</source>
+        <translation>AsciiDoc 렌더링에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>Document rendering failed.</source>
+        <translation>문서 렌더링에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>The document viewer is unavailable.</source>
+        <translation>문서 뷰어를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Typst returned an invalid result.</source>
+        <translation>Typst가 잘못된 결과를 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>Typst is unavailable in this view.</source>
+        <translation>이 보기에서는 Typst를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid Typst request identity or scope.</source>
+        <translation>Typst 요청 ID 또는 범위가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid Typst foreground.</source>
+        <translation>Typst 전경색이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid or oversized Typst source.</source>
+        <translation>Typst 원본이 잘못되었거나 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>Typst runtime is unavailable.</source>
+        <translation>Typst 런타임을 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Typst rendering was cancelled.</source>
+        <translation>Typst 렌더링이 취소되었습니다.</translation>
+    </message>
+    <message>
+        <source>Typst render queue is full.</source>
+        <translation>Typst 렌더링 대기열이 가득 찼습니다.</translation>
+    </message>
+    <message>
+        <source>Typst renderer is busy.</source>
+        <translation>Typst 렌더러가 사용 중입니다.</translation>
+    </message>
+</context>
+<context>
+    <name>FileOutlineExtractor</name>
+    <message>
+        <source>Failed to extract AsciiDoc headings.</source>
+        <translation>AsciiDoc 제목을 추출하지 못했습니다.</translation>
     </message>
 </context>
 </TS>

@@ -79,6 +79,11 @@ void EditorConfig::fromJson(const QJsonObject &p_jobj) {
   m_textEditorConfig->fromJson(p_jobj.value(m_textEditorConfig->getSectionName()).toObject());
   m_markdownEditorConfig->fromJson(
       p_jobj.value(m_markdownEditorConfig->getSectionName()).toObject());
+  const auto asciiDoc = p_jobj.value(QStringLiteral("asciidoc_editor")).toObject();
+  m_asciiDocLivePreviewEnabled = asciiDoc.value(QStringLiteral("livePreviewEnabled")).toBool(false);
+  m_asciiDocInplacePreviewEnabled =
+      asciiDoc.value(QStringLiteral("inplacePreviewEnabled")).toBool(true);
+  m_asciiDocConcealMarkup = asciiDoc.value(QStringLiteral("concealMarkup")).toBool(false);
   m_richTextEditorConfig->fromJson(
       p_jobj.value(m_richTextEditorConfig->getSectionName()).toObject());
   m_mindMapEditorConfig->fromJson(p_jobj.value(m_mindMapEditorConfig->getSectionName()).toObject());
@@ -173,6 +178,10 @@ QJsonObject EditorConfig::toJson() const {
   QJsonObject obj;
   obj[m_textEditorConfig->getSectionName()] = m_textEditorConfig->toJson();
   obj[m_markdownEditorConfig->getSectionName()] = m_markdownEditorConfig->toJson();
+  obj[QStringLiteral("asciidoc_editor")] =
+      QJsonObject{{QStringLiteral("livePreviewEnabled"), m_asciiDocLivePreviewEnabled},
+                  {QStringLiteral("inplacePreviewEnabled"), m_asciiDocInplacePreviewEnabled},
+                  {QStringLiteral("concealMarkup"), m_asciiDocConcealMarkup}};
   obj[m_richTextEditorConfig->getSectionName()] = m_richTextEditorConfig->toJson();
   obj[m_mindMapEditorConfig->getSectionName()] = m_mindMapEditorConfig->toJson();
   obj[m_pdfViewerConfig->getSectionName()] = m_pdfViewerConfig->toJson();
@@ -195,6 +204,26 @@ MarkdownEditorConfig &EditorConfig::getMarkdownEditorConfig() { return *m_markdo
 
 const MarkdownEditorConfig &EditorConfig::getMarkdownEditorConfig() const {
   return *m_markdownEditorConfig;
+}
+
+bool EditorConfig::getAsciiDocLivePreviewEnabled() const { return m_asciiDocLivePreviewEnabled; }
+
+void EditorConfig::setAsciiDocLivePreviewEnabled(bool p_enabled) {
+  updateConfig(m_asciiDocLivePreviewEnabled, p_enabled, this);
+}
+
+bool EditorConfig::getAsciiDocInplacePreviewEnabled() const {
+  return m_asciiDocInplacePreviewEnabled;
+}
+
+void EditorConfig::setAsciiDocInplacePreviewEnabled(bool p_enabled) {
+  updateConfig(m_asciiDocInplacePreviewEnabled, p_enabled, this);
+}
+
+bool EditorConfig::getAsciiDocConcealMarkup() const { return m_asciiDocConcealMarkup; }
+
+void EditorConfig::setAsciiDocConcealMarkup(bool p_enabled) {
+  updateConfig(m_asciiDocConcealMarkup, p_enabled, this);
 }
 
 RichTextEditorConfig &EditorConfig::getRichTextEditorConfig() { return *m_richTextEditorConfig; }

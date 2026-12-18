@@ -293,6 +293,9 @@ class GraphPreviewer {
     previewGraph(p_args, p_context) {
         return this.runPreview(p_args, p_context, true, async (request) => {
             const lang = p_args.language;
+            if (window.vxOptions.strictDocument && (lang === 'puml' || lang === 'plantuml')) {
+                throw new Error('PlantUML requires native authorization');
+            }
             if (window.vxOptions.protectedView
                 && (lang === 'puml' || lang === 'plantuml'
                     || (lang === 'mathjax' && this.vxcore.getWorker('math')?.renderer !== 'typst'))) {
@@ -315,6 +318,7 @@ class GraphPreviewer {
                 }
             }
             const name = lang === 'flow' || lang === 'flowchart' ? 'flowchartjs'
+                : window.vxOptions.strictDocument && lang === 'wave' ? 'wavedrom'
                 : lang === 'mermaid' || lang === 'wavedrom' ? lang : null;
             if (name) {
                 const worker = this.vxcore.getWorker(name);
@@ -358,7 +362,7 @@ class GraphPreviewer {
             if (!svg) {
                 throw new Error('Graphviz rendering failed');
             }
-            if (window.vxOptions.protectedView) {
+            if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
                 return this.processSvgAsPng(svg, request);
             }
             return this.previewData('svg', svg.outerHTML, false, true);
@@ -419,7 +423,7 @@ class GraphPreviewer {
         if (p_request.graph) {
             this.perfNoteRasterStart('webjobs', p_request.id);
         }
-        if (window.vxOptions.protectedView) {
+        if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
             if (p_typst) {
                 // Native preview payloads contain only painted Typst content.
                 p_svgNode.querySelectorAll('title, desc').forEach(node => node.remove());
@@ -428,8 +432,17 @@ class GraphPreviewer {
             // need their live computed styles copied before CSS is removed.
             DocumentRenderer.sanitizeProtectedSvg(p_svgNode, !p_typst);
             const viewBox = p_svgNode.viewBox.baseVal;
-            const width = p_svgNode.width.baseVal.value || viewBox.width;
-            const height = p_svgNode.height.baseVal.value
+            // Detached SVG roots have no containing viewport. A missing length defaults
+            // to 100%, whose SVGLength.value throws in Chromium without that viewport.
+            const absoluteLength = name => {
+                const length = p_svgNode[name].baseVal;
+                if (!p_svgNode.hasAttribute(name) || length.unitType === SVGLength.SVG_LENGTHTYPE_PERCENTAGE
+                    || length.unitType === SVGLength.SVG_LENGTHTYPE_EMS
+                    || length.unitType === SVGLength.SVG_LENGTHTYPE_EXS) return 0;
+                return length.value;
+            };
+            const width = absoluteLength('width') || viewBox.width;
+            const height = absoluteLength('height')
                 || (viewBox.width > 0 ? width * viewBox.height / viewBox.width : viewBox.height);
             if (!(width > 0 && height > 0)) {
                 throw new Error('Empty graph bounds');

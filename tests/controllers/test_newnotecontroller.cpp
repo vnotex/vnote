@@ -42,6 +42,7 @@ private slots:
   void testCreateQuickNoteAbsoluteNotebookFolder();
   void testCreateQuickNoteMissingNotebook();
   void testBundledTitleTemplateYieldsHeadingAndCaretBelowIt();
+  void testBundledAsciiDocTitleTemplate();
   void testBundledMindMapTitleTemplate_data();
   void testBundledMindMapTitleTemplate();
 
@@ -412,13 +413,34 @@ void TestNewNoteController::testBundledTitleTemplateYieldsHeadingAndCaretBelowIt
   QCOMPARE(result.cursorOffset, 7);
 }
 
+void TestNewNoteController::testBundledAsciiDocTitleTemplate() {
+  QFile file(QFINDTESTDATA("../../src/data/extra/templates/title.adoc"));
+  QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.errorString()));
+
+  NewNoteController controller(m_services);
+  NewNoteInput input;
+  input.notebookId = m_notebookId;
+  input.name = QStringLiteral("Manual.附录.adoc");
+  input.fileTypeName = QStringLiteral("AsciiDoc");
+  input.templateContent = QString::fromUtf8(file.readAll());
+  input.encrypted = true;
+  QVERIFY(!controller.validateAll(input).valid);
+  QVERIFY(!controller.createNote(input).success);
+
+  input.encrypted = false;
+  const auto result = controller.createNote(input);
+  QVERIFY2(result.success, qPrintable(result.errorMessage));
+  const auto expected = QStringLiteral("= Manual.附录\n\n");
+  QCOMPARE(readNoteBytes(result.nodeId), expected.toUtf8());
+  QCOMPARE(result.cursorOffset, expected.size());
+}
+
 void TestNewNoteController::testBundledMindMapTitleTemplate_data() {
   QTest::addColumn<QString>("name");
   QTest::addColumn<QString>("title");
-  QTest::newRow("plain") << QStringLiteral("Project plan.mmm")
-                         << QStringLiteral("Project plan");
-  QTest::newRow("unicode-multiple-dots") << QStringLiteral("路线.规划.mmm")
-                                         << QStringLiteral("路线.规划");
+  QTest::newRow("plain") << QStringLiteral("Project plan.mmm") << QStringLiteral("Project plan");
+  QTest::newRow("unicode-multiple-dots")
+      << QStringLiteral("路线.规划.mmm") << QStringLiteral("路线.规划");
   QTest::newRow("literal-marks") << QStringLiteral("@@ $$ & 50%.mmm")
                                  << QStringLiteral("@@ $$ & 50%");
 }

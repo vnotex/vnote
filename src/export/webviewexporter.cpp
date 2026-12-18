@@ -8,14 +8,21 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QPageLayout>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QScopeGuard>
 #include <QScopedPointer>
+#include <QTimer>
 #include <QWebEnginePage>
 #include <QWidget>
 #include <QtConcurrent>
+#include <controllers/asciidocrendercontroller.h>
+#include <controllers/asciidocresourcecontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
 #include <core/exception.h>
@@ -24,6 +31,7 @@
 #include <core/markdownwebglobaloptions.h>
 #include <core/servicelocator.h>
 #include <core/services/htmltemplateservice.h>
+#include <core/services/notebookcoreservice.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/themeutils.h>
 #include <utils/contentmediautils.h>
@@ -33,10 +41,15 @@
 #include <utils/pathutils.h>
 #include <utils/utils.h>
 #include <utils/webutils.h>
+#include <vtextedit/asciidocdocument.h>
+#include <vxcore/notebook_json_keys.h>
 #include <widgets/editors/graphvizhelper.h>
 #include <widgets/editors/markdownviewer.h>
 #include <widgets/editors/markdownvieweradapter.h>
 #include <widgets/editors/plantumlhelper.h>
+#include <widgets/editors/rendereddocumentadapter.h>
+#include <widgets/editors/rendereddocumentviewer.h>
+
 using namespace vnotex;
 
 // image-parser-allow: this scans RENDERED html produced by the web view, not
@@ -47,6 +60,44 @@ using namespace vnotex;
 // `width` / `height` a sized image carries -- across the rewrites below.
 
 namespace {
+
+bool isAsciiDoc(const ExportInput &p_input) {
+  return p_input.file.fileTypeName.compare(QStringLiteral("AsciiDoc"), Qt::CaseInsensitive) == 0;
+}
+
+QString notebookRoot(ServiceLocator &p_services, const QString &p_filePath) {
+  // Only an indexed note may reach sibling folders, not a standalone file that
+  // merely happens to be under an open notebook's directory.
+  auto *notebooks = p_services.get<NotebookCoreService>();
+  if (!notebooks || p_filePath.isEmpty()) {
+    return {};
+  }
+  const auto node = notebooks->resolvePathToNotebook(p_filePath);
+  const auto id = node.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString();
+  const auto path = node.value(QStringLiteral("relativePath")).toString();
+  if (id.isEmpty() || path.isEmpty() || notebooks->getFileInfo(id, path).isEmpty()) {
+    return {};
+  }
+  return notebooks->buildAbsolutePath(id, {});
+}
+
+QByteArray standaloneAsciiDoc(const QString &p_title, const QString &p_style, const QString &p_body,
+                              const QString &p_classes) {
+  // The restricted shell supplies only its bundled/native styles and inert
+  // document subtree. Never copy the live head, base URL, scripts or bridge.
+  // The optional user export stylesheet is added later as a data: URL.
+  if (p_body.isNull() || p_style.contains(QStringLiteral("</style"), Qt::CaseInsensitive)) {
+    return {};
+  }
+  return QStringLiteral(
+             "<!doctype html>\n<html><head><meta charset=\"utf-8\">\n"
+             "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+             "base-uri 'none'; form-action 'none'; img-src data:; font-src data:; "
+             "style-src 'unsafe-inline' data:\">\n"
+             "<title>%1</title>\n<style>%2</style>\n</head><body class=\"%3\">%4</body></html>\n")
+      .arg(p_title.toHtmlEscaped(), p_style, p_classes.toHtmlEscaped(), p_body)
+      .toUtf8();
+}
 
 QString resolveConfigFile(ConfigMgr2 &p_configMgr, const QString &p_filePath) {
   return p_configMgr.getFileFromConfigFolder(p_filePath);
@@ -323,7 +374,7 @@ void WebViewExporter::clear() {
 
 bool WebViewExporter::renderSource(const ExportInput &p_input, ExportFormat p_format,
                                    const QString &p_outputFile) {
-  if (p_format != ExportFormat::Markdown) {
+  if (p_format != ExportFormat::Markdown || isAsciiDoc(p_input)) {
     emit logRequested(tr("Source export format is not supported by this renderer."));
     return false;
   }
@@ -342,7 +393,9 @@ bool WebViewExporter::renderSource(const ExportInput &p_input, ExportFormat p_fo
 
 bool WebViewExporter::renderHtml(const ExportInput &p_input, const ExportHtmlRequest &p_request,
                                  const QString &p_outputFile) {
-  Q_ASSERT(!m_exportOngoing);
+  if (m_exportOngoing) {
+    return false;
+  }
   // A template contains request-specific geometry, scripts and rendering flags. Recreate the
   // hidden page so neither an incompatible request nor an earlier document can leak into it.
   clear();
@@ -354,6 +407,10 @@ bool WebViewExporter::renderHtml(const ExportInput &p_input, const ExportHtmlReq
   if (option.m_htmlOption.m_useMimeHtmlFormat) {
     emit logRequested(tr("MIME HTML export is not supported."));
     return false;
+  }
+  if (isAsciiDoc(p_input)) {
+    return p_request.purpose == ExportHtmlPurpose::Standalone &&
+           renderAsciiDoc(p_input, option, p_outputFile, nullptr);
   }
   if (!prepare(p_request)) {
     return false;
@@ -440,8 +497,164 @@ bool WebViewExporter::renderHtml(const ExportInput &p_input, const ExportHtmlReq
   return success;
 }
 
+bool WebViewExporter::renderPdf(const ExportInput &p_input, const ExportOption &p_option,
+                                const QString &p_outputFile) {
+  if (m_exportOngoing || !isAsciiDoc(p_input) || !p_option.m_pdfOption.m_layout ||
+      !p_option.m_pdfOption.m_layout->isValid()) {
+    return false;
+  }
+  clear();
+  return renderAsciiDoc(p_input, p_option, p_outputFile, p_option.m_pdfOption.m_layout.data());
+}
+
+bool WebViewExporter::renderAsciiDoc(const ExportInput &p_input, const ExportOption &p_option,
+                                     const QString &p_outputFile, const QPageLayout *p_layout) {
+  const QPointer<WebViewExporter> self(this);
+  m_exportOngoing = true;
+  const auto finish = qScopeGuard([self] {
+    if (self) {
+      self->m_exportOngoing = false;
+      self->m_nativeCancelled.reset();
+    }
+  });
+  auto *theme = m_services.get<ThemeService>();
+  if (!theme || !m_services.get<ConfigMgr2>() || !prepareSyntaxHighlighting(p_option)) {
+    if (self)
+      emit logRequested(tr("Export rendering services are unavailable."));
+    return false;
+  }
+  if (!self || m_askedToStop)
+    return false;
+
+  // One immutable input, one restricted page and resource grant. Never reuse a
+  // previous batch member's profile or load the exported HTML back into WebEngine.
+  AsciiDocResourceController resources(m_services, p_input.file.resourcePath, nullptr,
+                                       notebookRoot(m_services, p_input.file.filePath));
+  const QPointer<RenderedDocumentViewer> viewer = RenderedDocumentViewer::createAsciiDoc(
+      m_services, &resources, theme->getBaseBackground(), 1., nullptr);
+  if (!viewer) {
+    if (self)
+      emit logRequested(tr("Export rendering services are unavailable."));
+    return false;
+  }
+  const auto cleanup = qScopeGuard([&] {
+    resources.invalidate();
+    delete viewer.data();
+  });
+  // A hidden Chromium page may never resolve image.decode(). Give it an actual
+  // offscreen surface, as in HtmlPdfExporter, without exposing the document.
+  viewer->setAttribute(Qt::WA_DontShowOnScreen);
+  viewer->resize(p_layout ? p_layout->paintRectPixels(96).size() : QSize(1024, 768));
+  viewer->show();
+
+  if (!self || !viewer || m_askedToStop)
+    return false;
+  const auto cancelled = std::make_shared<std::atomic_bool>(false);
+  m_nativeCancelled = cancelled;
+  const auto generation = QStringLiteral("export-%1").arg(m_nativeGeneration);
+  auto *adapter = viewer->adapter();
+  const auto current = [&] {
+    return self && viewer && !self->m_askedToStop && adapter->documentGeneration() == generation &&
+           adapter->isDocumentReady();
+  };
+  QByteArray bytes;
+  QEventLoop loop;
+  m_asciiDocLoop = &loop;
+  connect(this, &QObject::destroyed, &loop, &QEventLoop::quit);
+  connect(viewer, &QObject::destroyed, &loop, &QEventLoop::quit);
+  connect(adapter, &RenderedDocumentAdapter::workFailed, &loop, &QEventLoop::quit);
+  connect(adapter, &RenderedDocumentAdapter::workCancelled, &loop, &QEventLoop::quit);
+  connect(
+      adapter, &RenderedDocumentAdapter::workFinished, &loop,
+      [&] {
+        if (!current()) {
+          loop.quit();
+          return;
+        }
+        if (p_layout) {
+          // The print callback can arrive during page destruction, even after
+          // cancellation. It may only publish bytes back to this running operation.
+          viewer->page()->printToPdf(
+              [wait = QPointer<QEventLoop>(&loop), &bytes](const QByteArray &p_pdf) {
+                if (wait && wait->isRunning()) {
+                  bytes = p_pdf;
+                  wait->quit();
+                }
+              },
+              *p_layout);
+        } else {
+          adapter->saveContent();
+        }
+      },
+      Qt::SingleShotConnection);
+  if (!p_layout) {
+    connect(adapter, &RenderedDocumentAdapter::contentReady, &loop,
+            [&](const QString &, const QString &p_style, const QString &p_body,
+                const QString &p_classes) {
+              if (current()) {
+                bytes = standaloneAsciiDoc(QFileInfo(p_outputFile).completeBaseName(), p_style,
+                                           p_body, p_classes);
+              }
+              loop.quit();
+            });
+  }
+
+  struct RenderResult {
+    vte::AsciiDocDocumentPtr document;
+    vte::AsciiDocHtmlResult html;
+  };
+  QFutureWatcher<RenderResult> watcher;
+  // Signal cancellation before disconnecting the watcher. Worker inputs are values.
+  const auto cancel =
+      qScopeGuard([cancelled] { cancelled->store(true, std::memory_order_release); });
+  connect(&watcher, &QFutureWatcher<RenderResult>::finished, &loop, [&] {
+    const auto result = watcher.future().takeResult();
+    if (!self || !viewer || self->m_askedToStop || !result.document ||
+        result.html.m_html.isNull()) {
+      loop.quit();
+      return;
+    }
+    adapter->setAsciiDoc(generation, result.document, result.html);
+  });
+  vte::AsciiDocHtmlOptions options;
+  options.m_syntaxTheme = m_syntaxHighlighting->theme;
+  options.m_diagramLanguages = AsciiDocRenderController::diagramLanguages();
+  if (!self || !viewer || m_askedToStop)
+    return false;
+  watcher.setFuture(QtConcurrent::run([source = p_input.content, options, cancelled] {
+    RenderResult result;
+    if (!cancelled->load(std::memory_order_acquire)) {
+      result.document = vte::AsciiDocDocument::parse(source);
+      if (result.document && !cancelled->load(std::memory_order_acquire)) {
+        result.html = result.document->renderHtml(options);
+      }
+    }
+    return result;
+  }));
+  QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+  if (!cancelled->load(std::memory_order_acquire))
+    loop.exec();
+  if (bytes.isEmpty() || !current()) {
+    if (self) {
+      emit logRequested(
+          tr("Failed or cancelled while exporting AsciiDoc for (%1).").arg(p_input.file.fileName));
+    }
+    return false;
+  }
+  QSaveFile output(p_outputFile);
+  if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() ||
+      !output.commit()) {
+    emit logRequested(tr("Failed to write file (%1): %2").arg(p_outputFile, output.errorString()));
+    return false;
+  }
+  return true;
+}
+
 void WebViewExporter::stop() {
   m_askedToStop = true;
+  if (m_asciiDocLoop) {
+    m_asciiDocLoop->quit();
+  }
   if (m_nativeCancelled) {
     m_nativeCancelled->store(true, std::memory_order_release);
   }
@@ -599,6 +812,21 @@ QSize WebViewExporter::pageLayoutSize(const QPageLayout &p_layout) const {
   return QSize(rect.width() * m_viewer->logicalDpiX(), rect.height() * m_viewer->logicalDpiY());
 }
 
+bool WebViewExporter::prepareSyntaxHighlighting(const ExportOption &p_option) {
+  m_syntaxHighlighting = p_option.m_syntaxHighlighting;
+  if (!m_syntaxHighlighting) {
+    QString diagnostic;
+    m_syntaxHighlighting =
+        ExportSyntaxHighlighting::capture(m_services, p_option.m_syntaxHighlightTheme, diagnostic);
+    if (!diagnostic.isEmpty()) {
+      const bool available = !m_syntaxHighlighting.isNull();
+      emit logRequested(diagnostic);
+      return available;
+    }
+  }
+  return !m_syntaxHighlighting.isNull();
+}
+
 bool WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
   Q_ASSERT(!m_viewer && !m_exportOngoing);
   const auto &p_option = p_request.options;
@@ -607,16 +835,7 @@ bool WebViewExporter::prepare(const ExportHtmlRequest &p_request) {
   auto *configMgr = m_services.get<ConfigMgr2>();
   Q_ASSERT(themeService);
   Q_ASSERT(configMgr);
-  m_syntaxHighlighting = p_option.m_syntaxHighlighting;
-  if (!m_syntaxHighlighting) {
-    QString diagnostic;
-    m_syntaxHighlighting =
-        ExportSyntaxHighlighting::capture(m_services, p_option.m_syntaxHighlightTheme, diagnostic);
-    if (!diagnostic.isEmpty()) {
-      emit logRequested(diagnostic);
-    }
-  }
-  if (!m_syntaxHighlighting) {
+  if (!prepareSyntaxHighlighting(p_option)) {
     return false;
   }
 

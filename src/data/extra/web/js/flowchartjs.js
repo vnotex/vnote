@@ -59,7 +59,7 @@ class FlowchartJs extends GraphRenderer {
         // Draw on it after adding div to page.
         try {
             graph.drawSVG(graphDiv.id);
-            if (window.vxOptions.protectedView) {
+            if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
                 DocumentRenderer.sanitizeProtectedSvg(graphDiv.firstElementChild);
             } else if (window.vxOptions.protectFromXss) {
                 DocumentRenderer.sanitizeDiagramSvg(graphDiv.firstElementChild);
@@ -110,7 +110,7 @@ class FlowchartJs extends GraphRenderer {
         }
 
         this.fixStandAloneGraph(graphDiv.firstElementChild);
-        if (window.vxOptions.protectedView) {
+        if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
             DocumentRenderer.sanitizeProtectedSvg(graphDiv.firstElementChild);
         } else if (window.vxOptions.protectFromXss) {
             DocumentRenderer.sanitizeDiagramSvg(graphDiv.firstElementChild);

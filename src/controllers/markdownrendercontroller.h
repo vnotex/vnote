@@ -12,6 +12,7 @@
 
 namespace vnotex {
 class Buffer2;
+template <typename Request> class DocumentRenderQueue;
 class ProtectedBufferLease;
 class ServiceLocator;
 
@@ -61,17 +62,14 @@ private:
   bool acceptsWork(std::shared_ptr<ProtectedBufferLease> *p_lease = nullptr) const;
   void startPreview();
   void startHeading();
-  void finishPreview(MarkdownHtmlResult p_result, std::shared_ptr<ProtectedBufferLease> p_lease);
+  void finishPreview(const QString &p_token, MarkdownHtmlResult p_result,
+                     std::shared_ptr<ProtectedBufferLease> p_lease);
   void finishHeading(MarkdownHtmlResult p_result, std::shared_ptr<ProtectedBufferLease> p_lease);
   void notifyDrained();
 
   ServiceLocator &m_services;
   const Buffer2 &m_buffer;
-  QString m_tokenPrefix;
-  QString m_currentToken;
-  quint64 m_nextToken = 0;
-  std::unique_ptr<PreviewRequest> m_previewActive;
-  std::unique_ptr<PreviewRequest> m_previewPending;
+  std::unique_ptr<DocumentRenderQueue<PreviewRequest>> m_preview;
   std::unique_ptr<HeadingRequest> m_headingActive;
   std::deque<std::unique_ptr<HeadingRequest>> m_headingsPending;
   int m_deliveries = 0;

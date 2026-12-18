@@ -61,6 +61,7 @@ private slots:
   void testQuickNoteMigration_preservesUnreadableSession();
   void testMarkdownExperienceMigration_data();
   void testMarkdownExperienceMigration();
+  void testAsciiDocPreferences_defaultsAndRestart();
   void testEditorZoom_sessionPersistence_data();
   void testEditorZoom_sessionPersistence();
   void testTodoEditor_sortOrderPersistence();
@@ -545,6 +546,42 @@ void TestConfigMgr2::testMarkdownExperienceMigration() {
   QCOMPARE(confirmedAgain.getEditorConfig().getMarkdownEditorConfig().getConcealmentMode(), mode);
 }
 
+void TestConfigMgr2::testAsciiDocPreferences_defaultsAndRestart() {
+  const auto original =
+      m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
+  const auto restore = qScopeGuard([&] {
+    m_configService->updateConfigByName(DataLocation::App, QStringLiteral("vnotex"), original);
+  });
+  const QStringList path{QStringLiteral("editor"), QStringLiteral("asciidoc_editor")};
+  MainConfig defaults(m_configMgr);
+  const auto defaultsJson = defaults.toJson();
+  const auto loaded = loadThroughMergePath(withoutKeyAt(defaultsJson, path));
+  QCOMPARE(valueAt(loaded, path), valueAt(defaultsJson, path));
+
+  {
+    ConfigMgr2 settings(m_configService);
+    settings.init();
+    auto &editor = settings.getEditorConfig();
+    QVERIFY(!editor.getAsciiDocLivePreviewEnabled());
+    QVERIFY(editor.getAsciiDocInplacePreviewEnabled());
+    QVERIFY(!editor.getAsciiDocConcealMarkup());
+    editor.setAsciiDocLivePreviewEnabled(true);
+    editor.setAsciiDocInplacePreviewEnabled(false);
+    editor.setAsciiDocConcealMarkup(true);
+  }
+  const auto saved = m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
+  const QJsonObject expected{{QStringLiteral("livePreviewEnabled"), true},
+                             {QStringLiteral("inplacePreviewEnabled"), false},
+                             {QStringLiteral("concealMarkup"), true}};
+  QCOMPARE(valueAt(saved, path).toObject(), expected);
+  ConfigMgr2 restarted(m_configService);
+  restarted.init();
+  const auto &editor = restarted.getEditorConfig();
+  QVERIFY(editor.getAsciiDocLivePreviewEnabled());
+  QVERIFY(!editor.getAsciiDocInplacePreviewEnabled());
+  QVERIFY(editor.getAsciiDocConcealMarkup());
+}
+
 void TestConfigMgr2::testEditorZoom_sessionPersistence_data() {
   QTest::addColumn<QJsonObject>("initialSession");
   QTest::addColumn<double>("initialMindMapZoom");
@@ -592,6 +629,7 @@ void TestConfigMgr2::testEditorZoom_sessionPersistence() {
     settings.init();
     const auto &session = settings.getSessionConfig();
     QCOMPARE(session.getMarkdownZoomFactorInReadMode(), qreal(1.0));
+    QCOMPARE(session.getAsciiDocZoomFactor(), qreal(1.0));
     QCOMPARE(session.getTextEditorZoomDelta(), 0);
     QCOMPARE(session.getMindMapZoomFactor(), qreal(initialMindMapZoom));
     QCOMPARE(session.getTypstZoomFactor(), qreal(initialTypstZoom));
@@ -602,9 +640,12 @@ void TestConfigMgr2::testEditorZoom_sessionPersistence() {
     int m_text;
     qreal m_mindMap;
     qreal m_typst;
+    qreal m_asciiDoc;
   };
-  const ZoomState states[] = {
-      {1.25, 3, 1.5, 1.375}, {0.75, -2, 0.0, -1.0}, {1.0, 0, -1.0, 0.0}, {1.0, 0, 1.0, 1.0}};
+  const ZoomState states[] = {{1.25, 3, 1.5, 1.375, 0.875},
+                              {0.75, -2, 0.0, -1.0, 1.5},
+                              {1.0, 0, -1.0, 0.0, 1.125},
+                              {1.0, 0, 1.0, 1.0, 1.0}};
   for (const auto &state : states) {
     {
       ConfigMgr2 settings(m_configService);
@@ -614,6 +655,7 @@ void TestConfigMgr2::testEditorZoom_sessionPersistence() {
       session.setTextEditorZoomDelta(state.m_text);
       session.setMindMapZoomFactor(state.m_mindMap);
       session.setTypstZoomFactor(state.m_typst);
+      session.setAsciiDocZoomFactor(state.m_asciiDoc);
       // Destruction flushes the normal pending write without event-loop timing dependencies.
     }
     QCOMPARE(m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex")),
@@ -626,6 +668,7 @@ void TestConfigMgr2::testEditorZoom_sessionPersistence() {
     QCOMPARE(session.getTextEditorZoomDelta(), state.m_text);
     QCOMPARE(session.getMindMapZoomFactor(), state.m_mindMap);
     QCOMPARE(session.getTypstZoomFactor(), state.m_typst);
+    QCOMPARE(session.getAsciiDocZoomFactor(), state.m_asciiDoc);
     const auto mainEditor =
         restarted.getConfig().toJson().value(QStringLiteral("editor")).toObject();
     QVERIFY(!mainEditor.value(QStringLiteral("markdown_editor"))
@@ -3201,6 +3244,9 @@ void TestConfigMgr2::testAnExplicitlyEmptiedUserOwnedMapIsNotResurrected() {
            "the bundled default mapping is expected to be non-empty");
 
   QJsonObject onDisk = withoutKeyAt(defaultsJson, path);
+  const auto absent = loadThroughMergePath(onDisk);
+  QCOMPARE(valueAt(absent, path).toObject().value(QStringLiteral("AsciiDoc")).toString(),
+           QStringLiteral("title.adoc"));
   QJsonObject widget = onDisk.value(QStringLiteral("widget")).toObject();
   widget[QStringLiteral("newNoteDefaultTemplates")] = QJsonObject();
   onDisk[QStringLiteral("widget")] = widget;

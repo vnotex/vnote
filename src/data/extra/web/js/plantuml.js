@@ -36,7 +36,7 @@ class PlantUml extends GraphRenderer {
 
         this.vxcore.getWorker('document').addLangsToSkipHighlight(this.langs);
 
-        this.useWeb = window.vxOptions.webPlantUml;
+        this.useWeb = !window.vxOptions.strictDocument && window.vxOptions.webPlantUml;
         if (!this.useWeb) {
             this.extraScripts = [];
         }
@@ -100,6 +100,18 @@ class PlantUml extends GraphRenderer {
         const isCurrent = () => this.passActive && this.passGeneration === generation;
         const format = this.format;
         try {
+            if (window.vxOptions.strictDocument) {
+                // Only the native reader may authorize the configured HTTPS service.
+                // A refusal or error leaves this exact listing in place.
+                const language = p_node.classList.contains('lang-puml') ? 'puml' : 'plantuml';
+                const url = await this.vxcore.getWorker('document').requestResource(
+                    generation, p_node.textContent, language);
+                const prefix = 'data:image/png;base64,';
+                if (isCurrent() && url.startsWith(prefix)) {
+                    this.handlePlantUmlResult(p_node, 'png', [url.slice(prefix.length)]);
+                }
+                return;
+            }
             const pages = await this.renderPages(format, p_node.textContent, isCurrent);
             if (isCurrent()) {
                 this.handlePlantUmlResult(p_node, format, pages);
@@ -221,7 +233,7 @@ class PlantUml extends GraphRenderer {
     // In-place previews accept one raster image. Stack the renderer's pages
     // without changing its source (ignore newpage is not valid for every diagram).
     renderText(p_text, p_callback) {
-        if (window.vxOptions.protectedView) {
+        if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
             p_callback('png', '');
             return;
         }

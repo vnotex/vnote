@@ -24,6 +24,7 @@
 #include <cstring>
 
 #include <atomic>
+#include <optional>
 #include <utility>
 
 #include <QWebEngineDownloadRequest>
@@ -99,13 +100,18 @@ QByteArray protectedResourceMime(const QString &p_path) {
 }
 
 struct ProtectedPageState {
-  Buffer2 buffer;
+  // Only the encrypted factory binds a buffer. Ordinary profiles are bundle-only.
+  std::optional<Buffer2> buffer;
   QString token;
   QString nonce;
   std::atomic<bool> active{true};
   QReadWriteLock lock;
   QByteArray document;
   QHash<QString, QByteArray> resources;
+
+  bool isAuthorized() const {
+    return active.load(std::memory_order_acquire) && (!buffer || buffer->acquireProtectedLease());
+  }
 
   ~ProtectedPageState() { wipeBytes(document); }
 };
@@ -125,7 +131,12 @@ public:
     // mutate QIODevice's read state until the owning job has been destroyed.
     QMutexLocker lock(&m_mutex);
     m_revoked = true;
-    wipeBytes(m_bytes);
+    // Only encrypted replies own plaintext. Do not detach the ordinary
+    // profile's shared bundle bytes just to overwrite an isolated copy.
+    if (m_state->buffer)
+      wipeBytes(m_bytes);
+    else
+      m_bytes.clear();
     m_lease.reset();
   }
 
@@ -200,8 +211,7 @@ public:
   }
 
   bool setDocument(const QString &p_html, const QHash<QString, QByteArray> &p_resources) {
-    if (!m_state->active.load(std::memory_order_acquire) ||
-        !m_state->buffer.acquireProtectedLease() || p_html.isEmpty() ||
+    if (!m_state->isAuthorized() || p_html.isEmpty() ||
         !p_html.contains(
             HtmlTemplateService::protectedContentSecurityPolicy(m_state->nonce).toHtmlEscaped())) {
       return false;
@@ -225,10 +235,10 @@ public:
 
   void requestStarted(QWebEngineUrlRequestJob *p_job) override {
     const auto url = p_job->requestUrl();
-    auto lease = m_state->active.load(std::memory_order_acquire)
-                     ? m_state->buffer.acquireProtectedLease()
-                     : nullptr;
-    if (!lease || p_job->requestMethod() != QByteArrayLiteral("GET") ||
+    const bool active = m_state->active.load(std::memory_order_acquire);
+    auto lease = active && m_state->buffer ? m_state->buffer->acquireProtectedLease() : nullptr;
+    if (!active || (m_state->buffer && !lease) ||
+        p_job->requestMethod() != QByteArrayLiteral("GET") ||
         !scopedProtectedUrl(url, m_state->token)) {
       p_job->fail(QWebEngineUrlRequestJob::RequestDenied);
       return;
@@ -236,7 +246,7 @@ public:
     const auto path = url.path();
     QByteArray bytes;
     QByteArray mime;
-    const bool asset = protectedAssetPath(path);
+    const bool asset = lease && protectedAssetPath(path);
     if (asset) {
       VxCoreError error = VXCORE_OK;
       // Image files remain plaintext. Serve only passive image bytes through
@@ -260,9 +270,9 @@ public:
         p_job->fail(QWebEngineUrlRequestJob::RequestDenied);
         return;
       }
-      const QString base = QFileInfo(m_state->buffer.nodeId().relativePath).path();
+      const QString base = QFileInfo(m_state->buffer->nodeId().relativePath).path();
       const QString resource = QDir::cleanPath(QDir(base).filePath(local));
-      auto input = m_state->buffer.readResource(resource, &error);
+      auto input = m_state->buffer->readResource(resource, &error);
       const bool passive = error == VXCORE_OK && ImageUtils::protectedImageData(input, bytes, mime);
       wipeBytes(input);
       if (!passive || !lease->isCurrent() || !m_state->active.load(std::memory_order_acquire)) {
@@ -273,7 +283,9 @@ public:
     } else {
       QReadLocker lock(&m_state->lock);
       if (path == QStringLiteral("/index.html")) {
-        bytes = QByteArray(m_state->document.constData(), m_state->document.size());
+        bytes = m_state->buffer
+                    ? QByteArray(m_state->document.constData(), m_state->document.size())
+                    : m_state->document;
         mime = QByteArrayLiteral("text/html");
       } else {
         const auto resource = m_state->resources.constFind(path);
@@ -319,9 +331,7 @@ public:
 private:
   bool allowed(const QWebEngineUrlRequestInfo &p_info) const {
     using Info = QWebEngineUrlRequestInfo;
-    if (!m_state->active.load(std::memory_order_acquire) ||
-        p_info.requestMethod() != QByteArrayLiteral("GET") ||
-        !m_state->buffer.acquireProtectedLease()) {
+    if (p_info.requestMethod() != QByteArrayLiteral("GET") || !m_state->isAuthorized()) {
       return false;
     }
     const auto url = p_info.requestUrl();
@@ -337,7 +347,7 @@ private:
       return false;
     }
     if (url == QUrl(QStringLiteral("qrc:///qtwebchannel/qwebchannel.js"))) {
-      return type == Info::ResourceTypeScript;
+      return m_state->buffer && type == Info::ResourceTypeScript;
     }
     if (url.scheme() == QStringLiteral("data")) {
       if (type != Info::ResourceTypeImage || url.hasFragment() || url.hasQuery()) {
@@ -371,7 +381,7 @@ private:
     }
     const auto path = url.path();
     if (protectedAssetPath(path)) {
-      return type == Info::ResourceTypeImage;
+      return m_state->buffer && type == Info::ResourceTypeImage;
     }
     QReadLocker lock(&m_state->lock);
     if (!m_state->resources.contains(path)) {
@@ -392,6 +402,7 @@ private:
 
 struct WebEngineProfileService::ProtectedProfiles {
   QHash<QWebEngineProfile *, ProtectedSchemeHandler *> handlers;
+  QHash<QWebEngineProfile *, ProtectedSchemeHandler *> documents;
 };
 
 WebEngineProfileService::~WebEngineProfileService() {
@@ -399,6 +410,9 @@ WebEngineProfileService::~WebEngineProfileService() {
     // A caller-owned profile may outlive this service. Revoke its token while
     // the buffer service is still alive; the inert state remains profile-owned.
     for (auto *handler : m_protectedProfiles->handlers) {
+      handler->revoke();
+    }
+    for (auto *handler : m_protectedProfiles->documents) {
       handler->revoke();
     }
   }
@@ -420,8 +434,25 @@ WebEngineProfileService::createProtectedProfile(const Buffer2 &p_buffer, QObject
   if (!p_buffer.isEncrypted() || !authorization || !authorization->isCurrent()) {
     return result;
   }
+  createRestrictedProfile(result, &p_buffer, p_parent, authorization->generation());
+  return result;
+}
+
+WebEngineProfileService::DocumentPage
+WebEngineProfileService::createDocumentProfile(QObject *p_parent) {
+  DocumentPage result;
+  if (!QWebEngineUrlScheme::schemeByName(QByteArrayLiteral("vxnote")).name().isEmpty()) {
+    createRestrictedProfile(result, nullptr, p_parent);
+  }
+  return result;
+}
+
+void WebEngineProfileService::createRestrictedProfile(DocumentPage &p_page,
+                                                      const Buffer2 *p_protectedBuffer,
+                                                      QObject *p_parent, quint64 p_generation) {
   auto state = std::make_shared<ProtectedPageState>();
-  state->buffer = p_buffer;
+  if (p_protectedBuffer)
+    state->buffer = *p_protectedBuffer;
   state->token = QUuid::createUuid().toString(QUuid::Id128).toLower();
   state->nonce = QUuid::createUuid().toString(QUuid::Id128).toLower();
   // No storage name: Qt's off-the-record profile never persists its storage.
@@ -448,23 +479,26 @@ WebEngineProfileService::createProtectedProfile(const Buffer2 &p_buffer, QObject
   if (!m_protectedProfiles) {
     m_protectedProfiles.reset(new ProtectedProfiles());
   }
-  m_protectedProfiles->handlers.insert(profile, handler);
-  connect(profile, &QObject::destroyed, this,
-          [this, profile]() { m_protectedProfiles->handlers.remove(profile); });
-  result.profile = profile;
-  result.token = state->token;
-  result.nonce = state->nonce;
-  result.url = QUrl(QStringLiteral("vxnote://") + state->token + QStringLiteral("/index.html"));
-  result.isAuthorized = [weak = std::weak_ptr<ProtectedPageState>(state),
-                         generation = authorization->generation()]() {
+  auto &registry =
+      p_protectedBuffer ? m_protectedProfiles->handlers : m_protectedProfiles->documents;
+  registry.insert(profile, handler);
+  connect(profile, &QObject::destroyed, this, [this, profile]() {
+    m_protectedProfiles->handlers.remove(profile);
+    m_protectedProfiles->documents.remove(profile);
+  });
+  p_page.profile = profile;
+  p_page.token = state->token;
+  p_page.nonce = state->nonce;
+  p_page.url = QUrl(QStringLiteral("vxnote://") + state->token + QStringLiteral("/index.html"));
+  p_page.isAuthorized = [weak = std::weak_ptr<ProtectedPageState>(state), p_generation]() {
     const auto current = weak.lock();
-    if (!current || !current->active.load(std::memory_order_acquire)) {
+    if (!current || !current->active.load(std::memory_order_acquire))
       return false;
-    }
-    const auto lease = current->buffer.acquireProtectedLease();
-    return lease && lease->isCurrent() && lease->generation() == generation;
+    if (!current->buffer)
+      return true;
+    const auto lease = current->buffer->acquireProtectedLease();
+    return lease && lease->isCurrent() && lease->generation() == p_generation;
   };
-  return result;
 }
 
 bool WebEngineProfileService::setProtectedDocument(QWebEngineProfile *p_profile,
@@ -482,6 +516,21 @@ void WebEngineProfileService::revokeProtectedProfile(QWebEngineProfile *p_profil
     if (auto *handler = m_protectedProfiles->handlers.value(p_profile)) {
       handler->revoke();
       emit protectedProfileRevoked(p_profile);
+    }
+  }
+}
+
+bool WebEngineProfileService::setDocumentShell(QWebEngineProfile *p_profile, const QString &p_html,
+                                               const QHash<QString, QByteArray> &p_resources) {
+  auto *handler = m_protectedProfiles ? m_protectedProfiles->documents.value(p_profile) : nullptr;
+  return handler && handler->setDocument(p_html, p_resources);
+}
+
+void WebEngineProfileService::revokeDocumentProfile(QWebEngineProfile *p_profile) {
+  if (m_protectedProfiles) {
+    if (auto *handler = m_protectedProfiles->documents.take(p_profile)) {
+      handler->revoke();
+      emit documentProfileRevoked(p_profile);
     }
   }
 }

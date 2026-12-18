@@ -2151,6 +2151,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::EditorPage</name>
     <message>
+        <source>AsciiDoc previews and markup</source>
+        <translation>AsciiDoc 预览与标记</translation>
+    </message>
+    <message>
+        <source>In Edit mode, use Live Preview beside the source, In-Place Preview inside the editor, and Conceal Markup to hide formatting marks</source>
+        <translation>在编辑模式下，实时预览在源文档旁显示，就地预览在编辑器内显示，隐藏标记可隐藏格式标记</translation>
+    </message>
+    <message>
         <location filename="../../../widgets/dialogs/settings/editorpage.cpp" line="+64"/>
         <source>Default image format</source>
         <translation>默认图片格式</translation>
@@ -17476,6 +17484,10 @@ Continue?</source>
 <context>
     <name>vnotex::WebViewExporter</name>
     <message>
+        <source>Failed or cancelled while exporting AsciiDoc for (%1).</source>
+        <translation>导出 AsciiDoc (%1) 失败或已取消。</translation>
+    </message>
+    <message>
         <location filename="../../../export/webviewexporter.cpp" line="+634"/>
         <source>Native syntax rendering failed: %1</source>
         <translation>原生语法渲染失败：%1</translation>
@@ -17710,6 +17722,296 @@ Continue?</source>
         <location line="+1"/>
         <source>Fit Page</source>
         <translation>适应页面</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocViewWindow</name>
+    <message>
+        <source>Unable to render AsciiDoc</source>
+        <translation>无法渲染 AsciiDoc</translation>
+    </message>
+    <message>
+        <source>Unable to read the AsciiDoc source</source>
+        <translation>无法读取 AsciiDoc 源文档</translation>
+    </message>
+    <message>
+        <source>Unable to load the AsciiDoc reader</source>
+        <translation>无法加载 AsciiDoc 阅读器</translation>
+    </message>
+    <message>
+        <source>Relative links and images were preserved, not rewritten</source>
+        <translation>已保留相对链接和图片，未改写路径</translation>
+    </message>
+    <message>
+        <source>Finish editing the table before continuing</source>
+        <translation>请先完成表格编辑</translation>
+    </message>
+    <message>
+        <source>The table edit could not be applied to the source</source>
+        <translation>无法将表格修改应用到源文档</translation>
+    </message>
+    <message>
+        <source>Insert Snippet</source>
+        <translation>插入片段</translation>
+    </message>
+    <message>
+        <source>Open Link</source>
+        <translation>打开链接</translation>
+    </message>
+    <message>
+        <source>Document Title</source>
+        <translation>文档标题</translation>
+    </message>
+    <message>
+        <source>Section %1</source>
+        <translation>%1 级章节</translation>
+    </message>
+    <message>
+        <source>Source Block</source>
+        <translation>源代码块</translation>
+    </message>
+    <message>
+        <source>Inline STEM</source>
+        <translation>行内公式</translation>
+    </message>
+    <message>
+        <source>Block STEM</source>
+        <translation>块级公式</translation>
+    </message>
+    <message>
+        <source>Conceal Markup</source>
+        <translation>隐藏标记</translation>
+    </message>
+    <message>
+        <source>Allow Remote Images</source>
+        <translation>允许远程图片</translation>
+    </message>
+    <message>
+        <source>Allow PlantUML Rendering</source>
+        <translation>允许 PlantUML 渲染</translation>
+    </message>
+    <message>
+        <source>Send PlantUML blocks in this note to %1 for rendering?</source>
+        <translation>将此笔记中的 PlantUML 代码块发送到 %1 进行渲染吗？</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>另存为…</translation>
+    </message>
+    <message>
+        <source>AsciiDoc (*.adoc *.asciidoc *.asc)</source>
+        <translation>AsciiDoc (*.adoc *.asciidoc *.asc)</translation>
+    </message>
+    <message>
+        <source>Could not save a copy. Choose a new AsciiDoc filename</source>
+        <translation>无法保存副本，请选择新的 AsciiDoc 文件名</translation>
+    </message>
+    <message>
+        <source>Saved a source copy without moving linked files</source>
+        <translation>已保存源文档副本，未移动链接文件</translation>
+    </message>
+    <message>
+        <source>Insert Link</source>
+        <translation>插入链接</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>语言</translation>
+    </message>
+    <message>
+        <source>Invalid source language</source>
+        <translation>无效的源代码语言</translation>
+    </message>
+    <message>
+        <source>Insert Table</source>
+        <translation>插入表格</translation>
+    </message>
+    <message>
+        <source>Columns</source>
+        <translation>列数</translation>
+    </message>
+    <message>
+        <source>Rows</source>
+        <translation>行数</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocViewWindowController</name>
+    <message>
+        <source>Link target is unavailable</source>
+        <translation>链接目标不可用</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocResourceController</name>
+    <message>
+        <source>Remote Images</source>
+        <translation>远程图片</translation>
+    </message>
+    <message>
+        <source>Allow this document to load images from https://%1?</source>
+        <translation>允许此文档从 https://%1 加载图片吗？</translation>
+    </message>
+    <message>
+        <source>Save the document before inserting an image file</source>
+        <translation>请在插入图片文件前保存文档</translation>
+    </message>
+    <message>
+        <source>Unable to read the clipboard image</source>
+        <translation>无法读取剪贴板图片</translation>
+    </message>
+    <message>
+        <source>Insert Resource</source>
+        <translation>插入资源</translation>
+    </message>
+    <message>
+        <source>Insert As Image</source>
+        <translation>插入为图片</translation>
+    </message>
+    <message>
+        <source>Insert As Relative Image Link</source>
+        <translation>插入为相对图片链接</translation>
+    </message>
+    <message>
+        <source>Insert As Link</source>
+        <translation>插入为链接</translation>
+    </message>
+    <message>
+        <source>Insert As Relative Link</source>
+        <translation>插入为相对链接</translation>
+    </message>
+    <message>
+        <source>Attach And Insert Link</source>
+        <translation>添加附件并插入链接</translation>
+    </message>
+    <message>
+        <source>Insert As Text</source>
+        <translation>插入为文本</translation>
+    </message>
+    <message>
+        <source>Insert Image</source>
+        <translation>插入图片</translation>
+    </message>
+    <message>
+        <source>The image is unavailable, unsafe or too large.</source>
+        <translation>图片不可用、不安全或过大。</translation>
+    </message>
+    <message>
+        <source>Image dimensions exceed the supported limit</source>
+        <translation>图片尺寸超出支持范围</translation>
+    </message>
+    <message>
+        <source>Unable to resolve the document's image directory</source>
+        <translation>无法解析文档的图片目录</translation>
+    </message>
+    <message>
+        <source>The imagesdir attribute must resolve to a local directory inside the note directory or notebook</source>
+        <translation>imagesdir 属性必须指向笔记目录或笔记本中的本地目录</translation>
+    </message>
+    <message>
+        <source>The resource folder is not available inside this note or notebook</source>
+        <translation>此笔记或笔记本内的资源目录不可用</translation>
+    </message>
+    <message>
+        <source>The selected resource cannot be inserted</source>
+        <translation>无法插入所选资源</translation>
+    </message>
+    <message>
+        <source>Unable to remove an uncommitted resource: %1</source>
+        <translation>无法删除未提交的资源：%1</translation>
+    </message>
+    <message>
+        <source>Unable to store the selected resource</source>
+        <translation>无法保存所选资源</translation>
+    </message>
+    <message>
+        <source>The selected resource cannot be inserted here</source>
+        <translation>无法在此处插入所选资源</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::RenderedDocumentViewer</name>
+    <message>
+        <source>&amp;Edit</source>
+        <translation>编辑(&amp;E)</translation>
+    </message>
+    <message>
+        <source>&amp;Export</source>
+        <translation>导出(&amp;E)</translation>
+    </message>
+    <message>
+        <source>Copy Link</source>
+        <translation>复制链接</translation>
+    </message>
+    <message>
+        <source>Open Link</source>
+        <translation>打开链接</translation>
+    </message>
+    <message>
+        <source>Copy Image Address</source>
+        <translation>复制图片地址</translation>
+    </message>
+    <message>
+        <source>Copy Ima&amp;ge</source>
+        <translation>复制图片(&amp;G)</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::RenderedDocumentAdapter</name>
+    <message>
+        <source>AsciiDoc rendering failed.</source>
+        <translation>AsciiDoc 渲染失败。</translation>
+    </message>
+    <message>
+        <source>Document rendering failed.</source>
+        <translation>文档渲染失败。</translation>
+    </message>
+    <message>
+        <source>The document viewer is unavailable.</source>
+        <translation>文档阅读器不可用。</translation>
+    </message>
+    <message>
+        <source>Typst returned an invalid result.</source>
+        <translation>Typst 返回了无效结果。</translation>
+    </message>
+    <message>
+        <source>Typst is unavailable in this view.</source>
+        <translation>此视图中无法使用 Typst。</translation>
+    </message>
+    <message>
+        <source>Invalid Typst request identity or scope.</source>
+        <translation>Typst 请求标识或作用域无效。</translation>
+    </message>
+    <message>
+        <source>Invalid Typst foreground.</source>
+        <translation>Typst 前景色无效。</translation>
+    </message>
+    <message>
+        <source>Invalid or oversized Typst source.</source>
+        <translation>Typst 源码无效或过大。</translation>
+    </message>
+    <message>
+        <source>Typst runtime is unavailable.</source>
+        <translation>Typst 运行时不可用。</translation>
+    </message>
+    <message>
+        <source>Typst rendering was cancelled.</source>
+        <translation>Typst 渲染已取消。</translation>
+    </message>
+    <message>
+        <source>Typst render queue is full.</source>
+        <translation>Typst 渲染队列已满。</translation>
+    </message>
+    <message>
+        <source>Typst renderer is busy.</source>
+        <translation>Typst 渲染器正忙。</translation>
+    </message>
+</context>
+<context>
+    <name>FileOutlineExtractor</name>
+    <message>
+        <source>Failed to extract AsciiDoc headings.</source>
+        <translation>提取 AsciiDoc 标题失败。</translation>
     </message>
 </context>
 </TS>

@@ -412,6 +412,7 @@ private slots:
   void testNavigation_visibleRectangles();
   void testNavigation_staleSnapshots();
   void testNavigation_protectedDestinations();
+  void testAsciiDoc_nativeRangesAndRestrictedJobs();
   void testContextLink_hitTesting_data();
   void testContextLink_hitTesting();
   void testContextLink_protectedDestinations();
@@ -2406,6 +2407,104 @@ return {rerenderRejected: vxcore.resolveNavigationTarget(old.snapshot, old.targe
                .value(QStringLiteral("href"))
                .toString(),
            QStringLiteral("newest.md"));
+}
+
+void TestMarkdownViewerJs::testAsciiDoc_nativeRangesAndRestrictedJobs() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page);
+  QString error;
+  QString script = readFile(webDir() + QStringLiteral("/js/nodelinemapper.js"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  script += QStringLiteral(R"JS(
+vxOptions.strictDocument = true;
+vxOptions.protectFromXss = false;
+const style = document.createElement('style');
+style.id = 'vx-syntax-style';
+document.head.appendChild(style);
+window.requests = [];
+window.headings = [];
+vxMarkdownAdapter.requestDocumentImage = (generation, id, src) => requests.push({generation, id, src});
+vxMarkdownAdapter.setDocumentHeading = (generation, id) => headings.push({generation, id});
+vxMarkdownAdapter.setTopLineNumber = () => {};
+vxcore.nodeLineMapper = new NodeLineMapper(vxcore, vxcore.contentContainer);
+vxcore.getWorker('document').addLangsToSkipHighlight(['typst', 'plantuml', 'mermaid']);
+vxcore.setAsciiDoc('<img src="stale.png">', 'stale', 'body{color:red}', [], []);
+vxcore.invalidateDocument('stale');
+vxcore.setAsciiDoc(`
+  <h1 id="cover" class="source-line" data-source-line="0" data-source-line-end="0">Cover</h1>
+  <h2 id="forged">False heading</h2>
+  <h2 id="native" class="source-line" data-source-line="2" data-source-line-end="2">Real</h2>
+  <table class="source-line" data-source-line="3" data-source-line-end="10"><tr>
+    <td id="cell" class="source-line" data-source-line="4" data-source-line-end="7">Cell</td>
+    <td class="source-line" data-source-line="19" data-source-line-end="3">Bad</td>
+  </tr></table>
+  <div class="listingblock"><pre><code class="lang-mermaid source-line" data-source-line="14"
+    data-source-line-end="16">A &lt; B &amp; C</code></pre></div>
+  <pre><code class="lang-typst source-line" data-source-line="21" data-source-line-end="23">forged</code></pre>
+  <pre><code class="lang-plantuml">leak</code></pre>
+  <div id="vx-content" class="vx-heading-fold-toggle" style="background:url(https://invalid/)">
+    <a href="java&Tab;script:alert(1)">unsafe</a><a href="peer.adoc#ok">safe</a>
+    <a href="#native">local</a><a href="file:///bad">file</a>
+    <img src="missing.png" srcset="https://invalid/" onerror="alert(1)" alt="missing">
+    <script>window.evil=true</script><svg onload="alert(2)"></svg><input type="checkbox">
+  </div>`, 'fresh', 'pre.vx-codeblock{color:blue}',
+  [{id:'cover', line:0, level:1}, {id:'native', line:2, level:2}],
+  [{line:14, language:'mermaid', body:'A < B & C'}, {line:21, language:'typst', body:'allowed'}]);
+const worker = vxcore.getWorker('document');
+worker.resourceReady('stale', requests[0].id, 'data:image/png;base64,YQ==');
+worker.resourceReady('stale', requests[1].id, 'data:image/png;base64,YQ==');
+const before = vxcore.contentContainer.innerHTML;
+worker.resourceReady('fresh', requests[1].id, 'https://invalid/not-authorized');
+return {before, requests};
+)JS");
+  QJsonObject result;
+  evaluateNavigation(page, script, result);
+  QCOMPARE(result.value(QStringLiteral("requests")).toArray().size(), 2);
+  QVERIFY(result.value(QStringLiteral("before")).toString().isEmpty());
+  waitForDocument(page, QStringLiteral("fresh"));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+const root = vxcore.contentContainer;
+const mapper = vxcore.nodeLineMapper;
+const worker = vxcore.getWorker('document');
+const at = line => mapper.binarySearchNodeForLineNumber(root.querySelectorAll('.source-line'), line);
+const snap = worker.snapshot();
+return {generations:__completedGenerations, ids:mapper.headingIds,
+        ranges:[at(0).id,at(3).tagName,at(4).id,at(7).id,at(8).tagName,at(12).tagName],
+        matched:worker.getCodeNodes(['mermaid']).map(node => node.textContent),
+        forged:worker.getCodeNodes(['plantuml','typst']).length,
+        styles:snap.css, body:snap.html,
+        unsafe:!!root.querySelector('script,svg,img,input,[style],[onerror],#vx-content,.vx-heading-fold-toggle'),
+        links:Array.from(root.querySelectorAll('a[href]'), a => vxcore.navigationLinkDestinations.get(a))};
+)JS"),
+                     result);
+  QCOMPARE(result.value(QStringLiteral("generations")).toArray(), QJsonArray{"fresh"});
+  QCOMPARE(result.value(QStringLiteral("ids")).toArray(), (QJsonArray{"cover", "native"}));
+  QCOMPARE(result.value(QStringLiteral("ranges")).toArray(),
+           (QJsonArray{"cover", "TABLE", "cell", "cell", "TABLE", "TABLE"}));
+  QCOMPARE(result.value(QStringLiteral("matched")).toArray(), QJsonArray{"A < B & C"});
+  QCOMPARE(result.value(QStringLiteral("forged")).toInt(), 0);
+  QVERIFY(!result.value(QStringLiteral("unsafe")).toBool());
+  QCOMPARE(result.value(QStringLiteral("links")).toArray(),
+           (QJsonArray{"peer.adoc#ok", "#native"}));
+  QVERIFY(
+      result.value(QStringLiteral("styles")).toString().contains(QStringLiteral("vx-codeblock")));
+  const auto body = result.value(QStringLiteral("body")).toString();
+  QVERIFY(body.contains(QStringLiteral("href=\"peer.adoc#ok\"")));
+  QVERIFY(!body.contains(QStringLiteral("https://invalid")));
+  QVERIFY(!body.contains(QStringLiteral("<script")));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+    vxcore.setAsciiDoc('', 'empty', '', [], []);
+    return {};
+  )JS"),
+                     result);
+  waitForDocument(page, QStringLiteral("empty"));
+  evaluateNavigation(page, QStringLiteral(R"JS(
+    return {empty: !vxcore.contentContainer.childNodes.length &&
+                   !document.getElementById('vx-syntax-style').textContent};
+  )JS"),
+                     result);
+  QVERIFY(result.value(QStringLiteral("empty")).toBool());
 }
 
 void TestMarkdownViewerJs::testNavigation_protectedDestinations() {
@@ -5486,8 +5585,16 @@ worker.initializeRenderer();
 window.vxOptions.protectedView = true;
 window.mermaid = { initialize: function(opts) { protectedOpts = opts; } };
 worker.initializeRenderer();
+window.vxOptions.protectedView = false;
+window.vxOptions.protectFromXss = false;
+window.vxOptions.strictDocument = true;
+let documentOpts = null;
+window.mermaid = { initialize: function(opts) { documentOpts = opts; } };
+worker.initializeRenderer();
 
 return {
+  documentStrict: documentOpts.securityLevel === 'strict' && documentOpts.htmlLabels === false
+      && documentOpts.flowchart.htmlLabels === false && documentOpts.secure.includes('flowchart'),
   ordinaryStrict: ordinaryOpts && ordinaryOpts.securityLevel === 'strict',
   ordinarySecure: ordinaryOpts && Array.isArray(ordinaryOpts.secure)
       && ordinaryOpts.secure.includes('securityLevel')
@@ -5503,6 +5610,7 @@ return {
   QVERIFY(result.value(QStringLiteral("ordinarySecure")).toBool());
   QVERIFY(result.value(QStringLiteral("ordinaryKeepsHtmlLabels")).toBool());
   QVERIFY(result.value(QStringLiteral("protectedDisablesHtmlLabels")).toBool());
+  QVERIFY(result.value(QStringLiteral("documentStrict")).toBool());
 }
 
 } // namespace tests

@@ -6,8 +6,10 @@
 #include <QFile>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPageLayout>
 #include <QPdfDocument>
 #include <QPdfSelection>
 #include <QPlainTextEdit>
@@ -16,10 +18,12 @@
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QStandardPaths>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <QWebEngineProfile>
 #include <QtTest>
 #include <atomic>
 #include <memory>
@@ -40,9 +44,11 @@
 #include <core/services/syncworkqueuemanager.h>
 #include <core/services/workspacecoreservice.h>
 #include <core/sessionconfig.h>
+#include <export/webviewexporter.h>
 #include <gui/services/themeservice.h>
 #include <gui/services/vxpdfschemehandler.h>
 #include <gui/services/webengineprofileservice.h>
+#include <vtextedit/syntaxhighlighting.h>
 #include <vtextedit/typstruntime.h>
 #include <vxcore/vxcore.h>
 #include <widgets/dialogs/exportdialog2.h>
@@ -164,6 +170,10 @@ private slots:
   void cleanup();
   void targetOrderAndExplicitPages();
   void richTextExportOptions();
+  void asciiDocExportOptions();
+  void asciiDocRestrictedExport();
+  void asciiDocCancelDuringSetup();
+  void asciiDocExportWithoutProfile();
   void selectedSourceWinsOverActiveBuffer();
   void folderRecursionNotebookAndWorkspace();
   void emptySelections_data();
@@ -605,6 +615,198 @@ void TestExportDialog2::richTextExportOptions() {
     QVERIFY(selectFormat(ExportFormat::Custom));
     verifyPage(ExportFormat::Custom);
     QVERIFY(control("exportButton")->isEnabled());
+  }
+}
+
+void TestExportDialog2::asciiDocExportOptions() {
+  const auto name = QStringLiteral("report.asciidoc");
+  QVERIFY(createNote({}, name, "= Report\n"));
+  const auto mixed = createWorkspace(QStringLiteral("AsciiDoc and Markdown"),
+                                     {name, QStringLiteral("selected/a.md")});
+  QVERIFY(!mixed.isEmpty());
+  auto selected = context();
+  selected.currentNodeId = {m_notebook, name};
+  selected.bufferPath = path(name);
+  selected.bufferName = name;
+  auto settings = option();
+  settings.m_targetFormat = ExportFormat::Markdown;
+  settings.m_pdfOption.m_useWkhtmltopdf = true;
+  m_config->getSessionConfig().setExportOption(settings);
+  QVERIFY(openDialog(selected));
+  verifyPage(ExportFormat::HTML);
+  for (const auto source : {ExportSource::CurrentBuffer, ExportSource::CurrentNote}) {
+    QVERIFY(selectSource(source));
+    QCOMPARE(targets(), formats({ExportFormat::HTML, ExportFormat::PDF}));
+    QVERIFY(selectFormat(ExportFormat::HTML));
+    verifyStyles(false, false);
+    verifyVisible(kHtmlControls, false);
+    QVERIFY(!control("transparentBgCheck")->isVisibleTo(m_dialog.get()));
+    QVERIFY(control("applyCustomizedStylesCheck")->isVisibleTo(m_dialog.get()));
+    QVERIFY(selectFormat(ExportFormat::PDF));
+    verifyStyles(false, false);
+    verifyPdfRows(true, false, false);
+    QVERIFY(!control("applyCustomizedStylesCheck")->isVisibleTo(m_dialog.get()));
+  }
+  // Only common formats survive. Markdown-only controls apply to its own
+  // member of the batch; a native PDF can never join an HTML all-in-one job.
+  QVERIFY(selectSource(ExportSource::Workspace, mixed));
+  QCOMPARE(targets(), formats({ExportFormat::HTML, ExportFormat::PDF}));
+  verifyPdfRows(true, true, true);
+  QVERIFY(control("mixedFormatInfo")->isVisibleTo(m_dialog.get()));
+  QVERIFY(!control("pdfAllInOneCheck")->isVisibleTo(m_dialog.get()));
+  QVERIFY(selectFormat(ExportFormat::HTML));
+  verifyVisible(kHtmlControls, true);
+  QVERIFY(control("mixedFormatInfo")->isVisibleTo(m_dialog.get()));
+}
+
+void TestExportDialog2::asciiDocCancelDuringSetup() {
+  WebViewExporter exporter(m_services, nullptr, this);
+  ExportHtmlRequest request;
+  request.options = option();
+  request.options.m_syntaxHighlightTheme = QStringLiteral("missing-asciidoc-theme");
+  ExportInput input;
+  input.file.fileTypeName = QStringLiteral("AsciiDoc");
+  input.content = QStringLiteral("= Cancel before dispatch");
+  const auto output = m_case->filePath(QStringLiteral("cancelled.html"));
+  bool stopped = false;
+  bool enteredLoop = false;
+  connect(&exporter, &WebViewExporter::logRequested, &exporter, [&] {
+    stopped = true;
+    exporter.stop();
+    QTimer::singleShot(0, &exporter, [&] { enteredLoop = true; });
+  });
+  QVERIFY(!exporter.renderHtml(input, request, output));
+  QVERIFY(stopped && !enteredLoop);
+  QVERIFY(!QFileInfo::exists(output));
+}
+
+void TestExportDialog2::asciiDocRestrictedExport() {
+  QTcpServer server;
+  QVERIFY(server.listen(QHostAddress::LocalHost));
+  QSignalSpy requests(&server, &QTcpServer::newConnection);
+  qRegisterMetaType<QWebEngineProfile *>();
+  QSignalSpy revoked(m_profiles.get(), &WebEngineProfileService::documentProfileRevoked);
+  const auto name = QStringLiteral("live.adoc");
+  const QByteArray disk("= DiskOnly\n");
+  QVERIFY(createNote({}, name, disk));
+  QVERIFY(QDir().mkpath(path(QStringLiteral("artwork"))));
+  QImage pixel(3, 2, QImage::Format_RGB32);
+  pixel.fill(Qt::blue);
+  QVERIFY(pixel.save(path(QStringLiteral("artwork/pixel.png"))));
+  pixel.fill(Qt::red);
+  QVERIFY(pixel.save(m_case->filePath(QStringLiteral("denied.png"))));
+
+  auto selected = context();
+  selected.currentNodeId = {m_notebook, name};
+  selected.bufferName = name;
+  selected.bufferPath = path(name);
+  selected.bufferContent =
+      QStringLiteral("= LiveAsciiDoc\r\n:imagesdir: artwork\r\n:hero: pixel.png\r\n\r\n"
+                     "[[part]]\r\n== ExportSection\r\n\r\nSee <<part>>.\r\n\r\n"
+                     "[source,cpp]\r\n----\r\nint sample = 42;\r\n----\r\n\r\n"
+                     "image::{hero}[Allowed]\r\n\r\nimage::../../denied.png[Denied]\r\n\r\n"
+                     "image::http://127.0.0.1:%1/probe.png[Remote]\r\n\r\n"
+                     "++++\r\n<script src=\"http://127.0.0.1:%1/script.js\"></script>\r\n"
+                     "<style>body{background:url(http://127.0.0.1:%1/style.png)}</style>\r\n"
+                     "<img src=\"http://127.0.0.1:%1/raw.png\" onerror=\"alert(1)\">\r\n"
+                     "<a href=\"javascript:alert(2)\">Link</a>\r\n++++\r\n")
+          .arg(server.serverPort());
+  auto settings = option();
+  settings.m_htmlOption.m_embedImages = false;
+  settings.m_htmlOption.m_embedStyles = false;
+  settings.m_htmlOption.m_completePage = false;
+  settings.m_htmlOption.m_applyCustomizedStyles = false;
+  settings.m_pdfOption.m_addTableOfContents = true;
+  settings.m_pdfOption.m_useWkhtmltopdf = true;
+  settings.m_pdfOption.m_wkhtmltopdfExePath = m_case->filePath(QStringLiteral("must-not-run"));
+  settings.m_pdfOption.m_layout->setOrientation(QPageLayout::Landscape);
+  const auto themes = vte::SyntaxHighlighting::themes();
+  QVERIFY(!themes.isEmpty());
+  settings.m_syntaxHighlightTheme = themes.constFirst().second;
+  const auto theme = vte::SyntaxHighlighting::resolveTheme(settings.m_syntaxHighlightTheme);
+  QVERIFY(theme.isValid());
+  m_config->getSessionConfig().setExportOption(settings);
+  QVERIFY(openDialog(selected));
+  QVERIFY(selectFormat(ExportFormat::HTML));
+  auto *exportButton = control<QPushButton>("exportButton");
+  auto *cancelButton = control<QPushButton>("cancelButton");
+  QTimer::singleShot(0, cancelButton, &QPushButton::click);
+  exportButton->click();
+  QVERIFY(outputFiles(m_output).isEmpty());
+  QVERIFY(m_dialog->isVisible());
+  QVERIFY(!revoked.isEmpty());
+  revoked.clear();
+
+  exportButton->click();
+  const auto files = outputFiles(m_output);
+  QVERIFY2(files.size() == 1, qPrintable(logs()));
+  QVERIFY(!revoked.isEmpty());
+  QCOMPARE(QFileInfo(files.first()).suffix(), QStringLiteral("html"));
+  const auto html = readBytes(files.first());
+  QVERIFY(html.contains("LiveAsciiDoc"));
+  QVERIFY(html.contains("ExportSection"));
+  QVERIFY(html.contains("href=\"#part\""));
+  QVERIFY(!html.contains("DiskOnly"));
+  QVERIFY(html.contains("Content-Security-Policy"));
+  QVERIFY(html.contains("default-src 'none'"));
+  QVERIFY(html.contains("img-src data:"));
+  QVERIFY(!html.contains("vnote-export-custom-style"));
+  const auto headEnd = html.indexOf("</head>");
+  QVERIFY(headEnd > 0);
+  QVERIFY(html.indexOf(theme.className.toUtf8()) >= 0);
+  QVERIFY(html.indexOf(theme.className.toUtf8()) < headEnd);
+  QVERIFY(html.indexOf(theme.className.toUtf8(), headEnd) > headEnd);
+  QCOMPARE(html.count("src=\"data:image/png;base64,"), 1);
+  for (const auto *unsafe : {"<script", "javascript:", "onerror=", "vxnote://", "file://",
+                             "127.0.0.1", "src=\"artwork/", "src=\"../"}) {
+    QVERIFY2(!html.contains(unsafe), unsafe);
+  }
+  QVERIFY(requests.isEmpty());
+
+  revoked.clear();
+  QVERIFY(selectFormat(ExportFormat::PDF));
+  exportButton->click();
+  QVERIFY2(outputFiles(m_output).size() == 2, qPrintable(logs()));
+  QVERIFY(!revoked.isEmpty());
+  QPdfDocument pdf;
+  QCOMPARE(pdf.load(QDir(m_output).filePath(QStringLiteral("live.pdf"))),
+           QPdfDocument::Error::None);
+  QVERIFY(pdf.pageCount() > 0);
+  QVERIFY(pdf.pagePointSize(0).width() > pdf.pagePointSize(0).height());
+  QString text;
+  for (int page = 0; page < pdf.pageCount(); ++page)
+    text += pdf.getAllText(page).text();
+  QVERIFY(text.contains(QStringLiteral("LiveAsciiDoc")));
+  QVERIFY(text.contains(QStringLiteral("ExportSection")));
+  QVERIFY(!text.contains(QStringLiteral("DiskOnly")));
+  QVERIFY(!text.contains(QStringLiteral("[TOC]")));
+  QVERIFY(requests.isEmpty());
+  QCOMPARE(readBytes(selected.bufferPath), disk);
+}
+
+void TestExportDialog2::asciiDocExportWithoutProfile() {
+  ServiceLocator services;
+  services.registerService(m_config.get());
+  services.registerService(m_theme.get());
+  services.registerService(m_templates.get());
+  services.registerService(m_notebooks.get());
+  services.registerService(m_fileTypes.get());
+  ExportController controller(services);
+  QSignalSpy finished(&controller, &ExportController::exportFinished);
+  ExportContext selected;
+  selected.bufferName = QStringLiteral("external.asc");
+  selected.bufferPath = m_case->filePath(selected.bufferName);
+  selected.bufferContent = QStringLiteral("= No fallback\n");
+  QVERIFY(writeBytes(selected.bufferPath, selected.bufferContent.toUtf8()));
+  auto settings = option();
+  QCOMPARE(controller.sourceFileTypes(settings, selected), QStringList{QStringLiteral("AsciiDoc")});
+  for (const auto format :
+       {ExportFormat::HTML, ExportFormat::PDF, ExportFormat::Markdown, ExportFormat::Custom}) {
+    settings.m_targetFormat = format;
+    controller.doExport(settings, selected);
+    QCOMPARE(finished.size(), 1);
+    QVERIFY(finished.takeFirst().constFirst().toStringList().isEmpty());
+    QVERIFY(outputFiles(m_output).isEmpty());
   }
 }
 

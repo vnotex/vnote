@@ -17,6 +17,7 @@ QString fileTypeIcon(const QString &p_typeName) {
     QString m_iconName;
   } c_icons[] = {
       {QStringLiteral("Markdown"), QStringLiteral("file_markdown.svg")},
+      {QStringLiteral("AsciiDoc"), QStringLiteral("file_asciidoc.svg")},
       {QStringLiteral("Text"), QStringLiteral("file_text.svg")},
       {QStringLiteral("TODO"), QStringLiteral("file_todo.svg")},
       {QStringLiteral("Typst"), QStringLiteral("file_typst.svg")},

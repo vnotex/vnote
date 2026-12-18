@@ -289,7 +289,10 @@ class NodeLineMapper {
         this.adapter.on('basicMarkdownRendered', () => {
             this.updateHeadingNodes();
         });
-        this.adapter.on('fullMarkdownRendered', () => this.updateTopLineNumber());
+        this.adapter.on('fullMarkdownRendered', () => {
+            if (this.adapter.asciiDoc) this.updateCurrentHeading();
+            this.updateTopLineNumber();
+        });
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) {
                 this.updateTopLineNumber();
@@ -340,6 +343,21 @@ class NodeLineMapper {
     }
 
     updateHeadingNodes() {
+        const doc = this.adapter.asciiDoc;
+        if (doc) {
+            // Use effective IDs and native order, never arbitrary passthrough headings.
+            this.headingNodes = [];
+            this.headingIds = [];
+            for (const heading of doc.headings) {
+                const node = doc.headingNodes.get(heading.id);
+                if (node && this.container.contains(node)) {
+                    this.headingNodes.push(node);
+                    this.headingIds.push(heading.id);
+                }
+            }
+            this.updateVisibleHeadingNodes();
+            return;
+        }
         this.headingFolding.refresh();
         this.headingNodes = Array.from(this.container.querySelectorAll("h1, h2, h3, h4, h5, h6"));
         let headings = [];
@@ -359,7 +377,7 @@ class NodeLineMapper {
     }
 
     getViewYOfLine(p_lineNumber) {
-        if (p_lineNumber == 0) {
+        if (p_lineNumber == 0 && !this.adapter.asciiDoc) {
             return null;
         }
 
@@ -375,7 +393,7 @@ class NodeLineMapper {
     }
 
     scrollToLine(p_lineNumber, p_deferred = true) {
-        if (p_lineNumber == 0) {
+        if (p_lineNumber == 0 && !this.adapter.asciiDoc) {
             this.scrollToY(0, false, p_deferred);
             return;
         }
@@ -427,7 +445,8 @@ class NodeLineMapper {
     }
 
     scrollToAnchor(p_anchor) {
-        let node = document.getElementById(p_anchor);
+        const doc = this.adapter.asciiDoc;
+        const node = doc ? doc.anchors.get(p_anchor) : document.getElementById(p_anchor);
         if (node) {
             // No need to defer since it is driven by user interaction.
             this.scrollToNode(node, this.smoothAnchorScroll, false);
@@ -463,6 +482,12 @@ class NodeLineMapper {
         window.clearTimeout(this.deferredScrollTimer);
         this.deferredScrollTimer = null;
         this.headingFolding.expandHiddenAncestors(p_node);
+        if (this.adapter.asciiDoc) {
+            for (let parent = p_node.parentElement; parent && parent !== this.container;
+                 parent = parent.parentElement) {
+                if (parent.tagName === 'DETAILS') parent.open = true;
+            }
+        }
         if (p_deferred) {
             this.deferredScrollTimer = window.setTimeout(() => {
                 this.scrollToNode(p_node, p_smooth, false);
@@ -476,7 +501,35 @@ class NodeLineMapper {
         }
     }
 
+    // AsciiDoc ranges are inclusive and nested (notably lists and table cells).
+    // A parent must not win an exact start over its narrower child. DOM order
+    // need not be source order, and incomplete ranges cannot participate.
+    static nodeForRange(nodes, line) {
+        let best = null;
+        let span = Infinity;
+        let previous = null;
+        let previousEnd = -1;
+        let previousStart = -1;
+        for (const node of nodes) {
+            const start = node.getAttribute('data-source-line');
+            const end = node.getAttribute('data-source-line-end');
+            if (!/^\d+$/.test(start) || !/^\d+$/.test(end) || +start > +end || +end > 2147483647) continue;
+            if (+start <= line && line <= +end) {
+                if (+end - +start < span || (+end - +start === span && best.contains(node))) {
+                    best = node;
+                    span = +end - +start;
+                }
+            } else if (+end < line && (+end > previousEnd || (+end === previousEnd && +start >= previousStart))) {
+                previous = node;
+                previousEnd = +end;
+                previousStart = +start;
+            }
+        }
+        return best || previous;
+    }
+
     binarySearchNodeForLineNumber(p_nodes, p_lineNumber) {
+        if (this.adapter.asciiDoc) return NodeLineMapper.nodeForRange(p_nodes, p_lineNumber);
         let left = 0;
         let right = p_nodes.length - 1;
         let lastIdx = -1;
@@ -546,7 +599,7 @@ class NodeLineMapper {
         let idx = this.currentHeadingIndex();
         let anchor = '';
         if (idx > -1) {
-            anchor = this.headingNodes[idx].id;
+            anchor = this.adapter.asciiDoc ? this.headingIds[idx] : this.headingNodes[idx].id;
         }
 
         this.adapter.setCurrentHeadingAnchor(idx, anchor);

@@ -44,8 +44,9 @@ private slots:
   void testSavedTypstAssociations();
   void testDeletedTypstAssociation();
   void testTodoRouting();
-  void testTodoRegistryMigrations_data();
-  void testTodoRegistryMigrations();
+  void testAsciiDocRouting();
+  void testRegistryMigrations_data();
+  void testRegistryMigrations();
   void testDeletedTodoAssociation();
   void testRichTextRouting();
   void testDeletedRichTextAssociation();
@@ -434,7 +435,42 @@ void TestFileTypeService::testTodoRouting() {
   QCOMPARE(rawFileTypes(m_context), beforeReads);
 }
 
-void TestFileTypeService::testTodoRegistryMigrations_data() {
+void TestFileTypeService::testAsciiDocRouting() {
+  const auto original = rawFileTypes(m_context);
+  QVERIFY(!original.isEmpty());
+  const auto type = m_service->getFileTypeByName(QStringLiteral("aScIiDoC"));
+  QCOMPARE(type.m_typeName, QStringLiteral("AsciiDoc"));
+  QCOMPARE(type.m_displayName, type.m_typeName);
+  const QStringList suffixes{QStringLiteral("adoc"), QStringLiteral("asciidoc"),
+                             QStringLiteral("asc")};
+  QCOMPARE(type.m_suffixes, suffixes);
+  QCOMPARE(type.preferredSuffix(), QStringLiteral("adoc"));
+  QVERIFY(type.m_isNewable);
+  QVERIFY(type.m_isSearchable);
+  for (const auto &suffix : suffixes) {
+    QCOMPARE(m_service->getFileTypeBySuffix(suffix).m_typeName, type.m_typeName);
+    const auto path = QStringLiteral("notes/文档 draft.") + suffix.toUpper();
+    QCOMPARE(m_service->getFileType(path).m_typeName, type.m_typeName);
+  }
+  QCOMPARE(rawFileTypes(m_context), original);
+
+  const auto restore = qScopeGuard(
+      [&]() { QCOMPARE(vxcore_filetype_set(m_context, original.constData()), VXCORE_OK); });
+  auto rows = m_service->getAllFileTypes();
+  QCOMPARE(rows.removeIf([&](const FileType &row) { return row.m_typeName == type.m_typeName; }),
+           1);
+  QVERIFY(m_service->setAllFileTypes(rows));
+  VxCoreContextHandle context = nullptr;
+  QCOMPARE(vxcore_context_create(nullptr, &context), VXCORE_OK);
+  const auto destroy = qScopeGuard([&]() { vxcore_context_destroy(context); });
+  FileTypeCoreService reloaded(context, QStringLiteral("en_US"));
+  QVERIFY(reloaded.getFileTypeByName(type.m_typeName).m_typeName.isEmpty());
+  for (const auto &suffix : suffixes) {
+    QCOMPARE(reloaded.getFileTypeBySuffix(suffix).m_typeName, QStringLiteral("Others"));
+  }
+}
+
+void TestFileTypeService::testRegistryMigrations_data() {
   QTest::addColumn<QJsonObject>("registry");
   QTest::addColumn<QJsonArray>("expectedRows");
   QTest::addColumn<int>("expectedVersion");
@@ -465,12 +501,19 @@ void TestFileTypeService::testTodoRegistryMigrations_data() {
                              {"displayName", "Rich Text"},
                              {"isNewable", true},
                              {"isSearchable", true}};
+  const QJsonObject asciiDoc{{"name", "AsciiDoc"},
+                             {"suffixes", QJsonArray{"adoc", "asciidoc", "asc"}},
+                             {"displayName", "AsciiDoc"},
+                             {"isNewable", true},
+                             {"isSearchable", true}};
   auto legacyExpected = rows;
   legacyExpected.append(typst);
   legacyExpected.append(todo);
   legacyExpected.append(richText);
-  QTest::newRow("missing-version") << QJsonObject{{"fileTypes", rows}} << legacyExpected << 3;
-  for (const auto &version : QJsonArray{QJsonValue::Null, false, "invalid", -1, 0, 1, 2, 3, 17}) {
+  legacyExpected.append(asciiDoc);
+  QTest::newRow("missing-version") << QJsonObject{{"fileTypes", rows}} << legacyExpected << 4;
+  for (const auto &version :
+       QJsonArray{QJsonValue::Null, false, "invalid", -1, 0, 1, 2, 3, 4, 17}) {
     auto expected = rows;
     if (version.toInt() == 0 || version.toInt() < 0) {
       expected.append(typst);
@@ -481,19 +524,48 @@ void TestFileTypeService::testTodoRegistryMigrations_data() {
     if (version.toInt() < 3) {
       expected.append(richText);
     }
+    if (version.toInt() < 4) {
+      expected.append(asciiDoc);
+    }
     const auto label = QJsonDocument(QJsonArray{version}).toJson(QJsonDocument::Compact);
     QTest::newRow(label.constData()) << QJsonObject{{"fileTypes", rows}, {"schemaVersion", version}}
-                                     << expected << qMax(version.toInt(), 3);
+                                     << expected << qMax(version.toInt(), 4);
   }
-  for (const auto version : {0, 1, 2, 3, 17}) {
+  for (const auto version : {0, 1, 2, 3, 4, 17}) {
     const auto label = QByteArray("empty-") + QByteArray::number(version);
     QTest::newRow(label.constData())
         << QJsonObject{{"fileTypes", QJsonArray()}, {"schemaVersion", version}} << QJsonArray()
-        << qMax(version, 3);
+        << qMax(version, 4);
   }
   const auto defaults = QJsonDocument::fromJson(rawFileTypes(m_context)).array();
-  QTest::newRow("missing-array") << QJsonObject() << defaults << 3;
-  QTest::newRow("non-array") << QJsonObject{{"fileTypes", false}} << defaults << 3;
+  QTest::newRow("missing-array") << QJsonObject() << defaults << 4;
+  QTest::newRow("non-array") << QJsonObject{{"fileTypes", false}} << defaults << 4;
+
+  auto claimedAsciiDoc = rows;
+  auto textRow = claimedAsciiDoc.at(0).toObject();
+  textRow["suffixes"] = QJsonArray{"TxT", "ADoC"};
+  claimedAsciiDoc[0] = textRow;
+  auto othersRow = claimedAsciiDoc.at(1).toObject();
+  othersRow["suffixes"] = QJsonArray{"AsC"};
+  claimedAsciiDoc[1] = othersRow;
+  auto unclaimed = asciiDoc;
+  unclaimed["suffixes"] = QJsonArray{"asciidoc"};
+  auto partial = claimedAsciiDoc;
+  partial.append(unclaimed);
+  QTest::newRow("asciidoc-partially-claimed")
+      << QJsonObject{{"fileTypes", claimedAsciiDoc}, {"schemaVersion", 3}} << partial << 4;
+  for (const auto &suffixes : {QJsonArray(), QJsonArray{"myDoc", "AdOc"}}) {
+    auto custom = asciiDoc;
+    custom["name"] = "aScIiDoC";
+    custom["suffixes"] = suffixes;
+    custom["isNewable"] = false;
+    custom["isSearchable"] = false;
+    custom["metadata"] = QJsonObject{{"displayName_en_US", "Private docs"}};
+    auto source = rows;
+    source.insert(1, custom);
+    QTest::newRow(suffixes.isEmpty() ? "asciidoc-empty" : "asciidoc-custom")
+        << QJsonObject{{"fileTypes", source}, {"schemaVersion", 3}} << source << 4;
+  }
   for (const auto version : {0, 1}) {
     for (int owner = 0; owner < rows.size(); ++owner) {
       auto claimed = rows;
@@ -510,10 +582,11 @@ void TestFileTypeService::testTodoRegistryMigrations_data() {
       unassociated["suffixes"] = QJsonArray();
       expected.append(unassociated);
       expected.append(richText);
+      expected.append(asciiDoc);
       const auto label =
           QByteArray("claimed-") + QByteArray::number(version) + "-" + QByteArray::number(owner);
       QTest::newRow(label.constData())
-          << QJsonObject{{"fileTypes", claimed}, {"schemaVersion", version}} << expected << 3;
+          << QJsonObject{{"fileTypes", claimed}, {"schemaVersion", version}} << expected << 4;
     }
     for (const auto &suffixes : {QJsonArray(), QJsonArray{"customTodo", "draft"}}) {
       for (const bool missingSearchable : {false, true}) {
@@ -540,17 +613,18 @@ void TestFileTypeService::testTodoRegistryMigrations_data() {
           expected.append(typst);
         }
         expected.append(richText);
+        expected.append(asciiDoc);
         const auto label = QByteArray("custom-") + QByteArray::number(version) + "-" +
                            QByteArray::number(suffixes.size()) + "-" +
                            QByteArray::number(missingSearchable);
         QTest::newRow(label.constData())
-            << QJsonObject{{"fileTypes", source}, {"schemaVersion", version}} << expected << 3;
+            << QJsonObject{{"fileTypes", source}, {"schemaVersion", version}} << expected << 4;
       }
     }
   }
 }
 
-void TestFileTypeService::testTodoRegistryMigrations() {
+void TestFileTypeService::testRegistryMigrations() {
   QFETCH(QJsonObject, registry);
   QFETCH(QJsonArray, expectedRows);
   QFETCH(int, expectedVersion);
@@ -601,45 +675,54 @@ void TestFileTypeService::testTodoRegistryMigrations() {
       vxcore_string_free(raw);
       QCOMPARE(config["fileTypes"].toObject()["schemaVersion"].toInt(), expectedVersion);
 
-      bool hasTodo = false;
-      for (const auto &value : expectedRows) {
-        const auto expected = value.toObject();
-        if (expected["name"].toString().compare(QLatin1String("TODO"), Qt::CaseInsensitive) != 0) {
-          continue;
-        }
-        hasTodo = true;
-        const auto todo = service.getFileTypeByName(QStringLiteral("TODO"));
-        QCOMPARE(todo.m_typeName, expected["name"].toString());
-        QCOMPARE(QJsonArray::fromStringList(todo.m_suffixes), expected["suffixes"].toArray());
-        QCOMPARE(todo.m_defaultDisplayName, expected["displayName"].toString());
-        QCOMPARE(todo.m_metadata, expected["metadata"].toObject());
-        QCOMPARE(todo.m_isNewable, expected["isNewable"].toBool());
-        QCOMPARE(todo.m_isSearchable, expected["isSearchable"].toBool());
-        QCOMPARE(todo.m_displayName,
-                 todo.m_metadata.value("displayName_en_US").toString(todo.m_defaultDisplayName));
-        QCOMPARE(todo.preferredSuffix(),
-                 todo.m_suffixes.isEmpty() ? QString() : todo.m_suffixes.first());
-      }
-      if (!hasTodo) {
-        QVERIFY(service.getFileTypeByName(QStringLiteral("TODO")).m_typeName.isEmpty());
-      }
-      QString suffixOwner;
-      for (const auto &value : expectedRows) {
-        const auto row = value.toObject();
-        for (const auto &suffix : row["suffixes"].toArray()) {
-          if (suffix.toString().compare(QLatin1String("todo"), Qt::CaseInsensitive) == 0) {
-            suffixOwner = row["name"].toString();
+      for (const auto &name : {QStringLiteral("TODO"), QStringLiteral("AsciiDoc")}) {
+        const auto type = service.getFileTypeByName(name);
+        QJsonObject expected;
+        for (const auto &value : expectedRows) {
+          const auto row = value.toObject();
+          if (row["name"].toString().compare(name, Qt::CaseInsensitive) == 0) {
+            expected = row;
             break;
           }
         }
-        if (!suffixOwner.isEmpty()) {
-          break;
+        QCOMPARE(type.m_typeName, expected["name"].toString());
+        if (type.m_typeName.isEmpty()) {
+          continue;
+        }
+        QCOMPARE(QJsonArray::fromStringList(type.m_suffixes), expected["suffixes"].toArray());
+        QCOMPARE(type.m_defaultDisplayName, expected["displayName"].toString());
+        QCOMPARE(type.m_metadata, expected["metadata"].toObject());
+        QCOMPARE(type.m_isNewable, expected["isNewable"].toBool());
+        QCOMPARE(type.m_isSearchable, expected["isSearchable"].toBool());
+        QCOMPARE(type.m_displayName,
+                 type.m_metadata.value("displayName_en_US").toString(type.m_defaultDisplayName));
+        QCOMPARE(type.preferredSuffix(),
+                 type.m_suffixes.isEmpty() ? QString() : type.m_suffixes.first());
+      }
+      for (const auto &suffix : {QStringLiteral("ToDo"), QStringLiteral("AdOc"),
+                                 QStringLiteral("ASCIIDOC"), QStringLiteral("Asc")}) {
+        QString suffixOwner;
+        for (const auto &value : expectedRows) {
+          const auto row = value.toObject();
+          for (const auto &assigned : row["suffixes"].toArray()) {
+            if (assigned.toString().compare(suffix, Qt::CaseInsensitive) == 0) {
+              suffixOwner = row["name"].toString();
+              break;
+            }
+          }
+          if (!suffixOwner.isEmpty()) {
+            break;
+          }
+        }
+        if (suffixOwner.isEmpty()) {
+          suffixOwner = service.getFileTypeByName(QStringLiteral("Others")).m_typeName;
+        }
+        QCOMPARE(service.getFileTypeBySuffix(suffix).m_typeName, suffixOwner);
+        if (suffix == QLatin1String("ToDo") || suffixOwner != QLatin1String("Others")) {
+          QCOMPARE(service.getFileType(QStringLiteral("notes/計画.") + suffix).m_typeName,
+                   suffixOwner);
         }
       }
-      if (suffixOwner.isEmpty()) {
-        suffixOwner = service.getFileTypeByName(QStringLiteral("Others")).m_typeName;
-      }
-      QCOMPARE(service.getFileType(QStringLiteral("notes/計画.ToDo")).m_typeName, suffixOwner);
       QVERIFY(service.setAllFileTypes(service.getAllFileTypes()));
       saved = rawFileTypes(context);
       QJsonArray withoutImage;

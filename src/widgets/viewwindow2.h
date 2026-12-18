@@ -98,6 +98,7 @@ public:
   const QString &getFileType() const { return m_fileType; }
   void setFileType(const QString &p_fileType) { m_fileType = p_fileType; }
   virtual bool supportsBufferReplacement() const { return false; }
+  virtual bool acceptsBufferReplacement(const Buffer2 &) const { return true; }
   bool replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings &p_settings);
   bool isOutlineMindMapPreview() const { return m_isOutlineMindMapPreview; }
   bool getOutlineMindMapHasSectionNumber() const { return m_outlineMindMapHasSectionNumber; }
@@ -281,8 +282,9 @@ public:
   // Pure virtual: must be implemented by subclasses.
   virtual QString getLatestContent() const = 0;
 
-  // Capture the latest editor content, reporting snapshot errors without throwing.
-  bool tryGetLatestContent(QString *p_content, QString *p_error = nullptr) const;
+  // Explicit snapshot (e.g. Save As or export). Settle native input first. Service
+  // captures instead use getLatestContent() directly and must never mutate the editor.
+  bool tryGetLatestContent(QString *p_content, QString *p_error = nullptr);
 
   // Resolve a local image URL without fetching it. The attachment controller compares
   // absolute paths; languages with literal file paths (Typst) must not URL-decode them.
@@ -444,6 +446,13 @@ protected slots:
   virtual void handleFindAndReplaceWidgetOpened();
 
 protected:
+  // Sheet editors and IMEs can hold input not yet represented by the source.
+  // Emit statusChanged() on both transitions, not onEditorContentsChanged().
+  // Inline defaults also keep the minimal base-view test implementations linkable.
+  virtual bool hasPendingEdits() const { return false; }
+  virtual bool flushPendingEdits() { return true; }
+  bool settlePendingEdits();
+
   // Memory-backed views offer only Discard/Cancel, never a nonexistent save destination.
   int questionSaveOrDiscard(const QString &p_text, const QString &p_information);
 
@@ -755,7 +764,7 @@ protected:
   // These hooks do not move keyboard focus; derived views must avoid duplicating
   // the built-in focus tracking for widgets already inside the ViewWindow subtree.
   void onFocusGained();
-  void onFocusLost();
+  bool onFocusLost();
 
   // Current view mode (Read or Edit).
   ViewWindowMode m_mode = ViewWindowMode::Read;
@@ -800,6 +809,11 @@ private:
   bool confirmBufferClose(bool p_force, BufferCleanup &p_cleanup);
 
   void setupUI();
+  struct EditCheckpoint;
+  bool ensureActiveWriter(bool p_handoff = false);
+  void updatePendingEdits();
+  int askEditorDecision(const std::function<int()> &p_ask);
+  bool reloadEditor(bool p_discardPending = false, const QString *p_encoding = nullptr);
 
   // Main handler for external file changes — shows dialog or auto-reloads.
   void handleExternalChange(BufferState p_state);
@@ -830,7 +844,16 @@ private:
   Buffer2 m_buffer;
   QString m_fileType;
   bool m_bufferReplacementInProgress = false;
-  bool m_confirmingClose = false;
+  bool m_bindingBuffer = false;
+  bool m_settlingEdits = false;
+  bool m_pendingInput = false;
+  bool m_savedWhilePending = false;
+  bool m_waitingForWriter = false;
+  bool m_deciding = false;
+  bool m_saving = false;
+  bool m_reloading = false;
+  bool m_closing = false;
+  quint64 m_editEpoch = 0;
   quint64 m_bufferGeneration = 0;
   bool m_persistentRestoreAllowed = false;
   bool m_restoreOnShow = false;

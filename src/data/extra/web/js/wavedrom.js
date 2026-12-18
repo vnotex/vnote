@@ -819,7 +819,7 @@ class WaveDromRenderer extends GraphRenderer {
         if (!p_svg) {
             return;
         }
-        if (window.vxOptions.protectedView) {
+        if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
             DocumentRenderer.sanitizeProtectedSvg(p_svg);
         } else if (window.vxOptions.protectFromXss) {
             DocumentRenderer.sanitizeDiagramSvg(p_svg);

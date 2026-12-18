@@ -179,4 +179,6 @@ class CodeBlockHighlighter extends VxWorker {
     }
 }
 
-window.vxcore.registerWorker(new CodeBlockHighlighter());
+if (!window.vxOptions.strictDocument) {
+    window.vxcore.registerWorker(new CodeBlockHighlighter());
+}

@@ -4859,7 +4859,8 @@ bool MarkdownViewWindow2::isReadMode() const { return m_mode == ViewWindowMode::
 
 std::optional<QStringList> MarkdownViewWindow2::getAttachmentScanExcludedPaths() const {
   QString source;
-  if (m_rebindingBuffer || !tryGetLatestContent(&source)) {
+  if (m_rebindingBuffer ||
+      !BufferService::fetchEditorContent([this]() { return getLatestContent(); }, &source)) {
     return std::nullopt;
   }
   return m_images.excludedPaths({source}, getBuffer().getResourceBasePath());

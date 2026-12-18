@@ -29,7 +29,7 @@ class Graphviz extends GraphRenderer {
         });
 
         this.vxcore.getWorker('document').addLangsToSkipHighlight(this.langs);
-        this.useWeb = window.vxOptions.protectedView || window.vxOptions.webGraphviz;
+        this.useWeb = window.vxOptions.protectedView || window.vxOptions.strictDocument || window.vxOptions.webGraphviz;
         if (!this.useWeb) {
             this.extraScripts = [];
         }
@@ -132,7 +132,7 @@ class Graphviz extends GraphRenderer {
                     return;
                 }
                 if (p_element && p_element.namespaceURI === 'http://www.w3.org/2000/svg') {
-                    if (window.vxOptions.protectedView) {
+                    if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
                         DocumentRenderer.sanitizeProtectedSvg(p_element);
                     } else if (window.vxOptions.protectFromXss) {
                         DocumentRenderer.sanitizeDiagramSvg(p_element);
@@ -255,7 +255,7 @@ class Graphviz extends GraphRenderer {
             this.renderWithViz(p_text, p_engine, 'svg')
                 .then((node) => {
                     if (node && node.namespaceURI === 'http://www.w3.org/2000/svg') {
-                        if (window.vxOptions.protectedView) {
+                        if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
                             DocumentRenderer.sanitizeProtectedSvg(node);
                         } else if (window.vxOptions.protectFromXss) {
                             DocumentRenderer.sanitizeDiagramSvg(node);

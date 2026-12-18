@@ -6,6 +6,23 @@ Widgets are UI components that receive `ServiceLocator&` via constructor injecti
 
 Many existing files here carry a `2` suffix (e.g., `MainWindow2`, `NotebookExplorer2`). This is a historical artifact of the now-complete migration off the legacy singleton architecture — the pre-migration counterparts have been removed, and the suffix is simply the retained name for those existing classes (renaming them would be needless churn). **New code does NOT get a suffix unless the name genuinely conflicts with an existing type.** Since the migration is finished, a brand-new widget with no `1`/legacy counterpart should use the plain name (e.g. `EncodingButton`, not `EncodingButton2`). Never introduce a `3` suffix. See [Widget Construction Pattern](#widget-construction-pattern) below for the constructor-injection pattern all widgets follow.
 
+## AsciiDoc window
+
+`AsciiDocViewWindow` uses the same Buffer2 writer and editor status machinery as Text.
+Direct Read parses without a widget. Live Preview consumes the retained VTextEdit document,
+not the editor generation as a buffer revision. Publish `renderHtml(options)` output with
+its native CSS and effective heading IDs; a null fragment fails, an empty fragment clears.
+Use the native LF / UTF-16 source ranges. Never pass AsciiDoc through Markdown conversion,
+heading numbering, task-list rewriting, image cleanup or automatic link repair.
+
+The shared `RenderedDocumentViewer` is the HTML presentation boundary. AsciiDoc always uses
+its restricted, per-binding shell and inert DOM policy, independent of Markdown preferences.
+The ordinary Markdown pool, a file base URL and the protected-note lease are not substitutes.
+In-place callbacks may only return cached pixels or enqueue work. Use `refreshPendingPreviews()`
+on completion; `setConfig()` invalidates successful previews. Validate image destinations
+through `AsciiDocResourceController` even when emitted as passthrough HTML. Revoke grants on
+retarget or replacement. HTML and native PDF export use the same restricted rendering path.
+
 ## Note graph and source repair
 
 File-backed viewers (including TODO) expose **Graph** (`graph_star_editor.svg`, Lucide graph-star),

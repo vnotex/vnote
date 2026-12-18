@@ -995,6 +995,9 @@ void TestExportController::testSourceFileTypesCurrent_data() {
   QTest::addColumn<QString>("suffix");
   QTest::addColumn<QString>("type");
   QTest::newRow("markdown") << QStringLiteral("markdown") << QStringLiteral("Markdown");
+  QTest::newRow("asciidoc") << QStringLiteral("adoc") << QStringLiteral("AsciiDoc");
+  QTest::newRow("uppercase-asciidoc") << QStringLiteral("ASCIIDOC") << QStringLiteral("AsciiDoc");
+  QTest::newRow("short-asciidoc") << QStringLiteral("asc") << QStringLiteral("AsciiDoc");
   QTest::newRow("uppercase-typst") << QStringLiteral("TYPST") << QStringLiteral("Typst");
   QTest::newRow("mindmap") << QStringLiteral("mmm") << QStringLiteral("MindMap");
   QTest::newRow("text") << QStringLiteral("txt") << QStringLiteral("Text");

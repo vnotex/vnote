@@ -26,7 +26,7 @@ class Mermaid extends GraphRenderer {
 
     initializeRenderer() {
         const options = { startOnLoad: false, theme: this.theme };
-        if (window.vxOptions.protectedView) {
+        if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
             options.securityLevel = 'strict';
             options.htmlLabels = false;
             options.flowchart = { htmlLabels: false };
@@ -41,6 +41,43 @@ class Mermaid extends GraphRenderer {
         // every cache key. In-source %%{init}%% directives ARE part of the source
         // text and therefore already part of the key.
         this.graphCache.clear();
+    }
+
+    static sanitizeGraph(svg) {
+        if (!window.vxOptions.strictDocument) {
+            if (window.vxOptions.protectedView) DocumentRenderer.sanitizeProtectedSvg(svg);
+            return;
+        }
+        // Mermaid puts its palette in a <style> inside the generated SVG. Do not mount
+        // that stylesheet to compute it: directives can contain authored CSS. Detached
+        // nodes have no computed style, so simply dropping it paints black on black.
+        DocumentRenderer.sanitizeProtectedSvg(svg, false);
+        const palette = getComputedStyle(document.body);
+        const ink = palette.color;
+        const paper = palette.backgroundColor;
+        for (const shape of svg.querySelectorAll('.node rect, .node circle, .node ellipse, '
+                + '.node polygon, .node path, .cluster rect, .label-container, .labelBkg')) {
+            shape.setAttribute('fill', paper);
+            shape.setAttribute('stroke', ink);
+        }
+        for (const text of svg.querySelectorAll('text, tspan, marker path, marker polygon')) {
+            text.setAttribute('fill', ink);
+        }
+        // Flowchart nodes position their label origin at the horizontal midpoint;
+        // Mermaid's stylesheet normally supplies the text anchor and font size.
+        for (const label of svg.querySelectorAll('.node .label text')) {
+            label.setAttribute('text-anchor', 'middle');
+            label.setAttribute('font-size', palette.fontSize);
+        }
+        for (const edge of svg.querySelectorAll('.edgePaths path, .flowchart-link, line')) {
+            edge.setAttribute('fill', 'none');
+            edge.setAttribute('stroke', ink);
+        }
+        const bounds = svg.viewBox.baseVal;
+        if (bounds.width > 0 && bounds.height > 0) {
+            svg.setAttribute('width', bounds.width);
+            svg.setAttribute('height', bounds.height);
+        }
     }
 
     // Cache key for a read-mode diagram. Everything that varies the produced SVG and
@@ -101,9 +138,7 @@ class Mermaid extends GraphRenderer {
             // id plus url(#...) marker references, so a verbatim second insertion
             // would resolve both against the first copy.
             graphDiv.innerHTML = graphSvg;
-            if (window.vxOptions.protectedView) {
-                DocumentRenderer.sanitizeProtectedSvg(graphDiv.firstElementChild);
-            }
+            Mermaid.sanitizeGraph(graphDiv.firstElementChild);
             Utils.renamespaceSvgIds(graphDiv, '-vx' + p_idx);
             window.vxImageViewer.setupSVGToView(graphDiv.children[0], true);
         } catch (p_err) {
@@ -310,9 +345,7 @@ class Mermaid extends GraphRenderer {
         let graphDiv = document.createElement('div');
         try {
             graphDiv.innerHTML = graphSvg;
-            if (window.vxOptions.protectedView) {
-                DocumentRenderer.sanitizeProtectedSvg(graphDiv.firstElementChild);
-            }
+            Mermaid.sanitizeGraph(graphDiv.firstElementChild);
         } catch (p_err) {
             console.error('incorrect graph SVG definition', p_err);
             return null;

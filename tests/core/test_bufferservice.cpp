@@ -1,8 +1,11 @@
 #include <QFile>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 #include <core/services/buffercoreservice.h>
+#include <core/services/bufferservice.h>
+#include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
 #include <temp_dir_fixture.h>
 #include <vxcore/vxcore.h>
@@ -30,6 +33,10 @@ private slots:
   void testIsModified();
   void testGetState();
   void testReloadBuffer();
+  void pendingWriterDefersAndResumesAutosave();
+  void pendingWriterBlocksStaleCaptureAndHandoff();
+  void pendingWriterProtectsCleanBuffer();
+  void pendingWriterDoesNotBlockOtherBuffers();
   void testInsertAssetRaw();
   void testGetAssetsFolder();
   void testDeleteAsset();
@@ -187,6 +194,155 @@ void TestBufferService::testReloadBuffer() {
   QVERIFY(m_bufferService->setContentRaw(bufferId, QByteArray("reload content")));
   QVERIFY(m_bufferService->saveBuffer(bufferId));
   QVERIFY(m_bufferService->reloadBuffer(bufferId));
+}
+
+void TestBufferService::pendingWriterDefersAndResumesAutosave() {
+  HookManager hooks;
+  BufferService buffers(m_context, &hooks, AutoSavePolicy::None);
+  const auto note = buffers.openBuffer({m_notebookId, QStringLiteral("test.md")});
+  QVERIFY(note.isValid());
+  const auto id = note.id();
+  auto *timer = buffers.asQObject()->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+  QVERIFY(timer);
+  QSignalSpy failed(buffers.asQObject(), SIGNAL(bufferAutoSaveFailed(QString)));
+  bool pending = false;
+  int captures = 0;
+  buffers.registerActiveWriter(
+      id, 1,
+      [&]() {
+        ++captures;
+        return QStringLiteral("earlier unsaved source");
+      },
+      [&]() { return !pending; });
+  buffers.markDirty(id);
+  const auto revision = buffers.currentRevision(id);
+  pending = true;
+  QVERIFY(timer->isActive());
+  QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+  QVERIFY(!timer->isActive());
+  QVERIFY(buffers.isDirty(id));
+  QCOMPARE(failed.count(), 0);
+  QCOMPARE(captures, 0);
+  buffers.notifyActiveWriterReady(id, 1);
+  QVERIFY(!timer->isActive());
+
+  // Cancelling the native edit must not manufacture a source revision or lose
+  // the unrelated changes that were waiting for this editor to become ready.
+  pending = false;
+  buffers.notifyActiveWriterReady(id, 2);
+  QVERIFY(!timer->isActive());
+  buffers.notifyActiveWriterReady(id, 1);
+  QVERIFY(timer->isActive());
+  QCOMPARE(buffers.currentRevision(id), revision);
+  QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+  QCOMPARE(captures, 1);
+  QCOMPARE(note.getContentRaw(), QByteArray("earlier unsaved source"));
+  QVERIFY(!buffers.isDirty(id));
+  QVERIFY(!timer->isActive());
+  QVERIFY(buffers.closeBuffer(id));
+}
+
+void TestBufferService::pendingWriterBlocksStaleCaptureAndHandoff() {
+  HookManager hooks;
+  BufferService buffers(m_context, &hooks, AutoSavePolicy::None);
+  auto note = buffers.openBuffer({m_notebookId, QStringLiteral("test.md")});
+  QVERIFY(note.isValid());
+  const auto id = note.id();
+  const auto original = note.getContentRaw();
+  bool pending = true;
+  int captures = 0;
+  buffers.registerActiveWriter(
+      id, 1,
+      [&]() {
+        ++captures;
+        return QStringLiteral("committed cell");
+      },
+      [&]() { return !pending; });
+  buffers.markDirty(id);
+  bool hasWriter = false;
+  QString text = QStringLiteral("sentinel");
+  QVERIFY(!buffers.captureActiveWriterContent(id, &text, &hasWriter));
+  QVERIFY(hasWriter);
+  QVERIFY(text.isEmpty());
+  QVERIFY(!buffers.pullActiveWriterContent(id));
+  QVERIFY(!buffers.syncNow(id));
+  QVERIFY(!note.save());
+  QVERIFY(!note.reload());
+  QVERIFY(buffers.isDirty(id));
+  QCOMPARE(note.getContentRaw(), original);
+  QCOMPARE(captures, 0);
+  buffers.registerActiveWriter(id, 2, []() { return QStringLiteral("second view"); });
+  QVERIFY(buffers.isActiveWriter(id, 1));
+  pending = false;
+  buffers.markDirty(id);
+  QVERIFY(buffers.syncNow(id));
+  QCOMPARE(note.getContentRaw(), QByteArray("committed cell"));
+  buffers.registerActiveWriter(id, 2, []() { return QStringLiteral("second view"); });
+  QVERIFY(buffers.isActiveWriter(id, 2));
+  QVERIFY(buffers.closeBuffer(id));
+}
+
+void TestBufferService::pendingWriterProtectsCleanBuffer() {
+  HookManager hooks;
+  BufferService buffers(m_context, &hooks, AutoSavePolicy::AutoSave);
+  auto note = buffers.openBuffer({m_notebookId, QStringLiteral("test.md")});
+  QVERIFY(note.isValid());
+  const auto id = note.id();
+  buffers.registerActiveWriter(
+      id, 1, []() { return QStringLiteral("stale"); }, []() { return false; });
+  QVERIFY(!buffers.isDirty(id));
+  QVERIFY(!buffers.syncNow(id));
+  QVERIFY(!note.save());
+  QByteArray body;
+  QVERIFY(!buffers.beginNoteConversion(id, &body));
+  QStringList protectedPaths;
+  QVERIFY(buffers.beginSyncApply(m_notebookId, &protectedPaths));
+  QVERIFY(!protectedPaths.isEmpty());
+  QVERIFY(!buffers.isContentReplacementActive(id));
+  buffers.endSyncApply(m_notebookId, {});
+  QVERIFY(!buffers.isDirty(id));
+  QCOMPARE(buffers.currentRevision(id), quint64(0));
+  QVERIFY(buffers.closeBuffer(id));
+}
+
+void TestBufferService::pendingWriterDoesNotBlockOtherBuffers() {
+  const auto path = QStringLiteral("second-writer.md");
+  QVERIFY(!m_notebookService->createFile(m_notebookId, QString(), path).isEmpty());
+  HookManager hooks;
+  BufferService buffers(m_context, &hooks, AutoSavePolicy::None);
+  const auto first = buffers.openBuffer({m_notebookId, QStringLiteral("test.md")});
+  const auto second = buffers.openBuffer({m_notebookId, path});
+  QVERIFY(first.isValid() && second.isValid());
+  bool pending = true;
+  buffers.registerActiveWriter(
+      first.id(), 1, []() { return QStringLiteral("first"); }, [&]() { return !pending; });
+  buffers.registerActiveWriter(second.id(), 2, []() { return QStringLiteral("second"); });
+  buffers.markDirty(first.id());
+  buffers.markDirty(second.id());
+  auto *timer = buffers.asQObject()->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+  QVERIFY(timer);
+  QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+  QCOMPARE(second.getContentRaw(), QByteArray("second"));
+  QVERIFY(!buffers.isDirty(second.id()));
+  QVERIFY(buffers.isDirty(first.id()));
+  QVERIFY(!timer->isActive());
+
+  // A completion for the previous source while a native edit is still open
+  // can acknowledge that source, never the next committed revision.
+  const auto earlier = buffers.currentRevision(first.id());
+  buffers.markRevisionSaved(first.id(), earlier);
+  QVERIFY(!buffers.syncNow(first.id()));
+  pending = false;
+  buffers.notifyActiveWriterReady(first.id(), 1);
+  QVERIFY(!timer->isActive());
+  buffers.markDirty(first.id());
+  QVERIFY(timer->isActive());
+  buffers.markRevisionSaved(first.id(), earlier);
+  QVERIFY(buffers.isDirty(first.id()));
+  QVERIFY(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
+  QCOMPARE(first.getContentRaw(), QByteArray("first"));
+  QVERIFY(buffers.closeBuffer(first.id()));
+  QVERIFY(buffers.closeBuffer(second.id()));
 }
 
 void TestBufferService::testInsertAssetRaw() {

@@ -68,6 +68,7 @@ target_sources(vnote PRIVATE
     dialogs/viewtagsdialog2.cpp dialogs/viewtagsdialog2.h
     docksizememory.cpp docksizememory.h
     dockwidgethelper.cpp dockwidgethelper.h
+    editors/asciidocpreviewhelper.cpp editors/asciidocpreviewhelper.h
     editors/graphhelper.cpp editors/graphhelper.h
     editors/graphvizhelper.cpp editors/graphvizhelper.h
     editors/imagelinklookup.cpp editors/imagelinklookup.h
@@ -91,6 +92,8 @@ target_sources(vnote PRIVATE
     editors/previewdispatchplanner.cpp editors/previewdispatchplanner.h
     editors/previewhelper.cpp editors/previewhelper.h
     editors/previewscaleutils.cpp editors/previewscaleutils.h
+    editors/rendereddocumentviewer.cpp editors/rendereddocumentviewer.h
+    editors/rendereddocumentadapter.cpp editors/rendereddocumentadapter.h
     editors/simplemarkdowneditor.cpp editors/simplemarkdowneditor.h
     editors/statusbar.cpp editors/statusbar.h
     editors/editorstatusbarbinder.cpp editors/editorstatusbarbinder.h
@@ -159,6 +162,7 @@ target_sources(vnote PRIVATE
     tagexplorer2.cpp tagexplorer2.h
     tagpopup2.cpp tagpopup2.h
     tagviewer2.cpp tagviewer2.h
+    asciidocviewwindow.cpp asciidocviewwindow.h
     textviewwindow2.cpp textviewwindow2.h
     textviewwindowhelper.h
     todoviewwindow.cpp todoviewwindow.h

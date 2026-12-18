@@ -47,6 +47,7 @@
 #include <vtextedit/typstfragmentrenderer.h>
 #include <vtextedit/typstruntime.h>
 #include <widgets/editors/markdownvieweradapter.h>
+#include <widgets/editors/rendereddocumentadapter.h>
 
 using namespace vnotex;
 
@@ -222,6 +223,7 @@ class TestWebEngineProfileService : public QObject {
 
 private slots:
   void profileStorageStaysUnderConfiguredRoot();
+  void asciiDocProfileIsIsolatedAndRevocable();
   void protectedMathReadingAndLivePreview_data();
   void protectedMathReadingAndLivePreview();
   void protectedTypstMath_data();
@@ -264,6 +266,114 @@ void TestWebEngineProfileService::profileStorageStaysUnderConfiguredRoot() {
              "profile initialization created storage outside the configured VNote root");
   }
   QVERIFY(!QFileInfo::exists(defaultStorage));
+}
+
+void TestWebEngineProfileService::asciiDocProfileIsIsolatedAndRevocable() {
+  QTemporaryDir temp;
+  QVERIFY(temp.isValid());
+  const QFileInfo bundle(QStringLiteral(VNOTE_TEST_EXTRA_RCC));
+  QVERIFY(bundle.isFile());
+  const auto oldPaths = QDir::searchPaths(QStringLiteral("app"));
+  const auto restore = qScopeGuard([&] { QDir::setSearchPaths(QStringLiteral("app"), oldPaths); });
+  QDir::setSearchPaths(QStringLiteral("app"), {bundle.absolutePath()});
+  HtmlTemplateService templates(nullptr);
+  WebEngineProfileService service(temp.path(), nullptr, nullptr);
+  const auto grant = service.createDocumentProfile();
+  const auto other = service.createDocumentProfile();
+  std::unique_ptr<QWebEngineProfile> profile(grant.profile);
+  std::unique_ptr<QWebEngineProfile> second(other.profile);
+  QVERIFY(profile && second && profile.get() != second.get());
+  QVERIFY(profile->isOffTheRecord());
+  QCOMPARE(profile->httpCacheType(), QWebEngineProfile::NoCache);
+  QVERIFY(grant.isAuthorized() && other.isAuthorized());
+  QVERIFY(grant.token != other.token && grant.nonce != other.nonce);
+  QCOMPARE(grant.url.host(), grant.token);
+  QHash<QString, QByteArray> resources;
+  const auto html = templates.asciiDocViewerTemplate(grant.token, grant.nonce,
+                                                     QStringLiteral("pure"), false, resources);
+  QVERIFY(!html.isEmpty());
+  QVERIFY(!service.setProtectedDocument(profile.get(), html, resources));
+  QVERIFY(!service.setDocumentShell(second.get(), html, resources));
+  resources.insert(QStringLiteral("/files/cHJpdmF0ZQ"), QByteArrayLiteral("denied"));
+  QVERIFY(!service.setDocumentShell(profile.get(), html, resources));
+  resources.remove(QStringLiteral("/files/cHJpdmF0ZQ"));
+  QVERIFY(service.setDocumentShell(profile.get(), html, resources));
+  QVERIFY(!service.setDocumentShell(profile.get(), html, resources));
+
+  // The actual bridge with no document or resource grants, like a jobs-only page.
+  struct JobsAdapter final : RenderedDocumentAdapter {
+    JobsAdapter() : RenderedDocumentAdapter(nullptr) {}
+  } adapter;
+  QWebEnginePage page(profile.get());
+  QWebChannel channel;
+  channel.registerObject(QStringLiteral("vxAdapter"), &adapter);
+  page.setWebChannel(&channel);
+  WebViewJobSession jobs(&page, &channel);
+  const auto revoke = qScopeGuard([&] {
+    service.revokeDocumentProfile(profile.get());
+    service.revokeDocumentProfile(second.get());
+  });
+  page.load(grant.url);
+  QTRY_VERIFY_WITH_TIMEOUT(jobs.isReady() && adapter.isReady(), 15000);
+  QVERIFY(evaluateJavaScript(page, QStringLiteral(R"JS(
+    vxOptions.strictDocument && !vxOptions.protectedView && !vxcore.getWorker('codehighlight')
+      && vxcore.getWorker('math').renderer === 'katex' && vxcore.getWorker('graphviz').useWeb
+      && !vxcore.getWorker('plantuml').useWeb && !document.querySelector('base')
+  )JS"))
+              .toBool());
+
+  QTcpServer server;
+  QVERIFY(server.listen(QHostAddress::LocalHost));
+  QSignalSpy external(&server, &QTcpServer::newConnection);
+  page.runJavaScript(QStringLiteral(R"JS(
+    window.denials = [];
+    for (const src of ['http://127.0.0.1:%1/test.js', 'file:///absent.js', '/files/cHJpdmF0ZQ',
+                       '/app/web/js/absent.js', '/app/web/js/utils.js?extra=1',
+                       'vxnote://%2/app/web/js/utils.js']) {
+      const script = document.createElement('script');
+      script.nonce = document.querySelector('script[nonce]').nonce;
+      script.onerror = () => denials.push(src);
+      script.src = src;
+      document.head.appendChild(script);
+    }
+  )JS")
+                         .arg(server.serverPort())
+                         .arg(other.token));
+  QTRY_COMPARE_WITH_TIMEOUT(evaluateJavaScript(page, QStringLiteral("denials.length")).toInt(), 6,
+                            10000);
+  QCOMPARE(external.count(), 0);
+
+  const auto results = std::make_shared<QVector<WebViewJobResult>>();
+  const auto done = [results](const WebViewJobResult &result) { results->append(result); };
+  jobs.submit(QStringLiteral("markdown.previewMath"),
+              {{QStringLiteral("source"), QStringLiteral("$x^2$")}}, this, done);
+  jobs.submit(QStringLiteral("markdown.previewGraph"),
+              {{QStringLiteral("language"), QStringLiteral("flow")},
+               {QStringLiteral("source"), QStringLiteral("st=>start: Start\ne=>end: End\nst->e")}},
+              this, done);
+  jobs.submit(QStringLiteral("markdown.previewMath"),
+              {{QStringLiteral("source"), QStringLiteral("$\\invalidMacro{abc}$")}}, this, done);
+  jobs.submit(QStringLiteral("markdown.previewGraph"),
+              {{QStringLiteral("language"), QStringLiteral("plantuml")},
+               {QStringLiteral("source"), QStringLiteral("@startuml\nA -> B\n@enduml")}},
+              this, done);
+  QTRY_COMPARE_WITH_TIMEOUT(results->size(), 4, 15000);
+  QVERIFY(!protectedPreviewImage(results->at(0)).isNull());
+  QVERIFY(!protectedPreviewImage(results->at(1)).isNull());
+  QVERIFY(results->at(2).status != WebViewJobResult::Status::Success);
+  QVERIFY(results->at(3).status != WebViewJobResult::Status::Success);
+  QCOMPARE(external.count(), 0);
+  QSignalSpy revoked(&service, &WebEngineProfileService::documentProfileRevoked);
+  service.revokeProtectedProfile(profile.get());
+  QVERIFY(grant.isAuthorized());
+  service.revokeDocumentProfile(profile.get());
+  QCOMPARE(revoked.count(), 1);
+  QVERIFY(!grant.isAuthorized() && other.isAuthorized());
+  QVERIFY(!service.setDocumentShell(profile.get(), html, resources));
+  QSignalSpy loaded(&page, &QWebEnginePage::loadFinished);
+  page.triggerAction(QWebEnginePage::ReloadAndBypassCache);
+  QTRY_VERIFY_WITH_TIMEOUT(!loaded.isEmpty(), 10000);
+  QVERIFY(!loaded.last().first().toBool());
 }
 
 void TestWebEngineProfileService::protectedMathReadingAndLivePreview_data() {

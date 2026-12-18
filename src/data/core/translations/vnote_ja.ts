@@ -2151,6 +2151,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::EditorPage</name>
     <message>
+        <source>AsciiDoc previews and markup</source>
+        <translation>AsciiDoc のプレビューとマークアップ</translation>
+    </message>
+    <message>
+        <source>In Edit mode, use Live Preview beside the source, In-Place Preview inside the editor, and Conceal Markup to hide formatting marks</source>
+        <translation>編集モードでソースの横にライブプレビュー、エディター内にインプレースプレビューを表示し、マークアップを隠すと書式記号が非表示になります</translation>
+    </message>
+    <message>
         <location filename="../../../widgets/dialogs/settings/editorpage.cpp" line="+64"/>
         <source>Default image format</source>
         <translation>既定の画像形式</translation>
@@ -17476,6 +17484,10 @@ Continue?</source>
 <context>
     <name>vnotex::WebViewExporter</name>
     <message>
+        <source>Failed or cancelled while exporting AsciiDoc for (%1).</source>
+        <translation>AsciiDoc (%1) のエクスポートに失敗したかキャンセルされました。</translation>
+    </message>
+    <message>
         <location filename="../../../export/webviewexporter.cpp" line="+634"/>
         <source>Native syntax rendering failed: %1</source>
         <translation>ネイティブ構文の描画に失敗しました: %1</translation>
@@ -17710,6 +17722,296 @@ Continue?</source>
         <location line="+1"/>
         <source>Fit Page</source>
         <translation>ページに合わせる</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocViewWindow</name>
+    <message>
+        <source>Unable to render AsciiDoc</source>
+        <translation>AsciiDoc を描画できません</translation>
+    </message>
+    <message>
+        <source>Unable to read the AsciiDoc source</source>
+        <translation>AsciiDoc のソースを読み込めません</translation>
+    </message>
+    <message>
+        <source>Unable to load the AsciiDoc reader</source>
+        <translation>AsciiDoc ビューアーを読み込めません</translation>
+    </message>
+    <message>
+        <source>Relative links and images were preserved, not rewritten</source>
+        <translation>相対リンクと画像は書き換えずに保持しました</translation>
+    </message>
+    <message>
+        <source>Finish editing the table before continuing</source>
+        <translation>表の編集を完了してから続行してください</translation>
+    </message>
+    <message>
+        <source>The table edit could not be applied to the source</source>
+        <translation>表の編集をソースに反映できませんでした</translation>
+    </message>
+    <message>
+        <source>Insert Snippet</source>
+        <translation>スニペットを挿入</translation>
+    </message>
+    <message>
+        <source>Open Link</source>
+        <translation>リンクを開く</translation>
+    </message>
+    <message>
+        <source>Document Title</source>
+        <translation>文書タイトル</translation>
+    </message>
+    <message>
+        <source>Section %1</source>
+        <translation>セクション %1</translation>
+    </message>
+    <message>
+        <source>Source Block</source>
+        <translation>ソースブロック</translation>
+    </message>
+    <message>
+        <source>Inline STEM</source>
+        <translation>インライン STEM</translation>
+    </message>
+    <message>
+        <source>Block STEM</source>
+        <translation>ブロック STEM</translation>
+    </message>
+    <message>
+        <source>Conceal Markup</source>
+        <translation>マークアップを隠す</translation>
+    </message>
+    <message>
+        <source>Allow Remote Images</source>
+        <translation>リモート画像を許可</translation>
+    </message>
+    <message>
+        <source>Allow PlantUML Rendering</source>
+        <translation>PlantUML の描画を許可</translation>
+    </message>
+    <message>
+        <source>Send PlantUML blocks in this note to %1 for rendering?</source>
+        <translation>このノートの PlantUML ブロックを描画のため %1 に送信しますか？</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>名前を付けて保存…</translation>
+    </message>
+    <message>
+        <source>AsciiDoc (*.adoc *.asciidoc *.asc)</source>
+        <translation>AsciiDoc (*.adoc *.asciidoc *.asc)</translation>
+    </message>
+    <message>
+        <source>Could not save a copy. Choose a new AsciiDoc filename</source>
+        <translation>コピーを保存できません。新しい AsciiDoc ファイル名を選択してください</translation>
+    </message>
+    <message>
+        <source>Saved a source copy without moving linked files</source>
+        <translation>リンク先のファイルを移動せずにソースのコピーを保存しました</translation>
+    </message>
+    <message>
+        <source>Insert Link</source>
+        <translation>リンクを挿入</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>言語</translation>
+    </message>
+    <message>
+        <source>Invalid source language</source>
+        <translation>無効なソース言語です</translation>
+    </message>
+    <message>
+        <source>Insert Table</source>
+        <translation>表を挿入</translation>
+    </message>
+    <message>
+        <source>Columns</source>
+        <translation>列数</translation>
+    </message>
+    <message>
+        <source>Rows</source>
+        <translation>行数</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocViewWindowController</name>
+    <message>
+        <source>Link target is unavailable</source>
+        <translation>リンク先を利用できません</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AsciiDocResourceController</name>
+    <message>
+        <source>Remote Images</source>
+        <translation>リモート画像</translation>
+    </message>
+    <message>
+        <source>Allow this document to load images from https://%1?</source>
+        <translation>この文書で https://%1 からの画像の読み込みを許可しますか？</translation>
+    </message>
+    <message>
+        <source>Save the document before inserting an image file</source>
+        <translation>画像ファイルを挿入する前に文書を保存してください</translation>
+    </message>
+    <message>
+        <source>Unable to read the clipboard image</source>
+        <translation>クリップボードの画像を読み取れません</translation>
+    </message>
+    <message>
+        <source>Insert Resource</source>
+        <translation>リソースを挿入</translation>
+    </message>
+    <message>
+        <source>Insert As Image</source>
+        <translation>画像として挿入</translation>
+    </message>
+    <message>
+        <source>Insert As Relative Image Link</source>
+        <translation>相対画像リンクとして挿入</translation>
+    </message>
+    <message>
+        <source>Insert As Link</source>
+        <translation>リンクとして挿入</translation>
+    </message>
+    <message>
+        <source>Insert As Relative Link</source>
+        <translation>相対リンクとして挿入</translation>
+    </message>
+    <message>
+        <source>Attach And Insert Link</source>
+        <translation>添付してリンクを挿入</translation>
+    </message>
+    <message>
+        <source>Insert As Text</source>
+        <translation>テキストとして挿入</translation>
+    </message>
+    <message>
+        <source>Insert Image</source>
+        <translation>画像を挿入</translation>
+    </message>
+    <message>
+        <source>The image is unavailable, unsafe or too large.</source>
+        <translation>画像が利用できない、安全でない、または大きすぎます。</translation>
+    </message>
+    <message>
+        <source>Image dimensions exceed the supported limit</source>
+        <translation>画像サイズが上限を超えています</translation>
+    </message>
+    <message>
+        <source>Unable to resolve the document's image directory</source>
+        <translation>文書の画像ディレクトリを解決できません</translation>
+    </message>
+    <message>
+        <source>The imagesdir attribute must resolve to a local directory inside the note directory or notebook</source>
+        <translation>imagesdir 属性にはノートのディレクトリまたはノートブック内のローカルディレクトリを指定してください</translation>
+    </message>
+    <message>
+        <source>The resource folder is not available inside this note or notebook</source>
+        <translation>このノートまたはノートブック内のリソースフォルダーを利用できません</translation>
+    </message>
+    <message>
+        <source>The selected resource cannot be inserted</source>
+        <translation>選択したリソースを挿入できません</translation>
+    </message>
+    <message>
+        <source>Unable to remove an uncommitted resource: %1</source>
+        <translation>未確定のリソースを削除できません: %1</translation>
+    </message>
+    <message>
+        <source>Unable to store the selected resource</source>
+        <translation>選択したリソースを保存できません</translation>
+    </message>
+    <message>
+        <source>The selected resource cannot be inserted here</source>
+        <translation>ここには選択したリソースを挿入できません</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::RenderedDocumentViewer</name>
+    <message>
+        <source>&amp;Edit</source>
+        <translation>編集(&amp;E)</translation>
+    </message>
+    <message>
+        <source>&amp;Export</source>
+        <translation>エクスポート(&amp;E)</translation>
+    </message>
+    <message>
+        <source>Copy Link</source>
+        <translation>リンクをコピー</translation>
+    </message>
+    <message>
+        <source>Open Link</source>
+        <translation>リンクを開く</translation>
+    </message>
+    <message>
+        <source>Copy Image Address</source>
+        <translation>画像アドレスをコピー</translation>
+    </message>
+    <message>
+        <source>Copy Ima&amp;ge</source>
+        <translation>画像をコピー(&amp;G)</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::RenderedDocumentAdapter</name>
+    <message>
+        <source>AsciiDoc rendering failed.</source>
+        <translation>AsciiDoc の描画に失敗しました。</translation>
+    </message>
+    <message>
+        <source>Document rendering failed.</source>
+        <translation>文書の描画に失敗しました。</translation>
+    </message>
+    <message>
+        <source>The document viewer is unavailable.</source>
+        <translation>文書ビューアーを利用できません。</translation>
+    </message>
+    <message>
+        <source>Typst returned an invalid result.</source>
+        <translation>Typst が無効な結果を返しました。</translation>
+    </message>
+    <message>
+        <source>Typst is unavailable in this view.</source>
+        <translation>このビューでは Typst を利用できません。</translation>
+    </message>
+    <message>
+        <source>Invalid Typst request identity or scope.</source>
+        <translation>Typst のリクエスト識別子または範囲が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid Typst foreground.</source>
+        <translation>Typst の前景色が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid or oversized Typst source.</source>
+        <translation>Typst ソースが無効または大きすぎます。</translation>
+    </message>
+    <message>
+        <source>Typst runtime is unavailable.</source>
+        <translation>Typst ランタイムを利用できません。</translation>
+    </message>
+    <message>
+        <source>Typst rendering was cancelled.</source>
+        <translation>Typst の描画がキャンセルされました。</translation>
+    </message>
+    <message>
+        <source>Typst render queue is full.</source>
+        <translation>Typst の描画キューがいっぱいです。</translation>
+    </message>
+    <message>
+        <source>Typst renderer is busy.</source>
+        <translation>Typst レンダラーはビジー状態です。</translation>
+    </message>
+</context>
+<context>
+    <name>FileOutlineExtractor</name>
+    <message>
+        <source>Failed to extract AsciiDoc headings.</source>
+        <translation>AsciiDoc の見出しを抽出できませんでした。</translation>
     </message>
 </context>
 </TS>

@@ -5,6 +5,7 @@
 
 #include <core/logging.h>
 
+#include <widgets/asciidocviewwindow.h>
 #include <widgets/graphviewwindow.h>
 #include <widgets/imageviewwindow.h>
 #include <widgets/markdownviewwindow2.h>
@@ -29,6 +30,14 @@ void ViewWindowFactory::registerBuiltInCreators() {
                   [](ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent,
                      ViewWindowMode p_mode) -> ViewWindow2 * {
                     return new MarkdownViewWindow2(p_services, p_buffer, p_parent, p_mode);
+                  });
+  registerCreator("AsciiDoc",
+                  [](ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent,
+                     ViewWindowMode p_mode) -> ViewWindow2 * {
+                    if (p_buffer.isEncrypted()) {
+                      return nullptr;
+                    }
+                    return new AsciiDocViewWindow(p_services, p_buffer, p_parent, p_mode);
                   });
   registerCreator("Text",
                   [](ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent,

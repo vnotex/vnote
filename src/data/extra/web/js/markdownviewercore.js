@@ -60,7 +60,11 @@ class MarkdownViewerCore extends VXCore {
         }
         this.setHeadingFoldingEnabled(window.vxOptions.headingFoldingEnabled);
 
-        this.crossCopyer = new CrossCopy(this);
+        if (window.vxOptions.strictDocument) {
+            this.contentContainer.classList.add('vx-asciidoc');
+        } else {
+            this.crossCopyer = new CrossCopy(this);
+        }
 
         this.searcher = new MarkJs(this, this.contentContainer);
 
@@ -129,6 +133,22 @@ class MarkdownViewerCore extends VXCore {
         if (this.numOfOngoingWorkers !== 0) {
             return;
         }
+        if (this.asciiDoc) {
+            // Native PDF and snapshots must see the settled image dimensions. The
+            // math worker separately waits for the faces used by the current page.
+            this.finishingRound = true;
+            const images = Array.from(this.contentContainer.querySelectorAll('img[src]'));
+            Promise.all(images.map(image => image.decode().catch(() => {
+                if (this.documentGeneration === p_generation) image.removeAttribute('src');
+            }))).then(() => {
+                if (this.documentGeneration === p_generation) this.finishRound(p_generation);
+            });
+        } else {
+            this.finishRound(p_generation);
+        }
+    }
+
+    finishRound(p_generation) {
         // Keep replacement out of this worker's completion stack, including
         // reentrant bridge/event listeners and explicitly empty pending HTML.
         this.finishingRound = true;
@@ -143,6 +163,7 @@ class MarkdownViewerCore extends VXCore {
             }
         } finally {
             Promise.resolve().then(() => {
+                if (this.documentGeneration !== p_generation) return;
                 this.finishingRound = false;
                 this.startPendingDocument();
             });
@@ -156,7 +177,7 @@ class MarkdownViewerCore extends VXCore {
         if (this.pendingData.document !== null) {
             const pending = this.pendingData.document;
             this.pendingData.document = null;
-            this.setRenderedHtml(pending.html, pending.generation);
+            this.setRenderedHtml(pending.html, pending.generation, pending.asciiDoc);
         } else {
             if (this.pendingData.lineNumber > -1) {
                 this.scrollToLine(this.pendingData.lineNumber);
@@ -243,9 +264,42 @@ class MarkdownViewerCore extends VXCore {
         this.pendingData.anchor = null;
     }
 
-    setRenderedHtml(p_html, p_generation) {
+    invalidateDocument(generation) {
+        if (!generation || generation !== this.documentGeneration || !this.asciiDoc) return;
+        // Revoke the round without blanking the last display. In particular a native
+        // callback cancelled by C++ must not keep a replacement waiting forever.
+        this.documentGeneration = null;
+        this.asciiDoc = null;
+        this.pendingData = {document: null, lineNumber: -1, anchor: null};
+        this.roundOutcome = {status: 'cancelled'};
+        this.finishingRound = false;
+        this.ongoingWorkers.clear();
+        this.numOfOngoingWorkers = 0;
+        this.navigationTargets = [];
+        ++this.navigationSnapshot;
+        this.navigationLinkDestinations = new WeakMap();
+        this.getWorker('document').cancelResources();
+        if (this.searcher) this.searcher.clearCache();
+        this.emit('markdownContentWillChange', this.contentContainer);
+        for (const worker of this.workers.values()) {
+            if (typeof GraphRenderer !== 'undefined' && worker instanceof GraphRenderer) {
+                worker.passActive = false;
+                worker.initPendingForPass = false;
+                worker.reset();
+            }
+        }
+    }
+
+    setAsciiDoc(html, generation, css, headings, diagrams) {
+        if (!generation || generation === this.documentGeneration) return;
+        this.invalidateDocument(this.documentGeneration);
+        this.setRenderedHtml(html, generation, {css, headings, diagrams});
+    }
+
+    setRenderedHtml(p_html, p_generation, p_asciiDoc = null) {
         // The producer token is opaque. Never derive document identity from a
         // source revision, an editor generation or a JavaScript counter.
+        if (window.vxOptions?.strictDocument && !p_asciiDoc) return;
         if (typeof p_generation !== 'string' || !p_generation
             || p_generation === this.documentGeneration) {
             return;
@@ -256,10 +310,11 @@ class MarkdownViewerCore extends VXCore {
         ++this.navigationSnapshot;
         this.navigationTargets = [];
         if (this.numOfOngoingWorkers > 0 || this.finishingRound || this.exportInProgress) {
-            this.pendingData.document = { html: p_html, generation: p_generation };
+            this.pendingData.document = { html: p_html, generation: p_generation, asciiDoc: p_asciiDoc };
             return;
         }
         this.documentGeneration = p_generation;
+        this.asciiDoc = p_asciiDoc;
         this.readerInteracted = false;
         this.roundOutcome = null;
         this.pendingData.document = null;
@@ -336,7 +391,7 @@ class MarkdownViewerCore extends VXCore {
         if (!element || !this.visibleNavigationRect(element)) {
             return null;
         }
-        const href = window.vxOptions.protectedView
+        const href = window.vxOptions.protectedView || window.vxOptions.strictDocument
             ? this.navigationLinkDestinations.get(element) : element.getAttribute('href');
         if (!href || !href.trim() || href === '#') {
             return null;
@@ -358,7 +413,7 @@ class MarkdownViewerCore extends VXCore {
         }
         for (const element of this.contentContainer.querySelectorAll('a[href]')) {
             const domHref = element.getAttribute('href');
-            const href = window.vxOptions.protectedView
+            const href = window.vxOptions.protectedView || window.vxOptions.strictDocument
                 ? this.navigationLinkDestinations.get(element) : domHref;
             if (!href || !href.trim() || href === '#') {
                 continue;
@@ -388,7 +443,7 @@ class MarkdownViewerCore extends VXCore {
         if (!target || target.element.getAttribute('href') !== target.domHref) {
             return null;
         }
-        const href = window.vxOptions.protectedView
+        const href = window.vxOptions.protectedView || window.vxOptions.strictDocument
             ? this.navigationLinkDestinations.get(target.element) : target.domHref;
         if (href !== target.href) {
             return null;
@@ -435,12 +490,13 @@ class MarkdownViewerCore extends VXCore {
         if (p_lineNumber < 0) {
             return;
         }
-        if (this.numOfOngoingWorkers > 0) {
+        if (this.numOfOngoingWorkers > 0 || (this.asciiDoc && this.finishingRound)) {
+            if (this.asciiDoc) this.pendingData.anchor = null;
             this.pendingData.lineNumber = p_lineNumber;
             console.log('wait for render finish before scroll');
         } else {
             this.pendingData.lineNumber = -1;
-            this.nodeLineMapper.scrollToLine(p_lineNumber);
+            this.nodeLineMapper.scrollToLine(p_lineNumber, !this.asciiDoc);
         }
     }
 
@@ -451,7 +507,8 @@ class MarkdownViewerCore extends VXCore {
         if (!p_anchor) {
             return;
         }
-        if (this.numOfOngoingWorkers > 0) {
+        if (this.numOfOngoingWorkers > 0 || (this.asciiDoc && this.finishingRound)) {
+            if (this.asciiDoc) this.pendingData.lineNumber = -1;
             this.pendingData.anchor = p_anchor;
             console.log('wait for render finish before scroll');
         } else {
@@ -499,7 +556,13 @@ class MarkdownViewerCore extends VXCore {
     }
 
     setCurrentHeadingAnchor(p_idx, p_anchor) {
-        window.vxMarkdownAdapter.setCurrentHeadingAnchor(p_idx, p_anchor);
+        if (window.vxOptions.strictDocument) {
+            if (this.documentGeneration && !this.numOfOngoingWorkers && !this.roundOutcome) {
+                window.vxMarkdownAdapter.setDocumentHeading(this.documentGeneration, p_anchor);
+            }
+        } else {
+            window.vxMarkdownAdapter.setCurrentHeadingAnchor(p_idx, p_anchor);
+        }
     }
 
     scroll(p_up) {
@@ -538,6 +601,12 @@ class MarkdownViewerCore extends VXCore {
         if (p_generation !== this.documentGeneration || !this.initialized
             || this.numOfOngoingWorkers > 0 || this.pendingData.document !== null
             || this.exportInProgress || this.roundOutcome) {
+            return;
+        }
+        if (this.asciiDoc) {
+            const snapshot = this.getWorker('document').snapshot();
+            window.vxMarkdownAdapter.setSavedContent(p_generation, '', snapshot.css,
+                                                     snapshot.html, 'vx-asciidoc-page');
             return;
         }
         if (window.vxPresentation) {

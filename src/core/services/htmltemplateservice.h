@@ -76,9 +76,18 @@ public:
                                           const QString &p_themeName, bool p_darkTheme,
                                           const QString &p_mathRenderer,
                                           QHash<QString, QByteArray> &p_resources) const;
+  QString asciiDocViewerTemplate(const QString &p_token, const QString &p_nonce,
+                                 const QString &p_themeName, bool p_darkTheme,
+                                 QHash<QString, QByteArray> &p_resources) const;
   static QString protectedContentSecurityPolicy(const QString &p_nonce);
 
 private:
+  enum class BundledViewer { ProtectedMarkdown, AsciiDoc };
+  QString bundledViewerTemplate(BundledViewer p_viewer, const QString &p_token,
+                                const QString &p_nonce, const QString &p_themeName,
+                                bool p_darkTheme, const QString &p_mathRenderer,
+                                QHash<QString, QByteArray> &p_resources) const;
+
   struct Template {
     int m_revision = -1;
     QString m_template;

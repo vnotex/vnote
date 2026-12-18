@@ -446,8 +446,25 @@ QString HtmlTemplateService::protectedContentSecurityPolicy(const QString &p_non
 QString HtmlTemplateService::protectedMarkdownViewerTemplate(
     const QString &p_token, const QString &p_nonce, const QString &p_themeName, bool p_darkTheme,
     const QString &p_mathRenderer, QHash<QString, QByteArray> &p_resources) const {
+  return bundledViewerTemplate(BundledViewer::ProtectedMarkdown, p_token, p_nonce, p_themeName,
+                               p_darkTheme, p_mathRenderer, p_resources);
+}
+
+QString HtmlTemplateService::asciiDocViewerTemplate(const QString &p_token, const QString &p_nonce,
+                                                    const QString &p_themeName, bool p_darkTheme,
+                                                    QHash<QString, QByteArray> &p_resources) const {
+  return bundledViewerTemplate(BundledViewer::AsciiDoc, p_token, p_nonce, p_themeName, p_darkTheme,
+                               QStringLiteral("katex"), p_resources);
+}
+
+QString HtmlTemplateService::bundledViewerTemplate(BundledViewer p_viewer, const QString &p_token,
+                                                   const QString &p_nonce,
+                                                   const QString &p_themeName, bool p_darkTheme,
+                                                   const QString &p_mathRenderer,
+                                                   QHash<QString, QByteArray> &p_resources) const {
+  const bool asciiDoc = p_viewer == BundledViewer::AsciiDoc;
   p_resources.clear();
-  static const QRegularExpression c_token(QStringLiteral("^[a-f0-9]{32}$"));
+  static const QRegularExpression c_token(QStringLiteral("\\A[a-f0-9]{32}\\z"));
   if (!c_token.match(p_token).hasMatch() || !c_token.match(p_nonce).hasMatch()) {
     return QString();
   }
@@ -524,24 +541,28 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
                          QStringLiteral("web/js/svg-to-image.js"),
                          QStringLiteral("web/js/computed-style-to-inline-style.js"),
                          QStringLiteral("web/js/imageviewer.js"),
-                         QStringLiteral("web/js/easyaccess.js"),
-                         QStringLiteral("web/js/crosscopy.js"),
-                         QStringLiteral("web/js/markdownviewer.js"),
-                         QStringLiteral("web/js/xss.min.js"),
-                         QStringLiteral("web/js/documentrenderer.js"),
-                         QStringLiteral("web/js/codeblockhighlighter.js"),
-                         QStringLiteral("web/js/codeblockactions.js"),
-                         QStringLiteral("web/js/mermaid.js"),
-                         QStringLiteral("web/js/flowchartjs.js"),
-                         QStringLiteral("web/js/wavedrom.js"),
-                         QStringLiteral("web/js/mathjax.js"),
-                         QStringLiteral("web/js/plantuml.js"),
-                         QStringLiteral("web/js/graphviz.js"),
-                         QStringLiteral("web/js/turndown.js"),
-                         QStringLiteral("web/js/markjs.js"),
-                         QStringLiteral("web/js/typst.js"),
+                         QStringLiteral("web/js/easyaccess.js")};
+  if (!asciiDoc)
+    scripts.append(QStringLiteral("web/js/crosscopy.js"));
+  scripts.append(QStringLiteral("web/js/markdownviewer.js"));
+  if (!asciiDoc)
+    scripts.append(QStringLiteral("web/js/xss.min.js"));
+  scripts.append(QStringLiteral("web/js/documentrenderer.js"));
+  if (!asciiDoc) {
+    scripts.append(QStringLiteral("web/js/codeblockhighlighter.js"));
+    scripts.append(QStringLiteral("web/js/codeblockactions.js"));
+  }
+  scripts +=
+      QStringList{QStringLiteral("web/js/mermaid.js"),  QStringLiteral("web/js/flowchartjs.js"),
+                  QStringLiteral("web/js/wavedrom.js"), QStringLiteral("web/js/mathjax.js"),
+                  QStringLiteral("web/js/plantuml.js"), QStringLiteral("web/js/graphviz.js")};
+  if (!asciiDoc)
+    scripts.append(QStringLiteral("web/js/turndown.js"));
+  scripts += QStringList{QStringLiteral("web/js/markjs.js"), QStringLiteral("web/js/typst.js"),
                          QStringLiteral("web/js/markdownwebjobs.js")};
-  scripts += c_presentationScripts;
+  if (!asciiDoc) {
+    scripts += c_presentationScripts;
+  }
   QStringList lazyScripts = {QStringLiteral("web/js/katex/katex.min.js"),
                              QStringLiteral("web/js/mermaid/mermaid.min.js"),
                              QStringLiteral("web/js/flowchart.js/raphael.min.js"),
@@ -550,17 +571,22 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
                              QStringLiteral("web/js/wavedrom/wavedrom.min.js"),
                              QStringLiteral("web/js/viz.js/viz.js"),
                              QStringLiteral("web/js/viz.js/full.render.js"),
-                             QStringLiteral("web/js/turndown/turndown.js"),
-                             QStringLiteral("web/js/turndown/turndown-plugin-gfm.js"),
                              QStringLiteral("web/js/mark.js/mark.min.js")};
-  lazyScripts += c_presentationLazyScripts;
+  if (asciiDoc) {
+    lazyScripts.append(QStringLiteral("web/js/html-to-image/html-to-image.js"));
+  } else {
+    lazyScripts.append(QStringLiteral("web/js/turndown/turndown.js"));
+    lazyScripts.append(QStringLiteral("web/js/turndown/turndown-plugin-gfm.js"));
+    lazyScripts += c_presentationLazyScripts;
+  }
   QStringList styles = {QStringLiteral("web/css/globalstyles.css"),
                         webStylePath,
                         QStringLiteral("web/css/imageviewer.css"),
                         QStringLiteral("web/css/markdowndocument.css"),
-                        QStringLiteral("web/css/codeblockactions.css"),
+                        asciiDoc ? QStringLiteral("web/css/asciidoc.css")
+                                 : QStringLiteral("web/css/codeblockactions.css"),
                         QStringLiteral("web/js/katex/katex.min.css")};
-  const QStringList lazyStyles = c_presentationStyles;
+  const QStringList lazyStyles = asciiDoc ? QStringList{} : c_presentationStyles;
   QHash<QString, QByteArray> resources;
   for (const auto &path : scripts + lazyScripts + styles + lazyStyles) {
     auto bytes = path == webStylePath ? webStyle : readBundled(path);
@@ -571,7 +597,33 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
   }
 
   // Keep fonts inside the same shipped-resource allowlist as the KaTeX runtime.
-  const QStringList mathFonts = {
+  // AsciiDoc's HTML snapshots and in-place KaTeX rasterizer cannot fetch fonts.
+  // Embed just the shipped WOFF2 faces in the stylesheet, never a user font URL.
+  if (asciiDoc) {
+    auto &css = resources[QStringLiteral("/app/web/js/katex/katex.min.css")];
+    const QString source = QString::fromUtf8(css);
+    static const QRegularExpression face(
+        QStringLiteral(R"(src:url\(fonts/(KaTeX_[\w-]+\.woff2)\)[^}]+)"));
+    auto matches = face.globalMatch(source);
+    qsizetype offset = 0;
+    QByteArray embedded;
+    while (matches.hasNext()) {
+      const auto match = matches.next();
+      const auto bytes = readBundled(QStringLiteral("web/js/katex/fonts/") + match.captured(1));
+      if (bytes.isEmpty())
+        return {};
+      embedded += QStringView(source).sliced(offset, match.capturedStart() - offset).toUtf8();
+      embedded += "src:url(data:font/woff2;base64,";
+      embedded += bytes.toBase64();
+      embedded += ") format(\"woff2\")";
+      offset = match.capturedEnd();
+    }
+    embedded += QStringView(source).sliced(offset).toUtf8();
+    if (!offset || embedded.contains("url(fonts/"))
+      return {};
+    css.swap(embedded);
+  }
+  static const QStringList mathFonts = {
       QStringLiteral("AMS-Regular"),         QStringLiteral("Caligraphic-Bold"),
       QStringLiteral("Caligraphic-Regular"), QStringLiteral("Fraktur-Bold"),
       QStringLiteral("Fraktur-Regular"),     QStringLiteral("Main-Bold"),
@@ -582,15 +634,17 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
       QStringLiteral("Script-Regular"),      QStringLiteral("Size1-Regular"),
       QStringLiteral("Size2-Regular"),       QStringLiteral("Size3-Regular"),
       QStringLiteral("Size4-Regular"),       QStringLiteral("Typewriter-Regular")};
-  for (const auto &font : mathFonts) {
-    for (const auto &format :
-         {QStringLiteral("woff2"), QStringLiteral("woff"), QStringLiteral("ttf")}) {
-      const auto path = QStringLiteral("web/js/katex/fonts/KaTeX_%1.%2").arg(font, format);
-      const auto bytes = readBundled(path);
-      if (bytes.isEmpty()) {
-        return QString();
+  if (!asciiDoc) {
+    for (const auto &font : mathFonts) {
+      for (const auto &format :
+           {QStringLiteral("woff2"), QStringLiteral("woff"), QStringLiteral("ttf")}) {
+        const auto path = QStringLiteral("web/js/katex/fonts/KaTeX_%1.%2").arg(font, format);
+        const auto bytes = readBundled(path);
+        if (bytes.isEmpty()) {
+          return QString();
+        }
+        resources.insert(QStringLiteral("/app/") + path, bytes);
       }
-      resources.insert(QStringLiteral("/app/") + path, bytes);
     }
   }
 
@@ -639,8 +693,15 @@ QString HtmlTemplateService::protectedMarkdownViewerTemplate(
   options.m_webPlantUml = false;
   options.m_webGraphviz = true;
   options.m_protectFromXss = true;
+  options.m_codeBlockLineNumberEnabled = !asciiDoc;
   const auto globalOptions =
-      options.toJavascriptObject() + QStringLiteral("\nwindow.vxOptions.protectedView = true;\n");
+      options.toJavascriptObject() +
+      (asciiDoc ? QStringLiteral("\nwindow.vxOptions.strictDocument = true;\n")
+                : QStringLiteral("\nwindow.vxOptions.protectedView = true;\n"));
+  if (asciiDoc) {
+    html.replace(QStringLiteral("VNoteX Markdown Viewer"),
+                 QStringLiteral("VNoteX AsciiDoc Viewer"));
+  }
   html.replace(
       QStringLiteral("<head>"),
       QStringLiteral("<head>\n<meta http-equiv=\"Content-Security-Policy\" content=\"%1\">\n")

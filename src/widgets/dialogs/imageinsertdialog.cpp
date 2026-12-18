@@ -36,8 +36,8 @@ using namespace vnotex;
 
 namespace {
 constexpr int c_imageByteLimit = 32 * 1024 * 1024;
-constexpr int c_typstImageDimensionLimit = 8192;
-constexpr qint64 c_typstImagePixelLimit = 16 * 1024 * 1024;
+constexpr int c_imageDimensionLimit = 8192;
+constexpr qint64 c_imagePixelLimit = 16 * 1024 * 1024;
 
 // Tests find widgets by object name, never by label text.
 const char *kImagePathEditName = "imagePathEdit";
@@ -65,9 +65,9 @@ ImageInsertDialog::ImageInsertDialog(const QString &p_title, const QString &p_im
   setupUI(p_title, p_imageTitle, p_imageAlt, p_imagePath);
 
   connect(this, &QDialog::finished, this, [this]() {
-    if (m_typstMode || m_richTextMode) {
-      m_typstSourceRequestsFinished = true;
-      m_typstSourceRequestPending = false;
+    if (usesHostSource()) {
+      m_requests.finished = true;
+      m_requests.pending = false;
       m_imagePathCheckTimer->stop();
       ++m_imageSourceRevision;
       checkInput();
@@ -97,7 +97,7 @@ void ImageInsertDialog::setupUI(const QString &p_title, const QString &p_imageTi
   gridLayout->addWidget(m_imagePathEdit, 0, 1, 1, 3);
   connect(m_imagePathEdit, &QLineEdit::textChanged, this, [this]() {
     setImage(QImage());
-    if ((!m_typstMode && !m_richTextMode) || !m_typstSourceRequestsFinished) {
+    if (!m_requests.finished) {
       m_imagePathCheckTimer->start();
     }
   });
@@ -136,13 +136,15 @@ void ImageInsertDialog::setupUI(const QString &p_title, const QString &p_imageTi
   m_imageWidthEdit = WidgetsFactory::createLineEdit(QString(), mainWidget);
   m_imageWidthEdit->setObjectName(QLatin1String(kImageWidthEditName));
   m_imageWidthEdit->setValidator(sizeValidator);
-  gridLayout->addWidget(new QLabel(tr("Width (px)"), mainWidget), 3, 0, 1, 1);
+  m_imageWidthLabel = new QLabel(tr("Width (px)"), mainWidget);
+  gridLayout->addWidget(m_imageWidthLabel, 3, 0, 1, 1);
   gridLayout->addWidget(m_imageWidthEdit, 3, 1, 1, 1);
 
   m_imageHeightEdit = WidgetsFactory::createLineEdit(QString(), mainWidget);
   m_imageHeightEdit->setObjectName(QLatin1String(kImageHeightEditName));
   m_imageHeightEdit->setValidator(sizeValidator);
-  gridLayout->addWidget(new QLabel(tr("Height (px)"), mainWidget), 3, 2, 1, 1);
+  m_imageHeightLabel = new QLabel(tr("Height (px)"), mainWidget);
+  gridLayout->addWidget(m_imageHeightLabel, 3, 2, 1, 1);
   gridLayout->addWidget(m_imageHeightEdit, 3, 3, 1, 1);
 
   m_imageFileRadio = new QRadioButton(tr("Image file"), mainWidget);
@@ -162,7 +164,7 @@ void ImageInsertDialog::setupUI(const QString &p_title, const QString &p_imageTi
   connect(m_base64Radio, &QRadioButton::toggled, this, [this](bool p_base64) {
     // Reference-style Markdown has no portable width/height syntax. The file
     // choice retains the existing HTML size controls and their entered values.
-    const bool sized = m_mindMapMode || m_typstMode || m_richTextMode || !p_base64;
+    const bool sized = m_mindMapMode || usesHostSource() || !p_base64;
     m_imageWidthEdit->setEnabled(sized);
     m_imageHeightEdit->setEnabled(sized);
   });
@@ -225,8 +227,8 @@ void ImageInsertDialog::setFileOnly() {
   setInsertAsBase64(false);
 }
 
-void ImageInsertDialog::setTypstMode() {
-  m_typstMode = true;
+void ImageInsertDialog::setFileOnlyMode(bool p_allowSize) {
+  m_hostFileMode = true;
   m_imageTitleLabel->hide();
   m_imageTitleEdit->hide();
   m_imageAltLabel->show();
@@ -235,8 +237,22 @@ void ImageInsertDialog::setTypstMode() {
   setFileOnly();
   m_imageWidthEdit->setEnabled(true);
   m_imageHeightEdit->setEnabled(true);
+  m_imageWidthLabel->setVisible(p_allowSize);
+  m_imageWidthEdit->setVisible(p_allowSize);
+  m_imageHeightLabel->setVisible(p_allowSize);
+  m_imageHeightEdit->setVisible(p_allowSize);
   // Allow the same bounded data-image input as the mind-map host.
   m_imagePathEdit->setMaxLength(257 + ((c_imageByteLimit + 2) / 3) * 4 * 3);
+}
+
+void ImageInsertDialog::setAsciiDocMode() {
+  setFileOnlyMode(false);
+  m_imageAltEdit->setValidator(new QRegularExpressionValidator(
+      QRegularExpression(QStringLiteral("[^\\[\\]\\r\\n\\x{2028}\\x{2029}]*")), m_imageAltEdit));
+}
+
+void ImageInsertDialog::setTypstMode() {
+  setFileOnlyMode(true);
   const auto insertToolTip = tr("Saved as an image file inside the Typst project");
   m_imagePathEdit->setToolTip(insertToolTip);
   m_imageFileRadio->setToolTip(insertToolTip);
@@ -260,20 +276,20 @@ void ImageInsertDialog::setRichTextMode() {
 void ImageInsertDialog::showEvent(QShowEvent *p_event) {
   Dialog::showEvent(p_event);
 
-  auto *input = (m_mindMapMode || m_typstMode) ? m_imagePathEdit : m_imageTitleEdit;
+  auto *input = (m_mindMapMode || m_hostFileMode) ? m_imagePathEdit : m_imageTitleEdit;
   input->selectAll();
   input->setFocus();
 }
 
 void ImageInsertDialog::checkImagePathInput() {
-  if (m_typstMode || m_richTextMode) {
-    if (m_typstSourceRequestsFinished) {
+  if (usesHostSource()) {
+    if (m_requests.finished) {
       return;
     }
-    if (m_typstSourceRequestActive) {
+    if (m_requests.active) {
       // The synchronous host request may pump timers for a replacement path.
       // Acquire only the latest input after that request has returned.
-      m_typstSourceRequestPending = true;
+      m_requests.pending = true;
       return;
     }
 
@@ -284,7 +300,7 @@ void ImageInsertDialog::checkImagePathInput() {
       return;
     }
 
-    m_typstSourceRequestActive = true;
+    m_requests.active = true;
     QPointer<ImageInsertDialog> guard(this);
     emit imageSourceRequested(source);
     if (!guard) {
@@ -294,12 +310,12 @@ void ImageInsertDialog::checkImagePathInput() {
         guard->m_imageTitleEdit->text().isEmpty()) {
       guard->m_imageTitleEdit->setText(QFileInfo(source).baseName());
     }
-    guard->m_typstSourceRequestActive = false;
-    if (guard->m_typstSourceRequestsFinished) {
+    guard->m_requests.active = false;
+    if (guard->m_requests.finished) {
       return;
     }
-    if (guard->m_typstSourceRequestPending) {
-      guard->m_typstSourceRequestPending = false;
+    if (guard->m_requests.pending) {
+      guard->m_requests.pending = false;
       if (!guard->getImagePath().isEmpty()) {
         guard->m_imagePathCheckTimer->start();
       }
@@ -376,9 +392,8 @@ void ImageInsertDialog::checkImagePathInput() {
 }
 
 void ImageInsertDialog::checkInput() {
-  setButtonEnabled(QDialogButtonBox::Ok, !m_image.isNull() && ((!m_typstMode && !m_richTextMode) ||
-                                                               (!m_typstSourceRequestActive &&
-                                                                !m_typstSourceRequestsFinished)));
+  setButtonEnabled(QDialogButtonBox::Ok,
+                   !m_image.isNull() && !m_requests.active && !m_requests.finished);
 }
 
 void ImageInsertDialog::browseFile() {
@@ -390,7 +405,7 @@ void ImageInsertDialog::browseFile() {
   QString filePath = QFileDialog::getOpenFileName(
       this, tr("Select Image To Insert"), sessionConfig.getExternalMediaDefaultPath(),
       tr("Images (*.png *.xpm *.jpg *.bmp *.gif *.svg *.webp);;All (*.*)"));
-  if (!guard || filePath.isEmpty() || (m_typstMode && m_typstSourceRequestsFinished)) {
+  if (!guard || filePath.isEmpty() || m_requests.finished) {
     return;
   }
 
@@ -400,7 +415,7 @@ void ImageInsertDialog::browseFile() {
 
   setImagePath(filePath);
 
-  auto *input = (m_mindMapMode || m_typstMode) ? m_imagePathEdit : m_imageTitleEdit;
+  auto *input = (m_mindMapMode || m_hostFileMode) ? m_imagePathEdit : m_imageTitleEdit;
   input->selectAll();
   input->setFocus();
 }
@@ -415,7 +430,7 @@ int ImageInsertDialog::getImageHeight() const { return positiveIntOrZero(m_image
 
 QString ImageInsertDialog::getImagePath() const {
   const auto text = m_imagePathEdit->text();
-  if (m_typstMode ||
+  if (m_hostFileMode ||
       (m_mindMapMode && text.startsWith(QLatin1String("data:image/"), Qt::CaseInsensitive))) {
     return text;
   }
@@ -466,19 +481,19 @@ void ImageInsertDialog::setInsertAsBase64(bool p_base64) {
 bool ImageInsertDialog::insertAsBase64() const { return !m_fileOnly && m_base64Radio->isChecked(); }
 
 void ImageInsertDialog::setImage(const QImage &p_image) {
-  if ((m_typstMode || m_richTextMode) && m_typstSourceRequestsFinished) {
+  if (m_requests.finished) {
     return;
   }
   ++m_imageSourceRevision;
-  if (m_mindMapMode || m_typstMode || m_richTextMode) {
+  if (m_mindMapMode || usesHostSource()) {
     m_imagePathCheckTimer->stop();
   }
-  m_typstSourceRequestPending = false;
+  m_requests.pending = false;
   m_imageData.clear();
   // Reject oversized clipboard pixels before either preview allocation or encoding.
-  m_image = m_typstMode && (p_image.width() > c_typstImageDimensionLimit ||
-                            p_image.height() > c_typstImageDimensionLimit ||
-                            qint64(p_image.width()) * p_image.height() > c_typstImagePixelLimit)
+  m_image = m_hostFileMode && (p_image.width() > c_imageDimensionLimit ||
+                               p_image.height() > c_imageDimensionLimit ||
+                               qint64(p_image.width()) * p_image.height() > c_imagePixelLimit)
                 ? QImage()
                 : p_image;
   if (m_image.isNull()) {
@@ -499,7 +514,7 @@ void ImageInsertDialog::setImage(const QImage &p_image) {
 }
 
 void ImageInsertDialog::setSourceImageData(const QByteArray &p_data) {
-  if ((m_typstMode || m_richTextMode) && m_typstSourceRequestsFinished) {
+  if (m_requests.finished) {
     return;
   }
   m_source = Source::ImageData;
@@ -510,7 +525,7 @@ void ImageInsertDialog::setSourceImageData(const QByteArray &p_data) {
     // Avoid re-filtering through ImageUtils::protectedImageData() which has stricter 8192px/16MP
     // limits and a narrower format allowlist.
     preview = p_data;
-  } else if (m_encryptedNote || m_mindMapMode || m_typstMode) {
+  } else if (m_encryptedNote || m_mindMapMode || m_hostFileMode) {
     QByteArray mime;
     if (!ImageUtils::protectedImageData(p_data, preview, mime)) {
       setImage(QImage());
@@ -520,27 +535,27 @@ void ImageInsertDialog::setSourceImageData(const QByteArray &p_data) {
     preview = p_data;
   }
   setImage(QImage::fromData(preview));
-  if (m_encryptedNote || m_mindMapMode || m_typstMode) {
+  if (m_encryptedNote || m_mindMapMode || m_hostFileMode) {
     preview.fill('\0');
   }
-  if ((!m_mindMapMode && !m_typstMode && !m_richTextMode) || !m_image.isNull()) {
+  if ((!m_mindMapMode && !usesHostSource()) || !m_image.isNull()) {
     m_imageData = p_data;
   }
 }
 
 void ImageInsertDialog::setImagePath(const QString &p_path) {
-  if ((m_typstMode || m_richTextMode) && m_typstSourceRequestsFinished) {
+  if (m_requests.finished) {
     return;
   }
   setImage(QImage());
   m_imagePathEdit->setText(p_path);
-  if (m_mindMapMode || m_typstMode || m_richTextMode) {
+  if (m_mindMapMode || usesHostSource()) {
     m_imagePathCheckTimer->start();
   }
 }
 
 void ImageInsertDialog::handleImageDownloaded(const NetworkReply &p_data, const QString &p_url) {
-  if (m_typstMode || m_richTextMode) {
+  if (usesHostSource()) {
     return;
   }
   if (QUrl(p_url) != QUrl::fromUserInput(m_imagePathEdit->text())) {

@@ -53,6 +53,11 @@ void EditorPage::setupUI() {
          "Spread Mode arranges facing pages"));
   viewLayout->addWidget(SettingsPageHelper::createSeparator(this));
   addViewHint(
+      tr("AsciiDoc previews and markup"),
+      tr("In Edit mode, use Live Preview beside the source, In-Place Preview inside the editor, "
+         "and Conceal Markup to hide formatting marks"));
+  viewLayout->addWidget(SettingsPageHelper::createSeparator(this));
+  addViewHint(
       tr("Typst previews"),
       tr("In Edit mode, Live Preview shows the compiled PDF beside the source and "
          "In-Place Preview shows previews inside the source editor (toggle them independently)"));

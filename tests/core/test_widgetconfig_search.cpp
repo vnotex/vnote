@@ -151,12 +151,13 @@ void TestWidgetConfigSearch::testFolderShareDestinationMissingOrWrongType() {
 }
 
 // An absent key means "never configured", so the bundled mapping is seeded.
-// Markdown, mind maps and Typst ship title templates; other types have no default.
+// Types without a bundled title template have no default.
 void TestWidgetConfigSearch::testNewNoteDefaultTemplatesSeedsMarkdownOnFirstRun() {
   WidgetConfig wc(nullptr, nullptr);
   wc.fromJson(QJsonObject());
 
   QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("Markdown")), QStringLiteral("title.md"));
+  QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("AsciiDoc")), QStringLiteral("title.adoc"));
   QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("MindMap")), QStringLiteral("title.mmm"));
   QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("Typst")), QStringLiteral("title.typst"));
   QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("Text")), QString());
@@ -168,6 +169,7 @@ void TestWidgetConfigSearch::testNewNoteDefaultTemplatesRoundTripAndPerTypeAcces
   WidgetConfig wc1(nullptr, nullptr);
   wc1.setNewNoteDefaultTemplate(QStringLiteral("Text"), QStringLiteral("plain.txt"));
   wc1.setNewNoteDefaultTemplate(QStringLiteral("Markdown"), QStringLiteral("mine.md"));
+  wc1.setNewNoteDefaultTemplate(QStringLiteral("AsciiDoc"), QStringLiteral("manual.adoc"));
   // An empty type name is not a key and must be ignored rather than stored.
   wc1.setNewNoteDefaultTemplate(QString(), QStringLiteral("orphan.md"));
 
@@ -176,6 +178,8 @@ void TestWidgetConfigSearch::testNewNoteDefaultTemplatesRoundTripAndPerTypeAcces
   WidgetConfig wc2(nullptr, nullptr);
   wc2.fromJson(wc1.toJson());
   QCOMPARE(wc2.getNewNoteDefaultTemplate(QStringLiteral("Markdown")), QStringLiteral("mine.md"));
+  QCOMPARE(wc2.getNewNoteDefaultTemplate(QStringLiteral("AsciiDoc")),
+           QStringLiteral("manual.adoc"));
   QCOMPARE(wc2.getNewNoteDefaultTemplate(QStringLiteral("Text")), QStringLiteral("plain.txt"));
   QCOMPARE(wc2.getNewNoteDefaultTemplate(QStringLiteral("PDF")), QString());
 }
@@ -189,13 +193,20 @@ void TestWidgetConfigSearch::testNewNoteDefaultTemplatesEmptyObjectIsRespected()
   WidgetConfig wc(nullptr, nullptr);
   wc.fromJson(json);
   QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("Markdown")), QString());
+  QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("AsciiDoc")), QString());
   QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("MindMap")), QString());
   QCOMPARE(wc.getNewNoteDefaultTemplate(QStringLiteral("Typst")), QString());
+
+  // An existing mapping predating AsciiDoc must not acquire a new default.
+  const QJsonObject previous{{QStringLiteral("Markdown"), QStringLiteral("mine.md")}};
+  wc.fromJson(QJsonObject{{QStringLiteral("newNoteDefaultTemplates"), previous}});
+  QCOMPARE(wc.getNewNoteDefaultTemplates(), previous);
 
   // The same holds for an explicitly cleared per-type entry.
   QJsonObject cleared;
   QJsonObject mapping;
   mapping[QStringLiteral("Markdown")] = QString();
+  mapping[QStringLiteral("AsciiDoc")] = QString();
   mapping[QStringLiteral("MindMap")] = QString();
   mapping[QStringLiteral("Typst")] = QString();
   cleared[QStringLiteral("newNoteDefaultTemplates")] = mapping;
@@ -203,6 +214,7 @@ void TestWidgetConfigSearch::testNewNoteDefaultTemplatesEmptyObjectIsRespected()
   WidgetConfig wcCleared(nullptr, nullptr);
   wcCleared.fromJson(cleared);
   QCOMPARE(wcCleared.getNewNoteDefaultTemplate(QStringLiteral("Markdown")), QString());
+  QCOMPARE(wcCleared.getNewNoteDefaultTemplate(QStringLiteral("AsciiDoc")), QString());
   QCOMPARE(wcCleared.getNewNoteDefaultTemplate(QStringLiteral("MindMap")), QString());
   QCOMPARE(wcCleared.getNewNoteDefaultTemplate(QStringLiteral("Typst")), QString());
 }

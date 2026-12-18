@@ -2,11 +2,12 @@
 
 #include <QFutureWatcher>
 #include <QPointer>
-#include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <atomic>
 #include <utility>
+
+#include "documentrenderqueue.h"
 
 #include <core/hooknames.h>
 #include <core/servicelocator.h>
@@ -18,7 +19,7 @@ using namespace vnotex;
 
 namespace {
 constexpr size_t c_maxHeadingRequests = 8;
-using Cancellation = std::shared_ptr<std::atomic_bool>;
+using Cancellation = DocumentRenderCancellation;
 using HeadingCompletion =
     std::function<void(const MarkdownRenderController::HeadingAnchorResult &)>;
 
@@ -79,8 +80,10 @@ struct MarkdownRenderController::Input {
 struct MarkdownRenderController::PreviewRequest {
   std::shared_ptr<ProtectedBufferLease> lease;
   Input input;
-  QString token;
-  Cancellation cancelled = std::make_shared<std::atomic_bool>(false);
+
+  QFuture<NativeResult> run(Cancellation p_cancelled) && {
+    return Input::run(std::move(input), std::move(p_cancelled), std::move(lease), true);
+  }
 };
 
 struct MarkdownRenderController::HeadingRequest {
@@ -94,7 +97,7 @@ struct MarkdownRenderController::HeadingRequest {
 MarkdownRenderController::MarkdownRenderController(ServiceLocator &p_services,
                                                    const Buffer2 &p_buffer, QObject *p_parent)
     : QObject(p_parent), m_services(p_services), m_buffer(p_buffer),
-      m_tokenPrefix(QUuid::createUuid().toString(QUuid::WithoutBraces) + QLatin1Char(':')) {
+      m_preview(std::make_unique<DocumentRenderQueue<PreviewRequest>>()) {
   if (auto *buffers = m_services.get<BufferService>()) {
     m_locked = m_buffer.isEncrypted() && buffers->isProtectedLocking();
     connect(buffers->asQObject(), SIGNAL(protectedLockingChanged(bool)), this,
@@ -146,31 +149,23 @@ bool MarkdownRenderController::acceptsWork(std::shared_ptr<ProtectedBufferLease>
 }
 
 bool MarkdownRenderController::isCurrent(const QString &p_token) const {
-  return !p_token.isEmpty() && p_token == m_currentToken && acceptsWork();
+  return m_preview->isCurrent(p_token) && acceptsWork();
 }
 
 bool MarkdownRenderController::isBusy() const {
-  return m_deliveries != 0 || m_previewActive || m_previewPending || m_headingActive ||
-         !m_headingsPending.empty();
+  return m_deliveries != 0 || m_preview->isBusy() || m_headingActive || !m_headingsPending.empty();
 }
 
 QString MarkdownRenderController::render(const QByteArray &p_source,
                                          const MarkdownHtmlOptions &p_options,
                                          const vte::MarkdownDocumentPtr &p_document) {
-  const auto token = m_tokenPrefix + QString::number(++m_nextToken);
-  m_currentToken.clear();
-  m_previewPending.reset();
-  if (m_previewActive)
-    m_previewActive->cancelled->store(true, std::memory_order_relaxed);
   std::shared_ptr<ProtectedBufferLease> lease;
-  if (!acceptsWork(&lease))
+  if (!acceptsWork(&lease)) {
+    m_preview->invalidate();
     return {};
+  }
 
-  m_currentToken = token;
-  m_previewPending = std::make_unique<PreviewRequest>();
-  m_previewPending->lease = std::move(lease);
-  m_previewPending->input = {p_source, p_options, p_document};
-  m_previewPending->token = token;
+  const auto token = m_preview->submit({std::move(lease), {p_source, p_options, p_document}});
   m_wasBusy = true;
   startPreview();
   return token;
@@ -206,29 +201,15 @@ void MarkdownRenderController::fetchHeadingAnchor(const QByteArray &p_source, in
 }
 
 void MarkdownRenderController::startPreview() {
-  if (m_previewActive || !m_previewPending)
+  if (!m_preview->ready())
     return;
   if (!acceptsWork()) {
     invalidate();
     return;
   }
-  m_previewActive = std::move(m_previewPending);
-  auto *watcher = new QFutureWatcher<NativeResult>();
-  const QPointer<MarkdownRenderController> guard(this);
-  // The watcher owns its cleanup, not the view: receiver destruction cannot orphan inputs.
-  connect(
-      watcher, &QFutureWatcher<NativeResult>::finished, watcher,
-      [watcher, guard]() {
-        // takeResult releases the stored payload. Replacing the future with a default
-        // finished future would enqueue another completion before deferred deletion.
-        auto output = watcher->future().takeResult();
-        watcher->deleteLater();
-        if (guard)
-          guard->finishPreview(std::move(output.result), std::move(output.lease));
-      },
-      Qt::SingleShotConnection);
-  watcher->setFuture(Input::run(std::move(m_previewActive->input), m_previewActive->cancelled,
-                                std::move(m_previewActive->lease), true));
+  m_preview->start(this, [this](const QString &p_token, NativeResult p_output) {
+    finishPreview(p_token, std::move(p_output.result), std::move(p_output.lease));
+  });
 }
 
 void MarkdownRenderController::startHeading() {
@@ -255,15 +236,12 @@ void MarkdownRenderController::startHeading() {
                                 std::move(m_headingActive->lease), false));
 }
 
-void MarkdownRenderController::finishPreview(MarkdownHtmlResult p_result,
+void MarkdownRenderController::finishPreview(const QString &p_token, MarkdownHtmlResult p_result,
                                              std::shared_ptr<ProtectedBufferLease> p_lease) {
   ++m_deliveries;
-  const auto token = std::move(m_previewActive->token);
-  const bool cancelled = m_previewActive->cancelled->load(std::memory_order_relaxed);
-  m_previewActive.reset();
   const QPointer<MarkdownRenderController> guard(this);
-  if (!cancelled && isCurrent(token))
-    emit rendered(token, p_result);
+  if (isCurrent(p_token))
+    emit rendered(p_token, p_result);
   p_result = {};
   p_lease.reset();
   if (!guard)
@@ -311,10 +289,7 @@ void MarkdownRenderController::finishHeading(MarkdownHtmlResult p_result,
 }
 
 void MarkdownRenderController::invalidate() {
-  m_currentToken.clear();
-  m_previewPending.reset();
-  if (m_previewActive)
-    m_previewActive->cancelled->store(true, std::memory_order_relaxed);
+  m_preview->invalidate();
 
   std::deque<HeadingCompletion> completions;
   if (m_headingActive) {

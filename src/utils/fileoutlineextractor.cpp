@@ -1,5 +1,6 @@
 #include "fileoutlineextractor.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -10,6 +11,7 @@
 #include <string>
 
 #include <m3/m3.h>
+#include <vtextedit/asciidocdocument.h>
 
 #include <core/services/filetypecoreservice.h>
 #include <utils/markdownhtmlrenderer.h>
@@ -51,6 +53,32 @@ QVector<FileOutlineItem> extractMarkdownOutline(const QByteArray &p_utf8, QStrin
     item.anchor = heading.anchor;
     item.level = qMax(1, heading.level);
     items.append(std::move(item));
+  }
+  return items;
+}
+
+QVector<FileOutlineItem> extractAsciiDocOutline(const QByteArray &p_utf8, QString *p_error) {
+  if (p_utf8.isEmpty()) {
+    return {};
+  }
+  const auto document = vte::AsciiDocDocument::parse(QString::fromUtf8(p_utf8));
+  // Raw heading IDs omit the title and may collide. Use the viewer's effective fragments.
+  const auto ids = document ? document->effectiveHeadingIds() : QStringList{};
+  if (!document || ids.size() != document->headings().size()) {
+    if (p_error) {
+      *p_error = QCoreApplication::translate("FileOutlineExtractor",
+                                             "Failed to extract AsciiDoc headings.");
+    }
+    return {};
+  }
+
+  const auto &headings = document->headings();
+  const int offset = !headings.isEmpty() && headings.first().m_documentTitle ? 1 : 0;
+  QVector<FileOutlineItem> items;
+  items.reserve(headings.size());
+  for (qsizetype i = 0; i < headings.size(); ++i) {
+    const auto &heading = headings.at(i);
+    items.append({heading.m_title, ids.at(i), qMax(1, heading.m_level + offset)});
   }
   return items;
 }
@@ -140,6 +168,9 @@ FileOutlineExtractor::Format FileOutlineExtractor::formatFromTypeName(const QStr
   if (p_typeName.compare(QStringLiteral("Markdown"), Qt::CaseInsensitive) == 0) {
     return Format::Markdown;
   }
+  if (p_typeName.compare(QStringLiteral("AsciiDoc"), Qt::CaseInsensitive) == 0) {
+    return Format::AsciiDoc;
+  }
   if (p_typeName.compare(QStringLiteral("MindMap"), Qt::CaseInsensitive) == 0) {
     return Format::MindMap;
   }
@@ -174,6 +205,10 @@ FileOutlineExtractor::detectFormat(const QString &p_filePath,
       suffix == QLatin1String("rmd") || suffix == QLatin1String("markdown")) {
     return Format::Markdown;
   }
+  if (suffix == QLatin1String("adoc") || suffix == QLatin1String("asciidoc") ||
+      suffix == QLatin1String("asc")) {
+    return Format::AsciiDoc;
+  }
   if (suffix == QLatin1String("mmm") || suffix == QLatin1String("emind") ||
       suffix == QLatin1String("vmm")) {
     return Format::MindMap;
@@ -200,6 +235,8 @@ QVector<FileOutlineItem> FileOutlineExtractor::extractFromBytes(Format p_format,
   switch (p_format) {
   case Format::Markdown:
     return extractMarkdownOutline(p_utf8, p_error);
+  case Format::AsciiDoc:
+    return extractAsciiDocOutline(p_utf8, p_error);
   case Format::MindMap:
     return extractMindMapOutline(p_utf8, p_error);
   case Format::Typst:
@@ -214,7 +251,7 @@ QVector<FileOutlineItem> FileOutlineExtractor::extractFromFile(const QString &p_
   if (p_error) {
     p_error->clear();
   }
-  if (p_format != Format::Markdown && p_format != Format::MindMap) {
+  if (p_format != Format::Markdown && p_format != Format::MindMap && p_format != Format::AsciiDoc) {
     return {};
   }
   const QFileInfo fi(p_filePath);

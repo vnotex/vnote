@@ -652,6 +652,18 @@ add_custom_command(TARGET test_markdownrendercontroller POST_BUILD
     $<TARGET_FILE:VTextEdit> $<TARGET_FILE_DIR:test_markdownrendercontroller>
 )
 
+add_qt_test(test_asciidocrendercontroller
+  SOURCES
+    test_asciidocrendercontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/asciidocrendercontroller.cpp
+  LINKS Qt6::Concurrent core_services VTextEdit vxcore
+  GUILESS
+)
+add_custom_command(TARGET test_asciidocrendercontroller POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_FILE:VTextEdit> $<TARGET_FILE_DIR:test_asciidocrendercontroller>
+)
+
 # Shared production implementation for native Markdown job integration tests.
 # Generic-only tests deliberately do not link this provider-specific support.
 add_library(markdown_web_job_test_support STATIC
@@ -665,6 +677,7 @@ add_library(markdown_web_job_test_support STATIC
   ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
   ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
   ${CMAKE_SOURCE_DIR}/src/widgets/editors/markdownvieweradapter.cpp
+  ${CMAKE_SOURCE_DIR}/src/widgets/editors/rendereddocumentadapter.cpp
   ${CMAKE_SOURCE_DIR}/src/widgets/editors/webviewadapter.cpp
   ${CMAKE_SOURCE_DIR}/src/widgets/editors/graphhelper.cpp
   ${CMAKE_SOURCE_DIR}/src/widgets/editors/graphvizhelper.cpp

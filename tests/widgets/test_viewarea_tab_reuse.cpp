@@ -46,6 +46,7 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextTable>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -104,9 +105,11 @@
 #include <vtextedit/markdownhighlighter.h>
 #include <vtextedit/previewdata.h>
 #include <vtextedit/typsteditorconfig.h>
+#include <vtextedit/vasciidoceditor.h>
 #include <vtextedit/vtextedit.h>
 #include <vtextedit/vtypsteditor.h>
 #include <vxcore/vxcore.h>
+#include <widgets/asciidocviewwindow.h>
 #include <widgets/attachmentpopup2.h>
 #include <widgets/detachedwindow.h>
 #include <widgets/dialogs/imageinsertdialog.h>
@@ -117,6 +120,8 @@
 #include <widgets/editors/mindmapeditor.h>
 #include <widgets/editors/pdfviewer.h>
 #include <widgets/editors/pdfvieweradapter.h>
+#include <widgets/editors/rendereddocumentadapter.h>
+#include <widgets/editors/rendereddocumentviewer.h>
 #include <widgets/editors/richtexteditor.h>
 #include <widgets/editors/texteditor.h>
 #include <widgets/editreaddiscardaction.h>
@@ -374,7 +379,7 @@ bool openContextLinkAt(QWidget *p_surface, const QPoint &p_point,
   return selected;
 }
 
-QPoint readerLinkPoint(MarkdownViewer *p_viewer, const QString &p_text) {
+QPoint readerLinkPoint(RenderedDocumentViewer *p_viewer, const QString &p_text) {
   const auto literal =
       QString::fromUtf8(QJsonDocument(QJsonArray{p_text}).toJson(QJsonDocument::Compact));
   const auto point = evaluate(p_viewer->page(), QStringLiteral(R"JS((() => {
@@ -1224,6 +1229,11 @@ private slots:
   void outlineMindMapNavigationPreservesDraft();
   void outlineMindMapNavigationNested();
   void outlineMindMapNavigationImportedTypst();
+  void asciiDocFactoryAndProtectedRoute();
+  void asciiDocCrossNoteFragment_data();
+  void asciiDocCrossNoteFragment();
+  void asciiDocPendingReplacement_data();
+  void asciiDocPendingReplacement();
   void markdownResourcesAndSaveIdentity_data();
   void markdownResourcesAndSaveIdentity();
   void memoryTextPersistenceAndSharing();
@@ -10230,6 +10240,174 @@ void TestViewAreaTabReuse::missingPreferenceAndBackgroundOpen() {
   QCOMPARE(f->tabs(), 3);
   QCOMPARE(f->order(), order);
   QCOMPARE(f->current()->getBuffer().id(), a.id());
+}
+
+void TestViewAreaTabReuse::asciiDocFactoryAndProtectedRoute() {
+  QVERIFY(f->factory->hasCreator(QStringLiteral("AsciiDoc")));
+  const auto path = directory->filePath(QStringLiteral("outside.AsCiiDoc"));
+  QVERIFY(writeBytes(path, "= External\n\nNo editor on open.\n"));
+  FileOpenSettings settings;
+  settings.m_mode = ViewWindowMode::Read;
+  settings.m_readOnly = true;
+  const auto external = f->buffers->openBuffer({QString(), path}, settings);
+  QVERIFY(external.isValid() && external.isReadOnly());
+  auto *window = qobject_cast<AsciiDocViewWindow *>(f->current());
+  QVERIFY(window);
+  QCOMPARE(window->getFileType(), QStringLiteral("asciidoc"));
+  QCOMPARE(window->getMode(), ViewWindowMode::Read);
+  auto *reader = window->findChild<RenderedDocumentViewer *>(QStringLiteral("asciidocViewer"));
+  QVERIFY(reader);
+  QTRY_VERIFY_WITH_TIMEOUT(reader->adapter()->isDocumentReady(), 30000);
+  QCOMPARE(
+      evaluate(reader->page(), QStringLiteral("document.querySelector('h1')?.textContent.trim()"))
+          .toString(),
+      QStringLiteral("External"));
+  QVERIFY(!window->findChild<vte::VAsciiDocEditor *>());
+  window->setMode(ViewWindowMode::Edit);
+  auto *editor = window->findChild<vte::VAsciiDocEditor *>();
+  QVERIFY(editor && editor->isReadOnly());
+  QTest::keyClicks(editor->getTextEdit(), "denied");
+  QVERIFY(!window->isModified() && !window->save());
+  QCOMPARE(readBytes(path), QByteArray("= External\n\nNo editor on open.\n"));
+
+  // A valid unlocked encrypted text note is not authority to use the AsciiDoc creator.
+  const auto id = f->createProtected(QStringLiteral("private.txt"), "= Private\n", true,
+                                     QStringLiteral("text"));
+  QVERIFY(!id.isEmpty());
+  const auto encrypted = f->openProtected(id, true);
+  QVERIFY(encrypted.isValid() && encrypted.isEncrypted());
+  QVERIFY(f->current()->findChild<TextEditor *>());
+  QVERIFY(!qobject_cast<AsciiDocViewWindow *>(f->current()));
+  std::unique_ptr<ViewWindow2> denied(
+      f->factory->create(QStringLiteral("asciidoc"), f->services, encrypted));
+  QVERIFY(!denied);
+  QVERIFY(!window->replaceBuffer(encrypted, settings));
+  QCOMPARE(window->getBuffer().id(), external.id());
+}
+
+void TestViewAreaTabReuse::asciiDocCrossNoteFragment_data() {
+  QTest::addColumn<bool>("read");
+  QTest::newRow("source-reference") << false;
+  QTest::newRow("reader-link") << true;
+}
+
+void TestViewAreaTabReuse::asciiDocCrossNoteFragment() {
+  QFETCH(bool, read);
+  f->config->getEditorConfig().setLinkPreviewEnabled(false);
+  f->config->getCoreConfig().setAlwaysOpenNotesInNewTabs(true);
+  const QByteArray source("= Origin\n\nlink:dest.adoc#land-here[Jump]\n");
+  QVERIFY(f->create(QStringLiteral("origin.asc"), source));
+  QVERIFY(f->create(QStringLiteral("dest.adoc"), "= Other\n\n" +
+                                                     QByteArray("Before.\n\n").repeated(60) +
+                                                     "[[land-here]]\n== Destination\n\n" +
+                                                     QByteArray("After.\n\n").repeated(60)));
+  QVERIFY(f->open(QStringLiteral("origin.asc")).isValid());
+  auto *origin = qobject_cast<AsciiDocViewWindow *>(f->current());
+  QVERIFY(origin);
+  if (read) {
+    origin->setMode(ViewWindowMode::Read);
+    auto *viewer = origin->findChild<RenderedDocumentViewer *>(QStringLiteral("asciidocViewer"));
+    QVERIFY(viewer);
+    QTRY_VERIFY_WITH_TIMEOUT(viewer->adapter()->isDocumentReady(), 30000);
+    QVERIFY(activateNativeHost(viewer));
+    QVERIFY(clickNativeSurface(viewer, readerLinkPoint(viewer, QStringLiteral("Jump"))));
+  } else {
+    auto *editor = origin->findChild<vte::VAsciiDocEditor *>();
+    QVERIFY(editor);
+    QTRY_VERIFY(editor->currentDocument());
+    QVERIFY(editor->activateReferenceAt(int(source.indexOf("dest.adoc"))));
+  }
+  QTRY_VERIFY(f->current() && f->current() != origin);
+  auto *target = qobject_cast<AsciiDocViewWindow *>(f->current());
+  QVERIFY(target);
+  QCOMPARE(target->getNodeId(), f->node(QStringLiteral("dest.adoc")));
+  QTRY_COMPARE_WITH_TIMEOUT(outlineTopicIndex(target, QStringLiteral("Destination")), 1, 30000);
+  QTRY_COMPARE_WITH_TIMEOUT(target->getOutlineProvider()->getCurrentHeadingIndex(), 1, 10000);
+  QCOMPARE(origin->getLatestContent().toUtf8(), source);
+  QVERIFY(!origin->isModified());
+}
+
+void TestViewAreaTabReuse::asciiDocPendingReplacement_data() { dirtyReplacement_data(); }
+
+void TestViewAreaTabReuse::asciiDocPendingReplacement() {
+  QFETCH(int, answer);
+  f->reuse();
+  f->config->getEditorConfig().setAsciiDocLivePreviewEnabled(true);
+  const QByteArray source(
+      "= Shared\n\n|===\n| Name | Qty\n\n| Apple | 1\n|===\n\nimage::fruit.png[Fruit]\n");
+  const auto first = QStringLiteral("a/one.adoc");
+  const auto second = QStringLiteral("b/two.adoc");
+  QVERIFY(f->create(first, source));
+  QVERIFY(f->create(second, source));
+  QVERIFY(writeBytes(f->absolute(QStringLiteral("a/fruit.png")), imageBytes(Qt::red, {17, 13})));
+  QVERIFY(writeBytes(f->absolute(QStringLiteral("b/fruit.png")), imageBytes(Qt::blue, {31, 19})));
+  const auto a = f->open(first);
+  QVERIFY(a.isValid());
+  auto *window = qobject_cast<AsciiDocViewWindow *>(f->current());
+  QVERIFY(window && window->supportsBufferReplacement());
+  const auto viewer = [window] {
+    return window->findChild<RenderedDocumentViewer *>(QStringLiteral("asciidocViewer"));
+  };
+  const auto imageWidth = [](RenderedDocumentViewer *reader) {
+    return evaluate(reader->page(),
+                    QStringLiteral("document.querySelector('img[alt=Fruit]')?.naturalWidth"))
+        .toInt();
+  };
+  QPointer<RenderedDocumentViewer> previous = viewer();
+  QVERIFY(previous);
+  QTRY_VERIFY_WITH_TIMEOUT(previous->adapter()->isDocumentReady(), 30000);
+  QTRY_COMPARE(imageWidth(previous), 17);
+  const auto oldHost = previous->page()->url().host();
+  QVERIFY(!oldHost.isEmpty());
+  auto *editor = window->findChild<vte::VAsciiDocEditor *>();
+  QVERIFY(editor && activateNativeHost(editor));
+  const auto sheetName = QStringLiteral("asciidocTableSheet");
+  QTRY_VERIFY(editor->findChild<vte::VTextEdit *>(sheetName));
+  auto *sheet = editor->findChild<vte::VTextEdit *>(sheetName);
+  auto *table = qobject_cast<QTextTable *>(sheet->document()->rootFrame()->childFrames().value(0));
+  QVERIFY(table && !sheet->isReadOnly());
+  sheet->setFocus();
+  QTRY_VERIFY(sheet->hasFocus());
+  const auto cell = table->cellAt(1, 0);
+  auto cursor = cell.firstCursorPosition();
+  cursor.setPosition(cell.lastPosition(), QTextCursor::KeepAnchor);
+  QCOMPARE(cursor.selectedText(), QStringLiteral("Apple"));
+  sheet->setTextCursor(cursor);
+  QTest::keyClicks(sheet, "Pear");
+  QVERIFY(editor->hasPendingEdits() && window->isModified());
+  QCOMPARE(editor->getText().toUtf8(), source);
+  const auto draft = QByteArray(source).replace("Apple", "Pear");
+  DialogAnswer dialog(static_cast<QMessageBox::StandardButton>(answer));
+  const auto b = f->open(second);
+  QVERIFY(dialog.accepted());
+  QCOMPARE(f->tabs(), 1);
+  QCOMPARE(f->current(), static_cast<ViewWindow2 *>(window));
+  if (answer == QMessageBox::Cancel) {
+    QCOMPARE(window->getBuffer().id(), a.id());
+    QCOMPARE(f->coreCurrent(), a.id());
+    QCOMPARE(window->getLatestContent().toUtf8(), draft);
+    QVERIFY(window->isModified());
+    QVERIFY(window->save());
+  } else {
+    QVERIFY(b.isValid());
+    QCOMPARE(window->getBuffer().id(), b.id());
+    QCOMPARE(f->order(), QStringList{b.id()});
+    QTRY_VERIFY(previous.isNull());
+    auto *current = viewer();
+    QVERIFY(current);
+    QTRY_VERIFY_WITH_TIMEOUT(current->adapter()->isDocumentReady(), 30000);
+    QVERIFY(current->page()->url().host() != oldHost);
+    QTRY_COMPARE(imageWidth(current), 31);
+    auto *incoming = window->findChild<vte::VAsciiDocEditor *>();
+    QVERIFY(incoming && !incoming->hasPendingEdits());
+    QCOMPARE(incoming->getText().toUtf8(), source);
+    QVERIFY(!incoming->document()->isUndoAvailable());
+    appendDraft(incoming->getTextEdit(), QStringLiteral("Second only\n"));
+    QVERIFY(window->save());
+  }
+  QTRY_COMPARE(readBytes(f->absolute(first)), answer == QMessageBox::Discard ? source : draft);
+  QTRY_COMPARE(readBytes(f->absolute(second)),
+               answer == QMessageBox::Cancel ? source : source + "Second only\n");
 }
 
 void TestViewAreaTabReuse::markdownResourcesAndSaveIdentity_data() {

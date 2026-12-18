@@ -20,6 +20,11 @@ void vnotex::registerBuiltinExportRenderers(ExportRendererFactory &p_factory) {
       {ExportFormat::PDF, QStringLiteral("pdf"), pdfOptions | ExportOptionGroup::PdfToc},
       {ExportFormat::Custom, {}, webOptions | ExportOptionGroup::CustomScrollable},
   }};
+  const ExportCapabilities asciiDocCapabilities{{
+      {ExportFormat::HTML, QStringLiteral("html"), {}},
+      {ExportFormat::PDF, QStringLiteral("pdf"), ExportOptionGroup::PdfLayout,
+       ExportPdfBackend::Native},
+  }};
   const ExportCapabilities textCapabilities{{
       {ExportFormat::Markdown, {}, {}},
       {ExportFormat::HTML, QStringLiteral("html"), webOptions | ExportOptionGroup::Html},
@@ -52,6 +57,7 @@ void vnotex::registerBuiltinExportRenderers(ExportRendererFactory &p_factory) {
                                return new TypstExporter(p_services, p_host, p_parent);
                              });
   p_factory.registerRenderer(QStringLiteral("Markdown"), markdownCapabilities, webRenderer);
+  p_factory.registerRenderer(QStringLiteral("AsciiDoc"), asciiDocCapabilities, webRenderer);
   p_factory.registerRenderer(QStringLiteral("Text"), textCapabilities, webRenderer);
   p_factory.registerRenderer(QStringLiteral("Others"), textCapabilities, webRenderer);
   p_factory.registerRenderer(QStringLiteral("RichText"), richTextCapabilities,

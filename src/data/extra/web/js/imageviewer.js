@@ -26,7 +26,7 @@ class ImageViewer {
     }
 
     bindAdapter(p_adapter) {
-        if (!p_adapter || this.nativeAdapter === p_adapter
+        if (window.vxOptions.strictDocument || !p_adapter || this.nativeAdapter === p_adapter
             || !p_adapter.imageViewRequested || !p_adapter.imageViewCancelRequested
             || !p_adapter.setImageViewState) {
             return;
@@ -450,6 +450,8 @@ class ImageViewer {
     };
 
     setupSVGToView(p_node, p_forceBackground = false) {
+        // Do not turn a generated diagram into an unvalidated SVG data URL.
+        if (window.vxOptions.strictDocument) return;
         if (!p_node || p_node.nodeName.toLowerCase() != 'svg') {
             return;
         }

@@ -81,16 +81,56 @@ QString ViewWindow2::s_attachmentFullIconMasterColor;
 
 QIcon ViewWindow2::s_attachmentFullIcon;
 
+// Editor signals, modal decisions and durable saves can all re-enter the view.
+// Keep the binding check separate: a successful native flush can change the source.
+struct ViewWindow2::EditCheckpoint {
+  explicit EditCheckpoint(ViewWindow2 *p_view)
+      : view(p_view), generation(p_view->m_bufferGeneration), id(p_view->m_buffer.id()),
+        node(p_view->getNodeId()), epoch(p_view->m_editEpoch) {}
+
+  bool bound() const {
+    return view && generation == view->m_bufferGeneration && id == view->m_buffer.id() &&
+           node == view->getNodeId();
+  }
+  bool unchanged() const { return bound() && epoch == view->m_editEpoch; }
+
+  QPointer<ViewWindow2> view;
+  quint64 generation;
+  QString id;
+  NodeIdentifier node;
+  quint64 epoch;
+};
+
+int ViewWindow2::askEditorDecision(const std::function<int()> &p_ask) {
+  if (m_deciding)
+    return QMessageBox::Cancel;
+  const EditCheckpoint checkpoint(this);
+  // Opening the modal must not sync (and possibly autosave) the very draft the
+  // user is deciding whether to discard.
+  m_deciding = true;
+  const auto finish = qScopeGuard([&]() {
+    if (checkpoint.view) {
+      m_deciding = false;
+      if (auto *buffers = m_services.get<BufferService>())
+        buffers->notifyActiveWriterReady(m_buffer.id(), reinterpret_cast<quintptr>(this));
+    }
+  });
+  const int result = p_ask();
+  return checkpoint.unchanged() ? result : QMessageBox::Cancel;
+}
+
 int ViewWindow2::questionSaveOrDiscard(const QString &p_text, const QString &p_information) {
   if (getBuffer().canSave()) {
-    return MessageBoxHelper::questionSaveDiscardCancel(MessageBoxHelper::Question, p_text,
-                                                       p_information, QString(), this);
+    return askEditorDecision([&]() {
+      return MessageBoxHelper::questionSaveDiscardCancel(MessageBoxHelper::Question, p_text,
+                                                         p_information, QString(), this);
+    });
   }
   QMessageBox box(QMessageBox::Question, QObject::tr("Discard Changes"), p_text,
                   QMessageBox::Discard | QMessageBox::Cancel, this);
   box.setInformativeText(p_information);
   box.setDefaultButton(QMessageBox::Cancel);
-  return box.exec();
+  return askEditorDecision([&]() { return box.exec(); });
 }
 
 namespace {
@@ -117,16 +157,28 @@ ViewWindow2::ViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer, QW
   // Track the nearest editor, not every ancestor of an interactive preview.
   installEventFilter(this);
   connect(qApp, &QApplication::focusChanged, this, [this](QWidget *p_old, QWidget *p_now) {
-    const auto *focusedView = viewWindowForFocus(p_now);
+    auto *focusedView = viewWindowForFocus(p_now);
+    auto *previousView = viewWindowForFocus(p_old);
     updatePreviewShortcutScope(focusedView && focusedView != this && isAncestorOf(focusedView));
     const bool hasFocusNow = focusedView == this;
-    const bool hadFocusBefore = viewWindowForFocus(p_old) == this;
+    const bool hadFocusBefore = previousView == this;
+    // Each window observes this signal. For two views of one buffer the gaining
+    // view owns both steps, independent of QObject connection order.
+    const bool handoff = (hasFocusNow || hadFocusBefore) && previousView && focusedView &&
+                         previousView != focusedView &&
+                         previousView->m_buffer.id() == focusedView->m_buffer.id();
     if (hasFocusNow && !hadFocusBefore) {
+      if (handoff) {
+        const EditCheckpoint checkpoint(this);
+        if (!previousView->onFocusLost() || !checkpoint.unchanged())
+          return;
+      }
       onFocusGained();
-    } else if (!hasFocusNow && hadFocusBefore) {
+    } else if (!hasFocusNow && hadFocusBefore && !handoff) {
       onFocusLost();
     }
   });
+  connect(this, &ViewWindow2::statusChanged, this, &ViewWindow2::updatePendingEdits);
 
   // Clear dirty/modified state when auto-save completes for our buffer.
   // Note: BufferService privately inherits QObject (via BufferCoreService),
@@ -167,10 +219,8 @@ ViewWindow2::ViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer, QW
 }
 
 ViewWindow2::~ViewWindow2() {
-  if (m_contentReplacementFrozen) {
-    if (auto *buffers = m_services.get<BufferService>())
-      buffers->unregisterActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this));
-  }
+  if (auto *buffers = m_services.get<BufferService>())
+    buffers->unregisterActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this));
   if (m_noteConversionFrozen) {
     if (auto *buffers = m_services.get<BufferService>()) {
       buffers->endNoteConversion(m_buffer.id(), true);
@@ -216,18 +266,29 @@ const NodeIdentifier &ViewWindow2::getNodeId() const { return m_buffer.nodeId();
 
 bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings &p_settings) {
   NoteOpenTrace perf("view.replace_buffer");
-  if (isOutlineSourceRetirementBlocked() || m_bufferReplacementInProgress ||
-      !supportsBufferReplacement() || !m_buffer.isValid() || m_buffer.nodeId().isVirtual() ||
-      !p_buffer.isValid() || p_buffer.nodeId().isVirtual() || p_buffer.id() == m_buffer.id()) {
+  if (isOutlineSourceRetirementBlocked() || m_bufferReplacementInProgress || m_closing ||
+      m_deciding || m_saving || m_reloading || !supportsBufferReplacement() ||
+      !m_buffer.isValid() || m_buffer.nodeId().isVirtual() || !p_buffer.isValid() ||
+      p_buffer.nodeId().isVirtual() || p_buffer.id() == m_buffer.id() ||
+      !acceptsBufferReplacement(p_buffer)) {
     return false;
   }
   QPointer<ViewWindow2> guard(this);
   auto *buffers = m_services.get<BufferService>();
   const QString oldId = m_buffer.id();
   const NodeIdentifier oldNode = m_buffer.nodeId();
+  if (!buffers || m_noteConversionFrozen || m_contentReplacementFrozen ||
+      buffers->isProtectedLocking() || buffers->isContentReplacementActive(p_buffer.id()) ||
+      !settlePendingEdits()) {
+    return false;
+  }
+  // Settle before suppressing any replacement-related editor signals. In
+  // particular, the sheet write-back must advance the outgoing source revision.
+  const auto editEpoch = m_editEpoch;
   const auto identityIsCurrent = [&]() {
     return guard && guard->m_buffer.id() == oldId && guard->m_buffer.nodeId() == oldNode &&
-           !guard->m_noteConversionFrozen && !guard->m_contentReplacementFrozen && buffers &&
+           guard->m_editEpoch == editEpoch && !guard->hasPendingEdits() &&
+           !guard->m_noteConversionFrozen && !guard->m_contentReplacementFrozen &&
            !buffers->isProtectedLocking() && !buffers->isContentReplacementActive(p_buffer.id());
   };
   const auto validTransition = [&]() {
@@ -242,6 +303,7 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
   const auto finish = qScopeGuard([guard]() {
     if (guard) {
       guard->m_bufferReplacementInProgress = false;
+      guard->m_bindingBuffer = false;
       emit guard->statusChanged();
     }
   });
@@ -306,15 +368,8 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     }
   }
   if (!validTransition() || (comments && !comments->isFlushCheckpointCurrent(checkpoint))) {
-    if (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly()) {
-      buffers->registerActiveWriter(oldId, reinterpret_cast<quintptr>(this),
-                                    [this]() { return getLatestContent(); });
-    }
+    ensureActiveWriter();
     return false;
-  }
-
-  if (cleanup) {
-    cleanup();
   }
 
   m_persistentRestoreAllowed = false;
@@ -335,6 +390,18 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
   if (m_attachmentPopup) {
     m_attachmentPopup->close();
   }
+  if (!validTransition()) {
+    if (guard)
+      ensureActiveWriter();
+    return false;
+  }
+  if (cleanup) {
+    cleanup();
+    if (!guard) {
+      return false;
+    }
+  }
+  m_bindingBuffer = true;
   perf.checkpoint("release_resources_begin");
   releaseBufferResources();
   perf.checkpoint("release_resources_done");
@@ -344,6 +411,9 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
   ++m_bufferGeneration;
   m_buffer = p_buffer;
   m_editorDirty = false;
+  m_pendingInput = false;
+  m_savedWhilePending = false;
+  m_waitingForWriter = false;
   m_lastKnownRevision = m_buffer.getRevision();
   m_externalChangeDismissed = false;
   m_dismissedState = BufferState::Normal;
@@ -377,10 +447,7 @@ bool ViewWindow2::replaceBuffer(const Buffer2 &p_buffer, const FileOpenSettings 
     m_saveAction->setToolTip(m_buffer.isReadOnly() ? tr("Read-only \u2014 cannot edit")
                                                    : m_saveAction->text());
   }
-  if (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly()) {
-    buffers->registerActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this),
-                                  [this]() { return getLatestContent(); });
-  }
+  ensureActiveWriter(true);
   return true;
 }
 
@@ -593,22 +660,58 @@ void ViewWindow2::applyEditorPositionState(QTextEdit *p_edit, const ViewPosition
   }
 }
 
-bool ViewWindow2::tryGetLatestContent(QString *p_content, QString *p_error) const {
-  return BufferService::fetchEditorContent([this]() { return getLatestContent(); }, p_content,
-                                           p_error);
+bool ViewWindow2::settlePendingEdits() {
+  if (m_settlingEdits || m_deciding)
+    return false;
+  if (!hasPendingEdits())
+    return true;
+  const EditCheckpoint checkpoint(this);
+  if (m_noteConversionFrozen || m_contentReplacementFrozen || !ensureActiveWriter() ||
+      !checkpoint.bound()) {
+    if (checkpoint.view)
+      showMessage(tr("Unable to read the editor content"));
+    return false;
+  }
+  m_settlingEdits = true;
+  const bool settled = flushPendingEdits();
+  if (!checkpoint.view)
+    return false;
+  m_settlingEdits = false;
+  if (!checkpoint.bound() || !settled || hasPendingEdits())
+    return false;
+  updatePendingEdits();
+  if (!checkpoint.bound() || hasPendingEdits())
+    return false;
+  const auto *buffers = m_services.get<BufferService>();
+  return buffers && buffers->isActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this));
+}
+
+bool ViewWindow2::tryGetLatestContent(QString *p_content, QString *p_error) {
+  if (p_content && settlePendingEdits()) {
+    const EditCheckpoint checkpoint(this);
+    if (!BufferService::fetchEditorContent([this]() { return getLatestContent(); }, p_content,
+                                           p_error))
+      return false;
+    if (checkpoint.unchanged() && !hasPendingEdits())
+      return true;
+  }
+  if (p_content)
+    p_content->clear();
+  if (p_error)
+    *p_error = tr("Unable to read the editor content");
+  return false;
 }
 
 bool ViewWindow2::isModified() const {
-  // Use local dirty flag OR vxcore modified flag.
-  // m_editorDirty is set immediately on keystroke;
-  // m_buffer.isModified() is set after the auto-save timer syncs content to vxcore.
-  return m_editorDirty || m_buffer.isModified();
+  // Pending input affects admission immediately, but is not a source revision.
+  return m_editorDirty || hasPendingEdits() || m_buffer.isModified();
 }
 
 // ============ Lifecycle ============
 
 void ViewWindow2::setNoteConversionFrozen(bool p_frozen) {
-  if (m_noteConversionFrozen == p_frozen || (p_frozen && isOutlineSourceRetirementBlocked())) {
+  if (m_noteConversionFrozen == p_frozen ||
+      (p_frozen && (isOutlineSourceRetirementBlocked() || !settlePendingEdits()))) {
     return;
   }
   m_noteConversionFrozen = p_frozen;
@@ -647,36 +750,34 @@ bool ViewWindow2::aboutToClose(bool p_force) {
 }
 
 bool ViewWindow2::confirmBufferClose(bool p_force, BufferCleanup &p_cleanup) {
-  if (m_confirmingClose || isOutlineSourceRetirementBlocked() || m_noteConversionFrozen ||
-      m_contentReplacementFrozen) {
+  if (isOutlineSourceRetirementBlocked() || m_noteConversionFrozen || m_contentReplacementFrozen ||
+      m_closing || m_saving || m_reloading || !settlePendingEdits()) {
     return false;
   }
   QPointer<ViewWindow2> guard(this);
-  // The close dialogs themselves move focus. Do not autosave a draft the user may discard.
-  m_confirmingClose = true;
-  const auto finishConfirmation = qScopeGuard([guard]() {
-    if (guard) {
-      guard->m_confirmingClose = false;
-    }
+  // Close dialogs move focus. Do not autosave a draft the user may discard.
+  m_closing = true;
+  const auto finish = qScopeGuard([guard]() {
+    if (guard)
+      guard->m_closing = false;
   });
-  const QString closingId = m_buffer.id();
-  const auto closingGeneration = getBufferGeneration();
-  const auto closingNode = m_buffer.nodeId();
+  const EditCheckpoint checkpoint(this);
   const auto stillClosing = [&]() {
-    return guard && m_buffer.id() == closingId && m_buffer.nodeId() == closingNode &&
-           getBufferGeneration() == closingGeneration && !isOutlineSourceRetirementBlocked() &&
+    return checkpoint.unchanged() && !isOutlineSourceRetirementBlocked() &&
            !m_noteConversionFrozen && !m_contentReplacementFrozen;
   };
   const auto closeGenerated = m_closeGeneratedPreviews;
-  if ((closeGenerated && !closeGenerated()) || !guard || m_buffer.id() != closingId) {
+  if ((closeGenerated && !closeGenerated()) || !stillClosing()) {
     return false;
   }
   const auto closePreview = m_closeLinkPreview;
-  if ((closePreview && !closePreview()) || !guard || m_buffer.id() != closingId) {
+  if ((closePreview && !closePreview()) || !stillClosing()) {
     return false;
   }
   // Restore normal window state before opening the Save/Discard dialog.
   setViewFullScreen(false);
+  if (!stillClosing())
+    return false;
 
   bool discard = false;
   if (!p_force && isModified()) {
@@ -685,7 +786,7 @@ bool ViewWindow2::confirmBufferClose(bool p_force, BufferCleanup &p_cleanup) {
         m_buffer.canSave()
             ? tr("Your changes will be lost if you don't save them.")
             : tr("This buffer has no save destination. Closing it will lose its changes."));
-    if (!stillClosing()) {
+    if (!stillClosing() || ret == QMessageBox::NoButton) {
       return false;
     }
 
@@ -704,7 +805,7 @@ bool ViewWindow2::confirmBufferClose(bool p_force, BufferCleanup &p_cleanup) {
           }
           break;
         }
-        if (!stillClosing()) {
+        if (!stillClosing() || hasPendingEdits()) {
           return false;
         }
 
@@ -720,8 +821,8 @@ bool ViewWindow2::confirmBufferClose(bool p_force, BufferCleanup &p_cleanup) {
                                       : tr("Maximum retries reached. Discard changes or cancel?"));
         msgBox.setDefaultButton((attempt < c_maxRetries - 1) ? QMessageBox::Retry
                                                              : QMessageBox::Cancel);
-        int failRet = msgBox.exec();
-        if (!stillClosing()) {
+        int failRet = askEditorDecision([&]() { return msgBox.exec(); });
+        if (!stillClosing() || failRet == QMessageBox::NoButton) {
           return false;
         }
 
@@ -745,8 +846,13 @@ bool ViewWindow2::confirmBufferClose(bool p_force, BufferCleanup &p_cleanup) {
           showMessage(tr("Failed to save note (%1).").arg(getName()));
           return false;
         }
-      } else if (!bufferService->syncNow(m_buffer.id())) {
-        showMessage(tr("Unable to read the editor content"));
+      } else if (!ensureActiveWriter() || !bufferService->syncNow(m_buffer.id()) ||
+                 !checkpoint.unchanged() || hasPendingEdits() ||
+                 (bufferService->isDirty(m_buffer.id()) &&
+                  !bufferService->isSaveQueueBusy(m_buffer.id())) ||
+                 !bufferService->isActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this))) {
+        if (guard)
+          showMessage(tr("Unable to read the editor content"));
         return false;
       }
       m_editorDirty = false;
@@ -1298,7 +1404,8 @@ void ViewWindow2::fetchWordCountInfo(
     const std::function<void(const WordCountInfo &)> &p_callback) const {
   QString content;
   QString error;
-  if (!tryGetLatestContent(&content, &error)) {
+  if (!BufferService::fetchEditorContent([this]() { return getLatestContent(); }, &content,
+                                         &error)) {
     showMessage(error);
     return;
   }
@@ -1310,88 +1417,150 @@ ServiceLocator &ViewWindow2::getServices() const { return m_services; }
 
 // ============ Auto-Save Integration ============
 
+bool ViewWindow2::ensureActiveWriter(bool p_handoff) {
+  auto *buffers = m_services.get<BufferService>();
+  if (!buffers || !m_buffer.isValid() || (m_buffer.isMemoryBacked() && m_buffer.isReadOnly()))
+    return false;
+  const auto id = m_buffer.id();
+  const auto key = reinterpret_cast<quintptr>(this);
+  if (!buffers->isActiveWriter(id, key)) {
+    if (!p_handoff && buffers->hasActiveWriter(id))
+      return false;
+    buffers->registerActiveWriter(
+        id, key, [this]() { return getLatestContent(); },
+        [this]() { return !m_settlingEdits && !m_deciding && !hasPendingEdits(); });
+    if (!buffers->isActiveWriter(id, key))
+      return false;
+  }
+  if (m_waitingForWriter) {
+    m_waitingForWriter = false;
+    buffers->markDirty(id);
+  }
+  return true;
+}
+
+void ViewWindow2::updatePendingEdits() {
+  if (m_settlingEdits || m_bindingBuffer)
+    return;
+  const bool pending = hasPendingEdits();
+  if (pending == m_pendingInput)
+    return;
+  m_pendingInput = pending;
+  if (pending) {
+    ++m_editEpoch;
+    ensureActiveWriter();
+    return;
+  }
+  if (auto *buffers = m_services.get<BufferService>()) {
+    buffers->notifyActiveWriterReady(m_buffer.id(), reinterpret_cast<quintptr>(this));
+    // A cancelled cell can expose an already-saved source again. A write-back
+    // instead goes through onEditorContentsChanged(), invalidating this receipt.
+    if (m_savedWhilePending) {
+      m_savedWhilePending = false;
+      onBufferAutoSaved(m_buffer.id());
+    }
+  }
+}
+
 void ViewWindow2::onEditorContentsChanged() {
-  if (m_contentReplacementFrozen || m_bufferReplacementInProgress)
+  if (m_contentReplacementFrozen || m_bindingBuffer)
     return;
   if (!m_buffer.isValid()) {
     return;
   }
 
+  ++m_editEpoch;
   m_editorDirty = true;
-
-  auto *bufferService = m_services.get<BufferService>();
-  if (bufferService) {
-    bufferService->markDirty(m_buffer.id());
-  }
+  m_savedWhilePending = false;
+  // Never bump a different split's writer revision. A rejected handoff keeps
+  // local input dirty until this view actually acquires the writer.
+  m_waitingForWriter = true;
+  ensureActiveWriter();
 
   emit statusChanged();
 }
 
 bool ViewWindow2::save() {
-  if (m_contentReplacementFrozen)
+  if (m_contentReplacementFrozen || m_saving || m_reloading || m_deciding)
     return false;
   if (!isSaveSupported() || !m_buffer.canSave()) {
     return false;
   }
 
+  const QPointer<ViewWindow2> guard(this);
+  m_saving = true;
+  const auto finish = qScopeGuard([guard]() {
+    if (guard)
+      guard->m_saving = false;
+  });
+  // Preserve the editor's specific deferred/rejected input message on failure.
+  if (!settlePendingEdits())
+    return false;
   // Even a clean buffer may have an editor that cannot produce a valid snapshot.
   {
     QString content;
     QString error;
     if (!tryGetLatestContent(&content, &error)) {
-      showMessage(error);
+      if (guard)
+        showMessage(error);
       return false;
     }
   }
 
-  // Sync editor content to vxcore buffer first.
+  const EditCheckpoint checkpoint(this);
   auto *bufferService = m_services.get<BufferService>();
-  if (bufferService && !bufferService->syncNow(m_buffer.id())) {
-    showMessage(tr("Unable to read the editor content"));
+  const auto key = reinterpret_cast<quintptr>(this);
+  const auto current = [&]() {
+    return checkpoint.unchanged() && !hasPendingEdits() &&
+           (!bufferService || bufferService->isActiveWriter(m_buffer.id(), key));
+  };
+  if (bufferService && (!ensureActiveWriter() || !current() ||
+                        !bufferService->syncNow(m_buffer.id()) || !current())) {
+    if (guard)
+      showMessage(tr("Unable to read the editor content"));
     return false;
   }
 
-  // Clear local dirty state BEFORE save so that when BufferService emits
-  // bufferModifiedChanged (inside m_buffer.save()), isModified() returns false.
-  m_editorDirty = false;
-  setModified(false);
-
-  // Callback-backed saves return their actual durable completion, which may
-  // process events. Never touch a retired/rebound view after that boundary.
-  const QPointer<ViewWindow2> guard(this);
-  const auto generation = getBufferGeneration();
-  bool ok = m_buffer.save();
-  if (!guard || generation != getBufferGeneration()) {
+  // The save may run hooks and a nested event loop. Never clear editor state
+  // until this exact binding and edit have actually been saved.
+  auto buffer = m_buffer;
+  const bool ok = buffer.save();
+  if (!current()) {
     return false;
   }
 
   if (ok) {
+    m_editorDirty = false;
+    setModified(false);
+    if (!current())
+      return false;
     m_lastKnownRevision = m_buffer.getRevision();
     // An explicit save resolves any dismissed external-change state (sticky
     // FileChanged ignore or FileMissing token), so future changes re-prompt.
     m_externalChangeDismissed = false;
-    // statusChanged() is emitted by onBufferModifiedChanged() via BufferService signal.
+    emit statusChanged();
+    return current();
   } else {
     // Save failed — restore dirty state.
     m_editorDirty = true;
-    emit statusChanged();
     showMessage(tr("Failed to save note (%1).").arg(getName()));
+    emit statusChanged();
   }
 
   return ok;
 }
 
 void ViewWindow2::reinterpretWithEncoding(const QString &p_codecName) {
-  if (m_contentReplacementFrozen)
+  if (m_contentReplacementFrozen || m_saving || m_reloading || !m_buffer.isFileBacked() ||
+      m_buffer.encoding() == p_codecName)
     return;
-  if (!m_buffer.isFileBacked()) {
+  const QPointer<ViewWindow2> guard(this);
+  const auto restoreLabel = qScopeGuard([guard]() {
+    if (guard && guard->m_encodingButton)
+      guard->m_encodingButton->setCurrentEncoding(guard->m_buffer.encoding());
+  });
+  if (!settlePendingEdits())
     return;
-  }
-
-  // No-op if the encoding is unchanged.
-  if (m_buffer.encoding() == p_codecName) {
-    return;
-  }
 
   // Reinterpreting re-decodes the on-disk bytes and discards any in-memory
   // edits. Guard modified buffers behind a confirmation prompt.
@@ -1404,40 +1573,16 @@ void ViewWindow2::reinterpretWithEncoding(const QString &p_codecName) {
         msgBox.addButton(tr("Discard && Reinterpret"), QMessageBox::DestructiveRole);
     msgBox.addButton(QMessageBox::Cancel);
     msgBox.setDefaultButton(QMessageBox::Cancel);
-    msgBox.exec();
-    if (msgBox.clickedButton() != discardBtn) {
-      // Cancelled — restore the button label to the still-current encoding.
-      if (m_encodingButton) {
-        m_encodingButton->setCurrentEncoding(m_buffer.encoding());
-      }
+    if (askEditorDecision([&]() { return msgBox.exec(); }) == QMessageBox::Cancel ||
+        msgBox.clickedButton() != discardBtn)
       return;
-    }
-    // Drop the local dirty flag so syncEditorFromBuffer re-decodes cleanly.
-    m_editorDirty = false;
-    setModified(false);
   }
-
-  m_buffer.setEncoding(p_codecName);
-
-  // Re-decode the ORIGINAL on-disk bytes with the new codec. Reload first so
-  // any in-memory edits (which the prompt above told the user we would
-  // discard, and which under None/BackupFile were already encoded into the
-  // vxcore buffer) are dropped in favour of the file's true content. Skip for
-  // unbound/untitled buffers that have no disk path.
-  if (!m_buffer.resolvedPath().isEmpty()) {
-    m_buffer.reload();
-  }
-  syncEditorFromBufferPreservingPosition();
-  m_lastKnownRevision = m_buffer.getRevision();
-
-  if (m_encodingButton) {
-    m_encodingButton->setCurrentEncoding(m_buffer.encoding());
-  }
+  reloadEditor(false, &p_codecName);
 }
 
 void ViewWindow2::onFocusGained() {
-  if (m_confirmingClose || m_noteConversionFrozen || m_contentReplacementFrozen ||
-      m_bufferReplacementInProgress) {
+  if (m_noteConversionFrozen || m_contentReplacementFrozen || m_bufferReplacementInProgress ||
+      m_settlingEdits || m_deciding || m_reloading || m_closing || m_saving) {
     return;
   }
   if (!m_buffer.isValid()) {
@@ -1448,15 +1593,14 @@ void ViewWindow2::onFocusGained() {
   auto *bufferService = m_services.get<BufferService>();
   if (m_buffer.isEncrypted() && bufferService && bufferService->isProtectedLocking())
     return;
-  // Register as active writer for this buffer.
-  if (bufferService && (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly())) {
-    bufferService->registerActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this),
-                                        [this]() { return getLatestContent(); });
-  }
+  if (bufferService && (!m_buffer.isMemoryBacked() || !m_buffer.isReadOnly()) &&
+      !ensureActiveWriter(true))
+    return;
 
   // Check for external changes (from other ViewWindows or disk reload).
   int currentRev = m_buffer.getRevision();
-  if (currentRev != m_lastKnownRevision) {
+  if (currentRev != m_lastKnownRevision && !m_editorDirty && !hasPendingEdits() &&
+      (!bufferService || !bufferService->isSaveQueueBusy(m_buffer.id()))) {
     syncEditorFromBufferPreservingPosition();
     m_lastKnownRevision = currentRev;
     m_editorDirty = false;
@@ -1465,29 +1609,33 @@ void ViewWindow2::onFocusGained() {
   emit focused(this);
 }
 
-void ViewWindow2::onFocusLost() {
-  if (m_confirmingClose || m_noteConversionFrozen || m_contentReplacementFrozen ||
-      m_bufferReplacementInProgress) {
-    return;
+bool ViewWindow2::onFocusLost() {
+  if (m_noteConversionFrozen || m_contentReplacementFrozen || m_bufferReplacementInProgress ||
+      m_deciding || m_saving || m_reloading || m_closing || !m_buffer.isValid())
+    return false;
+  if (!settlePendingEdits())
+    return false;
+  if (!m_editorDirty)
+    return true;
+  auto *buffers = m_services.get<BufferService>();
+  if (!buffers || (m_buffer.isEncrypted() && buffers->isProtectedLocking()))
+    return false;
+  const auto &id = m_buffer.id();
+  const auto key = reinterpret_cast<quintptr>(this);
+  // Removing a tab can move focus after close has unregistered its writer. Reclaiming
+  // it here would autosave a discarded draft. A rejected handoff must stay pending.
+  if (!buffers->isActiveWriter(id, key))
+    return !m_waitingForWriter;
+  const EditCheckpoint checkpoint(this);
+  if (!buffers->syncNow(checkpoint.id) || !checkpoint.unchanged() || hasPendingEdits() ||
+      !buffers->isActiveWriter(checkpoint.id, key)) {
+    if (checkpoint.view)
+      showMessage(tr("Unable to read the editor content"));
+    return false;
   }
-  if (!m_buffer.isValid()) {
-    return;
-  }
-
-  // Immediately sync dirty content to buffer on focus loss.
-  if (m_editorDirty) {
-    auto *bufferService = m_services.get<BufferService>();
-    if (m_buffer.isEncrypted() && bufferService && bufferService->isProtectedLocking())
-      return;
-    if (bufferService) {
-      if (!bufferService->syncNow(m_buffer.id())) {
-        showMessage(tr("Unable to read the editor content"));
-        return;
-      }
-      m_lastKnownRevision = m_buffer.getRevision();
-      m_editorDirty = false;
-    }
-  }
+  m_lastKnownRevision = m_buffer.getRevision();
+  m_editorDirty = buffers->isDirty(checkpoint.id);
+  return !m_editorDirty;
 }
 
 void ViewWindow2::onContentReplacementStateChanged(const QString &p_bufferId, bool p_active,
@@ -1528,6 +1676,23 @@ void ViewWindow2::onBufferAutoSaved(const QString &p_bufferId) {
   if (p_bufferId != m_buffer.id()) {
     return;
   }
+  auto *buffers = m_services.get<BufferService>();
+  if (m_waitingForWriter ||
+      (buffers && buffers->hasActiveWriter(p_bufferId) &&
+       !buffers->isActiveWriter(p_bufferId, reinterpret_cast<quintptr>(this))))
+    return;
+  // A receiver connected before this view can edit again during delivery of
+  // the signal. Backups publish an in-memory revision, not a durable one.
+  if (buffers && buffers->isDirty(p_bufferId) &&
+      buffers->snapshotPublication(p_bufferId).editorRevision !=
+          buffers->currentRevision(p_bufferId))
+    return;
+  if (m_settlingEdits || hasPendingEdits()) {
+    m_savedWhilePending =
+        buffers && !buffers->isDirty(p_bufferId) &&
+        buffers->lastSavedRevision(p_bufferId) == buffers->currentRevision(p_bufferId);
+    return;
+  }
   m_editorDirty = false;
   m_lastKnownRevision = m_buffer.getRevision();
   setModified(false);
@@ -1555,24 +1720,10 @@ void ViewWindow2::setAutoReload(bool p_enabled) { m_autoReload = p_enabled; }
 bool ViewWindow2::autoReload() const { return m_autoReload; }
 
 bool ViewWindow2::reload() {
-  if (isOutlineSourceRetirementBlocked() || m_contentReplacementFrozen)
+  if (isOutlineSourceRetirementBlocked() || m_noteConversionFrozen || m_contentReplacementFrozen ||
+      m_reloading || m_saving || m_closing || !m_buffer.canReload() || !settlePendingEdits())
     return false;
-  if (!m_buffer.canReload()) {
-    return false;
-  }
-
-  // Sync editor content to buffer first so isModified() is accurate.
-  auto *bufferService = m_services.get<BufferService>();
-  if (bufferService && m_editorDirty && m_buffer.isValid()) {
-    if (!bufferService->syncNow(m_buffer.id())) {
-      return false;
-    }
-  }
-
-  const bool wasDirty = isModified();
-  bool needsDiscard = false;
-
-  if (wasDirty) {
+  if (isModified()) {
     // Ask to save changes.
     int ret = questionSaveOrDiscard(
         tr("Reload note (%1) and discard unsaved changes?").arg(getName()),
@@ -1587,8 +1738,7 @@ bool ViewWindow2::reload() {
       break;
 
     case QMessageBox::Discard:
-      // Fall through to reload; dirty flags will be cleared before reload.
-      needsDiscard = true;
+      // Do not sync the discarded draft through the auto-save policy.
       break;
 
     case QMessageBox::Cancel:
@@ -1597,31 +1747,54 @@ bool ViewWindow2::reload() {
     }
   }
 
-  const ViewPositionState position = capturePositionState();
+  return reloadEditor();
+}
 
-  // Clear local dirty state BEFORE reload so that when BufferService emits
-  // bufferModifiedChanged (inside m_buffer.reload()), isModified() returns false.
-  bool clearedDirty = false;
-  if (needsDiscard) {
-    m_editorDirty = false;
-    setModified(false);
-    clearedDirty = true;
+bool ViewWindow2::reloadEditor(bool p_discardPending, const QString *p_encoding) {
+  if (m_reloading || m_saving || m_deciding || m_settlingEdits ||
+      (!p_discardPending && hasPendingEdits()))
+    return false;
+  const EditCheckpoint checkpoint(this);
+  m_reloading = true;
+  const auto finish = qScopeGuard([&]() {
+    if (checkpoint.view)
+      m_reloading = false;
+  });
+  const auto position = capturePositionState();
+  auto buffer = m_buffer;
+  const auto previousEncoding = p_encoding ? buffer.encoding() : QString();
+  if (p_encoding && !buffer.setEncoding(*p_encoding))
+    return false;
+  bool ok = false;
+  if (p_encoding && buffer.resolvedPath().isEmpty()) {
+    // An unbound file has no disk version. Reinterpret its existing bytes.
+    ok = true;
+  } else if (p_discardPending && hasPendingEdits()) {
+    if (!ensureActiveWriter())
+      return false;
+    ok = m_services.get<BufferService>()->reloadBuffer(buffer, nullptr,
+                                                       reinterpret_cast<quintptr>(this));
+  } else {
+    ok = buffer.reload();
   }
-
-  if (!m_buffer.reload()) {
-    if (clearedDirty) {
-      // Reload failed — restore dirty state to reflect that unsaved changes
-      // were not actually discarded.
-      m_editorDirty = true;
-      setModified(true);
-    }
+  if (!ok || !checkpoint.unchanged()) {
+    // Both reload hooks must see the selected codec, but a veto must not change
+    // the next save's encoding or undo a newer selection made by a hook.
+    if (p_encoding && checkpoint.bound() && buffer.encoding() == *p_encoding)
+      buffer.setEncoding(previousEncoding);
     return false;
   }
-
+  m_editorDirty = false;
+  m_waitingForWriter = false;
+  m_savedWhilePending = false;
   syncEditorFromBufferPreservingPosition(position);
+  if (!checkpoint.bound() || hasPendingEdits() || m_editorDirty)
+    return false;
   m_lastKnownRevision = m_buffer.getRevision();
   m_externalChangeDismissed = false;
-  return true;
+  setModified(false);
+  emit statusChanged();
+  return checkpoint.unchanged();
 }
 
 void ViewWindow2::onBufferExternallyChanged(const QString &p_bufferId, BufferState p_state) {
@@ -1703,12 +1876,12 @@ void ViewWindow2::handleExternalChange(BufferState p_state) {
     m_externalChangeDismissed = false;
   }
 
-  // AutoReload: silently reload without dialog (only for FileChanged, not FileMissing).
-  if (m_autoReload && p_state == BufferState::FileChanged) {
-    const ViewPositionState saved = capturePositionState();
-    m_buffer.reload();
-    syncEditorFromBufferPreservingPosition(saved);
-    m_lastKnownRevision = m_buffer.getRevision();
+  if (m_reloading || m_saving || m_closing || m_bufferReplacementInProgress ||
+      !settlePendingEdits())
+    return;
+  // AutoReload is never permission to discard local input.
+  if (m_autoReload && p_state == BufferState::FileChanged && !isModified()) {
+    reloadEditor();
     return;
   }
 
@@ -1721,18 +1894,21 @@ void ViewWindow2::handleExternalChange(BufferState p_state) {
     QAbstractButton *reloadBtn = msgBox.addButton(tr("Reload"), QMessageBox::AcceptRole);
     QAbstractButton *saveBtn = msgBox.addButton(tr("Save"), QMessageBox::DestructiveRole);
     msgBox.addButton(QMessageBox::Cancel);
-    msgBox.setDefaultButton(static_cast<QPushButton *>(reloadBtn));
-    msgBox.exec();
+    if (isModified()) {
+      msgBox.setInformativeText(tr("Reloading will discard your unsaved changes."));
+      msgBox.setDefaultButton(QMessageBox::Cancel);
+    } else {
+      msgBox.setDefaultButton(static_cast<QPushButton *>(reloadBtn));
+    }
+    const EditCheckpoint checkpoint(this);
+    askEditorDecision([&]() { return msgBox.exec(); });
+    if (!checkpoint.unchanged())
+      return;
 
     if (msgBox.clickedButton() == reloadBtn) {
-      const ViewPositionState saved = capturePositionState();
-      m_buffer.reload();
-      syncEditorFromBufferPreservingPosition(saved);
-      m_lastKnownRevision = m_buffer.getRevision();
-      m_externalChangeDismissed = false;
+      reloadEditor();
     } else if (msgBox.clickedButton() == saveBtn) {
       save();
-      m_externalChangeDismissed = false;
     } else {
       // Cancel — sticky ignore all further FileChanged prompts until the user
       // performs an explicit reload/save. mtime is no longer consulted here.
@@ -1747,11 +1923,13 @@ void ViewWindow2::handleExternalChange(BufferState p_state) {
     QAbstractButton *discardBtn = msgBox.addButton(tr("Discard"), QMessageBox::DestructiveRole);
     msgBox.addButton(QMessageBox::Cancel);
     msgBox.setDefaultButton(static_cast<QPushButton *>(saveBtn));
-    msgBox.exec();
+    const EditCheckpoint checkpoint(this);
+    askEditorDecision([&]() { return msgBox.exec(); });
+    if (!checkpoint.unchanged())
+      return;
 
     if (msgBox.clickedButton() == saveBtn) {
       save();
-      m_externalChangeDismissed = false;
     } else if (msgBox.clickedButton() == discardBtn) {
       // Defer to a queued invocation: closeRequested is wired to a slot that
       // synchronously deletes this ViewWindow2 (ViewArea2::closeViewWindow ->
@@ -1762,10 +1940,11 @@ void ViewWindow2::handleExternalChange(BufferState p_state) {
       // all callers up through BufferService::checkSingleExternalChange —
       // can unwind cleanly before the window is destroyed.
       const auto generation = m_bufferGeneration;
+      const auto editEpoch = m_editEpoch;
       QMetaObject::invokeMethod(
           this,
-          [this, generation]() {
-            if (generation == m_bufferGeneration) {
+          [this, generation, editEpoch]() {
+            if (generation == m_bufferGeneration && editEpoch == m_editEpoch) {
               emit closeRequested();
             }
           },
@@ -2254,13 +2433,9 @@ void ViewWindow2::updateEditReadDiscardActionState() {
 }
 
 void ViewWindow2::discardChangesAndRead() {
-  if (m_contentReplacementFrozen || !m_buffer.canReload())
+  if (m_contentReplacementFrozen || m_noteConversionFrozen || m_deciding || m_saving ||
+      m_reloading || m_closing || m_settlingEdits || !m_buffer.canReload())
     return;
-  // Sync editor content to buffer first so isModified() is accurate.
-  auto *bufferService = m_services.get<BufferService>();
-  if (bufferService && m_editorDirty && m_buffer.isValid()) {
-    bufferService->syncNow(m_buffer.id());
-  }
 
   if (isModified()) {
     // Ask to save changes.
@@ -2276,22 +2451,10 @@ void ViewWindow2::discardChangesAndRead() {
       break;
 
     case QMessageBox::Discard:
-      // Clear local dirty state BEFORE reload so that when BufferService emits
-      // bufferModifiedChanged (inside m_buffer.reload()), isModified() returns false.
-      m_editorDirty = false;
-      setModified(false);
-
-      // Reload buffer from disk, discarding unsaved changes.
-      if (!m_buffer.reload()) {
-        m_editorDirty = true;
-        setModified(true);
+      // Explicit discard is the only transition allowed to retire an uncommitted
+      // native edit. Leave it intact if reloading the original bytes fails.
+      if (!reloadEditor(true))
         return;
-      }
-      m_lastKnownRevision = m_buffer.getRevision();
-      // An explicit disk reload resolves any dismissed external-change state,
-      // so a later genuine external change re-prompts (mirrors reload()).
-      m_externalChangeDismissed = false;
-      // statusChanged() is emitted by onBufferModifiedChanged() via BufferService signal.
       break;
 
     case QMessageBox::Cancel:

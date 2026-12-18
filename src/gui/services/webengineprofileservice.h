@@ -43,15 +43,16 @@ public:
 
   ~WebEngineProfileService() override;
 
-  struct ProtectedPage {
+  struct DocumentPage {
     QWebEngineProfile *profile = nullptr;
     QString token;
     QString nonce;
     QUrl url;
     // GUI-thread-only, weakly bound to this profile and its original authorization.
-    // Acquires/releases a current lease for the check, never retains a lease.
+    // Encrypted profiles additionally acquire a current lease for each check.
     std::function<bool()> isAuthorized;
   };
+  struct ProtectedPage : DocumentPage {};
 
   // Register before QApplication.
   static void registerProtectedScheme();
@@ -61,6 +62,13 @@ public:
   bool setProtectedDocument(QWebEngineProfile *p_profile, const QString &p_html,
                             const QHash<QString, QByteArray> &p_resources);
   void revokeProtectedProfile(QWebEngineProfile *p_profile);
+
+  // Ordinary documents have a separate binding and no buffer, lease or /files/ route.
+  // As above: publish one shell, revoke, delete all pages, then delete the profile.
+  DocumentPage createDocumentProfile(QObject *p_parent = nullptr);
+  bool setDocumentShell(QWebEngineProfile *p_profile, const QString &p_html,
+                        const QHash<QString, QByteArray> &p_resources);
+  void revokeDocumentProfile(QWebEngineProfile *p_profile);
 
   QWebEngineProfile *profile() const;
 
@@ -83,8 +91,11 @@ public:
 signals:
   // State is already closed when observers retire their asynchronous work.
   void protectedProfileRevoked(QWebEngineProfile *p_profile);
+  void documentProfileRevoked(QWebEngineProfile *p_profile);
 
 private:
+  void createRestrictedProfile(DocumentPage &p_page, const Buffer2 *p_protectedBuffer,
+                               QObject *p_parent, quint64 p_generation = 0);
   struct ProtectedProfiles;
   std::unique_ptr<ProtectedProfiles> m_protectedProfiles;
 

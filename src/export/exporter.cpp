@@ -75,6 +75,10 @@ void ExportSyntaxHighlighting::addStyleSheet(const QString &p_css) {
 QString ExportSyntaxHighlighting::styleSheet() const { return m_rules.join(QLatin1Char('\n')); }
 
 static bool needsSyntaxHighlighting(const ExportOption &p_option, const QString &p_fileType) {
+  if (p_fileType.compare(QStringLiteral("AsciiDoc"), Qt::CaseInsensitive) == 0) {
+    return p_option.m_targetFormat == ExportFormat::HTML ||
+           p_option.m_targetFormat == ExportFormat::PDF;
+  }
   if (p_option.m_targetFormat == ExportFormat::Custom && p_option.m_customOption &&
       p_option.m_customOption->m_command.contains(QStringLiteral("%4"))) {
     return true;

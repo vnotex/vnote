@@ -192,7 +192,7 @@
                     node.parentNode.replaceChild(group, node);
                 }
             }
-            if (window.vxOptions.protectedView) {
+            if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
                 // Qt accepts RGB paints plus independent channel opacity, not RGBA hex.
                 for (const node of [root, ...Array.from(root.querySelectorAll('*'))]) {
                     for (const [paint, opacity] of [['fill', 'fill-opacity'],

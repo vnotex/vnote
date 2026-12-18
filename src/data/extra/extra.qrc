@@ -12,6 +12,7 @@
         <file>web/css/user.css</file>
         <file>web/css/globalstyles.css</file>
         <file>web/css/markdowndocument.css</file>
+        <file>web/css/asciidoc.css</file>
         <file>web/css/imageviewer.css</file>
         <file>web/css/outline.css</file>
         <file>web/css/exportglobalstyles.css</file>
@@ -787,6 +788,7 @@
         <file>tasks/git/push.svg</file>
         <file>tasks/git/status.svg</file>
         <file>templates/title.md</file>
+        <file>templates/title.adoc</file>
         <file>templates/title.mmm</file>
         <file>templates/title.typst</file>
         <!-- Built-in syntax definitions, themes and generated Jinja grammars from the pinned vtextedit submodule. -->

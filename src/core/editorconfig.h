@@ -111,6 +111,15 @@ public:
   MarkdownEditorConfig &getMarkdownEditorConfig();
   const MarkdownEditorConfig &getMarkdownEditorConfig() const;
 
+  bool getAsciiDocLivePreviewEnabled() const;
+  void setAsciiDocLivePreviewEnabled(bool p_enabled);
+
+  bool getAsciiDocInplacePreviewEnabled() const;
+  void setAsciiDocInplacePreviewEnabled(bool p_enabled);
+
+  bool getAsciiDocConcealMarkup() const;
+  void setAsciiDocConcealMarkup(bool p_enabled);
+
   RichTextEditorConfig &getRichTextEditorConfig();
   const RichTextEditorConfig &getRichTextEditorConfig() const;
 
@@ -221,6 +230,10 @@ private:
   QSharedPointer<TextEditorConfig> m_textEditorConfig;
 
   QScopedPointer<MarkdownEditorConfig> m_markdownEditorConfig;
+
+  bool m_asciiDocLivePreviewEnabled = false;
+  bool m_asciiDocInplacePreviewEnabled = true;
+  bool m_asciiDocConcealMarkup = false;
 
   QScopedPointer<RichTextEditorConfig> m_richTextEditorConfig;
 

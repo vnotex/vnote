@@ -5,7 +5,8 @@ class MathRenderer extends VxWorker {
         this.scriptFolderPath = (document.currentScript && document.currentScript.src)
             ? Utils.parentFolder(document.currentScript.src)
             : (window.vxScriptFolderUrl || '');
-        this.renderer = window.vxOptions.mathRenderer === 'typst' ? 'typst'
+        this.renderer = window.vxOptions.strictDocument ? 'katex'
+            : window.vxOptions.mathRenderer === 'typst' ? 'typst'
             : !window.vxOptions.protectedView && window.vxOptions.mathRenderer === 'mathjax'
                 ? 'mathjax' : 'katex';
         this.initialization = null;
@@ -160,7 +161,7 @@ class MathRenderer extends VxWorker {
                         }
                     });
                 });
-                if (window.vxOptions.protectedView) {
+                if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
                     // The protected template loads the bundled stylesheet before window.load.
                     // Do not use XHR: its CSP deliberately keeps connect-src at 'none'.
                     return script;
@@ -259,10 +260,18 @@ class MathRenderer extends VxWorker {
                     try {
                         const check = this.removeTextGuard(node.textContent);
                         if (check) {
-                            this.renderKatex(node, check, macros);
+                            if (window.vxOptions.strictDocument) {
+                                // KaTeX clears its destination before parsing. Publish only
+                                // successful output; malformed input remains readable.
+                                const output = document.createElement('span');
+                                this.renderKatex(output, check, macros);
+                                node.replaceChildren(...output.childNodes);
+                            } else {
+                                this.renderKatex(node, check, macros);
+                            }
                         }
                     } catch (error) {
-                        if (window.vxOptions.protectedView) {
+                        if (window.vxOptions.protectedView || window.vxOptions.strictDocument) {
                             console.error('failed to render protected KaTeX');
                         } else {
                             console.error('failed to render KaTeX', error);
@@ -284,7 +293,9 @@ class MathRenderer extends VxWorker {
         window.katex.render(p_check.text, p_node, {
             displayMode: p_check.display,
             output: 'htmlAndMathml',
-            throwOnError: false,
+            // KaTeX otherwise paints unknown commands as red text without a
+            // .katex-error wrapper. Such a raster must not auto-fold its source.
+            throwOnError: !!window.vxOptions.strictDocument,
             trust: false,
             macros: p_macros
         });
@@ -459,7 +470,8 @@ class MathRenderer extends VxWorker {
                 wrapper.parentNode.removeChild(wrapper);
             }
             if (!typst) {
-                console.error('failed to preview math', this.renderer, error);
+                console.error('failed to preview math', this.renderer,
+                              window.vxOptions.strictDocument ? 'Invalid TeX' : error);
             }
             return null;
         }).then(p_callback).catch((error) => {
@@ -481,9 +493,15 @@ class MathRenderer extends VxWorker {
         // Replace it with <section><eqn></eqn></section>.
         let eqn = document.createElement('eqn');
         eqn.classList.add(p_className);
-        eqn.textContent = p_node.textContent;
+        const text = p_node.textContent;
+        eqn.textContent = window.vxOptions.strictDocument && !/^\s*\$[\s\S]*\$\s*$/.test(text)
+            ? '$$' + text + '$$' : text;
 
         let section = document.createElement('section');
+        if (window.vxOptions.strictDocument) {
+            Utils.checkSourceLine(p_node, section);
+            section.dataset.sourceLineEnd = p_node.dataset.sourceLineEnd;
+        }
         section.appendChild(eqn);
 
         Utils.replaceNodeWithPreCheck(p_node, section);
@@ -518,6 +536,14 @@ class MathRenderer extends VxWorker {
             pixelHeight = Math.ceil(height * p_pixelRatio);
             // In 1.11.13 preferredFontFormat's shared regex drops alternating font
             // sources. Keep all formats so every used face is embedded reliably.
+            if (window.vxOptions.strictDocument) {
+                // The shipped sheet already embeds the fonts. In particular, don't
+                // let html-to-image try to fetch or rebase fonts under connect-src none.
+                const sheet = Array.from(document.styleSheets).find(s => s.href?.endsWith('/katex.min.css'));
+                if (!sheet) throw new Error('Missing bundled math stylesheet');
+                return Array.from(sheet.cssRules).filter(rule => rule.type === CSSRule.FONT_FACE_RULE)
+                    .map(rule => rule.cssText).join('\n');
+            }
             return window.htmlToImage.getFontEmbedCSS(p_node);
         }).then((fontCSS) => {
             // The dependency can resolve a failed fetch with url(""). Never emit a

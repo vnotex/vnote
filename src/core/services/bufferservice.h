@@ -260,7 +260,9 @@ public:
                                          const BufferSnapshotContext &p_context) override;
   bool saveBuffer(const QString &p_bufferId) override;
   bool saveBuffer(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr);
-  bool reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr);
+  // Only an explicit discard in the owning view may reload over pending native input.
+  bool reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr,
+                    quintptr p_discardWriter = 0);
   bool checkExternalChanges(const Buffer2 &p_buffer);
   // Optional removal checks run under the notebook IO gate, after any cancellable hook.
   bool deleteAsset(const Buffer2 &p_buffer, const QString &p_relativePath,
@@ -393,8 +395,12 @@ public:
   // @p_callback: Called to get the latest content from the editor.
   // @p_writerKey: Opaque identifier for the writer (e.g., pointer cast to quintptr).
   //               Used by unregisterActiveWriter to identify which writer to remove.
+  // @p_ready: Optional, side-effect-free GUI query. While false, timer captures wait
+  // for notifyActiveWriterReady(), other captures fail, and handoff is refused.
   void registerActiveWriter(const QString &p_bufferId, quintptr p_writerKey,
-                            ContentFetchCallback p_callback);
+                            ContentFetchCallback p_callback, std::function<bool()> p_ready = {});
+  void notifyActiveWriterReady(const QString &p_bufferId, quintptr p_writerKey);
+  bool hasActiveWriter(const QString &p_bufferId) const;
 
   // GUI-only descriptor: token survives focus changes, not owner destruction or
   // buffer replacement. The base getter is called only for actual service captures.
@@ -575,7 +581,12 @@ private:
     quintptr key = 0;
     ContentFetchCallback callback;
     bool encrypted = false;
+    std::function<bool()> ready;
+
+    bool isReady() const { return !ready || ready(); }
+    bool fetch(QString *p_content, QString *p_error = nullptr) const;
   };
+  bool isWriterReady(const QString &p_bufferId) const;
 
   static const int c_autoSaveIntervalMs = 3000;
   static const int c_maxSaveFailures = 3;

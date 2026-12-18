@@ -2,6 +2,22 @@
 src/core contains VNote's dependency injection container, core service layer, and plugin hook system.
 Use this module for ServiceLocator wiring, service contracts, Buffer2 workflows, and typed hook integration.
 
+## AsciiDoc persistence
+
+`libs/vxcore/src/core/filetype_config.cpp` owns the AsciiDoc row and its schema-4 migration.
+Never steal an existing suffix assignment or reseed a deleted row. `WidgetConfig` seeds
+`title.adoc` only when the entire template mapping is absent. No MainConfig migration is
+needed: the existing user-selected mapping (including an empty one) is authoritative.
+`EditorConfig` owns portable `asciidoc_editor` live preview, in-place preview and concealment
+preferences. `SessionConfig` owns reader zoom; editor zoom follows the text editor. The
+`asciidoc.edit` and `asciidoc.read` position records use the existing view-state store.
+Network grants are never persisted. AsciiDoc is not an encrypted-note editor identity.
+
+An interactive sheet may have a pending edit before the source revision changes. Check
+writer readiness before timer capture. Settle input before an explicit snapshot, not from
+inside `getLatestContent()`: writer capture checks its pre-callback revision. Never publish
+source that predates a pending edit or clear that edit on an earlier save completion.
+
 ## ServiceLocator Pattern
 
 ### Registration (in main.cpp)

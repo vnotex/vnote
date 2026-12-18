@@ -278,6 +278,7 @@ void SessionConfig::loadEditor(const QJsonObject &p_session) {
       editorObj.value(QStringLiteral("hasConfirmedMarkdownEditorConcealment")).toBool(false);
   m_markdownZoomFactorInReadMode =
       editorObj.value(QStringLiteral("markdownZoomFactorInReadMode")).toDouble(1.0);
+  m_asciiDocZoomFactor = editorObj.value(QStringLiteral("asciiDocZoomFactor")).toDouble(1.0);
   m_textEditorZoomDelta = editorObj.value(QStringLiteral("textEditorZoomDelta")).toInt(0);
   m_richTextEditorZoomDelta = editorObj.value(QStringLiteral("richTextEditorZoomDelta")).toInt(0);
   m_mindMapZoomFactor = editorObj.value(QStringLiteral("mindMapZoomFactor")).toDouble(1.0);
@@ -289,6 +290,7 @@ QJsonObject SessionConfig::saveEditor() const {
   editorObj[QStringLiteral("hasConfirmedMarkdownEditorConcealment")] =
       m_hasConfirmedMarkdownEditorConcealment;
   editorObj[QStringLiteral("markdownZoomFactorInReadMode")] = m_markdownZoomFactorInReadMode;
+  editorObj[QStringLiteral("asciiDocZoomFactor")] = m_asciiDocZoomFactor;
   editorObj[QStringLiteral("textEditorZoomDelta")] = m_textEditorZoomDelta;
   editorObj[QStringLiteral("richTextEditorZoomDelta")] = m_richTextEditorZoomDelta;
   editorObj[QStringLiteral("mindMapZoomFactor")] = m_mindMapZoomFactor;
@@ -310,6 +312,12 @@ qreal SessionConfig::getMarkdownZoomFactorInReadMode() const {
 
 void SessionConfig::setMarkdownZoomFactorInReadMode(qreal p_factor) {
   updateConfig(m_markdownZoomFactorInReadMode, p_factor, this);
+}
+
+qreal SessionConfig::getAsciiDocZoomFactor() const { return m_asciiDocZoomFactor; }
+
+void SessionConfig::setAsciiDocZoomFactor(qreal p_factor) {
+  updateConfig(m_asciiDocZoomFactor, p_factor, this);
 }
 
 int SessionConfig::getTextEditorZoomDelta() const { return m_textEditorZoomDelta; }
