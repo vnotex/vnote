@@ -23,7 +23,6 @@ public:
   const QString &source() const { return m_source; }
   QString serialize(QString p_source, vte::LineEndingPolicy p_policy) const;
   vte::AsciiDocHtmlOptions renderOptions() const;
-  bool saveAs(const Buffer2 &p_buffer, const QString &p_path, const QString &p_text) const;
   void openLink(const Buffer2 &p_buffer, const QString &p_link, const FileOpenSettings &p_settings,
                 QWidget *p_window);
 

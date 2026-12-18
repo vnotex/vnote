@@ -784,9 +784,8 @@ void TestAsciiDocViewWindow::staleRenderAndRetiredWindow() {
 
 void TestAsciiDocViewWindow::pendingTable_data() {
   QTest::addColumn<QString>("operation");
-  for (const auto *operation :
-       {"save", "save-as", "snapshot", "read", "reload-save", "reload-discard", "close-save",
-        "close-cancel", "close-discard", "disable-preview"})
+  for (const auto *operation : {"save", "snapshot", "read", "reload-save", "reload-discard",
+                                "close-save", "close-cancel", "close-discard", "disable-preview"})
     QTest::newRow(operation) << QString::fromLatin1(operation);
 }
 
@@ -824,22 +823,6 @@ void TestAsciiDocViewWindow::pendingTable() {
     QTRY_COMPARE(readBytes(file), edited);
     window.editor()->getTextEdit()->undo();
     QCOMPARE(window.editor()->getText().toUtf8(), tableSource);
-    return;
-  }
-  if (operation == QStringLiteral("save-as")) {
-    const auto copy = m_directory.filePath(QStringLiteral("copy.asciidoc"));
-    QVERIFY(window.saveAs(copy));
-    QCOMPARE(readBytes(copy), edited);
-    QCOMPARE(window.getBuffer().id(), buffer.id());
-    QVERIFY(window.isModified());
-    QVERIFY(!window.saveAs(copy));
-    const auto reopened = m_buffers->openBuffer({QString(), copy});
-    QVERIFY(reopened.isValid());
-    Window other(m_services, reopened, nullptr, ViewWindowMode::Edit);
-    expose(other);
-    QVERIFY(other.editor());
-    QCOMPARE(other.editor()->getText().toUtf8(), edited);
-    QCOMPARE(readBytes(file), tableSource);
     return;
   }
   if (operation == QStringLiteral("read")) {
@@ -982,8 +965,8 @@ void TestAsciiDocViewWindow::rejectedTableEdit() {
   sheet->insertPlainText(QStringLiteral("unsafe|split"));
   QVERIFY(window.editor()->hasPendingEdits());
   QVERIFY(!window.save());
-  const auto copy = m_directory.filePath(QStringLiteral("rejected.adoc"));
-  QVERIFY(!window.saveAs(copy) && !QFileInfo::exists(copy));
+  QString snapshot;
+  QVERIFY(!window.tryGetLatestContent(&snapshot));
   window.setMode(ViewWindowMode::Read);
   QCOMPARE(window.getMode(), ViewWindowMode::Edit);
   QVERIFY(!window.replaceBuffer(other, {}));
@@ -1343,9 +1326,13 @@ image::https://example.invalid/image.png[Remote]
   QImage denied(53, 11, QImage::Format_RGB32);
   denied.fill(Qt::blue);
   QVERIFY(denied.save(m_directory.filePath(QStringLiteral("outside.png"))));
+  // HTTPS images ask on first use, with no menu opt-in. Switching to the editor
+  // must reuse this refusal rather than asking again for the same origin.
+  ModalAnswer deny(QMessageBox::No);
   Window window(m_services, buffer);
   expose(window);
   QVERIFY(window.ready());
+  QTRY_VERIFY(deny.answered);
   auto *page = window.reader()->page();
   QCOMPARE(page->url().scheme(), QStringLiteral("vxnote"));
   QVERIFY(page->profile()->isOffTheRecord());

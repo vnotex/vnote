@@ -17783,26 +17783,6 @@ Continue?</source>
         <translation>隐藏标记</translation>
     </message>
     <message>
-        <source>Allow Remote Images</source>
-        <translation>允许远程图片</translation>
-    </message>
-    <message>
-        <source>Save As…</source>
-        <translation>另存为…</translation>
-    </message>
-    <message>
-        <source>AsciiDoc (*.adoc *.asciidoc *.asc)</source>
-        <translation>AsciiDoc (*.adoc *.asciidoc *.asc)</translation>
-    </message>
-    <message>
-        <source>Could not save a copy. Choose a new AsciiDoc filename</source>
-        <translation>无法保存副本，请选择新的 AsciiDoc 文件名</translation>
-    </message>
-    <message>
-        <source>Saved a source copy without moving linked files</source>
-        <translation>已保存源文档副本，未移动链接文件</translation>
-    </message>
-    <message>
         <source>Insert Link</source>
         <translation>插入链接</translation>
     </message>

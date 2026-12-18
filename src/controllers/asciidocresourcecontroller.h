@@ -34,7 +34,6 @@ public:
   // The native renderer already applied attribute and imagesdir substitutions. Empty data
   // means denied, unavailable or invalidated. Successful results are always passive raster.
   void requestImage(const QString &p_target, ImageCallback p_callback);
-  void setRemoteImagesEnabled(bool p_enabled);
   // Source changes cancel presentation requests, not an explicit import or prior consent.
   // Invalidate additionally retires any insertion dialog and its pending operation.
   void cancelImageRequests();

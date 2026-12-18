@@ -4,7 +4,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
-#include <QTemporaryFile>
 #include <QUrl>
 #include <QWidget>
 
@@ -18,7 +17,6 @@
 #include <core/services/bufferservice.h>
 #include <core/services/filetypecoreservice.h>
 #include <core/services/notebookcoreservice.h>
-#include <core/services/notebookiogate.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/externallinkconfirmation.h>
 
@@ -102,55 +100,6 @@ vte::AsciiDocHtmlOptions AsciiDocViewWindowController::renderOptions() const {
       themes->getEditorHighlightTheme(), qGray(themes->getBaseBackground().rgb()) < 128);
   options.m_diagramLanguages = AsciiDocRenderController::diagramLanguages();
   return options;
-}
-
-bool AsciiDocViewWindowController::saveAs(const Buffer2 &p_buffer, const QString &p_path,
-                                          const QString &p_text) const {
-  auto *buffers = m_services.get<BufferService>();
-  auto *notebooks = m_services.get<NotebookCoreService>();
-  const auto *types = m_services.get<FileTypeCoreService>();
-  const QFileInfo info(p_path);
-  if (!buffers || !p_buffer.isValid() || p_buffer.isEncrypted() || info.exists() ||
-      info.isSymLink() || info.fileName().isEmpty()) {
-    return false;
-  }
-  const auto suffix = info.suffix().toLower();
-  if (types ? types->getFileTypeBySuffix(suffix).m_typeName.compare(QLatin1String("AsciiDoc"),
-                                                                    Qt::CaseInsensitive) != 0
-            : suffix != "adoc" && suffix != "asciidoc" && suffix != "asc") {
-    return false;
-  }
-  const auto directory = info.dir().canonicalPath();
-  if (directory.isEmpty()) {
-    return false;
-  }
-  const auto target = QDir(directory).filePath(info.fileName());
-  const auto notebook = notebooks ? notebooks->resolvePathToNotebook(target) : QJsonObject();
-  const auto id = notebook.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString();
-  const auto data = buffers->encodeContent(p_buffer.id(), p_text);
-  // Publish a new sibling only. A race with a concurrently created file must
-  // never turn a source copy into an overwrite of another open note.
-  const auto write = [&]() {
-    QTemporaryFile output(target + QStringLiteral(".XXXXXX"));
-    if (!output.open() || output.write(data) != data.size() || !output.flush()) {
-      return false;
-    }
-    output.close();
-    if (!output.rename(target)) {
-      return false;
-    }
-    output.setAutoRemove(false);
-    return true;
-  };
-  if (id.isEmpty()) {
-    return write();
-  }
-  auto *gate = m_services.get<NotebookIoGate>();
-  if (!gate || notebooks->isNotebookReadOnly(id)) {
-    return false;
-  }
-  NotebookIoGate::ScopedTryLock lock(*gate, id, 0);
-  return lock.isLocked() && write();
 }
 
 void AsciiDocViewWindowController::openLink(const Buffer2 &p_buffer, const QString &p_link,

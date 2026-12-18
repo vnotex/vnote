@@ -5,7 +5,6 @@
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QDropEvent>
-#include <QFileDialog>
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QMenu>
@@ -180,7 +179,6 @@ void AsciiDocViewWindow::clearBufferResources() {
   m_pendingLine = m_persistentLine = -1;
   m_pendingAnchor.clear();
   m_pendingFind = {};
-  m_remoteImages->setChecked(false);
   m_pendingPrinter.clear();
   m_resources->invalidate();
   m_preview->invalidate();
@@ -217,7 +215,6 @@ void AsciiDocViewWindow::handleNodeRetargeted(const NodeIdentifier &) {
     return;
   }
   ++m_sourceEpoch;
-  m_remoteImages->setChecked(false);
   m_resources->invalidate();
   m_preview->invalidate();
   retireViewer();
@@ -278,12 +275,6 @@ QString AsciiDocViewWindow::getLatestContent() const {
   }
   return m_controller->serialize(editorSource(), m_editor ? m_editor->getConfig().m_lineEndingPolicy
                                                           : vte::LineEndingPolicy::File);
-}
-
-bool AsciiDocViewWindow::saveAs(const QString &p_path) {
-  QString source;
-  return !p_path.isEmpty() && tryGetLatestContent(&source) &&
-         m_controller->saveAs(getBuffer(), p_path, source);
 }
 
 bool AsciiDocViewWindow::hasPendingEdits() const { return m_editor && m_editor->hasPendingEdits(); }
@@ -864,31 +855,6 @@ void AsciiDocViewWindow::addAdditionalMenuActions(QMenu *p_menu) {
     getServices().get<ConfigMgr2>()->getEditorConfig().setAsciiDocConcealMarkup(p_enabled);
     configureEditor();
     applyReadableWidth();
-  });
-  p_menu->addSeparator();
-  m_remoteImages = p_menu->addAction(tr("Allow Remote Images"));
-  m_remoteImages->setCheckable(true);
-  connect(m_remoteImages, &QAction::triggered, this, [this](bool p_enabled) {
-    if (!settlePendingEdits()) {
-      m_remoteImages->setChecked(!p_enabled);
-      return;
-    }
-    m_resources->setRemoteImagesEnabled(p_enabled);
-    refreshPresentation();
-  });
-  p_menu->addAction(tr("Save As…"), this, [this]() {
-    const QPointer<AsciiDocViewWindow> guard(this);
-    const auto generation = getBufferGeneration();
-    const auto path = QFileDialog::getSaveFileName(this, tr("Save As…"), getName(),
-                                                   tr("AsciiDoc (*.adoc *.asciidoc *.asc)"),
-                                                   nullptr, QFileDialog::DontConfirmOverwrite);
-    if (guard && m_controller && generation == getBufferGeneration() && !path.isEmpty()) {
-      if (!saveAs(path)) {
-        showMessage(tr("Could not save a copy. Choose a new AsciiDoc filename"));
-      } else {
-        showMessage(tr("Saved a source copy without moving linked files"));
-      }
-    }
   });
 }
 

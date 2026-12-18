@@ -17783,26 +17783,6 @@ Continue?</source>
         <translation>마크업 숨기기</translation>
     </message>
     <message>
-        <source>Allow Remote Images</source>
-        <translation>원격 이미지 허용</translation>
-    </message>
-    <message>
-        <source>Save As…</source>
-        <translation>다른 이름으로 저장…</translation>
-    </message>
-    <message>
-        <source>AsciiDoc (*.adoc *.asciidoc *.asc)</source>
-        <translation>AsciiDoc (*.adoc *.asciidoc *.asc)</translation>
-    </message>
-    <message>
-        <source>Could not save a copy. Choose a new AsciiDoc filename</source>
-        <translation>복사본을 저장할 수 없습니다. 새 AsciiDoc 파일 이름을 선택하세요</translation>
-    </message>
-    <message>
-        <source>Saved a source copy without moving linked files</source>
-        <translation>연결된 파일을 이동하지 않고 원본의 복사본을 저장했습니다</translation>
-    </message>
-    <message>
         <source>Insert Link</source>
         <translation>링크 삽입</translation>
     </message>

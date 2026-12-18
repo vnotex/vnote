@@ -31,7 +31,6 @@ public:
   ~AsciiDocViewWindow() override;
 
   QString getLatestContent() const override;
-  bool saveAs(const QString &p_path);
   bool isEncodingSupported() const override { return true; }
   bool supportsBufferReplacement() const override { return true; }
   void setMode(ViewWindowMode p_mode) override;
@@ -137,7 +136,6 @@ private:
   QAction *m_live = nullptr;
   QAction *m_inplace = nullptr;
   QAction *m_conceal = nullptr;
-  QAction *m_remoteImages = nullptr;
   QSharedPointer<OutlineProvider> m_outline;
   QVector<int> m_headingLines;
   QStringList m_headingIds;

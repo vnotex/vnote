@@ -346,7 +346,6 @@ struct AsciiDocResourceController::State {
   QString sourcePath;
   Location location;
   bool exporting = false;
-  bool remoteEnabled = false;
   QHash<QString, bool> permissions;
   QPointer<QMessageBox> prompt;
   QPointer<QDialog> dialog;
@@ -410,7 +409,7 @@ struct AsciiDocResourceController::State {
 
   bool authorized(bool p_web) const {
     const auto &queue = p_web ? remote : local;
-    if (queue.isEmpty() || (p_web && !remoteEnabled) || !available()) {
+    if (queue.isEmpty() || (p_web && exporting) || !available()) {
       return false;
     }
     const auto &request = queue.head();
@@ -686,14 +685,6 @@ AsciiDocResourceController::~AsciiDocResourceController() {
 void AsciiDocResourceController::requestImage(const QString &p_target, ImageCallback p_callback) {
   if (p_callback) {
     m_state->enqueue(p_target, std::move(p_callback));
-  }
-}
-
-void AsciiDocResourceController::setRemoteImagesEnabled(bool p_enabled) {
-  if (!m_state->exporting && m_state->remoteEnabled != p_enabled) {
-    m_state->remoteEnabled = p_enabled;
-    m_state->permissions.clear();
-    invalidate();
   }
 }
 

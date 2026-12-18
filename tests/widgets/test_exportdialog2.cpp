@@ -706,6 +706,7 @@ void TestExportDialog2::asciiDocRestrictedExport() {
                      "[source,cpp]\r\n----\r\nint sample = 42;\r\n----\r\n\r\n"
                      "image::{hero}[Allowed]\r\n\r\nimage::../../denied.png[Denied]\r\n\r\n"
                      "image::http://127.0.0.1:%1/probe.png[Remote]\r\n\r\n"
+                     "image::https://127.0.0.1:%1/secure.png[Remote HTTPS]\r\n\r\n"
                      "++++\r\n<script src=\"http://127.0.0.1:%1/script.js\"></script>\r\n"
                      "<style>body{background:url(http://127.0.0.1:%1/style.png)}</style>\r\n"
                      "<img src=\"http://127.0.0.1:%1/raw.png\" onerror=\"alert(1)\">\r\n"

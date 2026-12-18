@@ -17783,26 +17783,6 @@ Continue?</source>
         <translation>マークアップを隠す</translation>
     </message>
     <message>
-        <source>Allow Remote Images</source>
-        <translation>リモート画像を許可</translation>
-    </message>
-    <message>
-        <source>Save As…</source>
-        <translation>名前を付けて保存…</translation>
-    </message>
-    <message>
-        <source>AsciiDoc (*.adoc *.asciidoc *.asc)</source>
-        <translation>AsciiDoc (*.adoc *.asciidoc *.asc)</translation>
-    </message>
-    <message>
-        <source>Could not save a copy. Choose a new AsciiDoc filename</source>
-        <translation>コピーを保存できません。新しい AsciiDoc ファイル名を選択してください</translation>
-    </message>
-    <message>
-        <source>Saved a source copy without moving linked files</source>
-        <translation>リンク先のファイルを移動せずにソースのコピーを保存しました</translation>
-    </message>
-    <message>
         <source>Insert Link</source>
         <translation>リンクを挿入</translation>
     </message>

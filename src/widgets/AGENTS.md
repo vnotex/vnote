@@ -27,7 +27,9 @@ AsciiDoc follows Markdown's PlantUML web mode and service override automatically
 in-place previews, reading and export. A blank override selects the public HTTPS service.
 Only native parser-authorized diagram bodies are sent to the HTTPS PNG endpoint using
 Markdown's reversible compressed URL format. Never log these URLs or follow redirects.
-Local mode or an invalid override leaves the source visible. Keep remote images opt-in.
+Local mode or an invalid override leaves the source visible. Interactive notes ask before loading
+HTTPS images from each new origin. Decisions last only for that document binding; non-interactive
+export never fetches remote images.
 WaveDrom runs locally. Standalone strict/protected previews rename numeric skin IDs and their
 `use` references before native rasterization; do not relax passive SVG validation.
 
