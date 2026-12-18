@@ -1081,8 +1081,12 @@ New Group (Lucide file-archive, recolored by `IconUtils`). A default-No confirma
 all completed root tasks in the file, independent of filters, selection or collapsed rows.
 Completed steps alone do not qualify; moved tasks retain their notes, steps, IDs and opaque
 metadata. The sibling `name.archived.todo` receives a nonconflicting suffix when needed and
-copies only the containing groups/lists, including their descriptions and metadata. Source
-edits remove only the completed task spans: every group/list remains, including empty ones.
+copies only the containing groups/lists, including their descriptions and metadata. Referenced
+attachments and images are copied to the new file's own assets folder and the archived links
+point there. Shared files stay with both notes. The original copies remain available for Undo
+until the last view closes. Only unchanged, unreferenced originals with intact archive copies
+are then removed. Older archives that link back to the original folder still protect those files.
+Source edits remove only the completed task spans: every group/list remains, even if empty.
 The control requires a writable file-backed document with completed tasks; memory-only TODOs
 have no sibling location. Bundled/raw notebooks and standalone files are supported.
 The controller admits only its active writer, saves/drains the original, then holds a sync

@@ -12,6 +12,7 @@ set(SERVICES_SOURCES
   configservice.cpp
   searchcoreservice.cpp
   searchservice.cpp
+  notearchiveassets.cpp
   notebookcoreservice.cpp
   notelinkservice.cpp
   noteoperationservice.cpp
@@ -80,6 +81,7 @@ set(SERVICES_HEADERS
   searchcoreservice.h
   searchservice.h
   notebookcoreservice.h
+  notearchiveassets.h
   notelinkservice.h
   noteoperationservice.h
   nodetransferservice.h

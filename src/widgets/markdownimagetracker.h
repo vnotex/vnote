@@ -6,6 +6,7 @@
 #include <functional>
 
 namespace vnotex {
+struct ArchivedAsset;
 class Buffer2;
 class ImageHostController;
 class MarkdownImageSession;
@@ -23,6 +24,7 @@ public:
   void retarget(const Buffer2 &p_buffer);
   static bool isLastWindow(ServiceLocator &p_services, const QString &p_id);
   void track(const QString &p_url);
+  void trackArchive(const QVector<ArchivedAsset> &p_assets);
   void migrate(const QString &p_oldUrl, const QString &p_newUrl);
   QStringList excludedPaths(const QString &p_source) const;
 

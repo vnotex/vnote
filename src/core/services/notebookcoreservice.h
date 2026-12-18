@@ -198,6 +198,7 @@ class HookManager;
 class NotebookIoGate;
 class NoteOperationService;
 struct NoteOperationRequest;
+struct NoteArchiveAssets;
 struct NoteOperationResult;
 
 // Service layer for notebook operations. Wraps VxCore C API and provides Qt signals.
@@ -569,7 +570,8 @@ public:
   NoteOperationResult createFileWithContent(const QString &p_notebookId,
                                             const QString &p_folderPath,
                                             const QString &p_desiredName,
-                                            const QByteArray &p_content, bool p_exactName = false);
+                                            const QByteArray &p_content, bool p_exactName = false,
+                                            NoteArchiveAssets *p_assets = nullptr);
   // Delete a file. Fires NodeBeforeDelete hook (cancellable) before deletion.
   // Returns false if cancelled by hook or if deletion fails.
   bool deleteFile(const QString &p_notebookId, const QString &p_filePath);

@@ -18,11 +18,17 @@ add_qt_test(test_todoviewwindowcontroller
   LINKS
     core_services
     vxcore
+    VTextEdit
     cmark
   ARGS -nocrashhandler
 )
 target_include_directories(test_todoviewwindowcontroller PRIVATE
   ${CMAKE_SOURCE_DIR}/libs/vtextedit/src/include)
+add_custom_command(TARGET test_todoviewwindowcontroller POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_FILE:VTextEdit>
+    $<TARGET_FILE_DIR:test_todoviewwindowcontroller>
+)
 
 add_qt_test(test_duplicate_open_guard
   SOURCES

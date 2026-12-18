@@ -499,6 +499,12 @@ retain committed/saved facts. TODO archiving leaves source tasks intact on eithe
 Notebook and standalone naming both skip files, symlinks and junctions (including dangling
 ones), trying the original name and `_1` through `_10000` before returning `invalid_name`.
 This native path does not expand the HTTP/domain operation allowlist below.
+An archive with managed links prepares its referenced assets under the same gate after resolving
+its actual sibling name and note identity. A fresh destination directory owns copies and the
+bundled attachment index; the rewritten body is committed last. Original files must remain
+available for source undo until the final view closes. Only unchanged, verified transfers may
+retire originals, and attachment deletion still honors hooks.
+
 
 The optional exact-name mode is used for missing TODO backing files. It never chooses a suffix
 or overwrites an occupied path. Bundled missing-body records retain their UUID and metadata;

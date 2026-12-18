@@ -9,6 +9,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QVariantMap>
 #include <QtConcurrent>
 
@@ -21,6 +22,7 @@
 #include <core/hookevents.h>
 #include <core/hooknames.h>
 #include <core/services/hookmanager.h>
+#include <core/services/notearchiveassets.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/notelinkservice.h>
 #include <core/services/noteoperationservice.h>
@@ -1867,11 +1869,9 @@ QString NotebookCoreService::createFile(const QString &p_notebookId, const QStri
   return commitFileMutation(request, &result) == VXCORE_OK ? result.nodeId : QString();
 }
 
-NoteOperationResult NotebookCoreService::createFileWithContent(const QString &p_notebookId,
-                                                               const QString &p_folderPath,
-                                                               const QString &p_desiredName,
-                                                               const QByteArray &p_content,
-                                                               bool p_exactName) {
+NoteOperationResult NotebookCoreService::createFileWithContent(
+    const QString &p_notebookId, const QString &p_folderPath, const QString &p_desiredName,
+    const QByteArray &p_content, bool p_exactName, NoteArchiveAssets *p_assets) {
   NoteOperationResult result;
   result.notebookId = p_notebookId;
   const auto fail = [&](const QString &p_code, const QString &p_message) {
@@ -1900,6 +1900,12 @@ NoteOperationResult NotebookCoreService::createFileWithContent(const QString &p_
       const auto name = suffix == 0 ? p_desiredName
                                     : base + QLatin1Char('_') + QString::number(suffix) + extension;
       const QFileInfo candidate(directory.filePath(name));
+      if (external && p_assets) {
+        const QFileInfo assets(
+            NoteArchiveAssets::folder(*this, {{}, candidate.absoluteFilePath()}));
+        if (assets.exists() || assets.isSymbolicLink() || assets.isJunction())
+          continue;
+      }
       if (!candidate.exists() && !candidate.isSymbolicLink() && !candidate.isJunction())
         return name;
     }
@@ -1927,6 +1933,10 @@ NoteOperationResult NotebookCoreService::createFileWithContent(const QString &p_
         (!p_exactName && availableName() != request.name) || before.exists() ||
         before.isSymbolicLink() || before.isJunction())
       return fail(QStringLiteral("precondition_failed"), tr("The file destination changed."));
+    if (p_assets && (p_exactName || p_assets->source.nodeId().notebookId != p_notebookId ||
+                     !p_assets->validSources(*this)))
+      return fail(QStringLiteral("asset_unavailable"),
+                  tr("An archive asset is missing or unsafe."));
     bool reconcileRaw = false;
     if (p_exactName) {
       const QFileInfo folderInfo(folder);
@@ -2011,10 +2021,21 @@ NoteOperationResult NotebookCoreService::createFileWithContent(const QString &p_
       return fail(QStringLiteral("precondition_failed"),
                   tr("The created file needs recovery; its contents were not overwritten."));
     }
+    const NodeIdentifier target{p_notebookId, result.relativePath};
+    const auto rollback = qScopeGuard([&]() {
+      if (p_assets && !result.saved)
+        p_assets->rollback(*this, target);
+    });
+    QByteArray archiveBody;
+    if (p_assets && !p_assets->stage(*this, target, path, archiveBody)) {
+      result.recoveryRequired = true;
+      return fail(QStringLiteral("asset_copy_failed"),
+                  tr("Could not prepare the archive's assets."));
+    }
+    const auto &body = p_assets ? archiveBody : p_content;
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || file.write(p_content) != p_content.size() ||
-        !file.commit()) {
+    if (!file.open(QIODevice::WriteOnly) || file.write(body) != body.size() || !file.commit()) {
       result.recoveryRequired = true;
       return fail(QStringLiteral("write_failed"), file.errorString());
     }

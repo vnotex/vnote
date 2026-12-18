@@ -262,7 +262,9 @@ public:
   bool saveBuffer(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr);
   bool reloadBuffer(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr);
   bool checkExternalChanges(const Buffer2 &p_buffer);
-  bool deleteAsset(const Buffer2 &p_buffer, const QString &p_relativePath);
+  // Optional removal checks run under the notebook IO gate, after any cancellable hook.
+  bool deleteAsset(const Buffer2 &p_buffer, const QString &p_relativePath,
+                   const std::function<bool()> &p_check = {});
   using BufferCoreService::getAssetsFolder;
   QJsonObject getContent(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr) const;
   QByteArray getContentRaw(const Buffer2 &p_buffer, VxCoreError *p_error = nullptr) const;
@@ -284,7 +286,8 @@ public:
   bool setContentRaw(const Buffer2 &p_buffer, const QByteArray &p_data);
   bool setContentRaw(const QString &p_bufferId, const QByteArray &p_data) override;
   QString insertAttachment(const Buffer2 &p_buffer, const QString &p_sourcePath);
-  bool deleteAttachment(const Buffer2 &p_buffer, const QString &p_filename);
+  bool deleteAttachment(const Buffer2 &p_buffer, const QString &p_filename,
+                        const std::function<bool()> &p_check = {});
   QString renameAttachment(const Buffer2 &p_buffer, const QString &p_oldFilename,
                            const QString &p_newFilename);
   using BufferCoreService::getAttachmentsFolder;

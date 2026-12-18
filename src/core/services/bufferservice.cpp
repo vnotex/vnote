@@ -2620,7 +2620,8 @@ QString BufferService::insertAssetRaw(const Buffer2 &p_buffer, const QString &p_
   return BufferCoreService::insertAssetRaw(buffer.id(), p_assetName, p_data);
 }
 
-bool BufferService::deleteAsset(const Buffer2 &p_buffer, const QString &p_relativePath) {
+bool BufferService::deleteAsset(const Buffer2 &p_buffer, const QString &p_relativePath,
+                                const std::function<bool()> &p_check) {
   const auto buffer = getBufferHandle(p_buffer.m_bufferId);
   if (!buffer.isValid() || buffer.isReadOnly()) {
     return false;
@@ -2631,7 +2632,7 @@ bool BufferService::deleteAsset(const Buffer2 &p_buffer, const QString &p_relati
     qWarning() << "deleteAsset: notebook is busy";
     return false;
   }
-  return BufferCoreService::deleteAsset(buffer.id(), p_relativePath);
+  return (!p_check || p_check()) && BufferCoreService::deleteAsset(buffer.id(), p_relativePath);
 }
 
 QJsonArray BufferService::listAttachments(const Buffer2 &p_buffer) const {
@@ -3853,7 +3854,8 @@ bool BufferService::removeObsoleteAttachments(const Buffer2 &p_buffer) {
   return true;
 }
 
-bool BufferService::deleteAttachment(const Buffer2 &p_buffer, const QString &p_filename) {
+bool BufferService::deleteAttachment(const Buffer2 &p_buffer, const QString &p_filename,
+                                     const std::function<bool()> &p_check) {
   const auto bufferId = p_buffer.m_bufferId;
   const auto buffer = getBufferHandle(bufferId);
   if (!buffer.isValid() || buffer.isReadOnly()) {
@@ -3883,6 +3885,8 @@ bool BufferService::deleteAttachment(const Buffer2 &p_buffer, const QString &p_f
       qWarning() << "deleteAttachment: notebook is busy";
       return false;
     }
+    if (p_check && (event.filename != p_filename || !p_check()))
+      return false;
     ok = BufferCoreService::deleteAttachment(bufferId, event.filename);
   }
 

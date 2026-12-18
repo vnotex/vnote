@@ -1,12 +1,15 @@
 #include "todoviewwindowcontroller.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
+#include <QMap>
 #include <QScopeGuard>
 #include <QTextCursor>
 #include <QTextDocumentFragment>
+#include <QUrl>
 #include <QUuid>
 #include <algorithm>
 #include <iterator>
@@ -17,10 +20,13 @@
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/noteoperationservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <cstdlib>
+#include <utils/pathutils.h>
 #include <vtextedit/markdowntext.h>
+#include <vtextedit/markdownutils.h>
 
 using namespace vnotex;
 
@@ -364,6 +370,102 @@ bool exportMatchesFilters(const TodoItem &p_item, bool p_ownerMatches,
   }
   return false;
 }
+
+// Work on the extracted document, never rewrite the offsets used to remove the source tasks.
+// The parser supplies the raw span, including a shared reference definition when applicable.
+bool planArchiveAssets(ServiceLocator &p_services, const QString &p_archive,
+                       NoteArchiveAssets &p_assets,
+                       const std::function<QByteArray(const QString &)> &p_encode) {
+  auto *notebooks = p_services.get<NotebookCoreService>();
+  const auto base = p_assets.source.getResourceBasePath();
+  p_assets.sourceFolder = NoteArchiveAssets::folder(*notebooks, p_assets.source.nodeId());
+  if (base.isEmpty() || p_assets.sourceFolder.isEmpty())
+    return false;
+  struct Destination {
+    int end;
+    QString name;
+    bool dot;
+  };
+  QMap<int, Destination> edits;
+  const auto add = [&](const QString &p_url, int p_start, int p_end, bool p_html) {
+    const QUrl url(p_url);
+    if (!url.isLocalFile() && (!url.isRelative() || !url.authority().isEmpty()))
+      return true;
+    const auto path = url.isLocalFile() ? url.toLocalFile() : url.path(QUrl::FullyDecoded);
+    if (path.isEmpty() || path.contains(QChar::Null))
+      return true;
+    const QFileInfo file(QDir(base), QDir::cleanPath(path));
+    if (!PathUtils::areSamePaths(file.absolutePath(), p_assets.sourceFolder))
+      return true;
+    if (p_start < 0 || p_end <= p_start || p_end > p_archive.size() ||
+        (p_html && path.contains(QLatin1Char('&'))))
+      return false;
+    // Replace only the path. Keep angle brackets, titles, query and fragment as authored;
+    // a fragment containing spaces may only be valid inside the original brackets.
+    if (!p_html && p_archive.at(p_start) == QLatin1Char('<') &&
+        p_archive.at(p_end - 1) == QLatin1Char('>')) {
+      ++p_start;
+      --p_end;
+    }
+    const auto raw = QStringView(p_archive).mid(p_start, p_end - p_start);
+    if (url.hasQuery()) {
+      const auto query = raw.indexOf(QLatin1Char('?'));
+      if (query < 0)
+        return false;
+      p_end = p_start + query;
+    } else if (url.hasFragment()) {
+      const auto fragment = raw.indexOf(QLatin1Char('#'));
+      if (fragment < 0)
+        return false;
+      p_end = p_start + fragment;
+    }
+    if (edits.contains(p_start))
+      return edits.value(p_start).end == p_end;
+    auto name = file.fileName();
+#ifdef Q_OS_WIN
+    // URLs differing only in case may resolve to the same on-disk entry.
+    const auto actual = QFileInfo(file.canonicalFilePath()).fileName();
+    if (actual.compare(name, Qt::CaseInsensitive) == 0)
+      name = actual;
+#endif
+    p_assets.names.insert(name);
+    edits.insert(p_start, {p_end, name, p_url.startsWith(QLatin1String("./"))});
+    return true;
+  };
+  QString error;
+  const auto links = p_services.get<NoteLinkService>()->parseLinks(p_archive, &error);
+  if (!error.isEmpty())
+    return false;
+  for (const auto &link : links) {
+    if (!add(link.url, link.destinationStart, link.destinationEnd, false))
+      return false;
+  }
+  // Sized images use HTML, whose src span excludes its quotes.
+  using Link = vte::MarkdownLink;
+  const auto images = vte::MarkdownUtils::fetchImageLinks(
+      p_archive, base,
+      Link::LocalRelativeInternal | Link::LocalRelativeExternal | Link::LocalAbsolute);
+  for (const auto &image : images) {
+    if (image.m_syntax == Link::Syntax::Html &&
+        !add(image.m_urlInLink, image.m_urlStart, image.m_urlEnd, true))
+      return false;
+  }
+  if (edits.isEmpty())
+    return true;
+  p_assets.render = [edits = std::move(edits), p_archive, p_encode](const QString &p_folder) {
+    QString body = p_archive;
+    const auto prefix =
+        QString::fromLatin1(QUrl::toPercentEncoding(p_folder, "/")) + QLatin1Char('/');
+    for (auto it = edits.cend(); it != edits.cbegin();) {
+      --it;
+      const auto url = (it->dot ? QStringLiteral("./") : QString()) + prefix +
+                       QString::fromLatin1(QUrl::toPercentEncoding(it->name));
+      body.replace(it.key(), it->end - it.key(), url);
+    }
+    return p_encode(body);
+  };
+  return true;
+}
 } // namespace
 
 struct TodoViewWindowController::Change {
@@ -520,7 +622,8 @@ bool TodoViewWindowController::canArchiveCompletedTasks() const {
   return !m_archiving && m_editable && m_archiveWriterKey && m_encodeArchive &&
          m_buffer.isFileBacked() && !m_buffer.isEncrypted() && bufferIsWritable() &&
          m_snapshot.isValid() && m_snapshot.getCompletedTaskCount() > 0 &&
-         m_services.get<NotebookCoreService>() && m_services.get<SyncWorkQueueManager>();
+         m_services.get<NotebookCoreService>() && m_services.get<NoteLinkService>() &&
+         m_services.get<SyncWorkQueueManager>();
 }
 
 bool TodoViewWindowController::archiveCompletedTasks() {
@@ -587,15 +690,26 @@ bool TodoViewWindowController::archiveCompletedTasks() {
                           ? file.absolutePath()
                           : node.relativePath.left(qMax(0, node.relativePath.lastIndexOf('/')));
   const auto name = file.completeBaseName() + QStringLiteral(".archived.todo");
-  const auto encoded = m_encodeArchive(archive);
-  const auto created = notebooks->createFileWithContent(node.notebookId, folder, name, encoded);
+  NoteArchiveAssets assets;
+  assets.source = resolved;
+  if (!planArchiveAssets(m_services, archive, assets, [self, generation](const QString &p_body) {
+        return self && self->m_bufferGeneration == generation ? self->m_encodeArchive(p_body)
+                                                              : QByteArray();
+      }))
+    return reject(tr("Could not resolve the archived tasks' attachments and images."));
+  const auto created =
+      assets.names.isEmpty()
+          ? notebooks->createFileWithContent(node.notebookId, folder, name,
+                                             m_encodeArchive(archive))
+          : notebooks->createFileWithContent(node.notebookId, folder, name, {}, false, &assets);
   if (!self)
     return false;
   if (!created.saved || created.recoveryRequired || !created.errorCode.isEmpty()) {
     return reject(tr("Tasks were left in the original document. Archive destination: %1\n%2")
                       .arg(created.relativePath, created.errorMessage));
   }
-  const auto unchanged = current() && !m_buffers->isSaveQueueBusy(buffer.id()) &&
+  const auto unchanged = assets.unchanged() && current() &&
+                         !m_buffers->isSaveQueueBusy(buffer.id()) &&
                          m_buffers->getBufferHandle(buffer.id()).nodeId() == node;
   if (!self)
     return false;
@@ -614,6 +728,11 @@ bool TodoViewWindowController::archiveCompletedTasks() {
     return reject(tr("The archive was written to %1, but the original document could not be "
                      "saved. The move is incomplete; save the original document to finish.")
                       .arg(created.relativePath));
+  }
+  if (!assets.copies.isEmpty()) {
+    emit archiveAssetsCommitted(assets.copies);
+    if (!self)
+      return false;
   }
   emit tasksArchived(created.relativePath);
   return true;

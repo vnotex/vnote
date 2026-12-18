@@ -92,6 +92,7 @@
 #include <core/services/memorybuffersource.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/noteoperationservice.h>
 #include <core/services/notificationservice.h>
 #include <core/services/searchcoreservice.h>
@@ -977,6 +978,8 @@ private slots:
   void ownMemoryCompletionKeepsNewerEdits();
   void archiveCompletedTasks_data();
   void archiveCompletedTasks();
+  void archiveAssets_data();
+  void archiveAssets();
   void archiveCancellationAndStaleConfirmation_data();
   void archiveCancellationAndStaleConfirmation();
   void archiveAdmissionAndFailures_data();
@@ -1060,6 +1063,7 @@ private:
   std::unique_ptr<SyncWorkQueueManager> m_queues;
   std::unique_ptr<NotebookCoreService> m_notebooks;
   std::unique_ptr<BufferService> m_buffers;
+  std::unique_ptr<NoteLinkService> m_links;
   std::unique_ptr<WorkspaceCoreService> m_workspaces;
   std::unique_ptr<FileTypeCoreService> m_fileTypes;
   std::unique_ptr<SnippetCoreService> m_snippets;
@@ -1174,6 +1178,8 @@ void TestTodoViewWindow::init() {
   m_services->registerService(m_snippets.get());
   m_services->registerService(m_templates.get());
   m_services->registerService(m_theme.get());
+  m_links = std::make_unique<NoteLinkService>(*m_services);
+  m_services->registerService(m_links.get());
   m_services->registerService(m_factory.get());
   m_notebook = m_notebooks->createNotebook(m_directory->filePath(QStringLiteral("notebook")),
                                            QStringLiteral("{\"name\":\"TODO native tests\"}"),
@@ -1194,6 +1200,7 @@ void TestTodoViewWindow::cleanup() {
     m_notebooks->closeNotebook(m_notebook);
   m_area.reset();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  m_links.reset();
   m_services.reset();
   m_factory.reset();
   m_templates.reset();
@@ -7920,6 +7927,159 @@ void TestTodoViewWindow::archiveCompletedTasks() {
   QCOMPARE(readBytes(archivePath), archiveBytes);
 }
 
+void TestTodoViewWindow::archiveAssets_data() {
+  QTest::addColumn<QString>("scenario");
+  for (const auto *scenario : {"bundled", "standalone", "raw", "undo", "missing", "changed-source",
+                               "changed-copy", "deleted-archive", "legacy", "cancel-delete"})
+    QTest::newRow(scenario) << QString::fromLatin1(scenario);
+}
+
+void TestTodoViewWindow::archiveAssets() {
+  QFETCH(QString, scenario);
+  const bool external = scenario == QLatin1String("standalone");
+  const bool raw = scenario == QLatin1String("raw");
+  if (raw) {
+    QVERIFY(m_notebooks->closeNotebook(m_notebook));
+    m_notebook =
+        m_notebooks->createNotebook(m_directory->filePath(QStringLiteral("raw")),
+                                    QStringLiteral("{\"name\":\"Raw\"}"), NotebookType::Raw);
+    QVERIFY(!m_notebook.isEmpty());
+  }
+  createArea();
+  const auto name = QStringLiteral("My tasks.work.todo");
+  Buffer2 buffer;
+  if (external) {
+    const auto file = m_directory->filePath(name);
+    QVERIFY(writeBytes(file, c_source));
+    buffer = m_buffers->openBuffer({{}, file});
+  } else {
+    buffer = openNote(name);
+  }
+  QVERIFY(buffer.isValid());
+  auto *window = current();
+  QVERIFY(window);
+  focusTasks(window);
+  const auto original = buffer.getAssetsFolder();
+  const QDir base(buffer.getResourceBasePath());
+  const auto prefix =
+      QStringLiteral("./") +
+      QString::fromLatin1(QUrl::toPercentEncoding(base.relativeFilePath(original), "/")) + '/';
+  const auto doc = QStringLiteral("details file.txt");
+  const auto image = QStringLiteral("photo.png");
+  const auto shared = QStringLiteral("shared.png");
+  const auto spare = QStringLiteral("spare.txt");
+  const bool indexed = buffer.isAttachmentSupported();
+  for (const auto &file : {doc, image, shared, spare}) {
+    QVERIFY(!buffer.insertAssetRaw(file, file.toUtf8()).isEmpty());
+    if (indexed && file.endsWith(QLatin1String(".txt")))
+      QVERIFY(buffer.registerAttachment(file));
+  }
+  const QDir src(original);
+  auto *controller = window->getController();
+  auto alpha = controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields;
+  alpha.m_note = QStringLiteral("![keep](%1shared.png)").arg(prefix);
+  QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), alpha));
+  auto done = controller->getDocument().findItem(QStringLiteral("id:done"))->m_fields;
+  done.m_note =
+      QStringLiteral("[report](%1details%20file.txt#part \"title\")\n\n"
+                     "![photo](%1photo.png) ![shared](%1shared.png)\n\n"
+                     "<img src=\"%1photo.png\" width=\"45\">\n\n"
+                     "[again][r]\n\n[r]: <%1details%20file.txt?view=full#section 1 (draft)>\n\n"
+                     "[other](other.md) [web](https://example.com/file)\n\n"
+                     "`[not copied](%1spare.txt)`")
+          .arg(prefix);
+  QVERIFY(controller->updateTask(QStringLiteral("id:done"), done));
+  const auto previous = base.filePath(QStringLiteral("My tasks.work.archived.todo"));
+  const auto legacy = scenario == QLatin1String("legacy");
+  const auto old = legacy ? done.m_note.toUtf8() : QByteArray("older archive");
+  QVERIFY(writeBytes(previous, old));
+  const auto missing = scenario == QLatin1String("missing");
+  if (missing)
+    QVERIFY(QFile::remove(src.filePath(image)));
+  QSignalSpy archived(controller, &TodoViewWindowController::tasksArchived);
+  QSignalSpy rejected(controller, &TodoViewWindowController::operationRejected);
+  const bool success = controller->archiveCompletedTasks();
+  if (missing) {
+    QVERIFY(!success && !rejected.isEmpty() && archived.isEmpty());
+    QVERIFY(controller->getDocument().findItem(QStringLiteral("id:done")));
+    QVERIFY(QFileInfo::exists(src.filePath(doc)));
+    QVERIFY(!QFileInfo::exists(base.filePath(QStringLiteral("My tasks.work.archived_1.todo"))));
+    return;
+  }
+  QVERIFY2(success,
+           rejected.isEmpty() ? "archive failed" : qPrintable(rejected.first().first().toString()));
+  QCOMPARE(archived.size(), 1);
+  const auto relative = archived.first().first().toString();
+  const auto path = external ? relative : absolute(relative);
+  QCOMPARE(readBytes(previous), old);
+  QCOMPARE(QFileInfo(path).fileName(), QStringLiteral("My tasks.work.archived_1.todo"));
+  const QDir dest(external ? base.filePath(QStringLiteral("My tasks.work.archived_1_assets"))
+                           : m_notebooks->getAttachmentsFolder(m_notebook, relative));
+  QVERIFY(dest.absolutePath() != src.absolutePath());
+  for (const auto &file : {doc, image, shared}) {
+    QCOMPARE(readBytes(dest.filePath(file)), file.toUtf8());
+    QCOMPARE(readBytes(src.filePath(file)), file.toUtf8());
+  }
+  QVERIFY(!QFileInfo::exists(dest.filePath(spare)));
+  if (indexed)
+    QCOMPARE(m_notebooks->listAttachments(m_notebook, relative), QJsonArray{doc});
+  const auto archive = TodoDocument::parse(buffer.decode(readBytes(path)));
+  const auto *item = archive.findItem(QStringLiteral("id:done"));
+  QVERIFY(item);
+  const auto text = item->m_fields.m_note;
+  const auto archivedPrefix = QStringLiteral("./") +
+                              QString::fromLatin1(QUrl::toPercentEncoding(
+                                  base.relativeFilePath(dest.absolutePath()), "/")) +
+                              '/';
+  QVERIFY2(text.contains(
+               QStringLiteral("[report](%1details%20file.txt#part \"title\")").arg(archivedPrefix)),
+           qPrintable(text));
+  QCOMPARE(text.count(archivedPrefix + QStringLiteral("details%20file.txt")), 2);
+  QVERIFY(text.contains(QStringLiteral("[r]: <%1details%20file.txt?view=full#section 1 (draft)>")
+                            .arg(archivedPrefix)));
+  QVERIFY(text.contains(QStringLiteral("![photo](%1photo.png)").arg(archivedPrefix)));
+  QVERIFY(
+      text.contains(QStringLiteral("<img src=\"%1photo.png\" width=\"45\">").arg(archivedPrefix)));
+  QVERIFY(text.contains(QStringLiteral("![shared](%1shared.png)").arg(archivedPrefix)));
+  QVERIFY(text.contains(QStringLiteral("[other](other.md) [web](https://example.com/file)")));
+  QVERIFY(text.contains(QStringLiteral("`[not copied](%1spare.txt)`").arg(prefix)));
+  QCOMPARE(controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields.m_note,
+           alpha.m_note);
+  const bool undo = scenario == QLatin1String("undo");
+  if (undo) {
+    window->undo();
+    const auto *restored = controller->getDocument().findItem(QStringLiteral("id:done"));
+    QVERIFY(restored);
+    QCOMPARE(restored->m_fields.m_note, done.m_note);
+    QVERIFY(window->save());
+  }
+  const bool edited = scenario == QLatin1String("changed-source");
+  const bool damaged = scenario == QLatin1String("changed-copy");
+  const bool deleted = scenario == QLatin1String("deleted-archive");
+  const bool veto = scenario == QLatin1String("cancel-delete");
+  if (edited)
+    QVERIFY(writeBytes(src.filePath(doc), "new attachment content"));
+  if (damaged)
+    QVERIFY(writeBytes(dest.filePath(image), "different"));
+  if (deleted)
+    QVERIFY(QFile::remove(path));
+  if (veto)
+    m_hooks->addAction(HookNames::AttachmentBeforeDelete,
+                       [](HookContext &p_context, const QVariantMap &) { p_context.cancel(); });
+  DialogAnswers noPrompt({});
+  QVERIFY(m_area->getController()->closeViewWindow(window->getViewWindowId(), false));
+  QVERIFY(noPrompt.accepted());
+  QVERIFY(QFileInfo::exists(src.filePath(shared)));
+  QVERIFY(QFileInfo::exists(src.filePath(spare)));
+  QCOMPARE(QFileInfo::exists(src.filePath(doc)), undo || legacy || deleted || edited || veto);
+  QCOMPARE(QFileInfo::exists(src.filePath(image)), undo || legacy || deleted || damaged);
+  if (indexed) {
+    const auto remaining = m_notebooks->listAttachments(m_notebook, name);
+    QVERIFY(remaining.contains(spare));
+    QCOMPARE(remaining.contains(doc), undo || legacy || deleted || edited || veto);
+  }
+}
+
 void TestTodoViewWindow::archiveCancellationAndStaleConfirmation_data() {
   QTest::addColumn<bool>("stale");
   QTest::newRow("no-keeps-tasks") << false;
@@ -10128,7 +10288,14 @@ void TestTodoViewWindow::noteImagesSharedAcrossSplits() {
   done.m_note = note->toPlainText();
   QVERIFY(controller->updateTask(QStringLiteral("id:done"), done));
   QVERIFY(writeBytes(absolute(QStringLiteral("shared-images.archived.todo")), c_source));
+  QSignalSpy archiveResult(controller, &TodoViewWindowController::tasksArchived);
   QVERIFY(controller->archiveCompletedTasks());
+  QCOMPARE(archiveResult.count(), 1);
+  const auto archiveFile = archiveResult.first().first().toString();
+  const auto movedImage = QDir(m_notebooks->getAttachmentsFolder(m_notebook, archiveFile))
+                              .filePath(QFileInfo(archived).fileName());
+  QVERIFY(QFileInfo::exists(movedImage));
+  QCOMPARE(readBytes(movedImage), readBytes(base.filePath(archived)));
   QVERIFY(controller->removeTask(QStringLiteral("id:alpha")));
   auto *timer = m_buffers->asQObject()->findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
   QVERIFY(timer && QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection));
@@ -10140,7 +10307,8 @@ void TestTodoViewWindow::noteImagesSharedAcrossSplits() {
   QVERIFY(views->closeViewWindow(first->getViewWindowId(), false));
   QVERIFY(!QFileInfo::exists(base.filePath(removed)));
   QVERIFY(QFileInfo::exists(base.filePath(shared)));
-  QVERIFY(QFileInfo::exists(base.filePath(archived)));
+  QVERIFY(!QFileInfo::exists(base.filePath(archived)));
+  QVERIFY(QFileInfo::exists(movedImage));
 }
 
 void TestTodoViewWindow::noteImageCleanupSkipsPendingSave() {

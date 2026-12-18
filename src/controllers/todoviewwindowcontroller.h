@@ -7,6 +7,7 @@
 #include <functional>
 
 #include <core/services/buffer2.h>
+#include <core/services/notearchiveassets.h>
 #include <core/tododocument.h>
 #include <models/todomodels.h>
 
@@ -99,6 +100,7 @@ signals:
   void selectionChanged();
   void operationRejected(const QString &p_message);
   void archiveStateChanged();
+  void archiveAssetsCommitted(const QVector<ArchivedAsset> &p_assets);
   void tasksArchived(const QString &p_path);
 
 private:

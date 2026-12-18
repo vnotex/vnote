@@ -2496,7 +2496,10 @@ void TodoEditor::archiveCompletedTasks() {
       this, tr("Archive Completed Tasks"),
       tr("Archive all completed tasks in this file?\n\n"
          "They will be moved, with their group and list hierarchy, to a new .archived.todo "
-         "file in the same folder. All groups and lists will remain in this file, even if empty."),
+         "file in the same folder. All groups and lists will remain in this file, even if "
+         "empty.\n\n"
+         "Referenced attachments and images will move with the tasks. Shared files stay here too. "
+         "Originals are kept for Undo until you close the last view."),
       QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
   if (self && answer == QMessageBox::Yes && accepts(token)) {
     const QPointer<TodoViewWindowController> controller(m_controller);

@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMessageBox>
+#include <QScopeGuard>
 #include <QSet>
 #include <QUrl>
 
@@ -17,7 +18,9 @@
 #include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
+#include <core/services/notearchiveassets.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notelinkservice.h>
 #include <core/services/workspacecoreservice.h>
 #include <imagehost/imagehostpath.h>
 #include <utils/pathutils.h>
@@ -36,12 +39,33 @@ struct References {
   QStringList sources;
   bool ambiguous = false;
 
-  void add(const QString &p_source, const QString &p_base) {
+  void add(const QString &p_source, const QString &p_base, NoteLinkService *p_links = nullptr,
+           bool p_sibling = false) {
     if (p_source.contains(QChar::Null) || p_source.contains(QChar::ReplacementCharacter)) {
       ambiguous = true;
       return;
     }
-    sources.append(p_source);
+    // New archives have same-named copies in their own folder; only a link back to the
+    // original path in a legacy archive protects that original.
+    if (!p_sibling)
+      sources.append(p_source);
+    if (p_links) {
+      QString error;
+      const auto links = p_links->parseLinks(p_source, &error);
+      if (!error.isEmpty()) {
+        ambiguous = true;
+        return;
+      }
+      for (const auto &link : links) {
+        const QUrl url(link.url);
+        if (!url.isLocalFile() && (!url.isRelative() || !url.authority().isEmpty()))
+          continue;
+        const auto path = url.isLocalFile() ? url.toLocalFile() : url.path(QUrl::FullyDecoded);
+        const auto canonical = QFileInfo(QDir(p_base), path).canonicalFilePath();
+        if (!canonical.isEmpty())
+          paths.insert(PathUtils::normalizePath(canonical));
+      }
+    }
     const auto images = vte::MarkdownUtils::fetchImageLinks(p_source, p_base,
                                                             Link::LocalRelativeInternal |
                                                                 Link::LocalRelativeExternal |
@@ -88,35 +112,6 @@ bool readSource(const Buffer2 &p_buffer, const QString &p_path, QString &p_sourc
   return bytes.isEmpty() || !p_source.isEmpty();
 }
 
-// Never use Buffer2::getAssetsFolder() for a scan: it creates missing directories.
-QString assetFolder(ServiceLocator &p_services, const Buffer2 &p_buffer, const QFileInfo &p_file) {
-  const auto &node = p_buffer.nodeId();
-  QString folder;
-  if (node.notebookId.isEmpty()) {
-    auto stem = p_file.completeBaseName();
-    if (stem.isEmpty()) {
-      stem = p_file.fileName();
-    }
-    folder = p_file.dir().filePath(stem + QStringLiteral("_assets"));
-  } else if (auto *notebooks = p_services.get<NotebookCoreService>()) {
-    folder = notebooks->getAttachmentsFolder(node.notebookId, node.relativePath);
-  }
-  const auto base = p_file.absolutePath();
-  if (!QDir::isAbsolutePath(folder) || !PathUtils::pathContains(base, folder)) {
-    return {};
-  }
-  // No redirected component, including an intermediate Windows junction.
-  auto current = base;
-  for (const auto &part : p_file.dir().relativeFilePath(folder).split(QLatin1Char('/'))) {
-    const QFileInfo child(QDir(current), part);
-    if (part == QLatin1String(".") || !child.isDir() || child.isSymLink() || child.isJunction()) {
-      return {};
-    }
-    current = child.absoluteFilePath();
-  }
-  return current;
-}
-
 } // namespace
 
 bool MarkdownImageTracker::isLastWindow(ServiceLocator &p_services, const QString &p_id) {
@@ -139,6 +134,7 @@ bool MarkdownImageTracker::isLastWindow(ServiceLocator &p_services, const QStrin
 namespace {
 struct Cleanup {
   QSet<QString> local;
+  QHash<QString, ArchivedAsset> transfers;
   QStringList remote;
 };
 } // namespace
@@ -151,13 +147,14 @@ public:
   int views = 0;
   QString path;
   QSet<QString> tracked;
+  QHash<QString, ArchivedAsset> archived;
 
   Cleanup collect(ServiceLocator &p_services, const Buffer2 &p_buffer, bool p_discard,
                   bool p_remote) const {
     auto *buffers = p_services.get<BufferService>();
     const auto id = p_buffer.id();
-    if (views != 1 || tracked.isEmpty() || path.isEmpty() || id != objectName() ||
-        p_buffer.isReadOnly() || buffers->isSaveQueueBusy(id) ||
+    if (views != 1 || (tracked.isEmpty() && archived.isEmpty()) || path.isEmpty() ||
+        id != objectName() || p_buffer.isReadOnly() || buffers->isSaveQueueBusy(id) ||
         buffers->isContentReplacementActive(id) ||
         !MarkdownImageTracker::isLastWindow(p_services, id)) {
       return {};
@@ -174,7 +171,10 @@ public:
       return {};
     }
     References refs;
-    refs.add(saved, base);
+    auto *links = p_services.get<NoteLinkService>();
+    if (!archived.isEmpty() && !links)
+      return {};
+    refs.add(saved, base, archived.isEmpty() ? nullptr : links);
     // Discard leaves draft bytes in core. Only the on-disk version survives that decision.
     if (!p_discard) {
       VxCoreError error = VXCORE_OK;
@@ -184,15 +184,15 @@ public:
       }
       const auto current = live.decode(raw);
       if (current != saved) {
-        refs.add(current, base);
+        refs.add(current, base, archived.isEmpty() ? nullptr : links);
       }
     }
     auto obsolete = tracked;
     obsolete.subtract(refs.urls);
-    if (obsolete.isEmpty() || refs.ambiguous) {
+    if ((obsolete.isEmpty() && archived.isEmpty()) || refs.ambiguous) {
       return {};
     }
-    // Archive Completed Tasks moves Markdown into sibling files without copying the images.
+    // Legacy archives may still depend on the original folder.
     if (file.suffix().compare(QLatin1String("todo"), Qt::CaseInsensitive) == 0) {
       const auto prefix = file.completeBaseName() + QStringLiteral(".archived");
       const auto siblings =
@@ -205,7 +205,7 @@ public:
         if (sibling.isSymLink() || !readSource(live, sibling.absoluteFilePath(), archive)) {
           return {};
         }
-        refs.add(archive, base);
+        refs.add(archive, base, links, links != nullptr);
         if (refs.ambiguous) {
           return {};
         }
@@ -216,8 +216,10 @@ public:
       result.remote = ImageHostPath::remoteUrlsToDelete(true, obsolete, refs.urls,
                                                         refs.sources.join(QLatin1Char('\n')));
     }
-    const auto folder = assetFolder(p_services, live, file);
-    if (folder.isEmpty()) {
+    auto *notebooks = p_services.get<NotebookCoreService>();
+    const auto folder =
+        notebooks ? NoteArchiveAssets::folder(*notebooks, live.nodeId()) : QString();
+    if (!NoteArchiveAssets::safeFolder(base, folder)) {
       return result;
     }
     const bool indexed = live.isAttachmentSupported();
@@ -226,6 +228,12 @@ public:
       // An unavailable inventory also returns empty. Never treat that as permission to delete.
       for (const auto &entry : live.listUnindexedAttachments()) {
         unindexed.insert(entry.toString());
+      }
+    }
+    for (const auto &copy : archived) {
+      const QFileInfo asset(copy.sourcePath);
+      if (PathUtils::areSamePaths(folder, asset.absolutePath()) && !refs.mentions(asset)) {
+        result.transfers.insert(asset.fileName(), copy);
       }
     }
     for (const auto &destination : std::as_const(obsolete)) {
@@ -239,6 +247,7 @@ public:
       }
       const QFileInfo asset(QDir(base), QDir::cleanPath(relative));
       if (!PathUtils::areSamePaths(folder, asset.absolutePath()) ||
+          archived.contains(PathUtils::normalizePath(asset.absoluteFilePath())) ||
           (indexed && !unindexed.contains(asset.fileName())) || !asset.isFile() ||
           asset.isSymLink() || !PathUtils::isImageUrl(asset.fileName()) || refs.mentions(asset)) {
         continue;
@@ -307,6 +316,14 @@ void MarkdownImageTracker::migrate(const QString &p_oldUrl, const QString &p_new
   }
 }
 
+void MarkdownImageTracker::trackArchive(const QVector<ArchivedAsset> &p_assets) {
+  if (m_session) {
+    for (const auto &asset : p_assets) {
+      m_session->archived.insert(PathUtils::normalizePath(asset.sourcePath), asset);
+    }
+  }
+}
+
 QStringList MarkdownImageTracker::excludedPaths(const QString &p_source) const {
   if (!m_session || m_session->path.isEmpty()) {
     return {};
@@ -326,6 +343,8 @@ QStringList MarkdownImageTracker::excludedPaths(const QString &p_source) const {
       paths.append(path);
     }
   }
+  for (const auto &copy : std::as_const(m_session->archived))
+    paths.append(copy.sourcePath);
   return paths;
 }
 
@@ -340,10 +359,10 @@ std::function<void()> MarkdownImageTracker::prepareCleanup(ViewWindow2 &p_view, 
   const auto &config = m_services.get<ConfigMgr2>()->getEditorConfig();
   const bool confirm = config.getMarkdownEditorConfig().getConfirmBeforeClearObsoleteImages();
   QSet<QString> approved;
+  const QPointer<ViewWindow2> view(&p_view);
   if (confirm && !p_force) {
     approved = session->collect(m_services, buffer, p_discard, false).local;
     if (!approved.isEmpty()) {
-      const auto view = QPointer<ViewWindow2>(&p_view);
       QPointer<QMessageBox> prompt =
           new QMessageBox(QMessageBox::Warning, QObject::tr("Unused Images"),
                           QObject::tr("Delete unused images from %1's assets folder?")
@@ -364,9 +383,9 @@ std::function<void()> MarkdownImageTracker::prepareCleanup(ViewWindow2 &p_view, 
     }
   }
   // No permission is retained by the session. A vetoed replacement drops this callback.
-  return [this, session, buffer, p_discard, confirm, approved = std::move(approved),
+  return [this, view, session, buffer, p_discard, confirm, approved = std::move(approved),
           host = QPointer<ImageHostController>(p_host)]() mutable {
-    if (!session || session != m_session) {
+    if (!view || !session || session != m_session) {
       return;
     }
     const auto &settings = m_services.get<ConfigMgr2>()->getEditorConfig();
@@ -374,14 +393,22 @@ std::function<void()> MarkdownImageTracker::prepareCleanup(ViewWindow2 &p_view, 
     const bool permissionRequired =
         confirm || settings.getMarkdownEditorConfig().getConfirmBeforeClearObsoleteImages();
     Cleanup cleanup;
-    if (remote || !permissionRequired || !approved.isEmpty()) {
+    if (remote || !permissionRequired || !approved.isEmpty() || !session->archived.isEmpty()) {
       cleanup = session->collect(m_services, buffer, p_discard, remote);
       if (permissionRequired) {
         cleanup.local.intersect(approved);
       }
     }
+    // The archive confirmation authorized moving these files. Do not ask to delete them
+    // as unused images, and never fall back to that path if a receipt becomes stale.
+    auto *buffers = m_services.get<BufferService>();
+    const auto store = QPointer<QObject>(buffers->asQObject());
+    auto *services = &m_services;
     // Closing views are deleted later; another split can close before the next event loop turn.
-    unbind();
+    const auto detach = qScopeGuard([this, view, session]() {
+      if (view && session && session == m_session)
+        unbind();
+    });
     for (const auto &id : std::as_const(cleanup.local)) {
       if (!buffer.deleteAsset(id)) {
         qWarning() << "Failed to delete obsolete image" << id;
@@ -389,6 +416,31 @@ std::function<void()> MarkdownImageTracker::prepareCleanup(ViewWindow2 &p_view, 
     }
     for (const auto &url : std::as_const(cleanup.remote)) {
       host->removeAsync(url);
+    }
+    for (auto it = cleanup.transfers.cbegin(); it != cleanup.transfers.cend(); ++it) {
+      if (!view || !store || !session)
+        break;
+      const auto &copy = it.value();
+      const auto name = it.key();
+      const auto validate = [&]() {
+        if (!view || !session || !copy.unchanged() ||
+            !session->collect(*services, buffer, p_discard, false).transfers.contains(name))
+          return false;
+        if (!buffer.isAttachmentSupported())
+          return !copy.indexed;
+        return copy.indexed ? buffer.listAttachments().contains(name)
+                            : buffer.listUnindexedAttachments().contains(name);
+      };
+      if (copy.indexed) {
+        buffers->deleteAttachment(buffer, name, validate);
+      } else {
+        const auto local = QDir(buffer.getResourceBasePath()).relativeFilePath(copy.sourcePath);
+        const auto &node = buffer.nodeId();
+        const auto asset = node.notebookId.isEmpty() || node.parentPath().isEmpty()
+                               ? local
+                               : QDir(node.parentPath()).filePath(local);
+        buffers->deleteAsset(buffer, asset, validate);
+      }
     }
   };
 }

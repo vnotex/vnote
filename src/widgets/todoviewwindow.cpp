@@ -115,6 +115,8 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
           [this]() { m_pendingTaskScroll = {}; });
   connect(m_controller, &TodoViewWindowController::operationRejected, this,
           [this](const QString &p_message) { showMessage(p_message); });
+  connect(m_controller, &TodoViewWindowController::archiveAssetsCommitted, this,
+          [this](const QVector<ArchivedAsset> &p_assets) { m_images.trackArchive(p_assets); });
   connect(m_controller, &TodoViewWindowController::tasksArchived, this,
           [this](const QString &p_path) {
             // The controller reports success only after this writer's durable source save.
