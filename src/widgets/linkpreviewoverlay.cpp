@@ -17,6 +17,7 @@
 #include "propertydefs.h"
 #include "viewsplit2.h"
 #include "viewwindow2.h"
+#include "viewwindowtoolbarhelper2.h"
 #include <core/servicelocator.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/iconutils.h>
@@ -158,25 +159,20 @@ LinkPreviewOverlay::LinkPreviewOverlay(ServiceLocator &p_services, ViewWindow2 *
   closeButton->setDefaultAction(closeAction);
   connect(closeAction, &QAction::triggered, this, &LinkPreviewOverlay::closeRequested);
 
-  auto *themeService = p_services.get<ThemeService>();
-  const auto refreshIcons = [openAction, closeAction, themeService] {
-    if (themeService) {
-      const auto fg =
-          themeService->paletteColor(QStringLiteral("widgets#viewsplit#action_button#fg"));
-      openAction->setIcon(IconUtils::fetchIcon(
-          themeService->getIconFile(QStringLiteral("open_in_new_tab.svg")), fg));
+  if (auto *themeService = p_services.get<ThemeService>()) {
+    const auto refreshIcons = [openAction, closeAction, &p_services] {
+      openAction->setIcon(ViewWindowToolBarHelper2::generateIcon(
+          p_services, QStringLiteral("open_in_new_tab.svg")));
       closeAction->setIcon(
-          IconUtils::fetchIcon(themeService->getIconFile(QStringLiteral("close.svg")), fg));
-    } else {
-      openAction->setIcon(
-          IconUtils::fetchIcon(QStringLiteral(":/vnotex/data/core/icons/open_in_new_tab.svg")));
-      closeAction->setIcon(
-          IconUtils::fetchIcon(QStringLiteral(":/vnotex/data/core/icons/close.svg")));
-    }
-  };
-  refreshIcons();
-  if (themeService) {
+          ViewWindowToolBarHelper2::generateIcon(p_services, QStringLiteral("close.svg")));
+    };
+    refreshIcons();
     connect(themeService, &ThemeService::themeChanged, this, refreshIcons);
+  } else {
+    openAction->setIcon(
+        IconUtils::fetchIcon(QStringLiteral(":/vnotex/data/core/icons/open_in_new_tab.svg")));
+    closeAction->setIcon(
+        IconUtils::fetchIcon(QStringLiteral(":/vnotex/data/core/icons/close.svg")));
   }
   headerLayout->addWidget(closeButton);
   layout->addWidget(header);
