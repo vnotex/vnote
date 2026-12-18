@@ -60,6 +60,8 @@ struct MarkdownWebGlobalOptions {
   // Whether remove the application's code-block toolbar.
   bool m_removeCodeToolBarEnabled = false;
 
+  static QString plantUmlService(const QString &p_override);
+
   QString toJavascriptObject() const;
 };
 

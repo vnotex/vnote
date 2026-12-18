@@ -898,7 +898,28 @@ class WaveDromRenderer extends GraphRenderer {
             return null;
         }
 
-        WaveDromRenderer.sanitizeRenderedSvg(graphDiv.firstElementChild);
+        const svg = graphDiv.firstElementChild;
+        WaveDromRenderer.sanitizeRenderedSvg(svg);
+        if (svg && (window.vxOptions.strictDocument || window.vxOptions.protectedView)) {
+            // WaveDrom skin IDs such as 000 and 0m1 are valid in Chromium, but
+            // native passive SVG requires fragment names to start with a letter or _.
+            const ids = new Map();
+            for (const node of svg.querySelectorAll('defs [id]')) {
+                if (/^\d/.test(node.id)) {
+                    const id = 'vx-wave-' + node.id;
+                    ids.set('#' + node.id, '#' + id);
+                    node.id = id;
+                }
+            }
+            // Change only references to renamed definitions, never paint colors like #000.
+            for (const use of svg.querySelectorAll('use')) {
+                for (const attr of use.attributes) {
+                    if (attr.localName === 'href' && ids.has(attr.value)) {
+                        attr.value = ids.get(attr.value);
+                    }
+                }
+            }
+        }
         return graphDiv;
     }
 }

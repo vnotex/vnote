@@ -19,12 +19,16 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QPdfDocument>
 #include <QPdfSelection>
 #include <QPointer>
 #include <QPrinter>
 #include <QScopeGuard>
 #include <QSemaphore>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -69,6 +73,7 @@
 #include <widgets/asciidocviewwindow.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/selectdialog.h>
+#include <widgets/editors/asciidocpreviewhelper.h>
 #include <widgets/editors/markdownviewer.h>
 #include <widgets/editors/markdownwebjobhost.h>
 #include <widgets/editors/rendereddocumentadapter.h>
@@ -256,6 +261,8 @@ private slots:
   void writerHandoff();
   void rejectedTableEdit();
   void nativeFoldingAndPreviewIdentity();
+  void waveDromInPlace();
+  void plantUmlWebService();
   void unsupportedTable();
   void insertImages_data();
   void insertImages();
@@ -337,6 +344,8 @@ void TestAsciiDocViewWindow::init() {
   config.setAsciiDocLivePreviewEnabled(false);
   config.setAsciiDocInplacePreviewEnabled(true);
   config.setAsciiDocConcealMarkup(false);
+  // Fixtures must never submit diagrams to the public service.
+  config.getMarkdownEditorConfig().setWebPlantUml(false);
   config.getMarkdownEditorConfig().setMathRenderer(QStringLiteral("katex"));
   config.getMarkdownEditorConfig().setWebGraphviz(true);
   config.getMarkdownEditorConfig().setProtectFromXss(false);
@@ -1041,6 +1050,98 @@ void TestAsciiDocViewWindow::nativeFoldingAndPreviewIdentity() {
   window.setInplacePreviewEnabled(false);
   QTRY_VERIFY(block(QStringLiteral("graph LR")).isVisible());
   QCOMPARE(editor->getText().toUtf8(), source + "\nUnrelated paragraph.\n");
+}
+
+void TestAsciiDocViewWindow::waveDromInPlace() {
+  const QByteArray source(
+      "=== WaveDrom\n\n[source,wavedrom]\n----\n"
+      R"({"signal":[{"name":"clock","wave":"p......."},)"
+      R"({"name":"sample","wave":"01..0.1."},{"name":"ready","wave":"0..10..1"}]})"
+      "\n----\n");
+  const auto buffer = openNote(source);
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  expose(window);
+  auto *editor = window.editor();
+  QVERIFY(editor);
+  const auto diagram = [editor] {
+    return editor->findChild<QLabel *>(QStringLiteral("asciidocDiagramPreview"));
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(diagram() && diagram()->isVisible(), 30000);
+  const auto image = diagram()->pixmap().toImage();
+  QVERIFY(!image.isNull());
+  // Labels and grid lines alone do not prove that the referenced transition paths painted.
+  for (int lane = 0; lane < 3; ++lane) {
+    int columns = 0;
+    for (int x = image.width() / 2; x < image.width(); ++x) {
+      for (int y = lane * image.height() / 3; y < (lane + 1) * image.height() / 3; ++y) {
+        const auto pixel = image.pixelColor(x, y);
+        if (pixel.alpha() > 64 && pixel.lightness() < 128) {
+          ++columns;
+          break;
+        }
+      }
+    }
+    QVERIFY2(columns > image.width() / 3, qPrintable(QStringLiteral("lane %1").arg(lane)));
+  }
+  QCOMPARE(editor->getText().toUtf8(), source);
+  QVERIFY(!window.isModified());
+}
+
+void TestAsciiDocViewWindow::plantUmlWebService() {
+  auto &settings = m_config->getEditorConfig().getMarkdownEditorConfig();
+  const auto endpoint = [this] { return AsciiDocPreviewHelper::plantUmlEndpoint(m_services); };
+  QVERIFY(endpoint().isEmpty());
+  settings.setWebPlantUml(true);
+  settings.setPlantUmlWebService(QString());
+  QCOMPARE(endpoint(), QUrl(QStringLiteral("https://www.plantuml.com/plantuml/png")));
+  settings.setPlantUmlWebService(QStringLiteral("http://example.invalid/uml"));
+  QVERIFY(endpoint().isEmpty());
+
+  // Observe a real TLS connection attempt without trusting a test CA or sending note data.
+  QTcpServer server;
+  QVERIFY(server.listen(QHostAddress::LocalHost));
+  QSignalSpy connections(&server, &QTcpServer::newConnection);
+  connect(&server, &QTcpServer::newConnection, &server, [&server] {
+    while (auto *socket = server.nextPendingConnection()) {
+      socket->abort();
+      socket->deleteLater();
+    }
+  });
+  const auto url = QStringLiteral("https://127.0.0.1:%1/uml").arg(server.serverPort());
+  settings.setPlantUmlWebService(url + QStringLiteral("/"));
+
+  // A short literal-only DEFLATE vector checks the server alphabet and final zero padding.
+  QNetworkAccessManager manager;
+  QUrl requested;
+  connect(&manager, &QNetworkAccessManager::finished, &manager, [&](QNetworkReply *reply) {
+    if (reply->operation() == QNetworkAccessManager::GetOperation)
+      requested = reply->url();
+  });
+  bool failed = false;
+  AsciiDocPreviewHelper::requestPlantUml(endpoint(), QStringLiteral("A -> B: caf\u00e9"), &manager,
+                                         [&](const QByteArray &png) { failed = png.isEmpty(); });
+  QTRY_COMPARE(requested, QUrl(url + QStringLiteral("/png/SrJGjLDmib98Jamxl180")));
+  QTRY_VERIFY(failed);
+  connections.clear();
+
+  QCOMPARE(endpoint(), QUrl(url + QStringLiteral("/png")));
+  settings.setWebPlantUml(false);
+  const auto buffer = openNote("= UML\n\n[source,puml]\n----\n@startuml\nA -> B\n@enduml\n----\n");
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  expose(window);
+  QVERIFY(window.editor());
+  QTRY_VERIFY(window.editor()->currentDocument());
+  QVERIFY(connections.isEmpty());
+  settings.setWebPlantUml(true);
+  window.handleEditorConfigChange();
+  QTRY_VERIFY(!connections.isEmpty());
+  connections.clear();
+  window.setMode(ViewWindowMode::Read);
+  QVERIFY(window.ready());
+  QVERIFY(!connections.isEmpty());
+  QVERIFY(window.evaluate(QStringLiteral("document.body.innerText.includes('A -> B')")).toBool());
 }
 
 void TestAsciiDocViewWindow::unsupportedTable() {

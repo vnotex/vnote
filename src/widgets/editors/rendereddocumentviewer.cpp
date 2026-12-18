@@ -139,6 +139,7 @@ RenderedDocumentViewer *RenderedDocumentViewer::createAsciiDoc(
   auto *session = viewer->jobSession();
   session->setProperty("asciiDocResources", QVariant::fromValue<QObject *>(p_resources));
   viewer->bindPreviewSession();
+  viewer->bindPlantUml();
   connect(p_resources, &QObject::destroyed, viewer, [viewer]() {
     viewer->jobSession()->setProperty("asciiDocResources", {});
     if (viewer->m_profiles)
@@ -205,15 +206,8 @@ void RenderedDocumentViewer::cancelPlantUml() {
   delete std::exchange(m_plantUmlManager, nullptr);
 }
 
-void RenderedDocumentViewer::setPlantUmlEnabled(bool p_enabled) {
-  if (m_policy != Policy::StrictDocument)
-    return;
-  const auto endpoint = p_enabled ? AsciiDocPreviewHelper::plantUmlEndpoint(m_services) : QUrl();
-  if (m_plantUmlEndpoint == endpoint)
-    return;
-  cancelPlantUml();
-  m_plantUmlEndpoint = endpoint;
-  m_adapter->m_requestPlantUml = {};
+void RenderedDocumentViewer::bindPlantUml() {
+  const auto endpoint = AsciiDocPreviewHelper::plantUmlEndpoint(m_services);
   if (endpoint.isEmpty())
     return;
   m_adapter->m_requestPlantUml = [this, endpoint](const QString &p_body,
@@ -227,8 +221,7 @@ void RenderedDocumentViewer::setPlantUmlEnabled(bool p_enabled) {
     AsciiDocPreviewHelper::requestPlantUml(
         endpoint, p_body, m_plantUmlManager,
         [this, endpoint, done = std::move(p_done)](const QByteArray &p_png) {
-          if (m_plantUmlEndpoint == endpoint &&
-              AsciiDocPreviewHelper::plantUmlEndpoint(m_services) == endpoint)
+          if (AsciiDocPreviewHelper::plantUmlEndpoint(m_services) == endpoint)
             done(p_png, QStringLiteral("image/png"));
           else
             done({}, {});

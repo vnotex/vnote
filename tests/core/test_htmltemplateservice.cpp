@@ -40,6 +40,7 @@ private slots:
 
 #ifdef VNOTE_TEST_WEB_TRANSLATIONS
   void testMarkdownWebGlobalOptions_headingFoldingBoolean();
+  void testPlantUmlService();
   void testWebTranslationsFollowUiLanguage_data();
   void testWebTranslationsFollowUiLanguage();
   void testWebTranslationsAreInlineScriptSafe();
@@ -460,6 +461,21 @@ void TestHtmlTemplateService::testMarkdownWebGlobalOptions_headingFoldingBoolean
     QCOMPARE(engine.evaluate("window.vxI18n.tr('code.collapse')").toString(),
              QStringLiteral("Collapse"));
   }
+}
+
+void TestHtmlTemplateService::testPlantUmlService() {
+  QJSEngine engine;
+  engine.globalObject().setProperty("window", engine.newObject());
+  vnotex::MarkdownWebGlobalOptions options;
+  const auto service = [&] {
+    return engine.evaluate(options.toJavascriptObject() + "\nwindow.vxOptions.plantUmlWebService")
+        .toString();
+  };
+  QCOMPARE(service(), QStringLiteral("https://www.plantuml.com/plantuml"));
+  options.m_plantUmlWebService = QStringLiteral("  https://example.org/team's/uml  ");
+  QCOMPARE(service(), options.m_plantUmlWebService.trimmed());
+  options.m_webPlantUml = false;
+  QCOMPARE(service(), QString());
 }
 
 void TestHtmlTemplateService::testWebTranslationsFollowUiLanguage_data() {

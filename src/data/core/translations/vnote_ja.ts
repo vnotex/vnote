@@ -17787,14 +17787,6 @@ Continue?</source>
         <translation>リモート画像を許可</translation>
     </message>
     <message>
-        <source>Allow PlantUML Rendering</source>
-        <translation>PlantUML の描画を許可</translation>
-    </message>
-    <message>
-        <source>Send PlantUML blocks in this note to %1 for rendering?</source>
-        <translation>このノートの PlantUML ブロックを描画のため %1 に送信しますか？</translation>
-    </message>
-    <message>
         <source>Save As…</source>
         <translation>名前を付けて保存…</translation>
     </message>

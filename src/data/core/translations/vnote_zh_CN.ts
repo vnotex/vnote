@@ -17787,14 +17787,6 @@ Continue?</source>
         <translation>允许远程图片</translation>
     </message>
     <message>
-        <source>Allow PlantUML Rendering</source>
-        <translation>允许 PlantUML 渲染</translation>
-    </message>
-    <message>
-        <source>Send PlantUML blocks in this note to %1 for rendering?</source>
-        <translation>将此笔记中的 PlantUML 代码块发送到 %1 进行渲染吗？</translation>
-    </message>
-    <message>
         <source>Save As…</source>
         <translation>另存为…</translation>
     </message>

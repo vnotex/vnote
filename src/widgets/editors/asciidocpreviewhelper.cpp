@@ -23,6 +23,7 @@
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
 #include <core/markdowneditorconfig.h>
+#include <core/markdownwebglobaloptions.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <gui/services/webviewjobs.h>
@@ -42,6 +43,30 @@ bool validServer(const QUrl &p_url) {
   return p_url.isValid() && p_url.scheme() == QStringLiteral("https") && !p_url.host().isEmpty() &&
          !p_url.authority().contains(QLatin1Char('@')) && !p_url.hasQuery() &&
          !p_url.hasFragment() && !p_url.toEncoded().contains("%00");
+}
+
+// Match plantuml/synchro2.js: raw DEFLATE, PlantUML's alphabet and zero-padded triples.
+QString encodePlantUml(const QString &p_body) {
+  const auto compressed = qCompress(p_body.toUtf8());
+  // qCompress prefixes a four-byte size and wraps DEFLATE in a two-byte zlib
+  // header and four-byte Adler-32 trailer.
+  if (compressed.size() <= 10)
+    return {};
+  const auto raw = QByteArrayView(compressed).sliced(6, compressed.size() - 10);
+  static constexpr char alphabet[] =
+      "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+  QString encoded;
+  encoded.reserve((raw.size() + 2) / 3 * 4);
+  for (qsizetype i = 0; i < raw.size(); i += 3) {
+    const unsigned a = uchar(raw[i]);
+    const unsigned b = i + 1 < raw.size() ? uchar(raw[i + 1]) : 0;
+    const unsigned c = i + 2 < raw.size() ? uchar(raw[i + 2]) : 0;
+    encoded += QLatin1Char(alphabet[a >> 2]);
+    encoded += QLatin1Char(alphabet[((a & 3) << 4) | (b >> 4)]);
+    encoded += QLatin1Char(alphabet[((b & 15) << 2) | (c >> 6)]);
+    encoded += QLatin1Char(alphabet[c & 63]);
+  }
+  return encoded;
 }
 
 // Only immutable data reaches the global pool. Closing the owner disconnects delivery without
@@ -112,7 +137,7 @@ AsciiDocPreviewHelper::AsciiDocPreviewHelper(ServiceLocator &p_services, const B
       m_bufferEpoch(m_buffers && !m_bufferId.isEmpty()
                         ? m_buffers->snapshotPublication(m_bufferId).bufferEpoch
                         : 0),
-      m_resources(p_resources) {
+      m_resources(p_resources), m_plantUmlEndpoint(plantUmlEndpoint(p_services)) {
   m_refresh.setSingleShot(true);
   m_refresh.setInterval(50);
   connect(&m_refresh, &QTimer::timeout, this, &AsciiDocPreviewHelper::refresh);
@@ -414,7 +439,8 @@ QUrl AsciiDocPreviewHelper::plantUmlEndpoint(ServiceLocator &p_services) {
   const auto &settings = config->getEditorConfig().getMarkdownEditorConfig();
   if (!settings.getWebPlantUml())
     return {};
-  QUrl endpoint(settings.getPlantUmlWebService().trimmed(), QUrl::StrictMode);
+  QUrl endpoint(MarkdownWebGlobalOptions::plantUmlService(settings.getPlantUmlWebService()),
+                QUrl::StrictMode);
   if (!validServer(endpoint))
     return {};
   auto path = endpoint.path(QUrl::FullyEncoded);
@@ -426,13 +452,13 @@ QUrl AsciiDocPreviewHelper::plantUmlEndpoint(ServiceLocator &p_services) {
   return endpoint;
 }
 
-void AsciiDocPreviewHelper::setPlantUmlEnabled(bool p_enabled) {
-  const auto endpoint = p_enabled ? plantUmlEndpoint(m_services) : QUrl();
+bool AsciiDocPreviewHelper::updatePlantUmlEndpoint() {
+  const auto endpoint = plantUmlEndpoint(m_services);
   if (m_plantUmlEndpoint == endpoint)
-    return;
+    return false;
   m_plantUmlEndpoint = endpoint;
   invalidate();
-  scheduleRefresh();
+  return true;
 }
 
 void AsciiDocPreviewHelper::requestPlantUml(const QUrl &p_endpoint, const QString &p_body,
@@ -444,8 +470,16 @@ void AsciiDocPreviewHelper::requestPlantUml(const QUrl &p_endpoint, const QStrin
     p_callback({});
     return;
   }
-  // Never put source in a URL, forward a redirect, share credentials or issue a browser fetch.
-  QNetworkRequest request(p_endpoint);
+  const auto encoded = encodePlantUml(p_body);
+  if (encoded.isEmpty()) {
+    p_callback({});
+    return;
+  }
+  // The public service redirects POST to its HTML viewer. Request the image
+  // directly as Markdown does; the reversible URL must not be logged or cached.
+  auto url = p_endpoint;
+  url.setPath(url.path(QUrl::FullyEncoded) + QLatin1Char('/') + encoded, QUrl::StrictMode);
+  QNetworkRequest request(url);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::ManualRedirectPolicy);
   request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
@@ -455,9 +489,8 @@ void AsciiDocPreviewHelper::requestPlantUml(const QUrl &p_endpoint, const QStrin
   request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
   request.setRawHeader("Accept", "image/png");
   request.setRawHeader("Accept-Encoding", "identity");
-  request.setRawHeader("Content-Type", "text/plain; charset=utf-8");
   request.setTransferTimeout(c_plantUmlTimeoutMs);
-  auto *reply = p_manager->post(request, p_body.toUtf8());
+  auto *reply = p_manager->get(request);
   reply->setReadBufferSize(c_imageByteLimit + 1);
   connect(reply, &QNetworkReply::readyRead, reply, [reply] {
     if (reply->bytesAvailable() > c_imageByteLimit ||

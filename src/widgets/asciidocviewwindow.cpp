@@ -9,7 +9,6 @@
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMimeData>
 #include <QPrinter>
 #include <QScopedValueRollback>
@@ -182,7 +181,6 @@ void AsciiDocViewWindow::clearBufferResources() {
   m_pendingAnchor.clear();
   m_pendingFind = {};
   m_remoteImages->setChecked(false);
-  m_plantUml->setChecked(false);
   m_pendingPrinter.clear();
   m_resources->invalidate();
   m_preview->invalidate();
@@ -220,7 +218,6 @@ void AsciiDocViewWindow::handleNodeRetargeted(const NodeIdentifier &) {
   }
   ++m_sourceEpoch;
   m_remoteImages->setChecked(false);
-  m_plantUml->setChecked(false);
   m_resources->invalidate();
   m_preview->invalidate();
   retireViewer();
@@ -465,7 +462,6 @@ bool AsciiDocViewWindow::ensureViewer() {
     return false;
   }
   m_viewer->setObjectName(QStringLiteral("asciidocViewer"));
-  m_viewer->setPlantUmlEnabled(m_plantUml->isChecked());
   m_splitter->addWidget(m_viewer);
   m_viewer->setVisible(wantsReader());
   m_preview->setSession(m_viewer->jobSession());
@@ -754,13 +750,16 @@ void AsciiDocViewWindow::handleThemeChanged() {
 
 void AsciiDocViewWindow::handleEditorConfigChange() {
   ViewWindow2::handleEditorConfigChange();
-  if (m_controller && m_controller->checkAndUpdateConfigRevision()) {
+  if (!m_controller) {
+    return;
+  }
+  // Markdown settings have a separate revision from the text editor's settings.
+  const bool serviceChanged = m_preview->updatePlantUmlEndpoint();
+  if (m_controller->checkAndUpdateConfigRevision() || serviceChanged) {
     const auto &settings = getServices().get<ConfigMgr2>()->getEditorConfig();
     m_live->setChecked(settings.getAsciiDocLivePreviewEnabled());
     m_inplace->setChecked(settings.getAsciiDocInplacePreviewEnabled());
     m_conceal->setChecked(settings.getAsciiDocConcealMarkup());
-    m_plantUml->setChecked(false);
-    m_preview->setPlantUmlEnabled(false);
     refreshPresentation();
   }
 }
@@ -875,37 +874,6 @@ void AsciiDocViewWindow::addAdditionalMenuActions(QMenu *p_menu) {
       return;
     }
     m_resources->setRemoteImagesEnabled(p_enabled);
-    refreshPresentation();
-  });
-  m_plantUml = p_menu->addAction(tr("Allow PlantUML Rendering"));
-  m_plantUml->setCheckable(true);
-  connect(p_menu, &QMenu::aboutToShow, this, [this]() {
-    m_plantUml->setVisible(!AsciiDocPreviewHelper::plantUmlEndpoint(getServices()).isEmpty());
-  });
-  connect(m_plantUml, &QAction::triggered, this, [this](bool p_enabled) {
-    if (!settlePendingEdits()) {
-      m_plantUml->setChecked(!p_enabled);
-      return;
-    }
-    if (p_enabled) {
-      m_plantUml->setChecked(false);
-      const auto endpoint = AsciiDocPreviewHelper::plantUmlEndpoint(getServices());
-      const QPointer<AsciiDocViewWindow> guard(this);
-      const auto generation = getBufferGeneration();
-      const auto node = getNodeId();
-      if (endpoint.isEmpty() ||
-          QMessageBox::question(this, tr("Allow PlantUML Rendering"),
-                                tr("Send PlantUML blocks in this note to %1 for rendering?")
-                                    .arg(endpoint.toDisplayString().toHtmlEscaped()),
-                                QMessageBox::Yes | QMessageBox::No,
-                                QMessageBox::No) != QMessageBox::Yes ||
-          !guard || !m_controller || generation != getBufferGeneration() || getNodeId() != node ||
-          endpoint != AsciiDocPreviewHelper::plantUmlEndpoint(getServices())) {
-        return;
-      }
-      m_plantUml->setChecked(true);
-    }
-    m_preview->setPlantUmlEnabled(p_enabled);
     refreshPresentation();
   });
   p_menu->addAction(tr("Save As…"), this, [this]() {

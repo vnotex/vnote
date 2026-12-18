@@ -40,7 +40,7 @@ public:
   void setEditor(vte::VAsciiDocEditor *p_editor);
   void setSession(WebViewJobSession *p_session);
   void invalidate();
-  void setPlantUmlEnabled(bool p_enabled);
+  bool updatePlantUmlEndpoint();
 
   // Reader and editor share this transport. The caller supplies a dedicated manager scoped
   // to the authorized document, and retires it on revocation. Errors return empty bytes.

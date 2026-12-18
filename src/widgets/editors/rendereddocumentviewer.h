@@ -29,7 +29,6 @@ public:
   ~RenderedDocumentViewer() override;
   RenderedDocumentAdapter *adapter() const { return m_adapter; }
   WebViewJobSession *jobSession() const { return m_jobSession; }
-  void setPlantUmlEnabled(bool p_enabled);
 
   // A null string reports an unavailable or superseded DOM snapshot.
   void saveContent(const std::function<void(const QString &p_content)> &p_callback);
@@ -77,6 +76,7 @@ protected:
 
 private:
   bool navigationReady() const;
+  void bindPlantUml();
   void cancelPlantUml();
   void bindPreviewSession();
   void activateNavigationTarget(quint64 p_snapshot, int p_index);
@@ -94,7 +94,6 @@ private:
   QPointer<WebEngineProfileService> m_profiles;
   QPointer<QWebEngineProfile> m_documentProfile;
   QNetworkAccessManager *m_plantUmlManager = nullptr;
-  QUrl m_plantUmlEndpoint;
   bool m_copyImageUrlActionHooked = false;
   bool m_copyImageTriggered = false;
 };

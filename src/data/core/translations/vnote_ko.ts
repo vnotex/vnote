@@ -17787,14 +17787,6 @@ Continue?</source>
         <translation>원격 이미지 허용</translation>
     </message>
     <message>
-        <source>Allow PlantUML Rendering</source>
-        <translation>PlantUML 렌더링 허용</translation>
-    </message>
-    <message>
-        <source>Send PlantUML blocks in this note to %1 for rendering?</source>
-        <translation>렌더링을 위해 이 노트의 PlantUML 블록을 %1에 보내시겠습니까?</translation>
-    </message>
-    <message>
         <source>Save As…</source>
         <translation>다른 이름으로 저장…</translation>
     </message>

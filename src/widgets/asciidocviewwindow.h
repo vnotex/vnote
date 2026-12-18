@@ -138,7 +138,6 @@ private:
   QAction *m_inplace = nullptr;
   QAction *m_conceal = nullptr;
   QAction *m_remoteImages = nullptr;
-  QAction *m_plantUml = nullptr;
   QSharedPointer<OutlineProvider> m_outline;
   QVector<int> m_headingLines;
   QStringList m_headingIds;

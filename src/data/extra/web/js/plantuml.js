@@ -9,8 +9,6 @@ class PlantUml extends GraphRenderer {
         this.extraScripts = [this.scriptFolderPath + '/plantuml/synchro2.js',
                              this.scriptFolderPath + '/plantuml/zopfli.raw.min.js'];
 
-        this.serverUrl = 'http://www.plantuml.com/plantuml';
-
         this.format = 'svg';
 
         this.langs = ['plantuml', 'puml'];
@@ -50,19 +48,6 @@ class PlantUml extends GraphRenderer {
         this.concurrencyLimit = this.useWeb ? 32 : 0;
         console.log('plantuml registerInternal: vxOptions.webPlantUml=', window.vxOptions.webPlantUml,
                     'useWeb=', this.useWeb, 'workerId=', this.id);
-    }
-
-    initialize(p_callback, p_failureCallback = null) {
-        if (super.initialized) {
-            return true;
-        }
-
-        if (!!window.vxOptions.plantUmlWebService) {
-            this.serverUrl = window.vxOptions.plantUmlWebService;
-            console.log('override PlantUml Web service', this.serverUrl);
-        }
-
-        return super.initialize(p_callback, p_failureCallback);
     }
 
     initializeRenderer() {
@@ -180,7 +165,8 @@ class PlantUml extends GraphRenderer {
                 p_resolve({ data: p_data, success: p_success });
             };
             if (this.useWeb) {
-                this.renderOnline(this.serverUrl, p_pageFormat, p_text, callback, p_index);
+                this.renderOnline(window.vxOptions.plantUmlWebService, p_pageFormat, p_text,
+                                  callback, p_index);
             } else {
                 this.renderLocal(p_pageFormat, p_text, callback, p_index);
             }
@@ -342,6 +328,9 @@ class PlantUml extends GraphRenderer {
     }
 
     getPlantUMLOnlineUrl(p_serverUrl, p_format, p_text, p_imageIndex = 0) {
+        if (!p_serverUrl) {
+            throw new Error('PlantUML web service is unavailable');
+        }
         // Cache compression independently of the page index.
         const key = p_serverUrl.length + ':' + p_serverUrl + '|'
                     + p_format.length + ':' + p_format + '|' + p_text;
