@@ -71,6 +71,7 @@ private slots:
   void testToolBarOrderAndCheckedTaskList();
   void testToolBarFonts();
   void testToolBarColors();
+  void testToolBarClearFormatting();
   void testKeystrokesAndFormattingMarkWindowModified();
   void testRichTextConfigAppliesOnLoadRefreshAndThemeChange();
   void testOutlineSourceSnapshotEditAndPairedUndoRedo();
@@ -241,6 +242,7 @@ void TestRichTextViewWindow::testReadOnlyBufferRefusesEdits() {
     const auto icon = action->property("iconName").toString();
     if (icon == QStringLiteral("textbox_editor.svg") ||
         icon == QStringLiteral("text_color_editor.svg") ||
+        icon == QStringLiteral("type_clear_formatting_editor.svg") ||
         icon == QStringLiteral("fill_color_editor.svg")) {
       QVERIFY(!action->isEnabled());
     }
@@ -415,6 +417,77 @@ void TestRichTextViewWindow::testToolBarOrderAndCheckedTaskList() {
   QVERIFY(tableBtn != nullptr);
   QCOMPARE(tableBtn->popupMode(), QToolButton::InstantPopup);
   QVERIFY(tableBtn->property(PropertyDefs::c_toolButtonWithoutMenuIndicator).toBool());
+}
+
+void TestRichTextViewWindow::testToolBarClearFormatting() {
+  TestEnv env;
+  QVERIFY(env.init());
+  const QString path = QStringLiteral("clear.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.setContentRaw(QByteArray("<p><b>ab</b><img src='pic.png'><i>cd</i></p>")));
+  RichTextViewWindow win(env.services, buf);
+  win.resize(1200, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  auto *editor = win.findChild<RichTextEditor *>();
+  auto *toolbar = win.findChild<QToolBar *>();
+  QVERIFY(editor && toolbar);
+  QToolButton *button = nullptr;
+  for (auto *action : toolbar->actions()) {
+    if (action->property("iconName") == QStringLiteral("type_clear_formatting_editor.svg")) {
+      button = qobject_cast<QToolButton *>(toolbar->widgetForAction(action));
+      break;
+    }
+  }
+  QVERIFY(button && button->isVisible() && button->isEnabled());
+  QVERIFY(!button->icon().pixmap(button->iconSize()).isNull());
+
+  auto *edit = editor->getTextEdit();
+  auto cursor = edit->textCursor();
+  cursor.setPosition(1);
+  cursor.setPosition(4, QTextCursor::KeepAnchor);
+  edit->setTextCursor(cursor);
+  const auto before = win.getLatestContent();
+  QTest::mouseClick(button, Qt::LeftButton);
+  QCOMPARE(edit->toPlainText(), QStringLiteral("ab\uFFFCcd"));
+  cursor.setPosition(1);
+  QVERIFY(cursor.charFormat().fontWeight() >= QFont::Bold);
+  cursor.setPosition(2);
+  QCOMPARE(cursor.charFormat().fontWeight(), QFont::Normal);
+  cursor.setPosition(3);
+  QCOMPARE(cursor.charFormat().toImageFormat().name(), QStringLiteral("pic.png"));
+  cursor.setPosition(4);
+  QVERIFY(!cursor.charFormat().fontItalic());
+  cursor.setPosition(5);
+  QVERIFY(cursor.charFormat().fontItalic());
+  edit->undo();
+  QCOMPARE(win.getLatestContent(), before);
+
+  edit->setTextCursor(cursor);
+  QTest::mouseClick(button, Qt::LeftButton);
+  QTest::keyClicks(edit, "x");
+  QCOMPARE(edit->toPlainText(), QStringLiteral("ab\uFFFCcdx"));
+  QVERIFY(!edit->textCursor().charFormat().fontItalic());
+
+  // A column selection skips the intervening cell in document order.
+  editor->setHtml(QStringLiteral("<table><tr><td><b>one</b><img src='a.png'><img src='b.png'></td>"
+                                 "<td><b>two</b></td></tr><tr><td><b>three</b></td>"
+                                 "<td><b>four</b></td></tr></table>"));
+  auto *doc = editor->document();
+  cursor = doc->find(QStringLiteral("one"));
+  cursor.setPosition(doc->find(QStringLiteral("three")).position(), QTextCursor::KeepAnchor);
+  QVERIFY(cursor.hasComplexSelection());
+  edit->setTextCursor(cursor);
+  QTest::mouseClick(button, Qt::LeftButton);
+  QCOMPARE(doc->find(QStringLiteral("one")).charFormat().fontWeight(), QFont::Normal);
+  QCOMPARE(doc->find(QStringLiteral("three")).charFormat().fontWeight(), QFont::Normal);
+  QVERIFY(doc->find(QStringLiteral("two")).charFormat().fontWeight() >= QFont::Bold);
+  const int images = doc->find(QStringLiteral("one")).selectionEnd();
+  cursor.setPosition(images + 1);
+  QCOMPARE(cursor.charFormat().toImageFormat().name(), QStringLiteral("a.png"));
+  cursor.setPosition(images + 2);
+  QCOMPARE(cursor.charFormat().toImageFormat().name(), QStringLiteral("b.png"));
 }
 
 void TestRichTextViewWindow::testToolBarFonts() {

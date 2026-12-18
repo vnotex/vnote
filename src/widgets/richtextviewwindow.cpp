@@ -343,6 +343,16 @@ void RichTextViewWindow::setupToolBar() {
   m_backgroundColorAction =
       addColorAction(tr("Background Color"), QStringLiteral("fill_color_editor.svg"), true);
 
+  const auto clearIcon = QStringLiteral("type_clear_formatting_editor.svg");
+  m_clearFormattingAction = toolBar->addAction(
+      ViewWindowToolBarHelper2::generateIcon(getServices(), clearIcon), tr("Clear Format"));
+  m_clearFormattingAction->setProperty("iconName", clearIcon);
+  connect(m_clearFormattingAction, &QAction::triggered, this, [this]() {
+    if (canFormatText()) {
+      m_editor->clearFormatting();
+    }
+  });
+
   toolBar->addSeparator();
 
   m_unorderedListAction = addFmt(ViewWindowToolBarHelper2::TypeUnorderedList, true,
@@ -613,6 +623,7 @@ void RichTextViewWindow::syncToolBarState() {
   if (m_backgroundColorAction) {
     m_backgroundColorAction->setEnabled(editable && !st.m_inlineCode);
   }
+  m_clearFormattingAction->setEnabled(editable);
   const bool isTask = st.m_taskList || st.m_checkedTaskList;
   setAction(m_unorderedListAction, !isTask && st.m_listStyle == QTextListFormat::ListDisc);
   setAction(m_orderedListAction, !isTask && st.m_listStyle == QTextListFormat::ListDecimal);

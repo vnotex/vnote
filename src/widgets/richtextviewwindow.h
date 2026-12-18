@@ -213,6 +213,7 @@ private:
   QAction *m_markAction = nullptr;
   QAction *m_textColorAction = nullptr;
   QAction *m_backgroundColorAction = nullptr;
+  QAction *m_clearFormattingAction = nullptr;
   quint64 m_colorMenuEpoch = 0;
   QAction *m_unorderedListAction = nullptr;
   QAction *m_orderedListAction = nullptr;
