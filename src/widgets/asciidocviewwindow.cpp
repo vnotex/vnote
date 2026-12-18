@@ -116,7 +116,7 @@ AsciiDocViewWindow::AsciiDocViewWindow(ServiceLocator &p_services, const Buffer2
   setMode(p_initialMode);
 }
 
-AsciiDocViewWindow::~AsciiDocViewWindow() { releaseBufferResources(); }
+AsciiDocViewWindow::~AsciiDocViewWindow() { clearBufferResources(); }
 
 bool AsciiDocViewWindow::acceptsBufferReplacement(const Buffer2 &p_buffer) const {
   return !p_buffer.isEncrypted();
@@ -164,6 +164,14 @@ void AsciiDocViewWindow::bindBufferResources() {
 }
 
 void AsciiDocViewWindow::releaseBufferResources() {
+  const bool syncLinks = m_sourceAvailable;
+  clearBufferResources();
+  if (syncLinks) {
+    TextViewWindowHelper::finalizeBufferNoteLinks(getServices(), getBuffer());
+  }
+}
+
+void AsciiDocViewWindow::clearBufferResources() {
   if (!m_controller) {
     return;
   }

@@ -656,7 +656,7 @@ void MarkdownViewWindow2::releaseBufferResources() {
     menu->close();
   }
   finalizeBufferImages();
-  finalizeBufferNoteLinks();
+  TextViewWindowHelper::finalizeBufferNoteLinks(getServices(), getBuffer());
   if (getBuffer().isEncrypted()) {
     retireReader();
   }
@@ -1279,14 +1279,14 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
     return true;
   }
   finalizeBufferImages();
-  finalizeBufferNoteLinks();
+  TextViewWindowHelper::finalizeBufferNoteLinks(getServices(), getBuffer());
 
   return true;
 }
 
 void MarkdownViewWindow2::finalizeBufferImages() {
   if (getBuffer().isEncrypted() ||
-      !MarkdownImageTracker::isLastWindow(getServices(), getBuffer().id())) {
+      !TextViewWindowHelper::isLastWindowForBuffer(getServices(), getBuffer())) {
     return;
   }
   // Clear abandoned staged copies before finalizing the originals. This is an
@@ -1299,16 +1299,6 @@ void MarkdownViewWindow2::finalizeBufferImages() {
                                         bufferSvc->isSaveQueueBusy(bufferId));
     }
     m_pendingLegacyMigration.clear();
-  }
-}
-
-void MarkdownViewWindow2::finalizeBufferNoteLinks() {
-  if (getBuffer().isEncrypted() ||
-      !MarkdownImageTracker::isLastWindow(getServices(), getBuffer().id())) {
-    return;
-  }
-  if (auto *links = getServices().get<NoteLinkService>()) {
-    links->syncBufferLinks(getBuffer());
   }
 }
 

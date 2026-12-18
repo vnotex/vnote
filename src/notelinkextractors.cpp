@@ -15,6 +15,7 @@
 #include <string>
 
 #include <m3/m3.h>
+#include <vtextedit/asciidocdocument.h>
 #include <vtextedit/typstcompiler.h>
 #include <vxcore/vxcore_results.h>
 
@@ -74,6 +75,69 @@ public:
       link.m_nodeId = obj.value(QStringLiteral("nodeId")).toString();
       link.m_context = obj.value(QStringLiteral("topic")).toString();
       p_outLinks.append(std::move(link));
+    }
+    return VXCORE_OK;
+  }
+};
+
+class AsciiDocNoteLinkExtractor final : public INoteLinkExtractor {
+public:
+  QString fileTypeName() const override { return QStringLiteral("AsciiDoc"); }
+
+  VxCoreError extract(const QByteArray &p_utf8,
+                      QVector<ExtractedNoteLink> &p_outLinks) const override {
+    if (p_utf8.isEmpty()) {
+      return VXCORE_OK;
+    }
+    if (p_utf8.contains('\0') || !p_utf8.isValidUtf8()) {
+      return VXCORE_ERR_INVALID_STATE;
+    }
+    const auto document = vte::AsciiDocDocument::parse(QString::fromUtf8(p_utf8));
+    if (!document) {
+      return VXCORE_ERR_INVALID_STATE;
+    }
+
+    // VTextEdit publishes ordered UTF-16 ranges in LF-normalized text. The core
+    // expects byte offsets in the original input, including any BOM and CRLF.
+    qsizetype byte = p_utf8.startsWith("\xef\xbb\xbf") ? 3 : 0;
+    int position = 0;
+    int line = 1;
+    const auto advance = [&](int p_to) {
+      while (position < p_to && byte < p_utf8.size()) {
+        const auto lead = static_cast<unsigned char>(p_utf8.at(byte));
+        if (lead == '\r' || lead == '\n') {
+          ++line;
+          if (lead == '\r' && byte + 1 < p_utf8.size() && p_utf8.at(byte + 1) == '\n') {
+            ++byte;
+          }
+        }
+        byte += lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+        position += lead >= 0xf0 ? 2 : 1;
+      }
+      return position == p_to;
+    };
+
+    using Kind = vte::adoc::InlineKind;
+    for (const auto &span : document->inlines()) {
+      // A bare xref names a local anchor, not a file with the same name.
+      if ((span.m_kind != Kind::Link && span.m_kind != Kind::Xref) || span.m_target.isEmpty() ||
+          span.m_target.startsWith('#') ||
+          (span.m_kind == Kind::Xref && !span.m_target.contains('#'))) {
+        continue;
+      }
+      if (!advance(span.m_start)) {
+        return VXCORE_ERR_INVALID_STATE;
+      }
+      auto &link = p_outLinks.emplaceBack();
+      link.m_url = span.m_target;
+      link.m_sourceStart = static_cast<size_t>(byte);
+      link.m_lineNumber = line;
+      if (!advance(span.m_end)) {
+        return VXCORE_ERR_INVALID_STATE;
+      }
+      link.m_sourceEnd = static_cast<size_t>(byte);
+      // No editable destination: an expanded target can belong to an attribute,
+      // and the Markdown repair serializer cannot rewrite an AsciiDoc macro.
     }
     return VXCORE_OK;
   }
@@ -474,10 +538,12 @@ void registerExtractor(NotebookCoreService &p_notebooks, const INoteLinkExtracto
 
 void vnotex::registerNoteLinkExtractors(NotebookCoreService &p_notebooks) {
   static const MindMapNoteLinkExtractor c_mindMapExtractor;
+  static const AsciiDocNoteLinkExtractor c_asciiDocExtractor;
   static const TypstNoteLinkExtractor c_typstExtractor;
   static const TodoNoteLinkExtractor c_todoExtractor;
   static const RichTextNoteLinkExtractor c_richTextExtractor;
   registerExtractor(p_notebooks, c_mindMapExtractor);
+  registerExtractor(p_notebooks, c_asciiDocExtractor);
   registerExtractor(p_notebooks, c_typstExtractor);
   registerExtractor(p_notebooks, c_todoExtractor);
   registerExtractor(p_notebooks, c_richTextExtractor);

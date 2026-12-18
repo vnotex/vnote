@@ -40,9 +40,8 @@ public:
                               QVector<ExtractedNoteLink> &p_outLinks) const = 0;
 };
 
-// Registers application-level format link extractors (MindMap via m3, Typst via VTextEdit,
-// TODO via TodoDocument + vxcore Markdown parser) onto the vxcore context without coupling
-// core_services or vxcore to those format libraries.
+// Registers application-level extractors for MindMap, AsciiDoc, Typst, TODO and RichText
+// without coupling core_services or vxcore to those format libraries.
 void registerNoteLinkExtractors(NotebookCoreService &p_notebooks);
 
 // Reject incomplete HTML tokens before either extracting links or exporting a snapshot.

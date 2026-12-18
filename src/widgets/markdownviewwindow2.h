@@ -299,7 +299,6 @@ private:
   bool isReadMode() const;
 
   void finalizeBufferImages();
-  void finalizeBufferNoteLinks();
 
   // Legacy (vx_images / _v_images) image migration. Runs at most once per
   // bound document; originals are removed by the accepted-close/replacement gate.

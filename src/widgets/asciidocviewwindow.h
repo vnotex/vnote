@@ -96,6 +96,7 @@ private slots:
 
 private:
   void setupToolBar();
+  void clearBufferResources();
   void bindPreviewResources();
   void ensureEditor();
   bool ensureViewer();

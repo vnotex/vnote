@@ -100,6 +100,7 @@
 #include <gui/services/webviewjobs.h>
 #include <gui/services/webviewservice.h>
 #include <models/notebooknodemodel.h>
+#include <notelinkextractors.h>
 #include <views/filelistview.h>
 #include <views/notebooknodeview.h>
 #include <vtextedit/markdownhighlighter.h>
@@ -1229,6 +1230,9 @@ private slots:
   void outlineMindMapNavigationPreservesDraft();
   void outlineMindMapNavigationNested();
   void outlineMindMapNavigationImportedTypst();
+  void asciiDocGraphButton();
+  void linkSyncOnRetirement_data();
+  void linkSyncOnRetirement();
   void asciiDocFactoryAndProtectedRoute();
   void asciiDocCrossNoteFragment_data();
   void asciiDocCrossNoteFragment();
@@ -10240,6 +10244,90 @@ void TestViewAreaTabReuse::missingPreferenceAndBackgroundOpen() {
   QCOMPARE(f->tabs(), 3);
   QCOMPARE(f->order(), order);
   QCOMPARE(f->current()->getBuffer().id(), a.id());
+}
+
+void TestViewAreaTabReuse::asciiDocGraphButton() {
+  registerNoteLinkExtractors(*f->notebooks);
+  f->links = std::make_unique<NoteLinkService>(f->services);
+  f->services.registerService(f->links.get());
+  f->buffers->setNoteLinkService(f->links.get());
+  const QByteArray content("= Links\n\nlink:demo.vhtml[demo.vhtml]\n\nlink:demo.md[demo.md]\n\n"
+                           "* link:demo.md[Markdown demo]\n* link:demo.vhtml[Rich-text demo]\n");
+  QVERIFY(f->create(QStringLiteral("demo.vhtml"), "<p>Rich text</p>"));
+  QVERIFY(f->create(QStringLiteral("demo.md"), "# Markdown\n"));
+  QVERIFY(f->create(QStringLiteral("demo.adoc"), content));
+  const auto buffer = f->open(QStringLiteral("demo.adoc"));
+  auto *source = qobject_cast<AsciiDocViewWindow *>(f->current());
+  QVERIFY(buffer.isValid() && source);
+  QVERIFY(f->links->bindings(buffer).isEmpty());
+  auto *button = graphButton(source);
+  QVERIFY(button && button->isEnabled());
+  button->defaultAction()->trigger();
+  QTRY_VERIFY(qobject_cast<GraphViewWindow *>(f->current()));
+  auto *map = f->current()->findChild<m3::qt::MindMapEditor *>();
+  QVERIFY(map);
+  QTRY_COMPARE(map->outline().size(), 3);
+  const auto graph = QJsonDocument::fromJson(map->toJson()).object();
+  const auto edges = graph.value(QStringLiteral("crossLinks")).toArray();
+  QCOMPARE(edges.size(), 2);
+  QSet<QString> targets;
+  for (const auto &edge : edges) {
+    QCOMPARE(edge.toObject().value(QStringLiteral("source")),
+             graph.value(QStringLiteral("rootId")));
+    targets.insert(edge.toObject().value(QStringLiteral("target")).toString());
+  }
+  for (const auto &name : {QStringLiteral("demo.md"), QStringLiteral("demo.vhtml")}) {
+    const auto id =
+        f->notebooks->getFileInfo(f->notebook, name).value(QStringLiteral("id")).toString();
+    QVERIFY(targets.contains(id));
+    QCOMPARE(f->links->links(id, true).size(), 2);
+  }
+  QCOMPARE(readBytes(buffer.resolvedPath()), content);
+}
+
+void TestViewAreaTabReuse::linkSyncOnRetirement_data() {
+  QTest::addColumn<QString>("suffix");
+  QTest::addColumn<bool>("replace");
+  QTest::newRow("asciidoc-close") << QStringLiteral("adoc") << false;
+  QTest::newRow("asciidoc-replace") << QStringLiteral("asc") << true;
+  QTest::newRow("markdown-close") << QStringLiteral("md") << false;
+  QTest::newRow("markdown-replace") << QStringLiteral("md") << true;
+}
+
+void TestViewAreaTabReuse::linkSyncOnRetirement() {
+  QFETCH(QString, suffix);
+  QFETCH(bool, replace);
+  registerNoteLinkExtractors(*f->notebooks);
+  f->links = std::make_unique<NoteLinkService>(f->services);
+  f->services.registerService(f->links.get());
+  f->buffers->setNoteLinkService(f->links.get());
+  f->reuse();
+  const auto path = QStringLiteral("source.") + suffix;
+  const auto next = QStringLiteral("next.") + suffix;
+  const QByteArray body =
+      suffix == QLatin1String("md") ? "[Next](target.md)\n" : "link:target.md[Next]\n";
+  QVERIFY(f->create(QStringLiteral("target.md"), "# Target\n"));
+  QVERIFY(f->create(path, body));
+  QVERIFY(f->create(next, "Other note\n"));
+  const auto target = f->notebooks->getFileInfo(f->notebook, QStringLiteral("target.md"))
+                          .value(QStringLiteral("id"))
+                          .toString();
+  QVERIFY(!target.isEmpty());
+  const auto buffer = f->open(path);
+  QVERIFY(buffer.isValid());
+  const auto windowId = f->current()->getViewWindowId();
+  QVERIFY(f->links->linkEdges(target, true).isEmpty());
+  if (replace) {
+    QVERIFY(f->open(next).isValid());
+    QCOMPARE(f->current()->getViewWindowId(), windowId);
+    QCOMPARE(f->current()->getNodeId(), f->node(next));
+  } else {
+    QVERIFY(f->controller()->closeViewWindow(windowId, false));
+  }
+  const auto incoming = f->links->linkEdges(target, true);
+  QCOMPARE(incoming.size(), 1);
+  QCOMPARE(incoming.first().source, f->node(path));
+  QCOMPARE(readBytes(f->absolute(path)), body);
 }
 
 void TestViewAreaTabReuse::asciiDocFactoryAndProtectedRoute() {

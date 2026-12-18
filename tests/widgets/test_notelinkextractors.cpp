@@ -37,6 +37,8 @@ private slots:
   void init();
   void cleanup();
   void mindMapAndEmindTrackNodesOrphansAndDuplicates();
+  void asciiDocLinksUseNativeSpansAndLazyOccurrences();
+  void asciiDocRefreshTracksClosedNotes();
   void typstTracksUnicodeEscapedEncodedAndFailsClosedOnSyntaxError();
   void todoTracksTaskNoteLinksGraphAndFailsClosed();
   void richTextTracksHtmlLinksGraphBacklinksAndFailsClosed();
@@ -183,6 +185,92 @@ void TestNoteLinkExtractors::mindMapAndEmindTrackNodesOrphansAndDuplicates() {
   const auto preservedMmm = m_links->bindings(mmmBuf, &error);
   QVERIFY2(error.isEmpty(), qPrintable(error));
   QCOMPARE(preservedMmm.size(), 1);
+}
+
+void TestNoteLinkExtractors::asciiDocLinksUseNativeSpansAndLazyOccurrences() {
+  const auto sourceId = m_notebooks->createFile(m_notebook, {}, QStringLiteral("source.adoc"));
+  const auto otherId = m_notebooks->createFile(m_notebook, {}, QStringLiteral("other note.vhtml"));
+  QVERIFY(!sourceId.isEmpty() && !otherId.isEmpty());
+  const auto source = QStringLiteral(
+      "\ufeff= Links\r\n:page: target.md\r\n\r\n"
+      "\U0001f30d \u4e2d link:{page}[First] and link:target.md[Second]\r\n\r\n"
+      "* xref:other%20note.vhtml#intro[Other]\r\n\r\n"
+      "xref:target.md[Local] <<target.md>> link:#target.md[Here] image:target.md[]\r\n\r\n"
+      "`link:target.md[Code]` \\link:target.md[Escaped]\r\n\r\n"
+      "// link:target.md[Comment]\r\n\r\n----\r\nlink:target.md[Listing]\r\n----\r\n");
+  QString error;
+  const auto spans = m_links->parseLinks(QStringLiteral("AsciiDoc"), source, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(spans.size(), 3);
+  const QStringList macros{QStringLiteral("link:{page}[First]"),
+                           QStringLiteral("link:target.md[Second]"),
+                           QStringLiteral("xref:other%20note.vhtml#intro[Other]")};
+  for (int i = 0; i < spans.size(); ++i) {
+    const auto &span = spans.at(i);
+    QCOMPARE(source.mid(span.sourceStart, span.sourceEnd - span.sourceStart), macros.at(i));
+    QCOMPARE(span.lineNumber, i == 2 ? 6 : 4);
+    QCOMPARE(span.destinationStart, -1);
+    QCOMPARE(span.destinationEnd, -1);
+  }
+  auto buffer = m_buffers->openBuffer({m_notebook, QStringLiteral("source.adoc")});
+  QVERIFY(m_links->supports(buffer));
+  QVERIFY(buffer.setContentRaw(source.toUtf8()));
+  QVERIFY(m_buffers->saveBuffer(buffer.id()));
+  QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
+  QVERIFY(m_links->linkEdges(sourceId, false, &error).isEmpty());
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QVERIFY2(m_links->syncBufferLinks(buffer, &error), qPrintable(error));
+  const auto edges = m_links->linkEdges(sourceId, false, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(edges.size(), 2);
+  for (const auto &edge : edges) {
+    QVERIFY(edge.context.isEmpty());
+    QCOMPARE(edge.sourceStart, -1);
+  }
+  const auto incoming = m_links->links(m_targetId, true, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(incoming.size(), 2);
+  auto canonical = source.mid(1);
+  canonical.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+  for (int i = 0; i < incoming.size(); ++i) {
+    const auto &row = incoming.at(i);
+    QCOMPARE(row.url, QStringLiteral("target.md"));
+    QCOMPARE(row.sourceId, sourceId);
+    QCOMPARE(row.lineNumber, 4);
+    QCOMPARE(canonical.mid(row.sourceStart, row.sourceEnd - row.sourceStart), macros.at(i));
+    QCOMPARE(row.context.mid(row.columnStart, row.columnEnd - row.columnStart), macros.at(i));
+  }
+  const auto other = m_links->links(otherId, true, &error);
+  QCOMPARE(other.size(), 1);
+  QCOMPARE(other.first().url, QStringLiteral("other%20note.vhtml#intro"));
+
+  QVERIFY(buffer.setContentRaw("= No more links\n"));
+  QVERIFY(m_buffers->saveBuffer(buffer.id()));
+  QTRY_VERIFY(!m_buffers->isSaveQueueBusy(buffer.id()));
+  QCOMPARE(m_links->linkEdges(sourceId, false).size(), 2);
+  QVERIFY(m_links->syncBufferLinks(buffer));
+  QVERIFY(m_links->linkEdges(sourceId, false).isEmpty());
+  QVERIFY(m_links->linkEdges(m_targetId, true).isEmpty());
+}
+
+void TestNoteLinkExtractors::asciiDocRefreshTracksClosedNotes() {
+  const auto path = QStringLiteral("source.AsCiiDoc");
+  const auto sourceId = m_notebooks->createFile(m_notebook, {}, path);
+  QVERIFY(!sourceId.isEmpty());
+  QFile file(m_notebooks->buildAbsolutePath(m_notebook, path));
+  const QByteArray body("= Source\n\nlink:target.md[Target]\n");
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  QCOMPARE(file.write(body), body.size());
+  file.close();
+  QSignalSpy refreshed(m_links.get(), &NoteLinkService::refreshFinished);
+  m_links->refreshNotebook(m_notebook);
+  QTRY_COMPARE(refreshed.size(), 1);
+  QVERIFY2(refreshed.first().at(1).toBool(), qPrintable(refreshed.first().at(2).toString()));
+  const auto edges = m_links->linkEdges(m_targetId, true);
+  QCOMPARE(edges.size(), 1);
+  QCOMPARE(edges.first().sourceId, sourceId);
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  QCOMPARE(file.readAll(), body);
 }
 
 void TestNoteLinkExtractors::typstTracksUnicodeEscapedEncodedAndFailsClosedOnSyntaxError() {

@@ -838,9 +838,9 @@ twin; finalization requires positive source-removal receipts and never creates a
 
 `NoteLinkService` owns Qt-side relationship queries and transient draft/undo provenance;
 `NotebookCoreService` wraps the owning typed core results. `FileRecord.metadata.links` in
-`vx.json` is the only persisted relationship truth. Track ordinary Markdown sources and existing
-indexed targets in open bundled notebooks, including configured Markdown suffixes. Do not use
-the deprecated numeric `FileType::m_type`/`isMarkdown()` helper; use the registry's type name.
+`vx.json` is the only persisted relationship truth. Track ordinary Markdown and registered
+extractor sources and existing indexed targets in open bundled notebooks, honoring configured
+suffixes. Use the registry's type name, not the deprecated numeric `FileType::m_type`/`isMarkdown()` helper.
 Protected bodies, raw notebooks, external files, images and unlinked textual mentions are not
 new plaintext graph sources. Existing unresolved UUID bindings survive deletion/unavailability.
 
@@ -852,7 +852,7 @@ empty graph; protected source bodies are never read. Keep each canonical occurre
 query-populated pending-transfer mapping: explicit Resume move needs that durable transaction.
 The graph groups references by ordered endpoint UUIDs and queries SQLite edges only
 (`NoteLinkService::linkEdges()`) when opening or expanding nodes, deferring source-file reads and
-Markdown parsing (`NoteLinkService::expandOccurrences()`) until a specific link arrow is selected
+format-specific parsing (`NoteLinkService::expandOccurrences()`) until a specific link arrow is selected
 (or its occurrences are requested). Each group's snapshots are stored in native cross-link
 `style.vnoteOccurrences` (lightweight edge facts while unloaded, full occurrence snippets once
 loaded for the selected link); native links reject arbitrary top-level fields.
@@ -860,12 +860,15 @@ This opaque array invalidates unchanged-topology displays when snippet/status da
 Expanded-row activation and Resume derive the owning query UUID from the row's direction, not
 from the window root; deep actions also freshly validate that original root. Preserve cached
 neighborhood memberships and current canonical row facts without automatically traversing leaves.
-Ordinary Markdown saves and autosaves are completely decoupled from note-link metadata:
+Ordinary saves and autosaves are completely decoupled from note-link metadata:
 `BufferService::supportsPreparedSnapshots()` is disabled and `BufferManager::SaveBuffer()`
 writes note bodies directly without scanning notebooks or mutating `vx.json`. Bidirectional
-links are synchronized best-effort via `NoteLinkService::syncBufferLinks()` on buffer
-close/replacement (`MarkdownViewWindow2::finalizeBufferNoteLinks()`) and before opening Graph
-View (`ViewAreaController::openGraphViewPreview()`). Synchronization acquires
+links are synchronized best-effort via `NoteLinkService::syncBufferLinks()` on accepted
+last-view close/replacement (`TextViewWindowHelper::finalizeBufferNoteLinks()` for
+Markdown and AsciiDoc) and before opening Graph View (`ViewAreaController::openGraphViewPreview()`).
+AsciiDoc uses VTextEdit's native inline spans, not rendered HTML. Preserve resolved destinations
+for identity and authored ranges for navigation, without enabling Markdown source repair.
+Synchronization acquires
 `NotebookIoGate::ScopedTryLock(..., 0)` so it never blocks UI close or graph open when the
 notebook gate is busy, skips dirty/unsaved/read-only/protected buffers, and uses O(1) DB-first
 lookups with non-recursive single-folder `vx.json` fallback. Accepted repair transitions and
