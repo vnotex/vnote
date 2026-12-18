@@ -1315,6 +1315,13 @@ program associations and unsupported-type fallback; the Typst controller must no
 files directly or fall back to the desktop after a cancelled/failed buffer open. HTTP(S), FTP and
 mailto links retain generation-bound external-link confirmation.
 
+With no source selection, **Read** saves first when supported, and the hit target supplies
+resource, heading or rendered-preview actions. Writable source offers **Insert Snippet**
+with or without a selection and **Paste as Plain Text** beside Paste for clipboard text.
+On plain PDF background or text in Read, **Edit** returns to source and **Export** targets
+the current file. Neither command displaces a selection, link or image menu. **Copy In-Place
+Preview** copies rendered output, not the original image.
+
 Source, in-place cards, and the PDF preview augment their native menus with **View Image**,
 **Copy Image**, project-backed **Copy Image Address**, and safe writable-source **Resize Image**.
 Links offer **Open Link** and URI **Copy Link**; internal page destinations have no fabricated

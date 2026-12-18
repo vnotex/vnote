@@ -44,6 +44,7 @@
 #include <controllers/outlinesectioneditor.h>
 #include <controllers/typstviewwindowcontroller.h>
 #include <core/configmgr2.h>
+#include <core/coreconfig.h>
 #include <core/editorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
@@ -937,6 +938,43 @@ void TypstViewWindow::addResourceContextActions(const vte::TypstResourceContext 
   const auto generation = m_resourceGeneration;
   const QPointer<TypstViewWindow> owner(this);
   const auto first = p_menu->actions().value(0);
+  using Surface = vte::TypstResourceContext::Surface;
+  if (context.m_surface == Surface::Source && context.m_hasSelection) {
+    return;
+  }
+  if (!context.m_imageId && context.m_linkIndex < 0) {
+    if (context.m_surface != Surface::Preview || context.m_hasSelection ||
+        m_mode != ViewWindowMode::Read || !m_sourceAvailable || !isEnabled()) {
+      return;
+    }
+    auto *config = getServices().get<ConfigMgr2>();
+    const auto current = [this, generation] {
+      return generation == m_resourceGeneration && m_mode == ViewWindowMode::Read &&
+             m_sourceAvailable && isEnabled();
+    };
+    auto *edit = new QAction(QObject::tr("&Edit"), p_menu);
+    edit->setObjectName(QStringLiteral("typstEdit"));
+    WidgetUtils::addActionShortcutText(
+        edit, config->getEditorConfig().getShortcut(EditorConfig::Shortcut::EditRead));
+    connect(edit, &QAction::triggered, this, [this, current] {
+      if (current())
+        setMode(ViewWindowMode::Edit);
+    });
+    p_menu->insertAction(first, edit);
+    if (getBuffer().isFileBacked() && !isContentProtected()) {
+      auto *exportAction = new QAction(QObject::tr("E&xport"), p_menu);
+      exportAction->setObjectName(QStringLiteral("typstExport"));
+      WidgetUtils::addActionShortcutText(
+          exportAction, config->getCoreConfig().getShortcut(CoreConfig::Shortcut::Export));
+      connect(exportAction, &QAction::triggered, this, [this, current] {
+        if (current() && getBuffer().isFileBacked() && !isContentProtected())
+          emit exportRequested();
+      });
+      p_menu->insertAction(first, exportAction);
+    }
+    p_menu->insertSeparator(first);
+    return;
+  }
   const bool available = resourceContextCurrent(context, generation);
   const auto add = [p_menu, first, available,
                     owner](const QString &p_text, const char *p_name, auto p_callback,
@@ -1604,9 +1642,13 @@ void TypstViewWindow::connectEditorSignals() {
             }
             auto *menu = p_menu->data();
             trackContextMenu(menu);
-            if (m_sourceAvailable && isEnabled() && !getBuffer().nodeId().isVirtual() &&
-                !getBuffer().resolvedPath().isEmpty() &&
-                !menu->findChild<QAction *>(QStringLiteral("typstCopyLink"))) {
+            const bool selected = source->hasSelection();
+            if (!selected && m_sourceAvailable && isEnabled() &&
+                !getBuffer().nodeId().isVirtual() && !getBuffer().resolvedPath().isEmpty() &&
+                !menu->findChild<QAction *>(QStringLiteral("typstCopyLink")) &&
+                !menu->findChild<QAction *>(QStringLiteral("typstOpenLink")) &&
+                !menu->findChild<QAction *>(QStringLiteral("typstViewImage")) &&
+                !menu->findChild<QAction *>(QStringLiteral("typstCopyInPlacePreview"))) {
               const int pos = p_event && p_event->reason() != QContextMenuEvent::Keyboard
                                   ? source->cursorForPosition(p_event->pos()).position()
                                   : source->textCursor().position();
@@ -1643,11 +1685,50 @@ void TypstViewWindow::connectEditorSignals() {
                 menu->insertSeparator(first);
               }
             }
+            const auto &config = getServices().get<ConfigMgr2>()->getEditorConfig();
+            const auto generation = m_resourceGeneration;
+            if (!selected && m_sourceAvailable && isEnabled()) {
+              auto *first = menu->actions().value(0);
+              auto *read = new QAction(tr("&Read"), menu);
+              read->setObjectName(QStringLiteral("typstRead"));
+              WidgetUtils::addActionShortcutText(
+                  read, config.getShortcut(EditorConfig::Shortcut::EditRead));
+              connect(read, &QAction::triggered, this, [this, generation] {
+                if (generation != m_resourceGeneration || !isEnabled() || !m_sourceAvailable ||
+                    m_mode != ViewWindowMode::Edit)
+                  return;
+                const QPointer<TypstViewWindow> guard(this);
+                const auto binding = getBufferGeneration();
+                if ((!getBuffer().canSave() || save()) && guard && binding == getBufferGeneration())
+                  setMode(ViewWindowMode::Read);
+              });
+              menu->insertAction(first, read);
+              menu->insertSeparator(first);
+            }
+
             syncInsertionActions();
+            if (!m_insertLinkAction->isEnabled())
+              return;
+            auto *paste = WidgetUtils::findActionByObjectName(menu->actions(), "edit-paste");
+            if (paste && paste->isEnabled() && !QApplication::clipboard()->text().isEmpty())
+              WidgetUtils::insertActionAfter(menu, paste, m_plainPasteAction);
+
             menu->addSeparator();
-            menu->addAction(m_insertImageAction);
             menu->addAction(m_insertLinkAction);
-            menu->addAction(m_plainPasteAction);
+            if (m_insertImageAction->isEnabled())
+              menu->addAction(m_insertImageAction);
+            auto *snippet = menu->addAction(tr("Insert Snippet"));
+            snippet->setObjectName(QStringLiteral("typstInsertSnippet"));
+            WidgetUtils::addActionShortcutText(
+                snippet, config.getShortcut(EditorConfig::Shortcut::ApplySnippet));
+            // The snippet picker runs its own menu loop. Let the source menu unwind first.
+            connect(
+                snippet, &QAction::triggered, this,
+                [this, generation] {
+                  if (generation == m_resourceGeneration && canInsert() && !m_insertion)
+                    applySnippet();
+                },
+                Qt::QueuedConnection);
           });
   connect(source, &vte::VTextEdit::canInsertFromMimeDataRequested, this,
           [this](const QMimeData *p_source, bool *p_handled, bool *p_allowed) {

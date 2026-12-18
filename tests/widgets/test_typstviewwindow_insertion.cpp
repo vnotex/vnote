@@ -79,6 +79,7 @@
 #include <core/services/memorybuffersource.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/snippetcoreservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <core/services/workspacecoreservice.h>
 #include <gui/services/themeservice.h>
@@ -941,6 +942,12 @@ private slots:
   void unavailableRuntimeKeepsInsertion_data();
   void unavailableRuntimeKeepsInsertion();
   void internalTextDrag();
+  void resourceModeMenus_data();
+  void resourceModeMenus();
+  void resourceSelectionAndPaste();
+  void resourceSnippetMenu_data();
+  void resourceSnippetMenu();
+  void resourceCopyPreview();
   void resourceImageMenus_data();
   void resourceImageMenus();
   void resourceLinkMenus_data();
@@ -1899,6 +1906,12 @@ void TestTypstViewWindowInsertion::memoryBodyRendersWithoutFileWrites() {
   } else {
     QVERIFY(!QFileInfo::exists(resources.filePath(sourceName)));
   }
+  m_window->setMode(ViewWindowMode::Read);
+  auto *pane = qobject_cast<QAbstractScrollArea *>(m_pdf.data());
+  QVERIFY(pane);
+  const auto menu = resourceMenu(pane->viewport(), QPoint(3, 3));
+  QVERIFY(menu.enabled.contains(QStringLiteral("typstEdit")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstExport")));
 }
 
 void TestTypstViewWindowInsertion::select(const QString &text) {
@@ -2017,6 +2030,185 @@ ImageViewer *TestTypstViewWindowInsertion::overlay() const {
                   : nullptr;
 }
 
+void TestTypstViewWindowInsertion::resourceModeMenus_data() {
+  QTest::addColumn<bool>("readOnly");
+  QTest::newRow("writable") << false;
+  QTest::newRow("readonly") << true;
+}
+
+void TestTypstViewWindowInsertion::resourceModeMenus() {
+  QFETCH(bool, readOnly);
+  const auto buffer = openNote(QStringLiteral("main.typst"), c_baseline, readOnly);
+  show(buffer);
+  if (!readOnly) {
+    m_edit->insertPlainText(QStringLiteral("Saved "));
+    QVERIFY(m_window->isModified());
+  }
+  QVERIFY(ready());
+  auto *pane = qobject_cast<QAbstractScrollArea *>(m_pdf.data());
+  QVERIFY(pane);
+  auto *pdf = pane->viewport();
+  const QPoint margin(3, 3);
+  auto menu = resourceMenu(pdf, margin);
+  QVERIFY(menu.opened);
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstEdit")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstExport")));
+
+  QApplication::clipboard()->setText(QStringLiteral("plain"));
+  const auto text = m_edit->toPlainText();
+  menu =
+      resourceMenu(m_edit->viewport(), m_edit->cursorRect().center(), QStringLiteral("typstRead"));
+  QVERIFY(menu.clicked);
+  QCOMPARE(menu.actions.first(), QStringLiteral("typstRead"));
+  QCOMPARE(menu.actions.contains(QStringLiteral("typstInsertSnippet")), !readOnly);
+  QCOMPARE(menu.actions.contains(QStringLiteral("typstPastePlainText")), !readOnly);
+  QCOMPARE(m_window->getMode(), ViewWindowMode::Read);
+  QCOMPARE(QString::fromUtf8(readBytes(buffer.resolvedPath())), text);
+
+  QSignalSpy exported(m_window.get(), &ViewWindow2::exportRequested);
+  menu = resourceMenu(pdf, margin, QStringLiteral("typstExport"), {},
+                      QStringLiteral("typst-read-menu.png"));
+  QVERIFY(menu.clicked);
+  QCOMPARE(menu.actions.mid(0, 2),
+           QStringList({QStringLiteral("typstEdit"), QStringLiteral("typstExport")}));
+  QCOMPARE(exported.count(), 1);
+  m_pdf->setFocus();
+  QTest::keySequence(m_pdf, QKeySequence::SelectAll);
+  QVERIFY(!m_pdf->property("selectedText").toString().isEmpty());
+  menu = resourceMenu(pdf, pdf->rect().center());
+  QVERIFY(menu.opened);
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstEdit")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstExport")));
+  QTest::keyClick(m_pdf, Qt::Key_Escape);
+  QVERIFY(resourceMenu(pdf, pdf->rect().center(), QStringLiteral("typstEdit")).clicked);
+  QCOMPARE(m_window->getMode(), ViewWindowMode::Edit);
+  QCOMPARE(m_edit->toPlainText(), text);
+}
+
+void TestTypstViewWindowInsertion::resourceSelectionAndPaste() {
+  const auto text = QStringLiteral("= Heading\n\n#link(\"https://example.org\")[Label]");
+  show(openNote(QStringLiteral("main.typst"), text));
+  QVERIFY(ready());
+  auto target = resourceTarget(QStringLiteral("source"), QStringLiteral("Heading"));
+  QVERIFY(target.first);
+  QApplication::clipboard()->setImage(pixels());
+  auto menu = resourceMenu(target.first, target.second);
+  QVERIFY(menu.enabled.contains(QStringLiteral("typstCopyHeadingLink")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstPastePlainText")));
+  select(QStringLiteral("Heading"));
+  menu = resourceMenu(target.first, target.second);
+  QVERIFY(menu.opened);
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstCopyHeadingLink")));
+  target = resourceTarget(QStringLiteral("source"), QStringLiteral("Label"));
+  QVERIFY(target.first);
+  select(QStringLiteral("Label"));
+  auto *mime = new QMimeData;
+  mime->setText(QStringLiteral("literal"));
+  mime->setHtml(QStringLiteral("<b>other</b>"));
+  QApplication::clipboard()->setMimeData(mime);
+  menu = resourceMenu(target.first, target.second, QStringLiteral("typstPastePlainText"));
+  QVERIFY(menu.clicked);
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstRead")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstOpenLink")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstCopyLink")));
+  QCOMPARE(menu.actions.indexOf(QStringLiteral("typstPastePlainText")),
+           menu.actions.indexOf(QStringLiteral("edit-paste")) + 1);
+  QVERIFY(m_edit->toPlainText().endsWith(QStringLiteral("[literal]")));
+  m_edit->undo();
+  QCOMPARE(m_edit->toPlainText(), text);
+}
+
+void TestTypstViewWindowInsertion::resourceSnippetMenu_data() {
+  QTest::addColumn<bool>("selected");
+  QTest::addColumn<bool>("cancel");
+  QTest::newRow("caret") << false << false;
+  QTest::newRow("selection") << true << false;
+  QTest::newRow("cancel") << true << true;
+}
+
+void TestTypstViewWindowInsertion::resourceSnippetMenu() {
+  QFETCH(bool, selected);
+  QFETCH(bool, cancel);
+  SnippetCoreService snippets(m_context);
+  m_services->registerService(&snippets);
+  const auto name = QStringLiteral("typstwrap");
+  QVERIFY(snippets.createSnippet(
+      name,
+      {{"type", "text"}, {"content", "*$$@@*"}, {"selectionMark", "$$"}, {"cursorMark", "@@"}}));
+  show(openNote());
+  const auto target = resourceTarget(QStringLiteral("source"), QStringLiteral("selected"));
+  QVERIFY(target.first);
+  if (selected)
+    select(QStringLiteral("selected"));
+  const auto cursor = m_edit->textCursor();
+  auto expected = c_baseline;
+  if (!cancel) {
+    expected.replace(cursor.selectionStart(), cursor.selectionEnd() - cursor.selectionStart(),
+                     selected ? QStringLiteral("*selected*") : QStringLiteral("**"));
+  }
+  bool picked = false;
+  QTimer picker;
+  connect(&picker, &QTimer::timeout, this, [&] {
+    auto *popup = QApplication::activePopupWidget();
+    auto *list = popup ? popup->findChild<QListWidget *>() : nullptr;
+    if (!list)
+      return;
+    picker.stop();
+    const auto matches = list->findItems(name, Qt::MatchExactly);
+    if (matches.isEmpty()) {
+      popup->close();
+      return;
+    }
+    picked = true;
+    list->setCurrentItem(matches.first());
+    QTest::keyClick(list, cancel ? Qt::Key_Escape : Qt::Key_Return);
+  });
+  picker.start(10);
+  QTimer deadline;
+  deadline.setSingleShot(true);
+  connect(&deadline, &QTimer::timeout, this, [] {
+    if (auto *popup = QApplication::activePopupWidget())
+      popup->close();
+  });
+  deadline.start(5000);
+  QVERIFY(resourceMenu(target.first, target.second, QStringLiteral("typstInsertSnippet")).clicked);
+  QTRY_VERIFY(picked);
+  if (!cancel) {
+    QCOMPARE(m_edit->toPlainText(), expected);
+    m_edit->undo();
+  }
+  QCOMPARE(m_edit->toPlainText(), c_baseline);
+}
+
+void TestTypstViewWindowInsertion::resourceCopyPreview() {
+  show(openNote(QStringLiteral("main.typst"),
+                QStringLiteral("#set page(width: 280pt, height: 180pt, margin: 18pt)\n"
+                               "#table(columns: 1, fill: rgb(\"#1ca45c\"), [Cell])\n"
+                               "#rect(fill: rgb(\"#d22534\"), width: 60pt, height: 20pt)")));
+  m_editor->setInplacePreviewEnabled(true);
+  QVERIFY(ready());
+  const auto card = resourceTarget(QStringLiteral("inplace"));
+  QVERIFY(card.first);
+  const auto action = QStringLiteral("typstCopyInPlacePreview");
+  QVERIFY(resourceMenu(card.first, card.second, action).clicked);
+  const auto crop = QApplication::clipboard()->image();
+  QVERIFY(containsColor(crop, c_green));
+  QVERIFY(!containsColor(crop, c_red));
+  QApplication::clipboard()->clear();
+  const auto source = resourceTarget(QStringLiteral("source"), QStringLiteral("Cell"));
+  QVERIFY(source.first);
+  QVERIFY(resourceMenu(source.first, source.second, action).clicked);
+  QCOMPARE(QApplication::clipboard()->image(), crop);
+  QApplication::clipboard()->clear();
+  const auto retired = resourceTarget(QStringLiteral("inplace"));
+  QVERIFY(retired.first);
+  const auto menu = resourceMenu(retired.first, retired.second, action,
+                                 [this](QMenu *) { m_editor->setInplacePreviewEnabled(false); });
+  QVERIFY(menu.opened);
+  QVERIFY(!menu.clicked);
+  QVERIFY(QApplication::clipboard()->image().isNull());
+}
+
 void TestTypstViewWindowInsertion::resourceImageMenus_data() {
   QTest::addColumn<QString>("surface");
   QTest::addColumn<QString>("wrapper");
@@ -2077,6 +2269,9 @@ void TestTypstViewWindowInsertion::resourceImageMenus() {
   QVERIFY(menu.opened);
   QVERIFY(menu.clicked);
   QVERIFY(menu.enabled.contains(QStringLiteral("typstViewImage")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstEdit")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstExport")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstCopyInPlacePreview")));
   QVERIFY(menu.enabled.contains(QStringLiteral("typstCopyImage")));
   QCOMPARE(menu.enabled.contains(QStringLiteral("typstResizeImage")),
            !readOnly && surface != QLatin1String("read"));
@@ -2194,6 +2389,8 @@ void TestTypstViewWindowInsertion::resourceLinkMenus() {
   };
   auto menu = resourceMenu(target.first, target.second, QStringLiteral("typstCopyLink"));
   QVERIFY(menu.clicked);
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstEdit")));
+  QVERIFY(!menu.actions.contains(QStringLiteral("typstExport")));
   QCOMPARE(QApplication::clipboard()->text(), destination);
   QVERIFY(opened.isEmpty());
   QVERIFY(desktop.opened.isEmpty());
@@ -3515,6 +3712,7 @@ void TestTypstViewWindowInsertion::nativeActionsAndLiteralPreview() {
     driver.cancelImage = true;
     bool inspected = false;
     bool standardActions = false;
+    QApplication::clipboard()->setText(QStringLiteral("plain text"));
     QTimer menuTimer;
     menuTimer.setInterval(10);
     connect(&menuTimer, &QTimer::timeout, this, [&] {
