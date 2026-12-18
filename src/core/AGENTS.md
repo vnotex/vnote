@@ -324,11 +324,13 @@ connections). Never exercise tests against the production `vnote` pipe or lock.
 `--read-mode` and `--edit-mode` are mutually exclusive and compose with `--detached-view`.
 Without either, `ViewWindowMode::Invalid` means unspecified; never infer explicit Read from
 `FileOpenSettings`' default. Preserve this sentinel through both startup queues and IPC replay.
-Only explicit CLI modes set `m_forceMode` and `m_useInternalViewer` on the receiving primary.
+Explicit CLI modes set both `m_forceMode` and `m_useInternalViewer` on the receiving primary.
+Explorer's `--internal` alone sets only `m_useInternalViewer`, leaving the mode unspecified.
 Read is a presentation mode, not file write protection; single-mode viewers retain their mode.
 
-`requestOpenFiles(files, detached, mode)` uses the existing opcodes 2/3 for unspecified mode.
-Opcode 4 carries compact JSON `{mode:"read"|"edit", detached:bool, files:[...]}`. Validate the
+`requestOpenFiles` uses opcodes 2/3 for ordinary opens without an explicit mode or internal routing.
+Opcode 4 requests internal routing via `{mode:"read"|"edit"|"default", detached:bool, files:[...]}`.
+`default` leaves mode selection to the receiving view controller. Validate the
 complete options before acknowledgement; invalid options abort without dispatch. Restart an
 older primary after upgrading: it rejects opcode 4 rather than silently dropping the mode.
 Ordinary and explicit main-window opens request Show; detached opens do not. Parser coverage:

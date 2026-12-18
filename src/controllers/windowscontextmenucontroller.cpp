@@ -31,8 +31,8 @@ WindowsContextMenuController::WindowsContextMenuController(ServiceLocator &p_ser
       [this](int p_exitCode, QProcess::ExitStatus p_exitStatus) {
         if (p_exitStatus == QProcess::NormalExit && p_exitCode == 0) {
           complete(true, m_action == Action::Add
-                             ? tr("Added the VNote actions to the system context menu.")
-                             : tr("Removed the VNote actions from the system context menu."));
+                             ? tr("Added \"Open in VNote\" to the system context menu.")
+                             : tr("Removed \"Open in VNote\" from the system context menu."));
           return;
         }
 
@@ -60,8 +60,9 @@ bool WindowsContextMenuController::start(Action p_action) {
   m_action = p_action;
   m_busy = true;
   m_error = false;
-  m_statusText = p_action == Action::Add ? tr("Adding the VNote context menu actions...")
-                                         : tr("Removing the VNote context menu actions...");
+  m_statusText = p_action == Action::Add
+                     ? tr("Adding \"Open in VNote\" to the context menu...")
+                     : tr("Removing \"Open in VNote\" from the context menu...");
   emit stateChanged();
 
   QStringList suffixes;

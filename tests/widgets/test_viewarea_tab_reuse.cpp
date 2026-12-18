@@ -10912,14 +10912,20 @@ void TestViewAreaTabReuse::othersUseSystemApplication() {
 void TestViewAreaTabReuse::explicitInternalViewerDispatch_data() {
   QTest::addColumn<bool>("forced");
   QTest::addColumn<bool>("internal");
-  QTest::newRow("ordinary-keeps-external-precedence") << false << false;
-  QTest::newRow("forced-mode-is-not-internal-routing") << true << false;
-  QTest::newRow("explicit-mode-stays-in-vnote") << true << true;
+  QTest::addColumn<bool>("defaultRead");
+  QTest::newRow("ordinary-keeps-external-precedence") << false << false << false;
+  QTest::newRow("forced-mode-is-not-internal-routing") << true << false << false;
+  QTest::newRow("explicit-mode-stays-in-vnote") << true << true << false;
+  QTest::newRow("explorer-default-read") << false << true << true;
+  QTest::newRow("explorer-default-edit") << false << true << false;
 }
 
 void TestViewAreaTabReuse::explicitInternalViewerDispatch() {
   QFETCH(bool, forced);
   QFETCH(bool, internal);
+  QFETCH(bool, defaultRead);
+  const auto defaultMode = defaultRead ? ViewWindowMode::Read : ViewWindowMode::Edit;
+  f->config->getCoreConfig().setDefaultOpenMode(defaultMode);
   QVERIFY(f->create(QStringLiteral("external.md"), "# Open inside VNote\n"));
   const auto oldPrograms = f->config->getSessionConfig().getExternalPrograms();
   SessionConfig::ExternalProgram program;
@@ -10933,7 +10939,7 @@ void TestViewAreaTabReuse::explicitInternalViewerDispatch() {
     f->config->getSessionConfig().setExternalPrograms(oldPrograms);
   });
   FileOpenSettings settings;
-  settings.m_mode = ViewWindowMode::Read;
+  settings.m_mode = internal && !forced ? ViewWindowMode::Invalid : ViewWindowMode::Read;
   settings.m_forceMode = forced;
   settings.m_useInternalViewer = internal;
   settings = FileOpenSettings::fromVariantMap(settings.toVariantMap());
@@ -10943,7 +10949,18 @@ void TestViewAreaTabReuse::explicitInternalViewerDispatch() {
     QVERIFY(desktop.opened.isEmpty());
     QVERIFY(f->current());
     QCOMPARE(f->current()->getBuffer().id(), buffer.id());
-    QCOMPARE(f->current()->getMode(), ViewWindowMode::Read);
+    const auto expected = forced ? ViewWindowMode::Read : defaultMode;
+    QCOMPARE(f->current()->getMode(), expected);
+    if (!forced) {
+      // Opening an existing tab must not switch it to a newly configured default.
+      f->config->getCoreConfig().setDefaultOpenMode(defaultRead ? ViewWindowMode::Edit
+                                                                : ViewWindowMode::Read);
+      const auto reopened =
+          f->buffers->openBuffer(f->node(QStringLiteral("external.md")), settings);
+      QCOMPARE(reopened.id(), buffer.id());
+      QVERIFY(desktop.opened.isEmpty());
+      QCOMPARE(f->current()->getMode(), expected);
+    }
   } else {
     QCOMPARE(desktop.opened,
              QList<QUrl>{QUrl::fromLocalFile(f->absolute(QStringLiteral("external.md")))});

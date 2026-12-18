@@ -101,7 +101,7 @@ Coverage: `tests/widgets/test_viewarea_tab_reuse.cpp` exercises real services an
 windows, destination precedence, batch boundaries, duplicates, background opens,
 main-tab reuse, unavailable targets, ownership cleanup and reentrant opens.
 
-Explicit CLI modes additionally set `FileOpenSettings::m_useInternalViewer`, propagated through
+`--internal` and explicit CLI modes set `FileOpenSettings::m_useInternalViewer`, propagated through
 `FileOpenEvent::useInternalViewer` and QVariant maps. This independently bypasses external-program
 and unsupported-type system dispatch, avoiding Explorer association recursion. Unsupported types
 report the normal view-creation failure and close only unowned buffers. Do not infer this routing
@@ -124,14 +124,15 @@ semicolon-separated `-Suffixes` argument. Reject invalid individual values, incl
 semicolons, before joining or starting PowerShell. A failed type lookup is an error; a valid empty
 suffix set clears registration. Unsaved page edits and external-program suffixes are not inputs.
 
-`scripts/windows-context-menu.ps1 -Action Add|Remove [-VNotePath <exe>]` owns only the two verbs
-`VNote.Read` and `VNote.Edit` below
+`scripts/windows-context-menu.ps1 -Action Add|Remove [-VNotePath <exe>]` registers **Open in VNote**
+as `VNote.Open` below
 `HKCU\Software\Classes\SystemFileAssociations\.<suffix>\shell`. Add requires `-Suffixes 'md;txt'`
 (or an explicit empty string), validates all suffixes and the executable before writes, quotes the
-absolute executable and `"%1"`, and places `--` before the filename. No fallback registers all files.
-Add reconciles stale extension entries and removes the old literal `Classes\*\shell` verbs.
-Remove enumerates existing dot-extension keys and removes these same two verbs plus legacy wildcard
-entries, without needing the current configuration, a suffix list, or the executable. Use .NET
+absolute executable and `"%1"`, and passes `--internal --` before the filename. This uses the
+configured mode in the main window without forcing an existing tab to switch modes.
+Add removes legacy `VNote.Read` and `VNote.Edit` even for retained extensions and reconciles stale
+extensions. Remove clears all three verbs from dot-extension keys. Both actions clean the literal
+`Classes\*\shell` entries. Remove needs no current configuration, suffix list or executable. Use .NET
 registry APIs, not wildcard-aware provider paths. Preserve other verbs, extension metadata and
 system/default ProgIDs. Changes are not transactional; retry Add/Remove after interruption.
 After applying suffix edits or moving a portable install, use Add again to refresh registration.

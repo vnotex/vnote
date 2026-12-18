@@ -121,8 +121,9 @@ Keep it compact: section title, action buttons and operation feedback, without a
 **Add to Context Menu** and **Remove from Context Menu** call the application-owned
 `WindowsContextMenuController`, disable while busy, and show its retained success/error result.
 They apply immediately for the current Windows user, independently of Apply/Reset; opening or
-resetting Settings never mutates the registry. Read in VNote requests Read in a detached window;
-Edit in VNote requests Edit in the main window. Windows 11 may list them under **Show more options**.
+resetting Settings never mutates the registry. **Open in VNote** uses the current default open
+mode in the main window. Windows 11 may list it under **Show more options**. Click Add again to
+replace the old Read and Edit entries; changing the default mode does not require re-registration.
 Only applied **Built-In File Types** suffixes are registered (including Image, excluding Others
 and external-program mappings). Apply suffix edits first, then click Add again to reconcile the
 registered types and remove old all-files entries. Unsaved edits are ignored; an empty supported

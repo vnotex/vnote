@@ -35,6 +35,9 @@ public:
   // Invalid preserves the normal per-file mode policy.
   vnotex::ViewWindowMode m_mode = vnotex::ViewWindowMode::Invalid;
 
+  // Keep Explorer opens inside VNote without forcing a particular mode.
+  bool m_useInternalViewer = false;
+
   // Testing only: skip the instance lock and IPC, without isolating user data.
   bool m_noSingleInstance = false;
 };

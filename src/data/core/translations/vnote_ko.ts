@@ -17578,13 +17578,13 @@ Continue?</source>
     </message>
     <message>
         <location line="+8"/>
-        <source>Added the VNote actions to the system context menu.</source>
-        <translation>시스템 상황에 맞는 메뉴에 VNote 작업을 추가했습니다.</translation>
+        <source>Added &quot;Open in VNote&quot; to the system context menu.</source>
+        <translation>시스템 상황에 맞는 메뉴에 “Open in VNote”를 추가했습니다.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Removed the VNote actions from the system context menu.</source>
-        <translation>시스템 상황에 맞는 메뉴에서 VNote 작업을 제거했습니다.</translation>
+        <source>Removed &quot;Open in VNote&quot; from the system context menu.</source>
+        <translation>시스템 상황에 맞는 메뉴에서 “Open in VNote”를 제거했습니다.</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -17598,13 +17598,13 @@ Continue?</source>
     </message>
     <message>
         <location line="+21"/>
-        <source>Adding the VNote context menu actions...</source>
-        <translation>VNote 상황에 맞는 메뉴 작업을 추가하는 중...</translation>
+        <source>Adding &quot;Open in VNote&quot; to the context menu...</source>
+        <translation>상황에 맞는 메뉴에 “Open in VNote”를 추가하는 중...</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Removing the VNote context menu actions...</source>
-        <translation>VNote 상황에 맞는 메뉴 작업을 제거하는 중...</translation>
+        <source>Removing &quot;Open in VNote&quot; from the context menu...</source>
+        <translation>상황에 맞는 메뉴에서 “Open in VNote”를 제거하는 중...</translation>
     </message>
     <message>
         <location line="+40"/>

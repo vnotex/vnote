@@ -477,7 +477,7 @@ void MainWindow2::setupNavigationMode() {
 }
 
 void MainWindow2::kickOffPostInit(const QStringList &p_pathsToOpen, bool p_detached,
-                                  ViewWindowMode p_mode) {
+                                  ViewWindowMode p_mode, bool p_useInternalViewer) {
   qInfo() << "MainWindow2::kickOffPostInit: paths:" << p_pathsToOpen << "detached:" << p_detached;
 
   // Restore notebook explorer state from session config.
@@ -513,10 +513,11 @@ void MainWindow2::kickOffPostInit(const QStringList &p_pathsToOpen, bool p_detac
   // corePropagationReady handler once the view area is ready. Queuing here
   // (before the deferred lambda above) guarantees the paths are present when
   // the ready signal fires.
-  m_pendingOpenBatches.append({p_pathsToOpen, p_detached, p_mode});
+  m_pendingOpenBatches.append({p_pathsToOpen, p_detached, p_mode, p_useInternalViewer});
 }
 
-void MainWindow2::openFiles(const QStringList &p_paths, bool p_detached, ViewWindowMode p_mode) {
+void MainWindow2::openFiles(const QStringList &p_paths, bool p_detached, ViewWindowMode p_mode,
+                            bool p_useInternalViewer) {
   qInfo() << "MainWindow2::openFiles: paths:" << p_paths << "detached:" << p_detached
           << "post-init complete:" << m_postInitComplete;
   if (p_paths.isEmpty()) {
@@ -526,14 +527,15 @@ void MainWindow2::openFiles(const QStringList &p_paths, bool p_detached, ViewWin
   // If startup is still in progress, queue the paths and let the post-init
   // drain open them once the view area is ready.
   if (!m_postInitComplete) {
-    m_pendingOpenBatches.append({p_paths, p_detached, p_mode});
+    m_pendingOpenBatches.append({p_paths, p_detached, p_mode, p_useInternalViewer});
     return;
   }
 
-  doOpenFiles(p_paths, p_detached, p_mode);
+  doOpenFiles(p_paths, p_detached, p_mode, p_useInternalViewer);
 }
 
-void MainWindow2::doOpenFiles(const QStringList &p_paths, bool p_detached, ViewWindowMode p_mode) {
+void MainWindow2::doOpenFiles(const QStringList &p_paths, bool p_detached, ViewWindowMode p_mode,
+                              bool p_useInternalViewer) {
   qInfo() << "MainWindow2::doOpenFiles: paths:" << p_paths << "detached:" << p_detached;
   if (p_paths.isEmpty()) {
     return;
@@ -576,11 +578,9 @@ void MainWindow2::doOpenFiles(const QStringList &p_paths, bool p_detached, ViewW
     FileOpenSettings settings;
     settings.m_detachedView = p_detached;
     settings.m_alwaysNewWindow = p_detached || p_paths.size() > 1;
-    if (p_mode == ViewWindowMode::Read || p_mode == ViewWindowMode::Edit) {
-      settings.m_mode = p_mode;
-      settings.m_forceMode = true;
-      settings.m_useInternalViewer = true;
-    }
+    settings.m_mode = p_mode;
+    settings.m_forceMode = p_mode == ViewWindowMode::Read || p_mode == ViewWindowMode::Edit;
+    settings.m_useInternalViewer = p_useInternalViewer || settings.m_forceMode;
     qInfo() << "MainWindow2::doOpenFiles: opening external file:" << absolutePath;
     bufferSvc->openBuffer(nodeId, settings);
   }
@@ -593,7 +593,7 @@ void MainWindow2::drainPendingOpenBatches() {
 
   ViewAreaController *controller = m_viewArea ? m_viewArea->getController() : nullptr;
   for (const auto &batch : batches) {
-    doOpenFiles(batch.m_paths, batch.m_detached, batch.m_mode);
+    doOpenFiles(batch.m_paths, batch.m_detached, batch.m_mode, batch.m_useInternalViewer);
     // Reset the controller's per-batch detached workspace synchronously after
     // each detached invocation so the NEXT detached invocation opens into a
     // fresh detached window. This is deterministic and does not depend on

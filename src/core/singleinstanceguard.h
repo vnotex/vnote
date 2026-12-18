@@ -60,12 +60,14 @@ public:
 public:
   // True only after acceptance by the primary (or an empty file list).
   bool requestOpenFiles(const QStringList &p_files, bool p_detached = false,
-                        ViewWindowMode p_mode = ViewWindowMode::Invalid);
+                        ViewWindowMode p_mode = ViewWindowMode::Invalid,
+                        bool p_useInternalViewer = false);
 
   bool requestShow();
 
 signals:
-  void openFilesRequested(const QStringList &p_files, bool p_detached, ViewWindowMode p_mode);
+  void openFilesRequested(const QStringList &p_files, bool p_detached, ViewWindowMode p_mode,
+                          bool p_useInternalViewer);
 
   void showRequested();
 

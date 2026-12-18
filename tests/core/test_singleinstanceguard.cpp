@@ -71,8 +71,9 @@ int runChildMode(int argc, char *argv[]) {
     const auto files = args.mid(6);
     const bool detached = args.at(4) == QLatin1String("detached");
     const auto mode = static_cast<ViewWindowMode>(args.at(5).toInt());
-    const bool ok =
-        secondary.requestOpenFiles(files, detached, mode) && (detached || secondary.requestShow());
+    const bool internal = args.at(4) == QLatin1String("internal");
+    const bool ok = secondary.requestOpenFiles(files, detached, mode, internal) &&
+                    (detached || secondary.requestShow());
     return ok ? 0 : 4;
   }
   if (argc < 3 || QString::fromLocal8Bit(argv[1]) != QLatin1String(c_modeHoldLock)) {
@@ -110,6 +111,7 @@ private slots:
   void testChildForwarding();
   void testUnacknowledgedRequestFails_data();
   void testUnacknowledgedRequestFails();
+  void testExplorerOpen();
   void testDisconnectedPartialRequest();
   void testMalformedOptions_data();
   void testMalformedOptions();
@@ -355,7 +357,27 @@ void TestSingleInstanceGuard::testChildForwarding() {
     QCOMPARE(opened.at(0).at(0).toStringList(), expected);
     QCOMPARE(opened.at(0).at(1).toBool(), detached);
     QCOMPARE(opened.at(0).at(2).value<ViewWindowMode>(), static_cast<ViewWindowMode>(mode));
+    QCOMPARE(opened.at(0).at(3).toBool(), mode != int(ViewWindowMode::Invalid));
   }
+}
+
+void TestSingleInstanceGuard::testExplorerOpen() {
+  SingleInstanceGuard primary(serverName(), lockPath());
+  QCOMPARE(primary.tryRun(), SingleInstanceGuard::TryRunResult::Primary);
+  QSignalSpy opened(&primary, &SingleInstanceGuard::openFilesRequested);
+  QSignalSpy shown(&primary, &SingleInstanceGuard::showRequested);
+  const QStringList files{m_dir->filePath(QString::fromUtf8("中文 note.md"))};
+  auto *child = startSender(QStringLiteral("internal"), files);
+  QVERIFY(child->waitForStarted(10000));
+  QTRY_COMPARE_WITH_TIMEOUT(child->state(), QProcess::NotRunning, 10000);
+  QCOMPARE(child->exitStatus(), QProcess::NormalExit);
+  QCOMPARE(child->exitCode(), 0);
+  QTRY_COMPARE(opened.count(), 1);
+  QTRY_COMPARE(shown.count(), 1);
+  QCOMPARE(opened.first().at(0).toStringList(), files);
+  QVERIFY(!opened.first().at(1).toBool());
+  QCOMPARE(opened.first().at(2).value<ViewWindowMode>(), ViewWindowMode::Invalid);
+  QVERIFY(opened.first().at(3).toBool());
 }
 
 void TestSingleInstanceGuard::testUnacknowledgedRequestFails_data() {

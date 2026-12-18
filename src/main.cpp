@@ -666,7 +666,7 @@ int main(int argc, char *argv[]) {
         }
         // Detached opens must not raise the primary's main window.
         ret = guard.requestOpenFiles(cmdOptions.m_pathsToOpen, cmdOptions.m_detachedView,
-                                     cmdOptions.m_mode) &&
+                                     cmdOptions.m_mode, cmdOptions.m_useInternalViewer) &&
                       (cmdOptions.m_detachedView || guard.requestShow())
                   ? 0
                   : 1;
@@ -687,27 +687,29 @@ int main(int argc, char *argv[]) {
       QStringList m_files;
       bool m_detached = false;
       ViewWindowMode m_mode = ViewWindowMode::Invalid;
+      bool m_useInternalViewer = false;
     };
     QVector<PendingOpenRequest> pendingOpenRequests;
     bool pendingShow = false;
     const auto pendingOpenConnection = QObject::connect(
         &guard, &SingleInstanceGuard::openFilesRequested, &app,
-        [&pendingOpenRequests](const QStringList &p_files, bool p_detached, ViewWindowMode p_mode) {
+        [&pendingOpenRequests](const QStringList &p_files, bool p_detached, ViewWindowMode p_mode,
+                               bool p_useInternalViewer) {
           qInfo() << "Queued startup IPC open request:" << p_files;
-          pendingOpenRequests.append(PendingOpenRequest{p_files, p_detached, p_mode});
+          pendingOpenRequests.append({p_files, p_detached, p_mode, p_useInternalViewer});
         });
     const auto pendingShowConnection =
         QObject::connect(&guard, &SingleInstanceGuard::showRequested, &app,
                          [&pendingShow]() { pendingShow = true; });
     // macOS delivers Finder double-clicks, "open -a VNote <file>" and drops on
     // the Dock icon as QFileOpenEvent, not as command-line arguments.
-    const auto pendingFileOpenConnection = QObject::connect(
-        &app, &Application::openFileRequested, &app,
-        [&pendingOpenRequests, &pendingShow](const QString &p_file) {
-          qInfo() << "Queued startup file open request:" << p_file;
-          pendingOpenRequests.append(PendingOpenRequest{QStringList{p_file}});
-          pendingShow = true;
-        });
+    const auto pendingFileOpenConnection =
+        QObject::connect(&app, &Application::openFileRequested, &app,
+                         [&pendingOpenRequests, &pendingShow](const QString &p_file) {
+                           qInfo() << "Queued startup file open request:" << p_file;
+                           pendingOpenRequests.append(PendingOpenRequest{QStringList{p_file}});
+                           pendingShow = true;
+                         });
 
     // Use embedded artwork: bundled data and the theme are not ready yet.
     const auto today = QDate::currentDate();
@@ -885,12 +887,12 @@ int main(int argc, char *argv[]) {
 
     // Handle requests forwarded from a second instance (files passed to
     // "Open with VNote" while VNote is already running, plus raise/show).
-    QObject::connect(
-        &guard, &SingleInstanceGuard::openFilesRequested, &mainWindow,
-        [&mainWindow](const QStringList &p_files, bool p_detached, ViewWindowMode p_mode) {
-          qInfo() << "Received IPC open request:" << p_files;
-          mainWindow.openFiles(p_files, p_detached, p_mode);
-        });
+    QObject::connect(&guard, &SingleInstanceGuard::openFilesRequested, &mainWindow,
+                     [&mainWindow](const QStringList &p_files, bool p_detached,
+                                   ViewWindowMode p_mode, bool p_useInternalViewer) {
+                       qInfo() << "Received IPC open request:" << p_files;
+                       mainWindow.openFiles(p_files, p_detached, p_mode, p_useInternalViewer);
+                     });
     QObject::connect(&guard, &SingleInstanceGuard::showRequested, &mainWindow,
                      &MainWindow2::showMainWindow);
 
@@ -926,7 +928,8 @@ int main(int argc, char *argv[]) {
     for (const auto &request : pendingOpenRequests) {
       qInfo() << "Replaying pending open request:" << request.m_files
               << "detached:" << request.m_detached;
-      mainWindow.openFiles(request.m_files, request.m_detached, request.m_mode);
+      mainWindow.openFiles(request.m_files, request.m_detached, request.m_mode,
+                           request.m_useInternalViewer);
     }
     if (pendingShow) {
       mainWindow.showMainWindow();
@@ -939,7 +942,7 @@ int main(int argc, char *argv[]) {
     qInfo() << "Queueing startup paths for post-init:" << cmdOptions.m_pathsToOpen
             << "detached:" << cmdOptions.m_detachedView;
     mainWindow.kickOffPostInit(cmdOptions.m_pathsToOpen, cmdOptions.m_detachedView,
-                               cmdOptions.m_mode);
+                               cmdOptions.m_mode, cmdOptions.m_useInternalViewer);
 
     QObject::connect(&mainWindow, &MainWindow2::postInitFinished, &markdownViewerPool,
                      [&markdownViewerPool]() { markdownViewerPool.scheduleWarmUp(); });

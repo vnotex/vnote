@@ -81,7 +81,7 @@ SingleInstanceGuard::TryRunResult SingleInstanceGuard::tryRun() {
 }
 
 bool SingleInstanceGuard::requestOpenFiles(const QStringList &p_files, bool p_detached,
-                                           ViewWindowMode p_mode) {
+                                           ViewWindowMode p_mode, bool p_useInternalViewer) {
   if (p_files.isEmpty()) {
     return true;
   }
@@ -114,17 +114,18 @@ bool SingleInstanceGuard::requestOpenFiles(const QStringList &p_files, bool p_de
     return true;
   }
 
-  if (p_mode == ViewWindowMode::Invalid) {
-    // Keep no-mode requests compatible with the existing wire protocol.
+  if (p_mode == ViewWindowMode::Invalid && !p_useInternalViewer) {
+    // Keep ordinary opens compatible with the existing wire protocol.
     return sendRequest(m_client.data(), p_detached ? OpCode::OpenFilesDetached : OpCode::OpenFiles,
                        absFiles.join(c_stringListSeparator));
   }
-  const QJsonObject options{{QStringLiteral("mode"), p_mode == ViewWindowMode::Read
-                                                         ? QStringLiteral("read")
-                                                         : QStringLiteral("edit")},
+  const auto mode = p_mode == ViewWindowMode::Read   ? QStringLiteral("read")
+                    : p_mode == ViewWindowMode::Edit ? QStringLiteral("edit")
+                                                     : QStringLiteral("default");
+  const QJsonObject options{{QStringLiteral("mode"), mode},
                             {QStringLiteral("detached"), p_detached},
                             {QStringLiteral("files"), QJsonArray::fromStringList(absFiles)}};
-  // A distinct opcode makes older primaries reject rather than lose explicit mode.
+  // Older primaries must reject rather than silently lose the requested routing.
   return sendRequest(m_client.data(), OpCode::OpenFilesWithOptions,
                      QString::fromUtf8(QJsonDocument(options).toJson(QJsonDocument::Compact)));
 }
@@ -250,9 +251,13 @@ void SingleInstanceGuard::receiveCommand(QLocalSocket *p_socket) {
       const auto requestedMode = options.value(QStringLiteral("mode")).toString();
       const auto paths = options.value(QStringLiteral("files"));
       const auto detachedValue = options.value(QStringLiteral("detached"));
-      bool valid =
-          document.isObject() && detachedValue.isBool() && paths.isArray() &&
-          (requestedMode == QLatin1String("read") || requestedMode == QLatin1String("edit"));
+      if (requestedMode == QLatin1String("read")) {
+        mode = ViewWindowMode::Read;
+      } else if (requestedMode == QLatin1String("edit")) {
+        mode = ViewWindowMode::Edit;
+      }
+      bool valid = document.isObject() && detachedValue.isBool() && paths.isArray() &&
+                   (mode != ViewWindowMode::Invalid || requestedMode == QLatin1String("default"));
       if (valid) {
         const auto array = paths.toArray();
         valid = !array.isEmpty();
@@ -271,7 +276,6 @@ void SingleInstanceGuard::receiveCommand(QLocalSocket *p_socket) {
         return;
       }
       detached = detachedValue.toBool();
-      mode = requestedMode == QLatin1String("read") ? ViewWindowMode::Read : ViewWindowMode::Edit;
     } else if (code != OpCode::Show) {
       files = payload.split(c_stringListSeparator);
     }
@@ -284,7 +288,7 @@ void SingleInstanceGuard::receiveCommand(QLocalSocket *p_socket) {
           if (code == OpCode::Show) {
             emit showRequested();
           } else {
-            emit openFilesRequested(files, detached, mode);
+            emit openFilesRequested(files, detached, mode, code == OpCode::OpenFilesWithOptions);
           }
         },
         Qt::QueuedConnection);

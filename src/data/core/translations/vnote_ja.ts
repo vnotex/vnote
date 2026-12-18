@@ -17578,13 +17578,13 @@ Continue?</source>
     </message>
     <message>
         <location line="+8"/>
-        <source>Added the VNote actions to the system context menu.</source>
-        <translation>システムのコンテキストメニューに VNote の操作を追加しました。</translation>
+        <source>Added &quot;Open in VNote&quot; to the system context menu.</source>
+        <translation>システムのコンテキストメニューに「Open in VNote」を追加しました。</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Removed the VNote actions from the system context menu.</source>
-        <translation>システムのコンテキストメニューから VNote の操作を削除しました。</translation>
+        <source>Removed &quot;Open in VNote&quot; from the system context menu.</source>
+        <translation>システムのコンテキストメニューから「Open in VNote」を削除しました。</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -17598,13 +17598,13 @@ Continue?</source>
     </message>
     <message>
         <location line="+21"/>
-        <source>Adding the VNote context menu actions...</source>
-        <translation>VNote のコンテキストメニュー操作を追加しています...</translation>
+        <source>Adding &quot;Open in VNote&quot; to the context menu...</source>
+        <translation>コンテキストメニューに「Open in VNote」を追加しています...</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Removing the VNote context menu actions...</source>
-        <translation>VNote のコンテキストメニュー操作を削除しています...</translation>
+        <source>Removing &quot;Open in VNote&quot; from the context menu...</source>
+        <translation>コンテキストメニューから「Open in VNote」を削除しています...</translation>
     </message>
     <message>
         <location line="+40"/>

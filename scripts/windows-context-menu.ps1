@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1. Registers only VNote's two per-user Explorer verbs.
+# Windows PowerShell 5.1. Registers VNote's per-user Explorer verb.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
@@ -12,13 +12,20 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
+$openVerb = 'VNote.Open'
+$legacyVerbs = @('VNote.Read', 'VNote.Edit')
+$ownedVerbs = $legacyVerbs + $openVerb
+
 function Remove-VNoteVerbs([string]$ShellPath) {
     # Inspect first so unrelated shell keys never need writable access.
     $existing = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($ShellPath)
     if ($null -eq $existing) { return }
     try {
         $names = $existing.GetSubKeyNames()
-        $hasVerbs = $names -contains 'VNote.Read' -or $names -contains 'VNote.Edit'
+        $hasVerbs = $false
+        foreach ($verb in $ownedVerbs) {
+            if ($names -contains $verb) { $hasVerbs = $true; break }
+        }
     } finally {
         $existing.Dispose()
     }
@@ -26,8 +33,9 @@ function Remove-VNoteVerbs([string]$ShellPath) {
     $shellKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($ShellPath, $true)
     if ($null -eq $shellKey) { return }
     try {
-        $shellKey.DeleteSubKeyTree('VNote.Read', $false)
-        $shellKey.DeleteSubKeyTree('VNote.Edit', $false)
+        foreach ($verb in $ownedVerbs) {
+            $shellKey.DeleteSubKeyTree($verb, $false)
+        }
     } finally {
         $shellKey.Dispose()
     }
@@ -99,38 +107,28 @@ namespace VNote {
     }
 
     if ($Action -eq 'Add') {
-        $verbs = @(
-            @{
-                Key = 'VNote.Read'
-                Label = 'Read in VNote'
-                Command = '"{0}" --read-mode --detached-view -- "%1"' -f $executable
-            },
-            @{
-                Key = 'VNote.Edit'
-                Label = 'Edit in VNote'
-                Command = '"{0}" --edit-mode -- "%1"' -f $executable
-            }
-        )
+        $command = '"{0}" --internal -- "%1"' -f $executable
+        $icon = '"{0}",0' -f $executable
         foreach ($extension in $extensions) {
             $shellKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey(
                 $associationsPath + '\' + $extension + '\shell')
             try {
-                foreach ($verb in $verbs) {
-                    $verbKey = $shellKey.CreateSubKey($verb.Key)
+                # Retained extensions also need to migrate from the old pair of verbs.
+                foreach ($verb in $legacyVerbs) {
+                    $shellKey.DeleteSubKeyTree($verb, $false)
+                }
+                $verbKey = $shellKey.CreateSubKey($openVerb)
+                try {
+                    $verbKey.SetValue('', 'Open in VNote', [Microsoft.Win32.RegistryValueKind]::String)
+                    $verbKey.SetValue('Icon', $icon, [Microsoft.Win32.RegistryValueKind]::String)
+                    $commandKey = $verbKey.CreateSubKey('command')
                     try {
-                        $verbKey.SetValue('', $verb.Label, [Microsoft.Win32.RegistryValueKind]::String)
-                        $verbKey.SetValue('Icon', ('"{0}",0' -f $executable),
-                            [Microsoft.Win32.RegistryValueKind]::String)
-                        $commandKey = $verbKey.CreateSubKey('command')
-                        try {
-                            $commandKey.SetValue('', $verb.Command,
-                                [Microsoft.Win32.RegistryValueKind]::String)
-                        } finally {
-                            $commandKey.Dispose()
-                        }
+                        $commandKey.SetValue('', $command, [Microsoft.Win32.RegistryValueKind]::String)
                     } finally {
-                        $verbKey.Dispose()
+                        $commandKey.Dispose()
                     }
+                } finally {
+                    $verbKey.Dispose()
                 }
             } finally {
                 $shellKey.Dispose()

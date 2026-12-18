@@ -17578,13 +17578,13 @@ Continue?</source>
     </message>
     <message>
         <location line="+8"/>
-        <source>Added the VNote actions to the system context menu.</source>
-        <translation>已将 VNote 操作添加到系统右键菜单。</translation>
+        <source>Added &quot;Open in VNote&quot; to the system context menu.</source>
+        <translation>已将“Open in VNote”添加到系统右键菜单。</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Removed the VNote actions from the system context menu.</source>
-        <translation>已从系统右键菜单移除 VNote 操作。</translation>
+        <source>Removed &quot;Open in VNote&quot; from the system context menu.</source>
+        <translation>已从系统右键菜单移除“Open in VNote”。</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -17598,13 +17598,13 @@ Continue?</source>
     </message>
     <message>
         <location line="+21"/>
-        <source>Adding the VNote context menu actions...</source>
-        <translation>正在添加 VNote 右键菜单操作...</translation>
+        <source>Adding &quot;Open in VNote&quot; to the context menu...</source>
+        <translation>正在将“Open in VNote”添加到右键菜单...</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>Removing the VNote context menu actions...</source>
-        <translation>正在移除 VNote 右键菜单操作...</translation>
+        <source>Removing &quot;Open in VNote&quot; from the context menu...</source>
+        <translation>正在从右键菜单移除“Open in VNote”...</translation>
     </message>
     <message>
         <location line="+40"/>

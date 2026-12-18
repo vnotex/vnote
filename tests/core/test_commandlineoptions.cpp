@@ -14,6 +14,7 @@ private slots:
   void conflictingModes_data();
   void conflictingModes();
   void filenameBoundary();
+  void explorerOpen();
 };
 
 void TestCommandLineOptions::modes_data() {
@@ -48,6 +49,18 @@ void TestCommandLineOptions::modes() {
   QCOMPARE(parsed.m_detachedView, detached);
   QCOMPARE(parsed.m_pathsToOpen, files);
   QVERIFY(!parsed.m_noSingleInstance);
+}
+
+void TestCommandLineOptions::explorerOpen() {
+  CommandLineOptions parsed;
+  const QString path = QString::fromUtf8("notes/中文 note.md");
+  QCOMPARE(parsed.parse(
+               {QStringLiteral("vnote"), QStringLiteral("--internal"), QStringLiteral("--"), path}),
+           CommandLineOptions::Ok);
+  QCOMPARE(parsed.m_pathsToOpen, QStringList{path});
+  QVERIFY(parsed.m_useInternalViewer);
+  QCOMPARE(parsed.m_mode, ViewWindowMode::Invalid);
+  QVERIFY(!parsed.m_detachedView);
 }
 
 void TestCommandLineOptions::conflictingModes_data() {
@@ -86,6 +99,7 @@ void TestCommandLineOptions::filenameBoundary() {
                {QStringLiteral("vnote"), QStringLiteral("--"), QStringLiteral("--read-mode")}),
            CommandLineOptions::Ok);
   QCOMPARE(ordinary.m_mode, ViewWindowMode::Invalid);
+  QVERIFY(!ordinary.m_useInternalViewer);
   QCOMPARE(ordinary.m_pathsToOpen, QStringList{QStringLiteral("--read-mode")});
 }
 } // namespace tests

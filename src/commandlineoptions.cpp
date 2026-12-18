@@ -49,6 +49,10 @@ CommandLineOptions::ParseResult CommandLineOptions::parse(const QStringList &p_a
       QCoreApplication::translate("CommandLineOptions", "Open files in Edit mode in VNote."));
   parser.addOption(editModeOpt);
 
+  QCommandLineOption internalOpt("internal");
+  internalOpt.setFlags(QCommandLineOption::HiddenFromHelp);
+  parser.addOption(internalOpt);
+
   // WebEngine options.
   // No need to handle them. Just add them to the parser to avoid parse error.
   {
@@ -102,6 +106,7 @@ CommandLineOptions::ParseResult CommandLineOptions::parse(const QStringList &p_a
   m_mode = parser.isSet(readModeOpt)   ? vnotex::ViewWindowMode::Read
            : parser.isSet(editModeOpt) ? vnotex::ViewWindowMode::Edit
                                        : vnotex::ViewWindowMode::Invalid;
+  m_useInternalViewer = parser.isSet(internalOpt) || m_mode != vnotex::ViewWindowMode::Invalid;
 
   // Position arguments.
   const auto args = parser.positionalArguments();
