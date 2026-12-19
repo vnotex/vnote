@@ -424,6 +424,24 @@ void MainWindow2::setupUI() {
         // Late: never compete with session restore for the startup window.
         200);
   }
+
+#if defined(Q_OS_WIN)
+  // Warm up before show() so the first WebEngine note doesn't flash the whole window.
+  // Keep the page alive through restored and command-line viewer construction.
+  auto *startup = m_serviceLocator.get<StartupTrace>();
+  if (startup) {
+    startup->checkpoint("before_webengine_warmup");
+  }
+  m_dummyWebView = new QWebEngineView(this);
+  auto *profiles = m_serviceLocator.get<WebEngineProfileService>();
+  if (profiles && profiles->profile()) {
+    m_dummyWebView->setPage(new QWebEnginePage(profiles->profile(), m_dummyWebView));
+  }
+  m_dummyWebView->setAttribute(Qt::WA_DontShowOnScreen);
+  if (startup) {
+    startup->checkpoint("webengine_warmup");
+  }
+#endif
 }
 
 void MainWindow2::setupNavigationMode() {
@@ -474,18 +492,6 @@ void MainWindow2::kickOffPostInit(const QStringList &p_pathsToOpen, bool p_detac
     if (startup) {
       startup->checkpoint("post_init_begin");
     }
-#if defined(Q_OS_WIN)
-    // Keep the warm-up page through restored and command-line viewer construction.
-    m_dummyWebView = new QWebEngineView(this);
-    auto *profiles = m_serviceLocator.get<WebEngineProfileService>();
-    if (profiles && profiles->profile()) {
-      m_dummyWebView->setPage(new QWebEnginePage(profiles->profile(), m_dummyWebView));
-    }
-    m_dummyWebView->setAttribute(Qt::WA_DontShowOnScreen);
-    if (startup) {
-      startup->checkpoint("webengine_warmup");
-    }
-#endif
     loadStateAndGeometry();
     validateDockProportions();
 

@@ -15,8 +15,6 @@
 #include <QTextCodec>
 #include <QTranslator>
 
-#include <optional>
-
 #include "notelinkextractors.h"
 #include <controllers/imagehostcontroller.h>
 #include <core/configmgr2.h>
@@ -789,25 +787,41 @@ int main(int argc, char *argv[]) {
     serviceLocator.registerService<vte::TypstRuntime>(&typstRuntime);
     startup.checkpoint("typst_runtime");
 
-    // Keep ownership before the pool and window, but construct Chromium only after
-    // show(). Register invalidation before the view area's theme/config listeners.
-    std::optional<WebEngineProfileService> webProfileService;
-    std::optional<WebViewService> webViewService;
+    // Shared QtWebEngine profile with a disk HTTP cache. Declared here (before MainWindow2) so
+    // that stack destruction tears the window - and every page using this profile - down first.
+    WebEngineProfileService webProfileService(configService.getDataPath(DataLocation::Local),
+                                              &configMgr, &htmlTemplateService);
+    serviceLocator.registerService<WebEngineProfileService>(&webProfileService);
+    qInfo() << "WebEngineProfileService registered";
+    startup.checkpoint("webengine_profile");
+
+    // One lazy JS host for ordinary clients, destroyed before its borrowed profile.
+    WebViewService webViewService(serviceLocator, webProfileService.profile(),
+                                  MarkdownWebJobHost::createSharedRuntime(serviceLocator));
+    serviceLocator.registerService<WebViewService>(&webViewService);
+    // Reentrant shared-session creation must see the published theme. This
+    // connection precedes the MainWindow/ViewWindow themeChanged subscriptions.
+    QObject::connect(&themeService, &ThemeService::themeChanged, &webViewService,
+                     &WebViewService::invalidate);
+    // Retire the shared runtime before ViewAreaController refreshes tabs at priority 10.
+    const auto webViewConfigHook = hookManager.addAction(
+        HookNames::ConfigEditorChanged,
+        [&webViewService](HookContext &, const QVariantMap &) { webViewService.invalidate(); }, 0);
+    QObject::connect(
+        &webViewService, &QObject::destroyed, &hookManager,
+        [&hookManager, webViewConfigHook]() { hookManager.removeAction(webViewConfigHook); });
 
     // 1-slot warm MarkdownViewer pool for ordinary notes, destroyed before its borrowed profile.
     MarkdownViewerPool markdownViewerPool(serviceLocator);
     serviceLocator.registerService<MarkdownViewerPool>(&markdownViewerPool);
-    const auto invalidateWebViews = [&webViewService, &markdownViewerPool]() {
-      if (webViewService) {
-        webViewService->invalidate();
-      }
-      markdownViewerPool.invalidate(true);
-    };
     QObject::connect(&themeService, &ThemeService::themeChanged, &markdownViewerPool,
-                     invalidateWebViews);
+                     [&markdownViewerPool]() { markdownViewerPool.invalidate(true); });
     const auto viewerPoolConfigHook = hookManager.addAction(
         HookNames::ConfigEditorChanged,
-        [invalidateWebViews](HookContext &, const QVariantMap &) { invalidateWebViews(); }, 0);
+        [&markdownViewerPool](HookContext &, const QVariantMap &) {
+          markdownViewerPool.invalidate(true);
+        },
+        0);
     QObject::connect(
         &markdownViewerPool, &QObject::destroyed, &hookManager,
         [&hookManager, viewerPoolConfigHook]() { hookManager.removeAction(viewerPoolConfigHook); });
@@ -957,14 +971,6 @@ int main(int argc, char *argv[]) {
     splash.reset();
     qInfo() << "MainWindow2 shown";
     startup.checkpoint("main_window_shown");
-
-    webProfileService.emplace(configService.getDataPath(DataLocation::Local), &configMgr,
-                              &htmlTemplateService);
-    serviceLocator.registerService<WebEngineProfileService>(&*webProfileService);
-    startup.checkpoint("webengine_profile");
-    webViewService.emplace(serviceLocator, webProfileService->profile(),
-                           MarkdownWebJobHost::createSharedRuntime(serviceLocator));
-    serviceLocator.registerService<WebViewService>(&*webViewService);
 
     for (const auto &request : pendingOpenRequests) {
       qInfo() << "Replaying pending open request:" << request.m_files
