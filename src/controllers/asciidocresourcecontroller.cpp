@@ -337,6 +337,26 @@ bool unchanged(const Item &p_item, const QString &p_stored, bool p_attachment) {
 }
 } // namespace
 
+QString AsciiDocResourceController::sourceImagePath(const QString &p_target,
+                                                    const QString &p_baseDirectory) {
+  const auto relative = relativePath(p_target);
+  const auto base = absoluteDirectory(p_baseDirectory);
+  if (relative.isEmpty() || base.isEmpty() ||
+      !contained(base, QDir::cleanPath(QDir(base).filePath(relative)), false)) {
+    return {};
+  }
+  return relative;
+}
+
+QByteArray AsciiDocResourceController::readSourceImage(const QString &p_path) {
+  QByteArray bytes;
+  if (!ImageUtils::readImageFile(p_path, bytes) || validate(bytes).bytes.isEmpty()) {
+    return {};
+  }
+  // Keep the authored image format, not the preview's raster conversion.
+  return bytes;
+}
+
 struct AsciiDocResourceController::State {
   AsciiDocResourceController *owner;
   ServiceLocator &services;

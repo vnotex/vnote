@@ -138,6 +138,7 @@ void TestExportData::testExportFormatPersistence_data() {
   QTest::newRow("custom") << int(ExportFormat::Custom) << 3 << QStringLiteral("Custom");
   QTest::newRow("typst") << int(ExportFormat::Typst) << 4 << QStringLiteral("Typst");
   QTest::newRow("mindmap") << int(ExportFormat::MindMap) << 5 << QStringLiteral("MindMap");
+  QTest::newRow("asciidoc") << int(ExportFormat::AsciiDoc) << 6 << QStringLiteral("AsciiDoc");
 }
 
 void TestExportData::testExportFormatPersistence() {
@@ -164,7 +165,7 @@ void TestExportData::testExportFormatPersistence() {
 void TestExportData::testUnknownExportFormat_data() {
   QTest::addColumn<int>("format");
   QTest::newRow("negative") << -1;
-  QTest::newRow("after-native-formats") << 6;
+  QTest::newRow("after-native-formats") << 7;
   QTest::newRow("future-format") << 999;
 }
 

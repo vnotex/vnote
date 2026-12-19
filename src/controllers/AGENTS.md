@@ -600,22 +600,26 @@ collector diagnostics, but actual export retains protected-note refusal before w
 
 `ExportRendererFactory` in `src/export` stores capabilities and creators together, using the
 same lowercase/Others lookup for metadata and construction. Metadata queries create no renderer,
-editor, browser or compiler. Built-ins map Markdown/Text/Others to `WebViewExporter`, MindMap to
+editor, browser or compiler. Built-ins map Markdown/Text/Others and AsciiDoc to `WebViewExporter`, MindMap to
 `MindMapExporter`, RichText (`.vhtml`) to `RichTextExporter`, and Typst to `TypstExporter`.
 Typst targets are Typst/HTML/PDF/Custom;
 MindMap adds native MindMap to its Markdown/HTML/PDF/Custom projection targets. Markdown and
 MindMap cannot target Typst. Persisted format values 0–3 are unchanged; Typst=4 and MindMap=5.
+AsciiDoc alone offers AsciiDoc (6), HTML and native PDF. No migration is needed: older target
+values retain their meanings and unsupported remembered targets still fall back to HTML.
 
 `Exporter` owns naming, attachments, per-operation renderer reuse and batch failure policy.
 It validates every selected source/target pair before creating any output directory; empty
 batches create nothing. Mixed selections use only shared formats, never silently omit an
 incompatible source. Source output uses `renderSource` in unique per-note folders, preserving
-the original Markdown filename, `.md` for MindMap and RichText projections, `.mmm` for native MindMap, and
+the original Markdown or AsciiDoc filename, `.md` for MindMap and RichText projections, `.mmm` for native MindMap, and
 `.typst` for Typst. Failed source attempts remove only their fresh bundle folder. Every HTML
 consumer carries its Standalone/Pdf/Custom purpose in `ExportHtmlRequest`; never infer native
 types from suffixes inside renderers or batch loops.
 
 Native source output preserves the supplied QString text and uses library-owned content scanners.
+AsciiDoc uses the native resource sidecar (including table cells) without opening a web page.
+Only validated local images beneath the note directory are bundled, never includes or remote files.
 MindMap URL paths are classified then URL-decoded; Typst image literals are already filenames
 and retain literal `%`, `#` and `?`. Only internal relative image files are copied, preserving
 subdirectories. Canonical containment includes ancestor symlinks/junctions; outside/missing

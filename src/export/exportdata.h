@@ -16,7 +16,15 @@ enum class ExportSource {
   Workspace
 };
 
-enum class ExportFormat { Markdown = 0, HTML = 1, PDF = 2, Custom = 3, Typst = 4, MindMap = 5 };
+enum class ExportFormat {
+  Markdown = 0,
+  HTML = 1,
+  PDF = 2,
+  Custom = 3,
+  Typst = 4,
+  MindMap = 5,
+  AsciiDoc = 6
+};
 
 struct ExportHtmlOption {
   QJsonObject toJson() const;
@@ -192,6 +200,9 @@ inline QString exportFormatString(ExportFormat p_format) {
   switch (p_format) {
   case ExportFormat::Markdown:
     return QStringLiteral("Markdown");
+
+  case ExportFormat::AsciiDoc:
+    return QStringLiteral("AsciiDoc");
 
   case ExportFormat::HTML:
     return QStringLiteral("HTML");

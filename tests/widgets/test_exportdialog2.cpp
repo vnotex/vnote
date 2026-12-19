@@ -171,6 +171,7 @@ private slots:
   void targetOrderAndExplicitPages();
   void richTextExportOptions();
   void asciiDocExportOptions();
+  void asciiDocSourceExport();
   void asciiDocRestrictedExport();
   void asciiDocCancelDuringSetup();
   void asciiDocExportWithoutProfile();
@@ -636,7 +637,11 @@ void TestExportDialog2::asciiDocExportOptions() {
   verifyPage(ExportFormat::HTML);
   for (const auto source : {ExportSource::CurrentBuffer, ExportSource::CurrentNote}) {
     QVERIFY(selectSource(source));
-    QCOMPARE(targets(), formats({ExportFormat::HTML, ExportFormat::PDF}));
+    QCOMPARE(targets(), formats({ExportFormat::AsciiDoc, ExportFormat::HTML, ExportFormat::PDF}));
+    QVERIFY(selectFormat(ExportFormat::AsciiDoc));
+    verifyPage(ExportFormat::AsciiDoc);
+    verifyStyles(false, false);
+    QVERIFY(!control("applyCustomizedStylesCheck")->isVisibleTo(m_dialog.get()));
     QVERIFY(selectFormat(ExportFormat::HTML));
     verifyStyles(false, false);
     verifyVisible(kHtmlControls, false);
@@ -657,6 +662,51 @@ void TestExportDialog2::asciiDocExportOptions() {
   QVERIFY(selectFormat(ExportFormat::HTML));
   verifyVisible(kHtmlControls, true);
   QVERIFY(control("mixedFormatInfo")->isVisibleTo(m_dialog.get()));
+}
+
+void TestExportDialog2::asciiDocSourceExport() {
+  const auto name = QStringLiteral("guide.asciidoc");
+  const QByteArray disk("= Saved\n");
+  QVERIFY(createNote({}, name, disk));
+  QVERIFY(QDir().mkpath(path(QStringLiteral("art"))));
+  QImage pixel(3, 2, QImage::Format_RGB32);
+  pixel.fill(Qt::blue);
+  QVERIFY(pixel.save(path(QStringLiteral("art/hero image.png"))));
+  QVERIFY(pixel.save(path(QStringLiteral("art/cell.png"))));
+  QVERIFY(pixel.save(m_case->filePath(QStringLiteral("outside.png"))));
+  QVERIFY(writeBytes(path(QStringLiteral("art/invalid.png")), "not an image"));
+  auto selected = context();
+  selected.currentNodeId = {m_notebook, name};
+  selected.bufferPath = path(name);
+  selected.bufferName = name;
+  selected.bufferContent = QStringLiteral(
+      "= Live\r\n:imagesdir: art\r\n:hero: hero%20image.png\r\n\r\n"
+      "image::{hero}[Hero]\r\n\r\nInline image:{hero}[]\r\n\r\n"
+      "|===\r\n|image:cell.png[Cell] |Text\r\n|===\r\n\r\n"
+      "image::../../outside.png[]\r\n\r\nimage::missing.png[]\r\n\r\nimage::invalid.png[]\r\n");
+  QVERIFY(openDialog(selected));
+  QVERIFY(selectFormat(ExportFormat::AsciiDoc));
+  control<QPushButton>("exportButton")->click();
+  const QDir bundle(QDir(m_output).filePath(name));
+  QCOMPARE(readBytes(bundle.filePath(name)), selected.bufferContent.toUtf8());
+  QCOMPARE(readBytes(selected.bufferPath), disk);
+  for (const auto &image : {QStringLiteral("art/hero image.png"), QStringLiteral("art/cell.png")})
+    QCOMPARE(readBytes(bundle.filePath(image)), readBytes(path(image)));
+  QCOMPARE(outputFiles(m_output).size(), 3);
+  QVERIFY(logs().contains(QStringLiteral("outside.png")));
+  QVERIFY(logs().contains(QStringLiteral("missing.png")));
+  QVERIFY(logs().contains(QStringLiteral("invalid.png")));
+
+  m_dialog->close();
+  QVERIFY(openDialog(selected));
+  verifyPage(ExportFormat::AsciiDoc);
+  QVERIFY(selectSource(ExportSource::CurrentNote));
+  control<QPushButton>("exportButton")->click();
+  auto files = outputFiles(m_output);
+  for (const auto &file : outputFiles(bundle.path()))
+    files.removeOne(file);
+  QCOMPARE(files.size(), 1);
+  QCOMPARE(readBytes(files.first()), disk);
 }
 
 void TestExportDialog2::asciiDocCancelDuringSetup() {
@@ -809,6 +859,13 @@ void TestExportDialog2::asciiDocExportWithoutProfile() {
     QVERIFY(finished.takeFirst().constFirst().toStringList().isEmpty());
     QVERIFY(outputFiles(m_output).isEmpty());
   }
+  settings.m_targetFormat = ExportFormat::AsciiDoc;
+  controller.doExport(settings, selected);
+  QCOMPARE(finished.size(), 1);
+  const auto files = finished.takeFirst().constFirst().toStringList();
+  QCOMPARE(files.size(), 1);
+  QCOMPARE(QFileInfo(files.first()).fileName(), selected.bufferName);
+  QCOMPARE(readBytes(files.first()), selected.bufferContent.toUtf8());
 }
 
 void TestExportDialog2::selectedSourceWinsOverActiveBuffer() {

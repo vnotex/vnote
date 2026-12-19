@@ -21,6 +21,7 @@ void vnotex::registerBuiltinExportRenderers(ExportRendererFactory &p_factory) {
       {ExportFormat::Custom, {}, webOptions | ExportOptionGroup::CustomScrollable},
   }};
   const ExportCapabilities asciiDocCapabilities{{
+      {ExportFormat::AsciiDoc, {}, {}},
       {ExportFormat::HTML, QStringLiteral("html"), {}},
       {ExportFormat::PDF, QStringLiteral("pdf"), ExportOptionGroup::PdfLayout,
        ExportPdfBackend::Native},

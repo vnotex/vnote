@@ -307,6 +307,10 @@ void ExportOption::fromJson(const QJsonObject &p_obj) {
       m_targetFormat = ExportFormat::MindMap;
       break;
 
+    case static_cast<int>(ExportFormat::AsciiDoc):
+      m_targetFormat = ExportFormat::AsciiDoc;
+      break;
+
     case static_cast<int>(ExportFormat::HTML):
       Q_FALLTHROUGH();
     default:

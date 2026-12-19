@@ -127,6 +127,7 @@ bool Exporter::loadInput(const ExportFileInfo &p_file, const QString *p_supplied
 bool Exporter::validateTarget(const ExportOption &p_option, const QString &p_fileTypeName) {
   switch (p_option.m_targetFormat) {
   case ExportFormat::Markdown:
+  case ExportFormat::AsciiDoc:
   case ExportFormat::Typst:
   case ExportFormat::MindMap:
   case ExportFormat::HTML:
@@ -295,6 +296,7 @@ QString Exporter::doExport(const ExportOption &p_option, const QString &p_output
   QString output;
   switch (p_option.m_targetFormat) {
   case ExportFormat::Markdown:
+  case ExportFormat::AsciiDoc:
   case ExportFormat::MindMap:
   case ExportFormat::Typst:
     output = doExportSource(p_option, p_outputDir, p_input);

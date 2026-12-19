@@ -52,6 +52,7 @@ private slots:
   void sharedLinkDefinitionIsNotRetargetedByImageExport();
   void collisionKeepsEachImageSuffix();
   void nativeNestedImageBytesAreCopied();
+  void nativeCopyPublishesCheckedBytes();
   void nativeDecodedNamesAreNotUrlDecoded_data();
   void nativeDecodedNamesAreNotUrlDecoded();
   void nativeDuplicatesAndInternalTraversalReuseTheCopy();
@@ -398,6 +399,26 @@ void TestContentMediaUtils::nativeNestedImageBytesAreCopied() {
   QFile copied(dst.filePath(QStringLiteral("unpublished/bundle/") + relative));
   QVERIFY(copied.open(QIODevice::ReadOnly));
   QCOMPARE(copied.readAll(), bytes);
+}
+
+void TestContentMediaUtils::nativeCopyPublishesCheckedBytes() {
+  QTemporaryDir src;
+  QTemporaryDir dst;
+  QVERIFY(src.isValid() && dst.isValid());
+  const auto name = QStringLiteral("pixel.png");
+  makeFile(src.path(), name);
+  const auto readAndReplace = [](const QString &path) {
+    const auto bytes = readAll(path).toUtf8();
+    const QFileInfo file(path);
+    makeFile(file.absolutePath(), file.fileName(), "replacement");
+    return bytes;
+  };
+  QStringList warnings;
+  QVERIFY(vnotex::ContentMediaUtils::copyRelativeImageFiles(
+      {name}, src.path(), dst.filePath(QStringLiteral("note.adoc")), &warnings, readAndReplace));
+  QVERIFY(warnings.isEmpty());
+  QCOMPARE(readAll(src.filePath(name)), QStringLiteral("replacement"));
+  QCOMPARE(readAll(dst.filePath(name)), QStringLiteral("image-bytes"));
 }
 
 void TestContentMediaUtils::nativeDecodedNamesAreNotUrlDecoded_data() {

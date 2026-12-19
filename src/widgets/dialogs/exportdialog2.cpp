@@ -176,6 +176,8 @@ QString formatText(ExportFormat p_format) {
   switch (p_format) {
   case ExportFormat::Markdown:
     return ExportDialog2::tr("Markdown");
+  case ExportFormat::AsciiDoc:
+    return ExportDialog2::tr("AsciiDoc");
   case ExportFormat::HTML:
     return ExportDialog2::tr("HTML");
   case ExportFormat::PDF:
@@ -1512,6 +1514,7 @@ void ExportDialog2::updateOptionVisibility() {
   if (hasTarget) {
     switch (m_targetFormat) {
     case ExportFormat::Markdown:
+    case ExportFormat::AsciiDoc:
     case ExportFormat::MindMap:
     case ExportFormat::Typst:
       m_stackedLayout->setCurrentWidget(m_sourcePage);

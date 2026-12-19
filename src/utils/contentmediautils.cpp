@@ -2,6 +2,7 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QSet>
@@ -137,7 +138,8 @@ ContainedPath resolveContainedPath(const QString &p_root, const QString &p_relat
 }
 
 QString copyImageFile(const QString &p_sourcePath, const QString &p_requestedDestination,
-                      INotebookBackend *p_backend, bool p_renameOnCollision, QString *p_error) {
+                      INotebookBackend *p_backend, bool p_renameOnCollision, QString *p_error,
+                      const QByteArray *p_bytes = nullptr) {
   if (p_error) {
     p_error->clear();
   }
@@ -164,6 +166,12 @@ QString copyImageFile(const QString &p_sourcePath, const QString &p_requestedDes
     }
     if (p_backend) {
       p_backend->copyFile(p_sourcePath, destination);
+    } else if (p_bytes) {
+      QFile output(destination);
+      if (!output.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+          output.write(*p_bytes) != p_bytes->size() || !output.flush()) {
+        return fail(output.errorString());
+      }
     } else {
       const auto error = FileUtils2::copyFile(p_sourcePath, destination);
       if (error) {
@@ -302,7 +310,7 @@ QString ContentMediaUtils::resolveRelativeImageFile(const QString &p_decodedPath
 bool ContentMediaUtils::copyRelativeImageFiles(const QStringList &p_decodedPaths,
                                                const QString &p_basePath,
                                                const QString &p_destFilePath,
-                                               QStringList *p_warnings) {
+                                               QStringList *p_warnings, ImageReader p_reader) {
   if (std::all_of(p_decodedPaths.cbegin(), p_decodedPaths.cend(),
                   [](const QString &p_path) { return p_path.isEmpty(); })) {
     return true;
@@ -392,8 +400,17 @@ bool ContentMediaUtils::copyRelativeImageFiles(const QStringList &p_decodedPaths
     if (copied.contains(pair)) {
       continue;
     }
+    QByteArray bytes;
+    if (p_reader) {
+      bytes = p_reader(source);
+      if (bytes.isEmpty()) {
+        warn(QStringLiteral("Image is unreadable or invalid: %1").arg(path));
+        continue;
+      }
+    }
     QString error;
-    if (copyImageFile(source, destination, nullptr, false, &error).isEmpty()) {
+    if (copyImageFile(source, destination, nullptr, false, &error, p_reader ? &bytes : nullptr)
+            .isEmpty()) {
       warn(error);
       return false;
     }

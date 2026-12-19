@@ -17,6 +17,7 @@
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QScopedPointer>
+#include <QSet>
 #include <QTimer>
 #include <QWebEnginePage>
 #include <QWidget>
@@ -63,6 +64,43 @@ namespace {
 
 bool isAsciiDoc(const ExportInput &p_input) {
   return p_input.file.fileTypeName.compare(QStringLiteral("AsciiDoc"), Qt::CaseInsensitive) == 0;
+}
+
+bool copyAsciiDocImages(const ExportInput &p_input, const QString &p_outputFile,
+                        QStringList &p_warnings) {
+  const auto document = vte::AsciiDocDocument::parse(p_input.content);
+  // Only the native resource sidecar includes table-cell images. Never load the HTML in a page.
+  vte::AsciiDocHtmlOptions options;
+  options.m_headingAnchors = false;
+  options.m_sourcePositions = false;
+  const auto result = document ? document->renderHtml(options) : vte::AsciiDocHtmlResult{};
+  if (result.m_html.isNull()) {
+    p_warnings.append(WebViewExporter::tr("Failed to collect AsciiDoc images."));
+    return false;
+  }
+
+  QStringList paths;
+  QSet<QString> seen;
+  for (const auto &resource : result.m_resources) {
+    const auto &target = resource.m_target;
+    if (resource.m_kind != vte::adoc::InlineKind::Image ||
+        target.startsWith(QLatin1String("data:"), Qt::CaseInsensitive) ||
+        target.startsWith(QLatin1String("https:"), Qt::CaseInsensitive) ||
+        target.startsWith(QLatin1String("http:"), Qt::CaseInsensitive) || seen.contains(target)) {
+      continue;
+    }
+    seen.insert(target);
+    const auto path =
+        AsciiDocResourceController::sourceImagePath(target, p_input.file.resourcePath);
+    if (path.isEmpty()) {
+      p_warnings.append(WebViewExporter::tr("Skipped missing or unsafe image (%1).").arg(target));
+    } else {
+      paths.append(path);
+    }
+  }
+  return ContentMediaUtils::copyRelativeImageFiles(paths, p_input.file.resourcePath, p_outputFile,
+                                                   &p_warnings,
+                                                   AsciiDocResourceController::readSourceImage);
 }
 
 QString notebookRoot(ServiceLocator &p_services, const QString &p_filePath) {
@@ -374,9 +412,20 @@ void WebViewExporter::clear() {
 
 bool WebViewExporter::renderSource(const ExportInput &p_input, ExportFormat p_format,
                                    const QString &p_outputFile) {
-  if (p_format != ExportFormat::Markdown || isAsciiDoc(p_input)) {
+  const auto expected = isAsciiDoc(p_input) ? ExportFormat::AsciiDoc : ExportFormat::Markdown;
+  if (p_format != expected) {
     emit logRequested(tr("Source export format is not supported by this renderer."));
     return false;
+  }
+  if (p_format == ExportFormat::AsciiDoc) {
+    QStringList warnings;
+    const bool copied = copyAsciiDocImages(p_input, p_outputFile, warnings);
+    for (const auto &warning : warnings) {
+      emit logRequested(warning);
+    }
+    if (!copied || m_askedToStop) {
+      return false;
+    }
   }
   const auto error = FileUtils2::writeFile(p_outputFile, p_input.content);
   if (error) {
