@@ -165,6 +165,18 @@ void TestNotebookNodeModel::testRenameExpandedSubtree() {
 
   // The inline editor commits through the proxy into setData(). Existing
   // descendant indexes must keep describing the same rows at their new paths.
+#ifdef Q_OS_WIN
+  QVERIFY(proxy.setData(proxy.mapFromSource(note), QStringLiteral("Note.md"), Qt::EditRole));
+  QCOMPARE(view.currentIndex().data().toString(), QStringLiteral("Note.md"));
+  QVERIFY(proxy.setData(proxy.mapFromSource(note), QStringLiteral("NOTE.md"), Qt::EditRole));
+  QCOMPARE(view.currentIndex().data().toString(), QStringLiteral("NOTE.md"));
+  QVERIFY(proxy.setData(proxy.mapFromSource(folder), QStringLiteral("Before"), Qt::EditRole));
+  QCOMPARE(proxy.mapFromSource(folder).data().toString(), QStringLiteral("Before"));
+  QCOMPARE(view.currentIndex().data(NotebookNodeModel::PathRole).toString(),
+           QStringLiteral("Before/child/grandchild/NOTE.md"));
+  QVERIFY(proxy.setData(proxy.mapFromSource(note), QStringLiteral("note.md"), Qt::EditRole));
+#endif
+
   QVERIFY(proxy.setData(proxy.mapFromSource(folder), QStringLiteral("renamed"), Qt::EditRole));
   QVERIFY(folder.isValid());
   QVERIFY(note.isValid());
