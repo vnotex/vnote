@@ -157,12 +157,8 @@ private slots:
   void onErrorOccurred(const QString &p_title, const QString &p_message);
   void onInfoMessage(const QString &p_title, const QString &p_message);
 
-  // T11 (notebook-explorer-drag-reorder): handles the sortRequested signal
-  // forwarded from CombinedNodeExplorer / TwoColumnsNodeExplorer. Owns the
-  // SortDialog2 instances (controllers MUST NOT show QDialog per
-  // src/controllers/AGENTS.md). Shows two dialogs in sequence (folders then
-  // files; strict separation) and routes the result through
-  // INodeExplorer::requestReorderNodes.
+  // Both explorer layouts forward the clicked node so the view can show the
+  // matching SortDialog2 and pass changes to INodeExplorer::requestReorderNodes.
   void onSortRequested(const NodeIdentifier &p_parentId, const NodeIdentifier &p_currentNodeId);
 
   // Handles the shareFolderRequested signal forwarded from

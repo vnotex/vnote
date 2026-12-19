@@ -2347,10 +2347,8 @@ void NotebookExplorer2::onInfoMessage(const QString &p_title, const QString &p_m
   MessageBoxHelper::notify(MessageBoxHelper::Information, p_title + ": " + p_message, window());
 }
 
-// T11 (notebook-explorer-drag-reorder): owns SortDialog2 lifecycle. Reads the
-// parent folder's current children via listFolderChildren, shows up to two
-// modal dialogs in sequence (folders then files; strict separation per locked
-// decision), and routes the result through INodeExplorer::requestReorderNodes.
+// Sort siblings of the clicked node's type, or both groups for a general sort.
+// Route changed orders through INodeExplorer::requestReorderNodes.
 // MUST NOT call vxcore/service directly for persistence — go through the
 // explorer bridge → controller → service chain. The unchanged-order check at
 // the view layer prevents spurious service calls.

@@ -11,6 +11,8 @@
 
 #include "notebookexplorer2_sortseam.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDialog>
@@ -47,15 +49,6 @@ QVector<SortDialog2::Entry> buildEntries(const QVector<FolderEntry> &p_children)
   return entries;
 }
 
-QStringList namesOf(const QVector<SortDialog2::Entry> &p_entries) {
-  QStringList names;
-  names.reserve(p_entries.size());
-  for (const auto &entry : p_entries) {
-    names << entry.m_name;
-  }
-  return names;
-}
-
 } // namespace
 
 SortDialogResult runSortDialogsForChildren(const NodeIdentifier &p_parentId,
@@ -63,17 +56,22 @@ SortDialogResult runSortDialogsForChildren(const NodeIdentifier &p_parentId,
                                            const FolderListing &p_children, QWidget *p_parent) {
   SortDialogResult result;
 
-  const QVector<SortDialog2::Entry> folderEntries = buildEntries(p_children.m_folders);
-  const QVector<SortDialog2::Entry> fileEntries = buildEntries(p_children.m_files);
-  const QStringList currentFolders = namesOf(folderEntries);
-  const QStringList currentFiles = namesOf(fileEntries);
-
   QString currentName;
   if (p_currentNodeId.isValid() && !p_currentNodeId.isRoot() &&
       p_currentNodeId.notebookId == p_parentId.notebookId &&
       p_currentNodeId.parentPath() == p_parentId.relativePath) {
     currentName = QFileInfo(p_currentNodeId.relativePath).fileName();
   }
+
+  // A notebook root or an unresolved trigger has no sibling type to restrict the sort to.
+  const auto containsCurrent = [&currentName](const QVector<FolderEntry> &p_entries) {
+    return std::any_of(
+        p_entries.cbegin(), p_entries.cend(),
+        [&currentName](const FolderEntry &p_entry) { return p_entry.m_name == currentName; });
+  };
+  const bool folderOnly = !currentName.isEmpty() && containsCurrent(p_children.m_folders);
+  const bool fileOnly =
+      !currentName.isEmpty() && !folderOnly && containsCurrent(p_children.m_files);
 
   const QString parentName =
       p_parentId.relativePath.isEmpty()
@@ -84,28 +82,30 @@ SortDialogResult runSortDialogsForChildren(const NodeIdentifier &p_parentId,
                                "Reorder children of %1. Order is saved to the configuration file.")
                                .arg(parentName);
 
-  if (!folderEntries.isEmpty()) {
-    SortDialog2 dlg(QCoreApplication::translate("vnotex::NotebookExplorer2", "Sort Folders"),
-                    subtitle, folderEntries, currentName, p_parent);
+  const auto sortGroup = [&](const QString &p_title, const QVector<FolderEntry> &p_entries) {
+    SortDialog2 dlg(p_title, subtitle, buildEntries(p_entries), currentName, p_parent);
     dlg.setWindowModality(Qt::WindowModal);
-    if (dlg.exec() == QDialog::Accepted) {
-      const QStringList chosen = dlg.getSortedOrder();
-      if (chosen != currentFolders) {
-        result.newFolderOrder = chosen;
-      }
+    if (dlg.exec() != QDialog::Accepted) {
+      return QStringList();
     }
-  }
+    auto chosen = dlg.getSortedOrder();
+    if (std::equal(chosen.cbegin(), chosen.cend(), p_entries.cbegin(), p_entries.cend(),
+                   [](const QString &p_name, const FolderEntry &p_entry) {
+                     return p_name == p_entry.m_name;
+                   })) {
+      return QStringList();
+    }
+    return chosen;
+  };
 
-  if (!fileEntries.isEmpty()) {
-    SortDialog2 dlg(QCoreApplication::translate("vnotex::NotebookExplorer2", "Sort Notes"),
-                    subtitle, fileEntries, currentName, p_parent);
-    dlg.setWindowModality(Qt::WindowModal);
-    if (dlg.exec() == QDialog::Accepted) {
-      const QStringList chosen = dlg.getSortedOrder();
-      if (chosen != currentFiles) {
-        result.newFileOrder = chosen;
-      }
-    }
+  if (!fileOnly && !p_children.m_folders.isEmpty()) {
+    result.newFolderOrder =
+        sortGroup(QCoreApplication::translate("vnotex::NotebookExplorer2", "Sort Folders"),
+                  p_children.m_folders);
+  }
+  if (!folderOnly && !p_children.m_files.isEmpty()) {
+    result.newFileOrder = sortGroup(
+        QCoreApplication::translate("vnotex::NotebookExplorer2", "Sort Notes"), p_children.m_files);
   }
 
   return result;

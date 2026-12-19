@@ -1,10 +1,8 @@
 // T11 (notebook-explorer-drag-reorder) — wires SortDialog2 into the
 // NotebookExplorer2 / CombinedNodeExplorer chain. This test exercises:
 //
-//   1. NotebookExplorer2::runSortDialogsForChildren (the testable seam used
-//      by the onSortRequested slot). 7 sub-tests cover the dialog
-//      orchestration semantics (two dialogs in sequence, cancel handling,
-//      no-op detection, empty-side skipping).
+//   1. runSortDialogsForChildren: type-specific context-menu sorting, general
+//      sorting, cancel handling, no-op detection, and empty-side skipping.
 //
 //   2. Context-menu Sort resolves the parent of folders and notes through
 //      the CombinedNodeExplorer controller, preserving notebook-root sorting.
@@ -198,6 +196,7 @@ private slots:
   void testEmptyListingSkipsBothDialogs();      // (7)
   void testTriggeringNodeSelection_data();
   void testTriggeringNodeSelection();
+  void testCancelTriggeredSort();
   void testHeaderSortByNameInSeam();
 
   // Timestamp sorting must keep nonpositive values unknown.
@@ -751,17 +750,18 @@ void TestNotebookExplorer2Sort::testTriggeringNodeSelection_data() {
   QTest::addColumn<NodeIdentifier>("currentNode");
   QTest::addColumn<QString>("folderSelection");
   QTest::addColumn<QString>("fileSelection");
-  QTest::newRow("folder") << NodeIdentifier{QStringLiteral("nb-test"), QStringLiteral("docs/beta")}
-                          << QStringLiteral("beta") << QString();
-  QTest::newRow("note") << NodeIdentifier{QStringLiteral("nb-test"), QStringLiteral("docs/two.md")}
-                        << QString() << QStringLiteral("two.md");
+  QTest::newRow("folder") << NodeIdentifier{QStringLiteral("nb-test"),
+                                            QStringLiteral("docs/beta.md")}
+                          << QStringLiteral("beta.md") << QString();
+  QTest::newRow("note") << NodeIdentifier{QStringLiteral("nb-test"), QStringLiteral("docs/two")}
+                        << QString() << QStringLiteral("two");
   QTest::newRow("missing") << NodeIdentifier{QStringLiteral("nb-test"), QStringLiteral("docs/gone")}
                            << QString() << QString();
   QTest::newRow("different-notebook")
-      << NodeIdentifier{QStringLiteral("other"), QStringLiteral("docs/beta")} << QString()
+      << NodeIdentifier{QStringLiteral("other"), QStringLiteral("docs/beta.md")} << QString()
       << QString();
   QTest::newRow("different-parent")
-      << NodeIdentifier{QStringLiteral("nb-test"), QStringLiteral("elsewhere/two.md")} << QString()
+      << NodeIdentifier{QStringLiteral("nb-test"), QStringLiteral("elsewhere/two")} << QString()
       << QString();
   QTest::newRow("root") << NodeIdentifier{QStringLiteral("nb-test"), QString()} << QString()
                         << QString();
@@ -773,8 +773,8 @@ void TestNotebookExplorer2Sort::testTriggeringNodeSelection() {
   QFETCH(QString, folderSelection);
   QFETCH(QString, fileSelection);
   const NodeIdentifier parentId{QStringLiteral("nb-test"), QStringLiteral("docs")};
-  const auto children = makeChildren({QStringLiteral("alpha"), QStringLiteral("beta")},
-                                     {QStringLiteral("one.md"), QStringLiteral("two.md")});
+  const auto children = makeChildren({QStringLiteral("alpha"), QStringLiteral("beta.md")},
+                                     {QStringLiteral("one.md"), QStringLiteral("two")});
   QStringList observedSelections;
   bool currentMatchesSelection = true;
   const auto step = [&](SortDialog2 *p_dlg) {
@@ -791,16 +791,39 @@ void TestNotebookExplorer2Sort::testTriggeringNodeSelection() {
   driver.start();
   const auto result = runSortDialogsForChildren(parentId, currentNode, children, nullptr);
 
-  QCOMPARE(observedSelections, (QStringList{folderSelection, fileSelection}));
+  if (folderSelection.isEmpty() && fileSelection.isEmpty()) {
+    QCOMPARE(observedSelections, (QStringList{QString(), QString()}));
+  } else {
+    QCOMPARE(observedSelections,
+             QStringList{folderSelection.isEmpty() ? fileSelection : folderSelection});
+  }
   QVERIFY(currentMatchesSelection);
   const QStringList expectedFolders =
       folderSelection.isEmpty() ? QStringList()
-                                : QStringList{QStringLiteral("beta"), QStringLiteral("alpha")};
+                                : QStringList{QStringLiteral("beta.md"), QStringLiteral("alpha")};
   const QStringList expectedFiles =
       fileSelection.isEmpty() ? QStringList()
-                              : QStringList{QStringLiteral("two.md"), QStringLiteral("one.md")};
+                              : QStringList{QStringLiteral("two"), QStringLiteral("one.md")};
   QCOMPARE(result.newFolderOrder, expectedFolders);
   QCOMPARE(result.newFileOrder, expectedFiles);
+}
+
+void TestNotebookExplorer2Sort::testCancelTriggeredSort() {
+  const NodeIdentifier parentId{QStringLiteral("nb-test"), QString()};
+  const NodeIdentifier currentNode{parentId.notebookId, QStringLiteral("two.md")};
+  const auto children = makeChildren({QStringLiteral("alpha"), QStringLiteral("beta")},
+                                     {QStringLiteral("one.md"), QStringLiteral("two.md")});
+  const auto cancel = [](SortDialog2 *p_dlg) {
+    p_dlg->findChild<QPushButton *>(QStringLiteral("sortTopBtn"))->click();
+    p_dlg->reject();
+  };
+  DialogDriver driver({cancel, cancel});
+  driver.start();
+  const auto result = runSortDialogsForChildren(parentId, currentNode, children, nullptr);
+
+  QCOMPARE(driver.modalsObserved(), 1);
+  QVERIFY(result.newFolderOrder.isEmpty());
+  QVERIFY(result.newFileOrder.isEmpty());
 }
 
 } // namespace tests

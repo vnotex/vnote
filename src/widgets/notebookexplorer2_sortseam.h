@@ -22,15 +22,11 @@ namespace vnotex {
 // linked in to resolve).
 //
 // Behavior:
-//   1. Projects p_children into SortDialog2::Entry rows in source order.
-//      Nonpositive timestamps are mapped to an INVALID QDateTime —
-//      "unknown", not 1970-01-01.
-//   2. Shows a SortDialog2 for folders (only if non-empty); if the user
-//      accepts with a CHANGED order, records the new order.
-//   3. Shows a SortDialog2 for files (only if non-empty) with the same
-//      change-detection.
-//   4. Returns the (possibly empty) ordered name lists. The caller is
-//      responsible for skipping requestReorderNodes when both are empty.
+//   1. Sort only siblings of the triggering child's type. If no child matches,
+//      offer each nonempty group separately, folders first.
+//   2. Project rows in source order, treating nonpositive timestamps as unknown.
+//   3. Return only accepted, changed orders. The caller skips requestReorderNodes
+//      when both lists are empty.
 //
 // Modality is Qt::WindowModal (matches NotebookExplorer2 conventions).
 // Strict separation: folders and files NEVER share a dialog instance.
