@@ -294,6 +294,7 @@ private slots:
   void sourceRoundTrip();
   void reinterpretSourceEncoding();
   void splitPreviewAndExplicitActions();
+  void concealmentPresets();
   void formattingAndFind();
   void sourceMenu();
   void imageMenu();
@@ -388,7 +389,7 @@ void TestAsciiDocViewWindow::init() {
   auto &config = m_config->getEditorConfig();
   config.setAsciiDocLivePreviewEnabled(false);
   config.setAsciiDocInplacePreviewEnabled(true);
-  config.setAsciiDocConcealMarkup(false);
+  config.setAsciiDocConcealmentMode(MarkdownEditorConfig::ConcealmentMode::None);
   // Fixtures must never submit diagrams to the public service.
   config.getMarkdownEditorConfig().setWebPlantUml(false);
   config.getMarkdownEditorConfig().setMathRenderer(QStringLiteral("katex"));
@@ -740,6 +741,91 @@ void TestAsciiDocViewWindow::sourceRoundTrip() {
   QCOMPARE(readBytes(buffer.resolvedPath()), bytes);
 }
 
+void TestAsciiDocViewWindow::concealmentPresets() {
+  using Mode = MarkdownEditorConfig::ConcealmentMode;
+  const auto buffer = openNote("**bold** text\n");
+  const auto other = openNote("**second** text\n", QStringLiteral("other.adoc"));
+  QVERIFY(buffer.isValid() && other.isValid());
+  Window first(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  Window second(m_services, other, nullptr, ViewWindowMode::Edit);
+  expose(first);
+  expose(second);
+  QTRY_VERIFY(first.editor()->currentDocument() && second.editor()->currentDocument());
+  auto *menu = first.findChild<QAction *>(QStringLiteral("concealmentAction"));
+  QVERIFY(menu && menu->isVisible() && menu->menu());
+  const auto actions = menu->menu()->actions();
+  QCOMPARE(actions.size(), 4);
+  QVERIFY(actions[0]->isChecked());
+  const auto &settings = m_config->getEditorConfig();
+  const auto markdown = settings.getMarkdownEditorConfig().getConcealmentMode();
+  const auto confirmed = m_config->getSessionConfig().getHasConfirmedMarkdownEditorConcealment();
+  auto *edit = first.editor()->getTextEdit();
+  auto *otherEdit = second.editor()->getTextEdit();
+  QVERIFY(!first.isModified());
+  QVERIFY(!second.isModified());
+  otherEdit->moveCursor(QTextCursor::End);
+  QInputMethodEvent composing(QStringLiteral("cha"), {});
+  QApplication::sendEvent(otherEdit, &composing);
+  QVERIFY(second.editor()->hasPendingEdits());
+  int index = 0;
+  for (auto mode : {Mode::None, Mode::Passive, Mode::Moderate, Mode::Aggressive}) {
+    actions[index]->trigger();
+    QCOMPARE(settings.getAsciiDocConcealmentMode(), mode);
+    for (int i = 0; i < actions.size(); ++i) {
+      QCOMPARE(actions[i]->isChecked(), i == index);
+    }
+    QCOMPARE(edit->isCursorProjectionEnabled(), mode == Mode::Aggressive);
+    second.handleEditorConfigChange();
+    QVERIFY(!otherEdit->isCursorProjectionEnabled());
+    ++index;
+  }
+  QCOMPARE(settings.getMarkdownEditorConfig().getConcealmentMode(), markdown);
+  QCOMPARE(m_config->getSessionConfig().getHasConfirmedMarkdownEditorConcealment(), confirmed);
+  QInputMethodEvent commit;
+  commit.setCommitString(QStringLiteral("\u8336"));
+  QApplication::sendEvent(otherEdit, &commit);
+  QTRY_VERIFY(otherEdit->isCursorProjectionEnabled());
+  QVERIFY(!first.isModified());
+  QVERIFY(second.isModified());
+  QCOMPARE(otherEdit->toPlainText(), QStringLiteral("**second** text\n\u8336"));
+  otherEdit->undo();
+  QCOMPARE(otherEdit->toPlainText(), QStringLiteral("**second** text\n"));
+  QTRY_VERIFY(second.editor()->currentDocument());
+  // The projection edit is synchronous. Its applying/settled signals coalesce,
+  // but a configuration change observed during the write still needs a wake-up.
+  bool deferred = false;
+  connect(
+      otherEdit, &vte::VTextEdit::contentsChanged, &second,
+      [&]() {
+        deferred = second.editor()->hasPendingEdits();
+        m_config->getEditorConfig().setAsciiDocConcealmentMode(Mode::Passive);
+        second.handleEditorConfigChange();
+      },
+      Qt::SingleShotConnection);
+  QTextCursor replacement(otherEdit->document());
+  replacement.setPosition(2);
+  replacement.setPosition(3, QTextCursor::KeepAnchor);
+  QVERIFY(otherEdit->replaceTextInProjection(replacement, QStringLiteral("S")));
+  QVERIFY(deferred);
+  QTRY_VERIFY(!otherEdit->isCursorProjectionEnabled());
+  QCOMPARE(otherEdit->toPlainText(), QStringLiteral("**Second** text\n"));
+  QVERIFY(!edit->document()->isUndoAvailable());
+  QTextCursor cursor(edit->document());
+  cursor.setPosition(2);
+  cursor.setPosition(6, QTextCursor::KeepAnchor);
+  cursor.removeSelectedText();
+  QVERIFY(first.editor()->hasPendingEdits());
+  QVERIFY(!first.save());
+  first.setMode(ViewWindowMode::Read);
+  QCOMPARE(first.getMode(), ViewWindowMode::Edit);
+  QCOMPARE(readBytes(buffer.resolvedPath()), QByteArray("**bold** text\n"));
+  QTRY_VERIFY(!first.editor()->hasPendingEdits());
+  QVERIFY(first.save());
+  QTRY_COMPARE(readBytes(buffer.resolvedPath()), QByteArray(" text\n"));
+  first.setMode(ViewWindowMode::Read);
+  QVERIFY(!menu->isVisible());
+}
+
 void TestAsciiDocViewWindow::splitPreviewAndExplicitActions() {
   const QByteArray saved("= Saved\n\nOriginal.\n");
   const auto buffer = openNote(saved);
@@ -750,7 +836,7 @@ void TestAsciiDocViewWindow::splitPreviewAndExplicitActions() {
   QVERIFY(editor && !window.reader());
   auto *live = window.findChild<QAction *>(QStringLiteral("asciidocLivePreview"));
   auto *inplace = window.findChild<QAction *>(QStringLiteral("asciidocInplacePreview"));
-  auto *conceal = window.findChild<QAction *>(QStringLiteral("asciidocConceal"));
+  auto *conceal = window.findChild<QAction *>(QStringLiteral("concealmentModerateAction"));
   auto *mode = window.findChild<EditReadDiscardAction *>();
   QVERIFY(live && inplace && conceal && mode);
   QVERIFY(!live->isChecked() && inplace->isChecked() && !conceal->isChecked());
@@ -768,7 +854,7 @@ void TestAsciiDocViewWindow::splitPreviewAndExplicitActions() {
   const auto &config = m_config->getEditorConfig();
   QVERIFY(config.getAsciiDocLivePreviewEnabled());
   QVERIFY(!config.getAsciiDocInplacePreviewEnabled());
-  QVERIFY(config.getAsciiDocConcealMarkup());
+  QCOMPARE(config.getAsciiDocConcealmentMode(), MarkdownEditorConfig::ConcealmentMode::Moderate);
   QCOMPARE(editor->document()->availableUndoSteps(), undo);
   QCOMPARE(editor->getText(), draft);
   window.setMode(ViewWindowMode::Read);

@@ -366,15 +366,17 @@ QString MarkdownEditorConfig::concealmentModeToString(ConcealmentMode p_mode) {
 }
 
 MarkdownEditorConfig::ConcealmentMode
-MarkdownEditorConfig::stringToConcealmentMode(const QString &p_str) {
+MarkdownEditorConfig::stringToConcealmentMode(const QString &p_str, ConcealmentMode p_fallback) {
   if (p_str.compare(QLatin1String("none"), Qt::CaseInsensitive) == 0) {
     return ConcealmentMode::None;
   } else if (p_str.compare(QLatin1String("passive"), Qt::CaseInsensitive) == 0) {
     return ConcealmentMode::Passive;
   } else if (p_str.compare(QLatin1String("moderate"), Qt::CaseInsensitive) == 0) {
     return ConcealmentMode::Moderate;
+  } else if (p_str.compare(QLatin1String("aggressive"), Qt::CaseInsensitive) == 0) {
+    return ConcealmentMode::Aggressive;
   }
-  return ConcealmentMode::Aggressive;
+  return p_fallback;
 }
 
 MarkdownEditorConfig::ConcealmentMode MarkdownEditorConfig::getConcealmentMode() const {

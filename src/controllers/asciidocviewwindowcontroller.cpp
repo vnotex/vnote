@@ -14,9 +14,12 @@
 #include "asciidocrendercontroller.h"
 #include "notelinkcontroller.h"
 #include <core/configmgr2.h>
+#include <core/editorconfig.h>
+#include <core/hooknames.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/filetypecoreservice.h>
+#include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/externallinkconfirmation.h>
@@ -29,6 +32,15 @@ AsciiDocViewWindowController::AsciiDocViewWindowController(ServiceLocator &p_ser
       m_links(new NoteLinkController(p_services, this)) {
   connect(m_links, &NoteLinkController::statusMessage, this,
           &AsciiDocViewWindowController::message);
+}
+
+void AsciiDocViewWindowController::setConcealmentMode(
+    MarkdownEditorConfig::ConcealmentMode p_mode) {
+  auto &config = m_services.get<ConfigMgr2>()->getEditorConfig();
+  if (config.getAsciiDocConcealmentMode() != p_mode) {
+    config.setAsciiDocConcealmentMode(p_mode);
+    m_services.get<HookManager>()->doAction(HookNames::ConfigEditorChanged);
+  }
 }
 
 bool AsciiDocViewWindowController::load(const Buffer2 &p_buffer) {

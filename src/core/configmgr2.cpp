@@ -199,6 +199,17 @@ void ConfigMgr2::init() {
         rawJson[editorKey] = editorJson;
       }
 
+      const auto asciiDocKey = QStringLiteral("asciidoc_editor");
+      auto asciiDoc = editorJson.value(asciiDocKey).toObject();
+      const auto legacyConceal = asciiDoc.take(QStringLiteral("concealMarkup"));
+      if (legacyConceal.isBool() && !asciiDoc.contains(QStringLiteral("concealmentMode"))) {
+        // The old switch revealed markers on caret entry, like Moderate.
+        asciiDoc[QStringLiteral("concealmentMode")] =
+            legacyConceal.toBool() ? QStringLiteral("moderate") : QStringLiteral("none");
+        editorJson[asciiDocKey] = asciiDoc;
+        rawJson[editorKey] = editorJson;
+      }
+
       const auto coreJson = rawJson.value(QStringLiteral("core")).toObject();
       for (const auto &key :
            {QStringLiteral("lastToolTipDate"), QStringLiteral("nextToolTipIndex")}) {

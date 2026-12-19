@@ -4,6 +4,7 @@
 #include "textviewwindowcontroller.h"
 
 #include <core/fileopensettings.h>
+#include <core/markdowneditorconfig.h>
 #include <vtextedit/asciidocdocument.h>
 #include <vtextedit/global.h>
 
@@ -25,6 +26,7 @@ public:
   const QString &source() const { return m_source; }
   QString serialize(QString p_source, vte::LineEndingPolicy p_policy) const;
   vte::AsciiDocHtmlOptions renderOptions() const;
+  void setConcealmentMode(MarkdownEditorConfig::ConcealmentMode p_mode);
   void openLink(const Buffer2 &p_buffer, const QString &p_link, const FileOpenSettings &p_settings,
                 QWidget *p_window);
 

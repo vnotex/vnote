@@ -5,6 +5,7 @@
 
 #include <vtextedit/asciidocdocument.h>
 
+class QActionGroup;
 class QContextMenuEvent;
 class QPrinter;
 class QSplitter;
@@ -109,6 +110,7 @@ private:
   void refreshLayout();
   void loadEditor();
   void configureEditor();
+  void refreshConcealmentActions();
   QSharedPointer<vte::AsciiDocEditorConfig> editorConfig() const;
   void refreshPresentation();
   void requestRender();
@@ -144,7 +146,8 @@ private:
   QAction *m_redo = nullptr;
   QAction *m_live = nullptr;
   QAction *m_inplace = nullptr;
-  QAction *m_conceal = nullptr;
+  QActionGroup *m_concealmentActions = nullptr;
+  bool m_editorConfigPending = false;
   QSharedPointer<OutlineProvider> m_outline;
   QVector<int> m_headingLines;
   QStringList m_headingIds;

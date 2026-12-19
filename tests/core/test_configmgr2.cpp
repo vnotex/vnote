@@ -547,6 +547,7 @@ void TestConfigMgr2::testMarkdownExperienceMigration() {
 }
 
 void TestConfigMgr2::testAsciiDocPreferences_defaultsAndRestart() {
+  using Mode = MarkdownEditorConfig::ConcealmentMode;
   const auto original =
       m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
   const auto restore = qScopeGuard([&] {
@@ -555,6 +556,24 @@ void TestConfigMgr2::testAsciiDocPreferences_defaultsAndRestart() {
   const QStringList path{QStringLiteral("editor"), QStringLiteral("asciidoc_editor")};
   MainConfig defaults(m_configMgr);
   const auto defaultsJson = defaults.toJson();
+  const auto normalized = [&](const QJsonObject &p_saved) {
+    const QJsonObject onDisk{{path.first(), QJsonObject{{path.last(), p_saved}}}};
+    return valueAt(loadThroughMergePath(onDisk), path).toObject();
+  };
+  const auto legacy = QStringLiteral("concealMarkup");
+  const auto mode = QStringLiteral("concealmentMode");
+  const auto enabled = normalized({{legacy, true}});
+  QCOMPARE(enabled.value(mode).toString(), QStringLiteral("moderate"));
+  QVERIFY(!enabled.contains(legacy));
+  QCOMPARE(normalized({{legacy, false}}).value(mode).toString(), QStringLiteral("none"));
+  for (const auto &token : {QStringLiteral("none"), QStringLiteral("passive"),
+                            QStringLiteral("moderate"), QStringLiteral("aggressive")}) {
+    QCOMPARE(normalized({{legacy, true}, {mode, token}}).value(mode).toString(), token);
+  }
+  QCOMPARE(normalized({{legacy, true}, {mode, QJsonValue::Null}}).value(mode).toString(),
+           QStringLiteral("none"));
+  QCOMPARE(normalized({{mode, QStringLiteral("unknown")}}).value(mode).toString(),
+           QStringLiteral("none"));
   const auto loaded = loadThroughMergePath(withoutKeyAt(defaultsJson, path));
   QCOMPARE(valueAt(loaded, path), valueAt(defaultsJson, path));
 
@@ -564,22 +583,22 @@ void TestConfigMgr2::testAsciiDocPreferences_defaultsAndRestart() {
     auto &editor = settings.getEditorConfig();
     QVERIFY(!editor.getAsciiDocLivePreviewEnabled());
     QVERIFY(editor.getAsciiDocInplacePreviewEnabled());
-    QVERIFY(!editor.getAsciiDocConcealMarkup());
+    QCOMPARE(editor.getAsciiDocConcealmentMode(), Mode::None);
     editor.setAsciiDocLivePreviewEnabled(true);
     editor.setAsciiDocInplacePreviewEnabled(false);
-    editor.setAsciiDocConcealMarkup(true);
+    editor.setAsciiDocConcealmentMode(Mode::Passive);
   }
   const auto saved = m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
   const QJsonObject expected{{QStringLiteral("livePreviewEnabled"), true},
                              {QStringLiteral("inplacePreviewEnabled"), false},
-                             {QStringLiteral("concealMarkup"), true}};
+                             {mode, QStringLiteral("passive")}};
   QCOMPARE(valueAt(saved, path).toObject(), expected);
   ConfigMgr2 restarted(m_configService);
   restarted.init();
   const auto &editor = restarted.getEditorConfig();
   QVERIFY(editor.getAsciiDocLivePreviewEnabled());
   QVERIFY(!editor.getAsciiDocInplacePreviewEnabled());
-  QVERIFY(editor.getAsciiDocConcealMarkup());
+  QCOMPARE(editor.getAsciiDocConcealmentMode(), Mode::Passive);
 }
 
 void TestConfigMgr2::testEditorZoom_sessionPersistence_data() {

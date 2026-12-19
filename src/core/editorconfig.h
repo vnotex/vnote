@@ -2,6 +2,7 @@
 #define VNOTEX_EDITORCONFIG_H
 
 #include "iconfig.h"
+#include "markdowneditorconfig.h"
 
 #include <QObject>
 #include <QScopedPointer>
@@ -17,7 +18,6 @@ class ViConfig;
 
 namespace vnotex {
 class TextEditorConfig;
-class MarkdownEditorConfig;
 class RichTextEditorConfig;
 class MindMapEditorConfig;
 class TodoEditorConfig;
@@ -117,8 +117,8 @@ public:
   bool getAsciiDocInplacePreviewEnabled() const;
   void setAsciiDocInplacePreviewEnabled(bool p_enabled);
 
-  bool getAsciiDocConcealMarkup() const;
-  void setAsciiDocConcealMarkup(bool p_enabled);
+  MarkdownEditorConfig::ConcealmentMode getAsciiDocConcealmentMode() const;
+  void setAsciiDocConcealmentMode(MarkdownEditorConfig::ConcealmentMode p_mode);
 
   RichTextEditorConfig &getRichTextEditorConfig();
   const RichTextEditorConfig &getRichTextEditorConfig() const;
@@ -233,7 +233,8 @@ private:
 
   bool m_asciiDocLivePreviewEnabled = false;
   bool m_asciiDocInplacePreviewEnabled = true;
-  bool m_asciiDocConcealMarkup = false;
+  MarkdownEditorConfig::ConcealmentMode m_asciiDocConcealmentMode =
+      MarkdownEditorConfig::ConcealmentMode::None;
 
   QScopedPointer<RichTextEditorConfig> m_richTextEditorConfig;
 

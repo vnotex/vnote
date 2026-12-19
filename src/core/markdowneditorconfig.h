@@ -32,6 +32,10 @@ public:
   enum EditViewMode { EditOnly, EditPreview };
 
   enum class ConcealmentMode { None, Passive, Aggressive, Moderate };
+  static QString concealmentModeToString(ConcealmentMode p_mode);
+  static ConcealmentMode
+  stringToConcealmentMode(const QString &p_str,
+                          ConcealmentMode p_fallback = ConcealmentMode::Aggressive);
 
   MarkdownEditorConfig(IConfigMgr *p_mgr, IConfig *p_topConfig,
                        const QSharedPointer<TextEditorConfig> &p_textEditorConfig);
@@ -166,9 +170,6 @@ private:
 
   QString editViewModeToString(EditViewMode p_mode) const;
   EditViewMode stringToEditViewMode(const QString &p_str) const;
-
-  static QString concealmentModeToString(ConcealmentMode p_mode);
-  static ConcealmentMode stringToConcealmentMode(const QString &p_str);
 
   static QString normalizePlantUmlFormat(const QString &p_format);
 

@@ -13,6 +13,13 @@ preferences. `SessionConfig` owns reader zoom; editor zoom follows the text edit
 `asciidoc.edit` and `asciidoc.read` position records use the existing view-state store.
 Network grants are never persisted. AsciiDoc is not an encrypted-note editor identity.
 
+In Edit mode, **Menu → Markers Concealment** sets `editor.asciidoc_editor.concealmentMode`
+independently of Markdown. **None** (default) shows all source. **Passive** shortens long
+destinations. **Moderate** also hides formatting markers and labeled link syntax until the
+caret enters. **Aggressive** keeps formatting markers hidden while editing, but still reveals
+links. The old `concealMarkup` switch maps to Moderate when enabled and None otherwise before
+defaults merge. An explicit preset wins, so no version-specific override is needed.
+
 An interactive sheet may have a pending edit before the source revision changes. Check
 writer readiness before timer capture. Settle input before an explicit snapshot, not from
 inside `getLatestContent()`: writer capture checks its pre-callback revision. Never publish

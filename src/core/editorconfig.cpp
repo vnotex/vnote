@@ -3,7 +3,6 @@
 #include <QDebug>
 #include <QMetaEnum>
 
-#include "markdowneditorconfig.h"
 #include "mindmapeditorconfig.h"
 #include "pdfviewerconfig.h"
 #include "richtexteditorconfig.h"
@@ -83,7 +82,9 @@ void EditorConfig::fromJson(const QJsonObject &p_jobj) {
   m_asciiDocLivePreviewEnabled = asciiDoc.value(QStringLiteral("livePreviewEnabled")).toBool(false);
   m_asciiDocInplacePreviewEnabled =
       asciiDoc.value(QStringLiteral("inplacePreviewEnabled")).toBool(true);
-  m_asciiDocConcealMarkup = asciiDoc.value(QStringLiteral("concealMarkup")).toBool(false);
+  m_asciiDocConcealmentMode = MarkdownEditorConfig::stringToConcealmentMode(
+      asciiDoc.value(QStringLiteral("concealmentMode")).toString(),
+      MarkdownEditorConfig::ConcealmentMode::None);
   m_richTextEditorConfig->fromJson(
       p_jobj.value(m_richTextEditorConfig->getSectionName()).toObject());
   m_mindMapEditorConfig->fromJson(p_jobj.value(m_mindMapEditorConfig->getSectionName()).toObject());
@@ -181,7 +182,8 @@ QJsonObject EditorConfig::toJson() const {
   obj[QStringLiteral("asciidoc_editor")] =
       QJsonObject{{QStringLiteral("livePreviewEnabled"), m_asciiDocLivePreviewEnabled},
                   {QStringLiteral("inplacePreviewEnabled"), m_asciiDocInplacePreviewEnabled},
-                  {QStringLiteral("concealMarkup"), m_asciiDocConcealMarkup}};
+                  {QStringLiteral("concealmentMode"),
+                   MarkdownEditorConfig::concealmentModeToString(m_asciiDocConcealmentMode)}};
   obj[m_richTextEditorConfig->getSectionName()] = m_richTextEditorConfig->toJson();
   obj[m_mindMapEditorConfig->getSectionName()] = m_mindMapEditorConfig->toJson();
   obj[m_pdfViewerConfig->getSectionName()] = m_pdfViewerConfig->toJson();
@@ -220,10 +222,12 @@ void EditorConfig::setAsciiDocInplacePreviewEnabled(bool p_enabled) {
   updateConfig(m_asciiDocInplacePreviewEnabled, p_enabled, this);
 }
 
-bool EditorConfig::getAsciiDocConcealMarkup() const { return m_asciiDocConcealMarkup; }
+MarkdownEditorConfig::ConcealmentMode EditorConfig::getAsciiDocConcealmentMode() const {
+  return m_asciiDocConcealmentMode;
+}
 
-void EditorConfig::setAsciiDocConcealMarkup(bool p_enabled) {
-  updateConfig(m_asciiDocConcealMarkup, p_enabled, this);
+void EditorConfig::setAsciiDocConcealmentMode(MarkdownEditorConfig::ConcealmentMode p_mode) {
+  updateConfig(m_asciiDocConcealmentMode, p_mode, this);
 }
 
 RichTextEditorConfig &EditorConfig::getRichTextEditorConfig() { return *m_richTextEditorConfig; }

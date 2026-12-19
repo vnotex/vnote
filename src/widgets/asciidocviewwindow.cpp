@@ -1,6 +1,7 @@
 #include "asciidocviewwindow.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
@@ -20,6 +21,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QTextBlock>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUrl>
@@ -347,7 +349,7 @@ bool AsciiDocViewWindow::flushPendingEdits() {
     return !hasPendingEdits();
   }
   showMessage(outcome == Outcome::Deferred
-                  ? tr("Finish editing the table before continuing")
+                  ? tr("Finish the current edit before continuing")
                   : tr("The table edit could not be applied to the source"));
   return false;
 }
@@ -371,7 +373,20 @@ QSharedPointer<vte::AsciiDocEditorConfig> AsciiDocViewWindow::editorConfig() con
           settings, settings.getTextEditorConfig(), themes->fetchTextEditorStyle(),
           themes->getEditorHighlightTheme(), WidgetUtils::calculateScaleFactor()));
   m_preview->configure(*config);
-  config->m_concealMarkup = m_conceal->isChecked();
+  using Mode = MarkdownEditorConfig::ConcealmentMode;
+  switch (settings.getAsciiDocConcealmentMode()) {
+  case Mode::None:
+    break;
+  case Mode::Passive:
+    config->m_concealPreset = vte::MarkdownConcealPreset::Passive;
+    break;
+  case Mode::Moderate:
+    config->m_concealPreset = vte::MarkdownConcealPreset::Moderate;
+    break;
+  case Mode::Aggressive:
+    config->m_concealPreset = vte::MarkdownConcealPreset::Aggressive;
+    break;
+  }
   return config;
 }
 
@@ -404,8 +419,12 @@ void AsciiDocViewWindow::ensureEditor() {
   m_statusBinder->attach(m_editor, statusBar());
   TextViewWindowHelper::connectUndoRedoActions(this, edit, m_undo, m_redo);
   connect(m_editor, &vte::VTextEditor::focusIn, this, [this]() { emit focused(this); });
-  connect(m_editor, &vte::VAsciiDocEditor::pendingEditsChanged, this,
-          [this](bool) { emit statusChanged(); });
+  connect(m_editor, &vte::VAsciiDocEditor::pendingEditsChanged, this, [this](bool p_pending) {
+    if (!p_pending && m_editorConfigPending) {
+      QTimer::singleShot(0, this, &AsciiDocViewWindow::handleEditorConfigChange);
+    }
+    emit statusChanged();
+  });
   connect(edit, &vte::VTextEdit::contentsChanged, this, [this]() {
     if (m_loading || !m_sourceAvailable) {
       return;
@@ -1009,11 +1028,17 @@ void AsciiDocViewWindow::handleEditorConfigChange() {
   }
   // Markdown settings have a separate revision from the text editor's settings.
   const bool serviceChanged = m_preview->updatePlantUmlEndpoint();
-  if (m_controller->checkAndUpdateConfigRevision() || serviceChanged) {
+  if (m_controller->checkAndUpdateConfigRevision() || serviceChanged || m_editorConfigPending) {
+    // Another tab can change the preset during composition or marker cleanup.
+    // Don't consume the change until the editor can adopt the latest settings.
+    m_editorConfigPending = hasPendingEdits();
+    if (m_editorConfigPending) {
+      return;
+    }
     const auto &settings = getServices().get<ConfigMgr2>()->getEditorConfig();
     m_live->setChecked(settings.getAsciiDocLivePreviewEnabled());
     m_inplace->setChecked(settings.getAsciiDocInplacePreviewEnabled());
-    m_conceal->setChecked(settings.getAsciiDocConcealMarkup());
+    refreshConcealmentActions();
     refreshPresentation();
   }
 }
@@ -1102,23 +1127,49 @@ void AsciiDocViewWindow::addAdditionalMenuActions(QMenu *p_menu) {
   m_inplace->setObjectName(QStringLiteral("asciidocInplacePreview"));
   m_inplace->setChecked(settings.getAsciiDocInplacePreviewEnabled());
   connect(m_inplace, &QAction::triggered, this, &AsciiDocViewWindow::setInplacePreviewEnabled);
-  m_conceal = p_menu->addAction(tr("Conceal Markup"));
-  m_conceal->setObjectName(QStringLiteral("asciidocConceal"));
-  m_conceal->setCheckable(true);
-  m_conceal->setChecked(settings.getAsciiDocConcealMarkup());
-  connect(this, &ViewWindow2::modeChanged, this, [this]() {
-    m_conceal->setVisible(m_mode == ViewWindowMode::Edit);
-    m_live->setEnabled(m_mode == ViewWindowMode::Edit);
-  });
-  connect(m_conceal, &QAction::triggered, this, [this](bool p_enabled) {
+  connect(this, &ViewWindow2::modeChanged, this,
+          [this]() { m_live->setEnabled(m_mode == ViewWindowMode::Edit); });
+
+  using Mode = MarkdownEditorConfig::ConcealmentMode;
+  auto *menu = addAction(p_menu, ViewWindowToolBarHelper2::Concealment)->menu();
+  m_concealmentActions = new QActionGroup(menu);
+  const auto addPreset = [this, menu](Mode p_mode, const QString &p_text, const QString &p_name,
+                                      const QString &p_toolTip) {
+    auto *action = menu->addAction(p_text);
+    action->setObjectName(p_name);
+    action->setToolTip(p_toolTip);
+    action->setCheckable(true);
+    action->setData(static_cast<int>(p_mode));
+    m_concealmentActions->addAction(action);
+  };
+  addPreset(Mode::None, tr("None"), QStringLiteral("concealmentNoneAction"),
+            tr("Show all AsciiDoc source"));
+  addPreset(
+      Mode::Passive, tr("Passive"), QStringLiteral("concealmentPassiveAction"),
+      tr("Shorten long link, image and cross-reference targets while showing AsciiDoc syntax"));
+  addPreset(Mode::Moderate, tr("Moderate"), QStringLiteral("concealmentModerateAction"),
+            tr("Hide formatting markers and link syntax until the cursor enters, and shorten long "
+               "destinations"));
+  addPreset(Mode::Aggressive, tr("Aggressive"), QStringLiteral("concealmentAggressiveAction"),
+            tr("Keep formatting markers hidden, reveal links on cursor entry and shorten long "
+               "destinations"));
+  refreshConcealmentActions();
+  connect(m_concealmentActions, &QActionGroup::triggered, this, [this](QAction *p_action) {
     if (!settlePendingEdits()) {
-      m_conceal->setChecked(!p_enabled);
+      refreshConcealmentActions();
       return;
     }
-    getServices().get<ConfigMgr2>()->getEditorConfig().setAsciiDocConcealMarkup(p_enabled);
-    configureEditor();
-    applyReadableWidth();
+    m_controller->setConcealmentMode(static_cast<Mode>(p_action->data().toInt()));
+    // Standalone windows don't receive the view area's configuration broadcast.
+    handleEditorConfigChange();
   });
+}
+
+void AsciiDocViewWindow::refreshConcealmentActions() {
+  const auto mode = getServices().get<ConfigMgr2>()->getEditorConfig().getAsciiDocConcealmentMode();
+  for (auto *action : m_concealmentActions->actions()) {
+    action->setChecked(action->data().toInt() == static_cast<int>(mode));
+  }
 }
 
 bool AsciiDocViewWindow::isLivePreviewEnabled() const { return m_live->isChecked(); }
