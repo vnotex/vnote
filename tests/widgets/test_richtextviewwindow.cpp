@@ -690,6 +690,7 @@ void TestRichTextViewWindow::testToolBarColors() {
   };
   choose(text, Qt::Key_C, QStringLiteral("22")); // Red.
   QVERIFY(win.isModified());
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("one"));
   auto *menu = background->defaultAction()->menu();
   QVERIFY(menu);
   menu->popup(background->mapToGlobal(background->rect().bottomLeft()));
@@ -697,7 +698,8 @@ void TestRichTextViewWindow::testToolBarColors() {
   QVERIFY(mint && mint->isVisibleTo(menu));
   QTest::mouseClick(mint, Qt::LeftButton);
   QVERIFY(!menu->isVisible());
-  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("one"));
+  QVERIFY(!edit->textCursor().hasSelection());
+  QCOMPARE(edit->textCursor().position(), 3);
   QCOMPARE(editor->formatState().m_textColor, QColor("#e74c3c"));
   QCOMPARE(editor->formatState().m_backgroundColor, QColor("#a8e6cf"));
   QVERIFY(win.save());
@@ -710,12 +712,22 @@ void TestRichTextViewWindow::testToolBarColors() {
   saved.movePosition(QTextCursor::End);
   QCOMPARE(saved.charFormat().background().style(), Qt::NoBrush);
 
-  // Auto affects only the requested brush.
+  // Auto affects only the requested brush; removing background also collapses selection.
+  auto selectOne = [editor, edit]() {
+    QTextCursor sel(editor->document());
+    sel.setPosition(3, QTextCursor::KeepAnchor);
+    edit->setTextCursor(sel);
+  };
+  selectOne();
   choose(text, Qt::Key_C, QStringLiteral("11"));
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("one"));
   QVERIFY(!editor->formatState().m_textColor.isValid());
   QCOMPARE(editor->formatState().m_backgroundColor, QColor("#a8e6cf"));
   choose(background, Qt::Key_B, QStringLiteral("11"));
+  QVERIFY(!edit->textCursor().hasSelection());
+  QCOMPARE(edit->textCursor().position(), 3);
   QVERIFY(!editor->formatState().m_backgroundColor.isValid());
+  selectOne();
   editor->toggleInlineCode();
   QTRY_VERIFY(!background->isEnabled());
   QVERIFY(text->isEnabled());

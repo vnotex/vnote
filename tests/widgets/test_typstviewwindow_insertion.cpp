@@ -5460,8 +5460,12 @@ void TestTypstViewWindowInsertion::obsoleteImagesRespectOtherViews() {
   // Seed both real views before either changes; neither may authorize the first close.
   replaceSource(m_edit, images.liveCall);
   replaceSource(secondEdit, images.liveCall);
-  QVERIFY(m_window->save());
   QVERIFY(second->save());
+  m_window->activateWindow();
+  m_edit->setFocus();
+  QVERIFY(QTest::qWaitFor([&] { return m_edit->hasFocus(); }));
+  QCoreApplication::processEvents();
+  QVERIFY(m_window->save());
   QCOMPARE(readBytes(images.buffer.resolvedPath()), images.liveCall.toUtf8());
   QVERIFY(m_window->aboutToClose(false));
   QCOMPARE(readBytes(images.oldPath), png(c_red));

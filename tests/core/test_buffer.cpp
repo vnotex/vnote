@@ -2019,11 +2019,12 @@ void TestBuffer::testReentrantWriterSnapshot() {
       note.id(), 1, [&, snapshot = std::make_shared<QString>(first), next]() {
         buffers.registerActiveWriter(note.id(), 2, [next]() { return next; });
         buffers.unregisterActiveWriter(note.id(), 1);
-        // The in-progress snapshot remains alive after its registration is replaced.
+        // The in-progress snapshot remains alive after its registration is replaced,
+        // and the stale writer's snapshot is rejected.
         return *snapshot;
       });
-  QVERIFY(buffers.pullActiveWriterContent(note.id()));
-  QCOMPARE(note.getContentRaw(), first.toUtf8());
+  QVERIFY(!buffers.pullActiveWriterContent(note.id()));
+  QCOMPARE(note.getContentRaw(), QByteArrayLiteral("original disk bytes"));
   QCOMPARE(readReplacementFile(replacementFilePath(target)),
            QByteArrayLiteral("original disk bytes"));
   QString captured;
