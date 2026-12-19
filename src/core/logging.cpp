@@ -19,6 +19,36 @@ Q_LOGGING_CATEGORY(lcPerfNoteOpen, "vnote.perf.noteopen", QtWarningMsg)
 
 namespace vnotex {
 
+StartupTrace::StartupTrace() { m_timer.start(); }
+
+void StartupTrace::checkpoint(const char *p_stage) {
+  const auto now = m_timer.nsecsElapsed();
+  qInfo().nospace() << "[startup] stage=" << p_stage << " step_ms=" << (now - m_lastNs) / 1e6
+                    << " total_ms=" << now / 1e6;
+  m_lastNs = now;
+}
+
+void StartupTrace::firstEditorReady() {
+  if (m_starting && !m_editorReady) {
+    m_editorReady = true;
+    qInfo().nospace() << "[startup] stage=first_editor_ready total_ms="
+                      << m_timer.nsecsElapsed() / 1e6;
+  }
+}
+
+void StartupTrace::firstMarkdownReady() {
+  if (!m_markdownReady) {
+    m_markdownReady = true;
+    qInfo().nospace() << "[startup] stage=first_markdown_document_ready total_ms="
+                      << m_timer.nsecsElapsed() / 1e6;
+  }
+}
+
+void StartupTrace::finish() {
+  m_starting = false;
+  checkpoint("post_init_finished");
+}
+
 namespace {
 thread_local NoteOpenTrace *s_noteOpenTrace = nullptr;
 std::atomic<quint64> s_noteOpenSpanId{0};

@@ -1589,6 +1589,10 @@ bool MarkdownViewWindow2::setupViewer() {
 
 void MarkdownViewWindow2::connectViewerSignals() {
   const auto openTrace = NoteOpenTrace::currentContext();
+  auto *startup = getServices().get<StartupTrace>();
+  if (startup && !startup->isStarting()) {
+    startup = nullptr;
+  }
   const QPointer<MarkdownViewer> viewer(m_viewer);
   auto *adapterObj = adapter();
   m_comments->connectReader();
@@ -1753,7 +1757,7 @@ void MarkdownViewWindow2::connectViewerSignals() {
 
   // Drain explicit navigation only after the current native document is displayed.
   connect(adapterObj, &MarkdownViewerAdapter::workFinished, this,
-          [this, current, openTrace, reported = false]() mutable {
+          [this, current, openTrace, startup, reported = false]() mutable {
             if (!current() || !m_viewerReady || !adapter()->isDocumentReady() || m_nativeLocking ||
                 adapter()->documentGeneration() != m_nativeRenderToken ||
                 !m_nativeRender->isCurrent(adapter()->documentGeneration()) ||
@@ -1762,6 +1766,9 @@ void MarkdownViewWindow2::connectViewerSignals() {
             }
             if (!reported) {
               openTrace.mark("markdown.document_ready");
+              if (startup) {
+                startup->firstMarkdownReady();
+              }
               reported = true;
             }
             m_comments->refresh();

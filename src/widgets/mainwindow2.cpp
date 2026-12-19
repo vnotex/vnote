@@ -424,19 +424,6 @@ void MainWindow2::setupUI() {
         // Late: never compete with session restore for the startup window.
         200);
   }
-
-#if defined(Q_OS_WIN)
-  // Keep the warm-up page alive until the first real WebEngine pages have been constructed.
-  m_dummyWebView = new QWebEngineView(this);
-  {
-    // Warm up the profile actually used by the real viewers, not Qt's default one.
-    auto *profileService = m_serviceLocator.get<WebEngineProfileService>();
-    if (profileService && profileService->profile()) {
-      m_dummyWebView->setPage(new QWebEnginePage(profileService->profile(), m_dummyWebView));
-    }
-  }
-  m_dummyWebView->setAttribute(Qt::WA_DontShowOnScreen);
-#endif
 }
 
 void MainWindow2::setupNavigationMode() {
@@ -480,10 +467,25 @@ void MainWindow2::kickOffPostInit(const QStringList &p_pathsToOpen, bool p_detac
                                   ViewWindowMode p_mode, bool p_useInternalViewer) {
   qInfo() << "MainWindow2::kickOffPostInit: paths:" << p_pathsToOpen << "detached:" << p_detached;
 
-  // Restore notebook explorer state from session config.
-  auto &sessionConfig = m_serviceLocator.get<ConfigMgr2>()->getSessionConfig();
-
-  QTimer::singleShot(300, [this, p_pathsToOpen]() {
+  // The main window has been shown (or deliberately minimized for a detached open).
+  // Queue one turn on its event loop, without waiting for a minimized window to expose.
+  QTimer::singleShot(0, this, [this]() {
+    auto *startup = m_serviceLocator.get<StartupTrace>();
+    if (startup) {
+      startup->checkpoint("post_init_begin");
+    }
+#if defined(Q_OS_WIN)
+    // Keep the warm-up page through restored and command-line viewer construction.
+    m_dummyWebView = new QWebEngineView(this);
+    auto *profiles = m_serviceLocator.get<WebEngineProfileService>();
+    if (profiles && profiles->profile()) {
+      m_dummyWebView->setPage(new QWebEnginePage(profiles->profile(), m_dummyWebView));
+    }
+    m_dummyWebView->setAttribute(Qt::WA_DontShowOnScreen);
+    if (startup) {
+      startup->checkpoint("webengine_warmup");
+    }
+#endif
     loadStateAndGeometry();
     validateDockProportions();
 
@@ -494,6 +496,9 @@ void MainWindow2::kickOffPostInit(const QStringList &p_pathsToOpen, bool p_detac
 
     // Initialize snippet panel (load snippets from config).
     m_snippetPanel->initialize();
+    if (startup) {
+      startup->checkpoint("explorer_restored");
+    }
 
     // Fire after-start hook so components can restore session state. The
     // view area's MainWindowAfterStart handler runs session restore and, once
@@ -877,6 +882,9 @@ void MainWindow2::setupViewArea() {
   // ordering, so buffers are always registered in their vxcore workspace.
   connect(m_viewArea, &ViewArea2::corePropagationReady, this, [this]() {
     const bool firstPostInit = !m_postInitComplete;
+    if (auto *startup = m_serviceLocator.get<StartupTrace>(); firstPostInit && startup) {
+      startup->checkpoint("core_propagation_ready");
+    }
     m_postInitComplete = true;
     // Drain queued opens in arrival order; detached batches each get a fresh
     // detached window.

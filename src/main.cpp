@@ -15,6 +15,8 @@
 #include <QTextCodec>
 #include <QTranslator>
 
+#include <optional>
+
 #include "notelinkextractors.h"
 #include <controllers/imagehostcontroller.h>
 #include <core/configmgr2.h>
@@ -231,7 +233,23 @@ QByteArray buildChromiumFlags(const QByteArray &p_existing) {
   return flags;
 }
 
+namespace {
+// QSplashScreen waits up to a second for its own native window to become visible
+// during Show, before QWidget has mapped it. Let show() return and pump events below.
+class StartupSplash final : public QSplashScreen {
+public:
+  using QSplashScreen::QSplashScreen;
+
+protected:
+  bool event(QEvent *p_event) override {
+    return p_event->type() == QEvent::Show ? QWidget::event(p_event)
+                                           : QSplashScreen::event(p_event);
+  }
+};
+} // namespace
+
 int main(int argc, char *argv[]) {
+  StartupTrace startup;
   // VNote NEVER modifies its own install directory. There is deliberately
   // nothing here that touches the install tree: no lease file, no staging
   // folder, no recovery pass. That is what makes a read-only install location
@@ -345,10 +363,12 @@ int main(int argc, char *argv[]) {
 
   vxcore_set_app_info(ConfigMgr2::c_orgName.toUtf8().constData(),
                       ConfigMgr2::c_appName.toUtf8().constData());
+  startup.checkpoint("bootstrap");
 
-  // Initialize vxcore context
+  // Graphics and translation settings are needed before the instance check. Do not
+  // open notebooks or read the native session until this launch owns the lock.
   VxCoreContextHandle context = nullptr;
-  VxCoreError err = vxcore_context_create(nullptr, &context);
+  VxCoreError err = vxcore_context_begin_startup(&context);
   if (err != VXCORE_OK || !context) {
     // Logger is not configured yet at this point (its buffer would be dropped on
     // this early return), so surface the fatal startup diagnostic to stderr
@@ -357,7 +377,7 @@ int main(int argc, char *argv[]) {
     qCritical() << "Failed to create vxcore context:" << vxcore_error_message(err);
     return -1;
   }
-  qInfo() << "VxCore context created";
+  startup.checkpoint("config_paths");
 
   int ret = 0;
 
@@ -369,10 +389,185 @@ int main(int argc, char *argv[]) {
   do {
     // Create ServiceLocator
     ServiceLocator serviceLocator;
+    serviceLocator.registerService<StartupTrace>(&startup);
 
     // Create and register services (non-owning pointers stored in ServiceLocator)
     HookManager hookManager;
     ConfigService configService(context, &hookManager);
+    // Create ConfigMgr2 with ConfigCoreService (from ConfigService wrapper)
+    ConfigMgr2 configMgr(configService.coreService());
+    configMgr.init();
+    serviceLocator.registerService<ConfigMgr2>(&configMgr);
+    qInfo() << "ConfigMgr2 registered";
+    startup.checkpoint("configuration");
+
+    setOpenGLOption(configMgr);
+
+    WebEngineProfileService::registerProtectedScheme();
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    // MUST run before the QApplication is constructed: QtWebEngine snapshots the
+    // custom scheme registry at that point. See src/core/vxpdfscheme.h.
+    VxPdfSchemeHandler::registerScheme();
+#endif
+
+    // Create Qt application
+    QGuiApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
+    Application app(argc, argv);
+    startup.checkpoint("qapplication");
+
+    // Captured WHILE qApp is alive: the post-scope restart spawn runs after
+    // Application has been destroyed, at which point
+    // QCoreApplication::applicationFilePath() would return an empty string.
+    restartExePath = QCoreApplication::applicationFilePath();
+
+    {
+      const QString iconPath = ":/vnotex/data/core/icons/vnote.ico";
+      // Make sense only on Windows.
+      app.setWindowIcon(QIcon(iconPath));
+
+      app.setApplicationName(ConfigMgr2::c_appName);
+      app.setApplicationDisplayName(configMgr.getCoreConfig().getAppName());
+      app.setOrganizationName(ConfigMgr2::c_orgName);
+
+      app.setApplicationVersion(ConfigMgr2::getApplicationVersion());
+    }
+
+    const auto uiLocale = loadTranslators(app, configMgr);
+    startup.checkpoint("translations");
+
+    CommandLineOptions cmdOptions;
+    bool earlyExit = false;
+    const auto parseResult = cmdOptions.parse(app.arguments());
+    switch (parseResult) {
+    case CommandLineOptions::Ok:
+      break;
+
+    case CommandLineOptions::Error:
+      fprintf(stderr, "%s\n", qPrintable(cmdOptions.m_errorMsg));
+      // Arguments to WebEngineView will be unknown ones. So just let it go.
+      break;
+
+    case CommandLineOptions::VersionRequested: {
+      auto versionStr =
+          QStringLiteral("%1 %2").arg(app.applicationName(), app.applicationVersion());
+      // Print to stdout directly. qInfo() would be captured by the buffered log
+      // handler (installEarly) and, on this early-exit path, never flushed.
+      fprintf(stdout, "%s\n", qPrintable(versionStr));
+      ret = 0;
+      earlyExit = true;
+      break;
+    }
+
+    case CommandLineOptions::HelpRequested:
+      Q_FALLTHROUGH();
+    default:
+      // Print help to stdout verbatim. Using qInfo() would escape the newlines
+      // in the help text and render it as a single garbled line (issue #2710).
+      fprintf(stdout, "%s", qPrintable(cmdOptions.m_helpText));
+      ret = 0;
+      earlyExit = true;
+      break;
+    }
+    if (earlyExit) {
+      break;
+    }
+
+    // Explicit testing bypass: do not acquire the lock or connect/listen for IPC.
+    SingleInstanceGuard guard;
+    const auto guardResult =
+        cmdOptions.m_noSingleInstance ? SingleInstanceGuard::TryRunResult::Primary : guard.tryRun();
+    if (cmdOptions.m_noSingleInstance) {
+      qWarning() << "Single-instance lock and IPC disabled for testing;"
+                    " use separate config and notebooks to avoid concurrent writes";
+    }
+    if (guardResult != SingleInstanceGuard::TryRunResult::Primary) {
+      if (guardResult == SingleInstanceGuard::TryRunResult::Secondary) {
+        if (!cmdOptions.m_pathsToOpen.isEmpty()) {
+          Logger::configure(configMgr.getLogFile(), cmdOptions.m_verbose, cmdOptions.m_logToStderr,
+                            cmdOptions.m_quiet);
+          qInfo() << "Secondary-instance launch arguments:" << app.arguments()
+                  << "paths to forward:" << cmdOptions.m_pathsToOpen
+                  << "detached:" << cmdOptions.m_detachedView;
+        }
+        // Detached opens must not raise the primary's main window.
+        ret = guard.requestOpenFiles(cmdOptions.m_pathsToOpen, cmdOptions.m_detachedView,
+                                     cmdOptions.m_mode, cmdOptions.m_useInternalViewer) &&
+                      (cmdOptions.m_detachedView || guard.requestShow())
+                  ? 0
+                  : 1;
+      } else {
+        // BusyUnreachable: the lock is held but the holder cannot be reached.
+        // This used to fail OPEN and become a second primary. Exit instead.
+        qWarning() << "another VNote instance holds the lock but is unreachable; exiting";
+        ret = 1;
+      }
+      break;
+    }
+    startup.checkpoint("instance_guard");
+
+    // Unless bypassed for testing, the guard is listening before MainWindow2 exists.
+    // Both the splash and ensureExtraData() process events, so retain any
+    // requests arriving during startup and replay them once the final handlers
+    // are connected below.
+    struct PendingOpenRequest {
+      QStringList m_files;
+      bool m_detached = false;
+      ViewWindowMode m_mode = ViewWindowMode::Invalid;
+      bool m_useInternalViewer = false;
+    };
+    QVector<PendingOpenRequest> pendingOpenRequests;
+    bool pendingShow = false;
+    const auto pendingOpenConnection = QObject::connect(
+        &guard, &SingleInstanceGuard::openFilesRequested, &app,
+        [&pendingOpenRequests](const QStringList &p_files, bool p_detached, ViewWindowMode p_mode,
+                               bool p_useInternalViewer) {
+          qInfo() << "Queued startup IPC open request:" << p_files;
+          pendingOpenRequests.append({p_files, p_detached, p_mode, p_useInternalViewer});
+        });
+    const auto pendingShowConnection =
+        QObject::connect(&guard, &SingleInstanceGuard::showRequested, &app,
+                         [&pendingShow]() { pendingShow = true; });
+    // macOS delivers Finder double-clicks, "open -a VNote <file>" and drops on
+    // the Dock icon as QFileOpenEvent, not as command-line arguments.
+    const auto pendingFileOpenConnection =
+        QObject::connect(&app, &Application::openFileRequested, &app,
+                         [&pendingOpenRequests, &pendingShow](const QString &p_file) {
+                           qInfo() << "Queued startup file open request:" << p_file;
+                           pendingOpenRequests.append(PendingOpenRequest{QStringList{p_file}});
+                           pendingShow = true;
+                         });
+
+    // Use embedded artwork: bundled data and the theme are not ready yet.
+    const auto today = QDate::currentDate();
+    const auto splashLogo = today.year() == 2026 && today.month() == 10
+                                ? QStringLiteral(":/vnotex/data/core/logo/vnote_10th.png")
+                                : QStringLiteral(":/vnotex/data/core/logo/vnote.svg");
+    auto splash = std::make_unique<StartupSplash>(QIcon(splashLogo).pixmap(256, 256));
+    splash->setAttribute(Qt::WA_TranslucentBackground);
+    splash->show();
+    app.processEvents();
+    startup.checkpoint("splash_shown");
+
+    // A new profile has no local directory until vxcore finishes startup. Create it
+    // under the instance lock so even a stalled restore can be diagnosed from disk.
+    if (!cmdOptions.m_logToStderr) {
+      QDir().mkpath(configMgr.getUserConfigPath());
+    }
+    Logger::configure(configMgr.getLogFile(), cmdOptions.m_verbose, cmdOptions.m_logToStderr,
+                      cmdOptions.m_quiet);
+    startup.checkpoint("logger_configured");
+
+    err = vxcore_context_finish_startup(context);
+    if (err != VXCORE_OK) {
+      fprintf(stderr, "Failed to initialize vxcore: %s\n", vxcore_error_message(err));
+      qCritical() << "Failed to initialize vxcore:" << vxcore_error_message(err);
+      ret = -1;
+      break;
+    }
+    qInfo() << "VxCore context created";
+    startup.checkpoint("vxcore_context");
+
     NotebookCoreService notebookService(context);
     HistoryService historyService(&notebookService);
     SearchCoreService searchService(context);
@@ -460,12 +655,7 @@ int main(int argc, char *argv[]) {
     serviceLocator.registerService<SyncStateClassifier>(&syncStateClassifier);
 
     qInfo() << "Sync stack registered (EventBridge + SyncService)";
-
-    // Create ConfigMgr2 with ConfigCoreService (from ConfigService wrapper)
-    ConfigMgr2 configMgr(configService.coreService());
-    configMgr.init();
-    serviceLocator.registerService<ConfigMgr2>(&configMgr);
-    qInfo() << "ConfigMgr2 registered";
+    startup.checkpoint("core_services");
 
     // Release update CHECK. Mechanism only: the release API, the host
     // allowlist and cancellation. It downloads nothing and writes nothing to
@@ -529,25 +719,7 @@ int main(int argc, char *argv[]) {
     stickerFactory.registerBuiltInCreators();
     serviceLocator.registerService<StickerFactory>(&stickerFactory);
     qInfo() << "StickerFactory registered";
-
-    setOpenGLOption(configMgr);
-
-    WebEngineProfileService::registerProtectedScheme();
-
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-    // MUST run before the QApplication is constructed: QtWebEngine snapshots the
-    // custom scheme registry at that point. See src/core/vxpdfscheme.h.
-    VxPdfSchemeHandler::registerScheme();
-#endif
-
-    // Create Qt application
-    QGuiApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
-    Application app(argc, argv);
-
-    // Captured WHILE qApp is alive: the post-scope restart spawn runs after
-    // Application has been destroyed, at which point
-    // QCoreApplication::applicationFilePath() would return an empty string.
-    restartExePath = QCoreApplication::applicationFilePath();
+    startup.checkpoint("application_services");
 
     // T17: bounded SyncService shutdown on QApplication aboutToQuit. Use
     // Qt::DirectConnection because the GUI event loop is shutting down at
@@ -596,134 +768,10 @@ int main(int argc, char *argv[]) {
         },
         Qt::DirectConnection);
 
-    {
-      const QString iconPath = ":/vnotex/data/core/icons/vnote.ico";
-      // Make sense only on Windows.
-      app.setWindowIcon(QIcon(iconPath));
-
-      app.setApplicationName(ConfigMgr2::c_appName);
-      app.setApplicationDisplayName(configMgr.getCoreConfig().getAppName());
-      app.setOrganizationName(ConfigMgr2::c_orgName);
-
-      app.setApplicationVersion(ConfigMgr2::getApplicationVersion());
-    }
-
-    const auto uiLocale = loadTranslators(app, configMgr);
-
-    CommandLineOptions cmdOptions;
-    bool earlyExit = false;
-    const auto parseResult = cmdOptions.parse(app.arguments());
-    switch (parseResult) {
-    case CommandLineOptions::Ok:
-      break;
-
-    case CommandLineOptions::Error:
-      fprintf(stderr, "%s\n", qPrintable(cmdOptions.m_errorMsg));
-      // Arguments to WebEngineView will be unknown ones. So just let it go.
-      break;
-
-    case CommandLineOptions::VersionRequested: {
-      auto versionStr =
-          QStringLiteral("%1 %2").arg(app.applicationName(), app.applicationVersion());
-      // Print to stdout directly. qInfo() would be captured by the buffered log
-      // handler (installEarly) and, on this early-exit path, never flushed.
-      fprintf(stdout, "%s\n", qPrintable(versionStr));
-      ret = 0;
-      earlyExit = true;
-      break;
-    }
-
-    case CommandLineOptions::HelpRequested:
-      Q_FALLTHROUGH();
-    default:
-      // Print help to stdout verbatim. Using qInfo() would escape the newlines
-      // in the help text and render it as a single garbled line (issue #2710).
-      fprintf(stdout, "%s", qPrintable(cmdOptions.m_helpText));
-      ret = 0;
-      earlyExit = true;
-      break;
-    }
-    if (earlyExit) {
-      break;
-    }
-
-    // Explicit testing bypass: do not acquire the lock or connect/listen for IPC.
-    SingleInstanceGuard guard;
-    const auto guardResult =
-        cmdOptions.m_noSingleInstance ? SingleInstanceGuard::TryRunResult::Primary : guard.tryRun();
-    if (cmdOptions.m_noSingleInstance) {
-      qWarning() << "Single-instance lock and IPC disabled for testing;"
-                    " use separate config and notebooks to avoid concurrent writes";
-    }
-    if (guardResult != SingleInstanceGuard::TryRunResult::Primary) {
-      if (guardResult == SingleInstanceGuard::TryRunResult::Secondary) {
-        if (!cmdOptions.m_pathsToOpen.isEmpty()) {
-          Logger::configure(configMgr.getLogFile(), cmdOptions.m_verbose, cmdOptions.m_logToStderr,
-                            cmdOptions.m_quiet);
-          qInfo() << "Secondary-instance launch arguments:" << app.arguments()
-                  << "paths to forward:" << cmdOptions.m_pathsToOpen
-                  << "detached:" << cmdOptions.m_detachedView;
-        }
-        // Detached opens must not raise the primary's main window.
-        ret = guard.requestOpenFiles(cmdOptions.m_pathsToOpen, cmdOptions.m_detachedView,
-                                     cmdOptions.m_mode, cmdOptions.m_useInternalViewer) &&
-                      (cmdOptions.m_detachedView || guard.requestShow())
-                  ? 0
-                  : 1;
-      } else {
-        // BusyUnreachable: the lock is held but the holder cannot be reached.
-        // This used to fail OPEN and become a second primary. Exit instead.
-        qWarning() << "another VNote instance holds the lock but is unreachable; exiting";
-        ret = 1;
-      }
-      break;
-    }
-
-    // Unless bypassed for testing, the guard is listening before MainWindow2 exists.
-    // Both the splash and ensureExtraData() process events, so retain any
-    // requests arriving during startup and replay them once the final handlers
-    // are connected below.
-    struct PendingOpenRequest {
-      QStringList m_files;
-      bool m_detached = false;
-      ViewWindowMode m_mode = ViewWindowMode::Invalid;
-      bool m_useInternalViewer = false;
-    };
-    QVector<PendingOpenRequest> pendingOpenRequests;
-    bool pendingShow = false;
-    const auto pendingOpenConnection = QObject::connect(
-        &guard, &SingleInstanceGuard::openFilesRequested, &app,
-        [&pendingOpenRequests](const QStringList &p_files, bool p_detached, ViewWindowMode p_mode,
-                               bool p_useInternalViewer) {
-          qInfo() << "Queued startup IPC open request:" << p_files;
-          pendingOpenRequests.append({p_files, p_detached, p_mode, p_useInternalViewer});
-        });
-    const auto pendingShowConnection =
-        QObject::connect(&guard, &SingleInstanceGuard::showRequested, &app,
-                         [&pendingShow]() { pendingShow = true; });
-    // macOS delivers Finder double-clicks, "open -a VNote <file>" and drops on
-    // the Dock icon as QFileOpenEvent, not as command-line arguments.
-    const auto pendingFileOpenConnection =
-        QObject::connect(&app, &Application::openFileRequested, &app,
-                         [&pendingOpenRequests, &pendingShow](const QString &p_file) {
-                           qInfo() << "Queued startup file open request:" << p_file;
-                           pendingOpenRequests.append(PendingOpenRequest{QStringList{p_file}});
-                           pendingShow = true;
-                         });
-
-    // Use embedded artwork: bundled data and the theme are not ready yet.
-    const auto today = QDate::currentDate();
-    const auto splashLogo = today.year() == 2026 && today.month() == 10
-                                ? QStringLiteral(":/vnotex/data/core/logo/vnote_10th.png")
-                                : QStringLiteral(":/vnotex/data/core/logo/vnote.svg");
-    std::unique_ptr<QSplashScreen> splash(new QSplashScreen(QIcon(splashLogo).pixmap(256, 256)));
-    splash->setAttribute(Qt::WA_TranslucentBackground);
-    splash->show();
-    app.processEvents();
-
     // Rejected secondary launches never install bundled data over a running primary.
     // The testing bypass proceeds too, so it must use a separate config directory.
     configMgr.initAfterQtAppStarted();
+    startup.checkpoint("bundled_resources");
 
     // Create ThemeService after bundled themes have been installed.
     // Preserve Default (empty) so names follow UI languages, not regional formatting.
@@ -734,45 +782,32 @@ int main(int argc, char *argv[]) {
     app.setThemeService(&themeService);
     themeService.setHookManager(&hookManager);
     qInfo() << "ThemeService registered";
+    startup.checkpoint("theme");
 
     // Outlives every editor and accepted-close image scan; native calls drain on teardown.
     vte::TypstRuntime typstRuntime;
     serviceLocator.registerService<vte::TypstRuntime>(&typstRuntime);
+    startup.checkpoint("typst_runtime");
 
-    // Shared QtWebEngine profile with a disk HTTP cache. Declared here (before MainWindow2) so
-    // that stack destruction tears the window - and every page using this profile - down first.
-    WebEngineProfileService webProfileService(configService.getDataPath(DataLocation::Local),
-                                              &configMgr, &htmlTemplateService);
-    serviceLocator.registerService<WebEngineProfileService>(&webProfileService);
-    qInfo() << "WebEngineProfileService registered";
-
-    // One lazy JS host for ordinary clients, destroyed before its borrowed profile.
-    WebViewService webViewService(serviceLocator, webProfileService.profile(),
-                                  MarkdownWebJobHost::createSharedRuntime(serviceLocator));
-    serviceLocator.registerService<WebViewService>(&webViewService);
-    // Reentrant shared-session creation must see the published theme. This
-    // connection precedes the MainWindow/ViewWindow themeChanged subscriptions.
-    QObject::connect(&themeService, &ThemeService::themeChanged, &webViewService,
-                     &WebViewService::invalidate);
-    // Retire the shared runtime before ViewAreaController refreshes tabs at priority 10.
-    const auto webViewConfigHook = hookManager.addAction(
-        HookNames::ConfigEditorChanged,
-        [&webViewService](HookContext &, const QVariantMap &) { webViewService.invalidate(); }, 0);
-    QObject::connect(
-        &webViewService, &QObject::destroyed, &hookManager,
-        [&hookManager, webViewConfigHook]() { hookManager.removeAction(webViewConfigHook); });
+    // Keep ownership before the pool and window, but construct Chromium only after
+    // show(). Register invalidation before the view area's theme/config listeners.
+    std::optional<WebEngineProfileService> webProfileService;
+    std::optional<WebViewService> webViewService;
 
     // 1-slot warm MarkdownViewer pool for ordinary notes, destroyed before its borrowed profile.
     MarkdownViewerPool markdownViewerPool(serviceLocator);
     serviceLocator.registerService<MarkdownViewerPool>(&markdownViewerPool);
+    const auto invalidateWebViews = [&webViewService, &markdownViewerPool]() {
+      if (webViewService) {
+        webViewService->invalidate();
+      }
+      markdownViewerPool.invalidate(true);
+    };
     QObject::connect(&themeService, &ThemeService::themeChanged, &markdownViewerPool,
-                     [&markdownViewerPool]() { markdownViewerPool.invalidate(true); });
+                     invalidateWebViews);
     const auto viewerPoolConfigHook = hookManager.addAction(
         HookNames::ConfigEditorChanged,
-        [&markdownViewerPool](HookContext &, const QVariantMap &) {
-          markdownViewerPool.invalidate(true);
-        },
-        0);
+        [invalidateWebViews](HookContext &, const QVariantMap &) { invalidateWebViews(); }, 0);
     QObject::connect(
         &markdownViewerPool, &QObject::destroyed, &hookManager,
         [&hookManager, viewerPoolConfigHook]() { hookManager.removeAction(viewerPoolConfigHook); });
@@ -783,13 +818,6 @@ int main(int argc, char *argv[]) {
         QStringList() << configMgr.getConfigDataFolder(ConfigMgr2::Dicts));
 
     QAccessible::installFactory(&FakeAccessible::accessibleFactory);
-
-    // Resolve the final logger state and flush the buffered startup logs
-    // (dropping below-threshold ones, e.g. when --quiet is set). Reached only on
-    // the normal run path; early-exit paths (version/help/second-instance) leave
-    // the buffered startup logs unflushed, which is the desired quiet behavior.
-    Logger::configure(configMgr.getLogFile(), cmdOptions.m_verbose, cmdOptions.m_logToStderr,
-                      cmdOptions.m_quiet);
 
     qInfo() << "Launch arguments:" << app.arguments();
     qInfo() << "Parsed paths to open:" << cmdOptions.m_pathsToOpen
@@ -872,7 +900,11 @@ int main(int argc, char *argv[]) {
     serviceLocator.registerService<HttpApiController>(&httpApiController);
 
     // Create MainWindow2 with ServiceLocator
+    startup.checkpoint("before_main_window");
     MainWindow2 mainWindow(serviceLocator);
+    startup.checkpoint("main_window_constructed");
+    QObject::connect(&mainWindow, &MainWindow2::postInitFinished, &mainWindow,
+                     [&startup]() { startup.finish(); });
     if (parseResult == CommandLineOptions::Ok) {
       QObject::connect(&mainWindow, &MainWindow2::postInitFinished, &httpApiController,
                        &HttpApiController::applicationReady);
@@ -924,6 +956,15 @@ int main(int argc, char *argv[]) {
     }
     splash.reset();
     qInfo() << "MainWindow2 shown";
+    startup.checkpoint("main_window_shown");
+
+    webProfileService.emplace(configService.getDataPath(DataLocation::Local), &configMgr,
+                              &htmlTemplateService);
+    serviceLocator.registerService<WebEngineProfileService>(&*webProfileService);
+    startup.checkpoint("webengine_profile");
+    webViewService.emplace(serviceLocator, webProfileService->profile(),
+                           MarkdownWebJobHost::createSharedRuntime(serviceLocator));
+    serviceLocator.registerService<WebViewService>(&*webViewService);
 
     for (const auto &request : pendingOpenRequests) {
       qInfo() << "Replaying pending open request:" << request.m_files

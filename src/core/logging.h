@@ -22,6 +22,24 @@ namespace vnotex {
 
 void installDefaultLoggingRules();
 
+// One launch, GUI thread only. Capture times before the early log buffer is flushed.
+class StartupTrace {
+public:
+  StartupTrace();
+  void checkpoint(const char *p_stage);
+  void firstEditorReady();
+  void firstMarkdownReady();
+  void finish();
+  bool isStarting() const { return m_starting; }
+
+private:
+  QElapsedTimer m_timer;
+  qint64 m_lastNs = 0;
+  bool m_starting = true;
+  bool m_editorReady = false;
+  bool m_markdownReady = false;
+};
+
 // Stack-only, same-thread spans. Names/stages must be static string literals.
 // Nested durations are inclusive; scope exit does not imply a successful open.
 class NoteOpenTrace {

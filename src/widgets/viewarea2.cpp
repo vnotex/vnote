@@ -244,7 +244,14 @@ void ViewArea2::setupController() {
         [this](HookContext &p_ctx, const QVariantMap &p_args) {
           Q_UNUSED(p_ctx)
           Q_UNUSED(p_args)
+          auto *startup = m_services.get<StartupTrace>();
+          if (startup) {
+            startup->checkpoint("session_restore_begin");
+          }
           restoreSession();
+          if (startup) {
+            startup->checkpoint("session_restored");
+          }
           QTimer::singleShot(0, this, [this]() {
             // Re-enable propagation now that all deferred Qt signals (e.g.,
             // currentChanged posted by addTab during restore) have settled.
@@ -2069,6 +2076,11 @@ void ViewArea2::openBuffer(const Buffer2 &p_buffer, const QString &p_fileType,
   win->applyFileOpenSettings(p_settings);
   if (win && windowForId(id) == win && win->getBuffer().id() == p_buffer.id()) {
     restoreViewStates(win, p_settings);
+    if (!locked && win && !p_buffer.nodeId().isVirtual()) {
+      if (auto *startup = m_services.get<StartupTrace>()) {
+        startup->firstEditorReady();
+      }
+    }
   }
   perf.checkpoint("open_settings_done");
 
