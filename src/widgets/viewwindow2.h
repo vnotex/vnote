@@ -450,6 +450,8 @@ protected:
   // Emit statusChanged() on both transitions, not onEditorContentsChanged().
   // Inline defaults also keep the minimal base-view test implementations linkable.
   virtual bool hasPendingEdits() const { return false; }
+  // Some drafts can be captured by autosave, but their commit changes the edit epoch.
+  virtual bool needsEditFlush() const { return hasPendingEdits(); }
   virtual bool flushPendingEdits() { return true; }
   bool settlePendingEdits();
 

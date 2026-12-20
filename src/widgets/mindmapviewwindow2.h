@@ -70,6 +70,8 @@ protected slots:
   void handleFindAndReplaceWidgetOpened() override;
 
 protected:
+  bool needsEditFlush() const override;
+  bool flushPendingEdits() override;
   std::optional<QStringList> getAttachmentScanExcludedPaths() const override;
   void paintEvent(QPaintEvent *p_event) override;
   void releaseBufferResources() override;

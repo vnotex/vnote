@@ -1143,6 +1143,7 @@ private slots:
   void previewOpenInNewTabs();
   void previewOpenInNewTabsDuplicateConsent_data();
   void previewOpenInNewTabsDuplicateConsent();
+  void duplicateCloseRejectsNewLocalDraft();
   void previewOpenInNewTabsProtectedDuplicate();
   void previewOpenInNewTabsReentrancy();
   void previewCloseContentFocus_data();
@@ -8788,7 +8789,9 @@ void TestViewAreaTabReuse::previewOpenInNewTabsDuplicateConsent() {
     QCOMPARE(f->order(workspace), liveOrder);
   }
   if (answer == QMessageBox::Save) {
-    QVERIFY(readBytes(f->absolute(duplicateName)).contains(destinationDraft.toUtf8()));
+    const auto saved = readBytes(f->absolute(duplicateName));
+    QVERIFY(saved.contains(destinationDraft.toUtf8()));
+    QVERIFY(saved.contains("Incoming preview draft must survive"));
   } else {
     QCOMPARE(readBytes(f->absolute(duplicateName)), originalBytes);
   }
@@ -8836,6 +8839,41 @@ void TestViewAreaTabReuse::previewOpenInNewTabsDuplicateConsent() {
   QCOMPARE(document->availableUndoSteps(), undoSteps);
   if (!sourceDuplicate)
     QCOMPARE(readBytes(f->absolute(QStringLiteral("a.md"))), sourceBytes);
+}
+
+void TestViewAreaTabReuse::duplicateCloseRejectsNewLocalDraft() {
+  const auto name = QStringLiteral("shared.txt");
+  QVERIFY(f->create(name, "original"));
+  const auto buffer = f->open(name);
+  QVERIFY(buffer.isValid());
+  QPointer<ViewWindow2> outgoing(f->current());
+  auto *oldEditor = outgoing->findChild<TextEditor *>();
+  QVERIFY(oldEditor);
+  f->controller()->splitViewSplit(f->workspace(), Direction::Right, true);
+  auto *sibling = f->current();
+  QVERIFY(sibling && sibling != outgoing && sibling->getBuffer().id() == buffer.id());
+  auto *editor = sibling->findChild<TextEditor *>();
+  QVERIFY(editor && activateNativeHost(editor->getTextEdit()));
+  editor->getTextEdit()->setFocus();
+  QTRY_VERIFY(editor->getTextEdit()->hasFocus());
+  appendDraft(editor->getTextEdit(), QStringLiteral(" shared edit"));
+  QVERIFY(f->buffers->syncNow(buffer.id()));
+  QVERIFY(outgoing->isModified());
+  const auto hook = f->hooks->addAction<BufferEvent>(
+      HookNames::FileBeforeSave, [&](HookContext &context, const BufferEvent &event) {
+        if (event.bufferId == buffer.id()) {
+          appendDraft(oldEditor->getTextEdit(), QStringLiteral(" late draft"));
+          context.cancel();
+        }
+      });
+  const auto cleanup = qScopeGuard([&] { f->hooks->removeAction(hook); });
+  DialogAnswer save(QMessageBox::Save);
+  QVERIFY(!f->controller()->closeViewWindow(outgoing->getViewWindowId(), false));
+  QVERIFY(save.accepted());
+  QVERIFY(outgoing && outgoing->isModified());
+  QVERIFY(oldEditor->getText().endsWith(QStringLiteral(" late draft")));
+  QVERIFY(editor->getText().endsWith(QStringLiteral(" shared edit")));
+  QCOMPARE(readBytes(f->absolute(name)), QByteArray("original"));
 }
 
 void TestViewAreaTabReuse::previewOpenInNewTabsProtectedDuplicate() {

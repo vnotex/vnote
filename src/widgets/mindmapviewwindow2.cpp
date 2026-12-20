@@ -917,6 +917,13 @@ std::optional<QStringList> MindMapViewWindow2::getAttachmentScanExcludedPaths() 
   return paths;
 }
 
+bool MindMapViewWindow2::needsEditFlush() const {
+  // Derived maps have their own source-writeback and rejected-draft consent in aboutToClose().
+  return !isOutlineMindMapPreview() && m_editor && m_editor->hasPendingEdit();
+}
+
+bool MindMapViewWindow2::flushPendingEdits() { return m_editor->commitActiveEdit(true); }
+
 QString MindMapViewWindow2::getLatestContent() const { return m_editor->contentForSave(); }
 
 QString MindMapViewWindow2::selectedText() const {

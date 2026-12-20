@@ -3040,6 +3040,11 @@ void TestTodoViewWindow::completedToggleKeepsNativeSelection() {
   tasks->doItemsLayout();
   tasks->scrollTo(section);
   QCoreApplication::processEvents();
+  // A stationary QPA pointer need not deliver a move. Enter from a different visible row.
+  const auto firstTask = model->index(0);
+  QTRY_COMPARE(tasks->indexAt(tasks->visualRect(firstTask).center()), firstTask);
+  QTRY_COMPARE(tasks->indexAt(tasks->visualRect(section).center()), QModelIndex(section));
+  movePointer(tasks->viewport(), tasks->visualRect(firstTask).center());
   movePointer(tasks->viewport(), tasks->visualRect(section).center());
   QTRY_COMPARE(tasks->viewport()->cursor().shape(), Qt::PointingHandCursor);
   QTest::mouseClick(tasks->viewport(), Qt::LeftButton, Qt::NoModifier,

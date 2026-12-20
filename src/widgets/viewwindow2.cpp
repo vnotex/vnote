@@ -666,7 +666,7 @@ void ViewWindow2::applyEditorPositionState(QTextEdit *p_edit, const ViewPosition
 bool ViewWindow2::settlePendingEdits() {
   if (m_settlingEdits || m_deciding)
     return false;
-  if (!hasPendingEdits())
+  if (!needsEditFlush())
     return true;
   const EditCheckpoint checkpoint(this);
   if (m_noteConversionFrozen || m_contentReplacementFrozen || !ensureActiveWriter() ||
@@ -680,10 +680,10 @@ bool ViewWindow2::settlePendingEdits() {
   if (!checkpoint.view)
     return false;
   m_settlingEdits = false;
-  if (!checkpoint.bound() || !settled || hasPendingEdits())
+  if (!checkpoint.bound() || !settled || needsEditFlush())
     return false;
   updatePendingEdits();
-  if (!checkpoint.bound() || hasPendingEdits())
+  if (!checkpoint.bound() || needsEditFlush())
     return false;
   const auto *buffers = m_services.get<BufferService>();
   return buffers && buffers->isActiveWriter(m_buffer.id(), reinterpret_cast<quintptr>(this));
@@ -792,19 +792,27 @@ bool ViewWindow2::confirmBufferClose(bool p_force, BufferCleanup &p_cleanup) {
     if (guard)
       guard->m_closing = false;
   });
+  // Closing a dependent preview can commit a topic or note into this same source. No
+  // source consent has been requested yet. Forced closes must not absorb a new edit.
+  const EditCheckpoint beforePreviews(this);
+  const auto canContinue = [&]() {
+    return beforePreviews.bound() && (!p_force || beforePreviews.unchanged()) &&
+           !isOutlineSourceRetirementBlocked() && !m_noteConversionFrozen &&
+           !m_contentReplacementFrozen && !needsEditFlush();
+  };
+  const auto closeGenerated = m_closeGeneratedPreviews;
+  if ((closeGenerated && !closeGenerated()) || !canContinue()) {
+    return false;
+  }
+  const auto closePreview = m_closeLinkPreview;
+  if ((closePreview && !closePreview()) || !canContinue()) {
+    return false;
+  }
   const EditCheckpoint checkpoint(this);
   const auto stillClosing = [&]() {
     return checkpoint.unchanged() && !isOutlineSourceRetirementBlocked() &&
            !m_noteConversionFrozen && !m_contentReplacementFrozen;
   };
-  const auto closeGenerated = m_closeGeneratedPreviews;
-  if ((closeGenerated && !closeGenerated()) || !stillClosing()) {
-    return false;
-  }
-  const auto closePreview = m_closeLinkPreview;
-  if ((closePreview && !closePreview()) || !stillClosing()) {
-    return false;
-  }
   // Restore normal window state before opening the Save/Discard dialog.
   setViewFullScreen(false);
   if (!stillClosing())
@@ -1541,6 +1549,16 @@ bool ViewWindow2::save() {
   const EditCheckpoint checkpoint(this);
   auto *bufferService = m_services.get<BufferService>();
   const auto key = reinterpret_cast<quintptr>(this);
+  // A closing duplicate may have handed its edits to the shared buffer before another
+  // view took over. Save through the ordinary queue's current writer, never the stale
+  // editor. Protected and memory buffers have separate snapshot contracts.
+  if (m_closing && !m_editorDirty && !m_waitingForWriter && m_buffer.isFileBacked() &&
+      !m_buffer.isEncrypted() && bufferService && bufferService->hasActiveWriter(m_buffer.id()) &&
+      !bufferService->isActiveWriter(m_buffer.id(), key)) {
+    auto shared = m_buffer;
+    return shared.save() && checkpoint.unchanged() && !needsEditFlush() && !m_editorDirty &&
+           !m_waitingForWriter;
+  }
   const auto current = [&]() {
     return checkpoint.unchanged() && !hasPendingEdits() &&
            (!bufferService || bufferService->isActiveWriter(m_buffer.id(), key));
