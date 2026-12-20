@@ -243,13 +243,19 @@ jobs:
           exit /b %TEST_RESULT%
         working-directory: ${{runner.workspace}}/build
 
-      - name: Preserve native Typst, fullscreen, mind-map, theme and API test reports
+      - name: Preserve first-run native test reports
         if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: native-typst-test-report${{ matrix.config.artifact_suffix }}
           path: |
             ${{runner.workspace}}/build/tests/widgets/test_typstviewwindow_*.xml
+            ${{runner.workspace}}/build/tests/widgets/test_asciidocviewwindow.txt
+            ${{runner.workspace}}/build/tests/widgets/test_asciidocviewwindow.xml
+            ${{runner.workspace}}/build/tests/widgets/test_graphviewwindow.txt
+            ${{runner.workspace}}/build/tests/widgets/test_graphviewwindow.xml
+            ${{runner.workspace}}/build/tests/widgets/test_todoviewwindow.txt
+            ${{runner.workspace}}/build/tests/widgets/test_viewarea_tab_reuse.xml
             ${{runner.workspace}}/build/tests/widgets/test_contentfullscreenhost.txt
             ${{runner.workspace}}/build/tests/widgets/test_contentfullscreenhost.xml
             ${{runner.workspace}}/build/tests/widgets/test_mindmapeditor.txt

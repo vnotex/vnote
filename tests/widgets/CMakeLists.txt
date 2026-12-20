@@ -1909,6 +1909,10 @@ foreach(_view_window_test
   if(_view_window_test STREQUAL "test_todoviewwindow")
     set(_view_window_test_args -nocrashhandler -o -,txt
       -o "${CMAKE_CURRENT_BINARY_DIR}/${_view_window_test}.txt,txt")
+  elseif(WIN32 AND _view_window_test MATCHES "^test_(asciidoc|graph)viewwindow$")
+    # Hosted Windows can omit QtTest output from both CTest and its verbose rerun.
+    set(_view_window_test_args -o -,txt
+      -o "${_view_window_test}.txt,txt" -o "${_view_window_test}.xml,junitxml")
   endif()
   add_qt_test(${_view_window_test}
     SOURCES ${_view_window_test}.cpp ${_markdown_window_test_sources}
