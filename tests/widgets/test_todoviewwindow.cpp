@@ -10400,6 +10400,11 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
   };
   auto *linkAction = findLinkAction(note);
   QVERIFY(linkAction);
+  const auto triggerLink = [&]() {
+    DialogAnswers noPrompt({});
+    linkAction->trigger();
+    QVERIFY(noPrompt.accepted());
+  };
 
   const auto findVisibleLinkDialog = []() -> LinkInsertDialog * {
     for (auto *w : QApplication::topLevelWidgets()) {
@@ -10448,6 +10453,9 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
     emit overlay->closeRequested();
     QTRY_VERIFY(!window->findChild<LinkPreviewOverlay *>());
     QCOMPARE(current(), window);
+    // Focus loss can queue a TODO save. The next creation needs the same notebook IO gate.
+    QVERIFY(window->save());
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(window->getBuffer().id()) && !window->isModified());
   };
 
   // 1. Bundled notebook: real current-notebook search returns alpha-target.md (not "No current
@@ -10512,7 +10520,7 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
       droveDialog = true;
       okBtn->click();
     });
-    linkAction->trigger();
+    triggerLink();
     QVERIFY(droveDialog);
     const QString expectedLinkSuffix = QStringLiteral("/attached.txt)");
     QVERIFY(note->toPlainText().contains(QLatin1String("[attached.txt](")));
@@ -10546,7 +10554,7 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
       QVERIFY(input->hasPendingNoteCreation());
       dialog->accept();
     });
-    linkAction->trigger();
+    triggerLink();
     QVERIFY(note->toPlainText().contains(path));
     editPreview(absolute(path));
   }
@@ -10577,10 +10585,11 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
       auto *box = dialog->findChild<QDialogButtonBox *>();
       box->button(QDialogButtonBox::Ok)->click();
     });
-    linkAction->trigger();
+    triggerLink();
     if (hookId != 0) {
       m_hooks->removeAction(hookId);
     }
+    QCOMPARE(hookId, 0);
     QVERIFY(!note->toPlainText().contains(QLatin1String("wrong_task.txt")));
     QVERIFY(!bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("wrong_task.txt"))));
     QCoreApplication::processEvents();
@@ -10629,16 +10638,17 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
       droveDialog = true;
       box->button(QDialogButtonBox::Ok)->click();
     });
-    linkAction->trigger();
+    triggerLink();
     if (hookId != 0) {
       m_hooks->removeAction(hookId);
     }
+    QCOMPARE(hookId, 0);
     QVERIFY(droveDialog);
     QCOMPARE(window->getController()->getSelectedItemKey(), QStringLiteral("id:alpha"));
     QCOMPARE(note->toPlainText(), alphaNoteBefore);
     QVERIFY(!bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("concurrent.txt"))));
     QVERIFY(window->save());
-    QTRY_VERIFY(!window->isModified());
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(bundledBuf.id()) && !window->isModified());
   }
   // 4. Moving the TODO note to another folder during modal LinkInsertDialog aborts insertion and
   //    rolls back the newly created attachment.
@@ -10670,10 +10680,11 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
       auto *box = dialog->findChild<QDialogButtonBox *>();
       box->button(QDialogButtonBox::Ok)->click();
     });
-    linkAction->trigger();
+    triggerLink();
     if (hookId != 0) {
       m_hooks->removeAction(hookId);
     }
+    QCOMPARE(hookId, 0);
     QCOMPARE(note->toPlainText(), alphaNoteBefore);
     QVERIFY(!bundledBuf.listAttachments().contains(QJsonValue(QStringLiteral("moved.txt"))));
   }
@@ -10703,12 +10714,10 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
       auto *box = dialog->findChild<QDialogButtonBox *>();
       box->button(QDialogButtonBox::Ok)->click();
     });
-    linkAction->trigger();
+    triggerLink();
     QVERIFY(secondBuf.listAttachments().contains(QJsonValue(QStringLiteral("second_att.txt"))));
     QVERIFY(note->toPlainText().contains(QLatin1String("second_att.txt")));
     editPreview(QDir(secondBuf.getAttachmentsFolder()).filePath(QStringLiteral("second_att.txt")));
-    QVERIFY(window->save());
-    QTRY_VERIFY(!window->isModified());
   }
 
   // 6. Raw notebook: current-notebook search and relative links work, while ! attachments are
@@ -10803,7 +10812,7 @@ void TestTodoViewWindow::noteLinkInsertContextAttachmentsAndGuards() {
       droveDialog = true;
       box->button(QDialogButtonBox::Ok)->click();
     });
-    linkAction->trigger();
+    triggerLink();
     QVERIFY(droveDialog);
     bool sawUnsupported = false;
     for (const auto &msg : attMessages) {

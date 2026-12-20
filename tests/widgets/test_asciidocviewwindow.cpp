@@ -506,7 +506,10 @@ void TestAsciiDocViewWindow::readerMenu() {
       const r = element.getBoundingClientRect();
       // Cocoa selects the word under a right-click. Hit blank space past the short lines.
       if (!%2 && element.matches('p, pre')) {
-        const x = r.right - 24, y = r.top + Math.min(15, r.height / 2);
+        // The reader's right edge can be beyond the offscreen or hosted desktop.
+        const text = document.createRange();
+        text.selectNodeContents(element.querySelector('code') || element);
+        const x = text.getBoundingClientRect().right + 12, y = r.top + Math.min(15, r.height / 2);
         return element.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
       }
       return [r.left + Math.min(12,r.width / 2), r.top + Math.min(15,r.height / 2)];
