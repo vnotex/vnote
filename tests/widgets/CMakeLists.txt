@@ -2047,6 +2047,10 @@ add_qt_test(test_viewarea_tab_reuse
   LINKS ${_markdown_window_links} Qt6::Pdf
   ARGS -o -,txt -o test_viewarea_tab_reuse.xml,junitxml
 )
+if(MSVC)
+  # The native ARM64 build exceeds the standard COFF section limit in this fixture.
+  set_property(SOURCE test_viewarea_tab_reuse.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
 target_include_directories(test_viewarea_tab_reuse PRIVATE
   $<TARGET_PROPERTY:vnote,INCLUDE_DIRECTORIES>
 )

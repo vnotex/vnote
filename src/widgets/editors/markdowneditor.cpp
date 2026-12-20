@@ -123,6 +123,7 @@ void MarkdownEditor::init() {
   connect(m_textEdit, &vte::VTextEdit::contextMenuEventRequested, this,
           &MarkdownEditor::handleContextMenuEvent);
 
+  m_textEdit->viewport()->installEventFilter(this);
   connect(m_textEdit, &vte::VTextEdit::mouseReleased, this, &MarkdownEditor::handleMouseReleased);
 
   connect(this, &vte::VMarkdownEditor::headingsUpdated, this, &MarkdownEditor::updateHeadings);

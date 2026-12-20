@@ -162,6 +162,7 @@ SimpleMarkdownEditor::SimpleMarkdownEditor(ServiceLocator &p_services, QWidget *
   NoteOpenTrace perf("embedded_markdown.construct_body", true);
   connect(m_textEdit, &vte::VTextEdit::contextMenuEventRequested, this,
           &SimpleMarkdownEditor::handleContextMenuEvent);
+  m_textEdit->viewport()->installEventFilter(this);
   connect(m_textEdit, &vte::VTextEdit::mouseReleased, this,
           &SimpleMarkdownEditor::handleMouseReleased);
   setInplacePreviewEnabled(false);

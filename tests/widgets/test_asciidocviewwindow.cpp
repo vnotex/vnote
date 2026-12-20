@@ -504,6 +504,11 @@ void TestAsciiDocViewWindow::readerMenu() {
       selection.removeAllRanges();
       if (%2) selection.selectAllChildren(element);
       const r = element.getBoundingClientRect();
+      // Cocoa selects the word under a right-click. Hit blank space past the short lines.
+      if (!%2 && element.matches('p, pre')) {
+        const x = r.right - 24, y = r.top + Math.min(15, r.height / 2);
+        return element.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
+      }
       return [r.left + Math.min(12,r.width / 2), r.top + Math.min(15,r.height / 2)];
     })())JS")
                                           .arg(p_selector, p_select ? QStringLiteral("true")
@@ -535,6 +540,9 @@ void TestAsciiDocViewWindow::readerMenu() {
     QTRY_VERIFY(menu && find(menu, label));
     const bool plain =
         !p_select && p_selector != QStringLiteral("img") && p_selector != QStringLiteral("p a");
+    // A native context click on link text can select the link on macOS.
+    if (plain || p_select)
+      QCOMPARE(reader->hasSelection(), p_select);
     QCOMPARE(bool(find(menu, QStringLiteral("Edit"))), plain);
     QCOMPARE(bool(find(menu, QStringLiteral("Export"))), plain);
     auto *action = find(menu, label);

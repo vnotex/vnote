@@ -1057,11 +1057,19 @@ void TestMarkdownViewWindowLazy::highlightTracksSavedSource() {
   QCOMPARE(saved.m_comments.size(), 1);
   QCOMPARE(MarkdownRangeAnchor::start(saved.m_comments.first().m_anchor), 6);
   QCOMPARE(saved.m_comments.first().m_text, QStringLiteral("shared body"));
-  QVERIFY(window.save());
+  const auto source = doc->toPlainText();
+  {
+    // Durability can precede the queued notification that updates the comment anchors.
+    QString savedSource;
+    QObject observer;
+    m_buffers->observeSavedSource(note.id(), &observer,
+                                  [&](const QString &text) { savedSource = text; });
+    QVERIFY(window.save());
+    QTRY_COMPARE(savedSource, source);
+  }
   QVERIFY(flush());
   saved = m_comments->load(note.nodeId()).m_comments;
   QCOMPARE(MarkdownRangeAnchor::start(saved.m_comments.first().m_anchor), 12);
-  const auto source = doc->toPlainText();
   bool done = false, success = false;
   QString error;
   QVERIFY(m_buffers->editTextSnapshot(
