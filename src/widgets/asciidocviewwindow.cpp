@@ -33,6 +33,7 @@
 #include <controllers/asciidocrendercontroller.h>
 #include <controllers/asciidocresourcecontroller.h>
 #include <controllers/asciidocviewwindowcontroller.h>
+#include <controllers/locationinputsearchcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
 #include <core/servicelocator.h>
@@ -1269,12 +1270,42 @@ void AsciiDocViewWindow::handleTypeAction(int p_action) {
     m_resources->insertImage(editor);
     break;
   case TypeLink: {
-    QPointer<LinkInsertDialog> dialog(
-        new LinkInsertDialog(tr("Insert Link"), selectedText(), {}, true, this));
+    const bool inWidget = editor->getTextEdit()->isViewportWidgetFocused();
+    QString tableSelected;
+    const quint64 tableTarget = editor->beginTableAction(&tableSelected);
+    if (inWidget && tableTarget == 0) {
+      break;
+    }
+    QPointer<LinkInsertDialog> dialog(new LinkInsertDialog(
+        tr("Insert Link"), tableTarget != 0 ? tableSelected : selectedText(), {}, true, this));
     dialog->setLocationSearchContext(&getServices(), getNodeId().notebookId,
                                      getBuffer().getResourceBasePath(), false, getBuffer().id());
-    if (dialog->exec() == QDialog::Accepted && current() && dialog) {
-      type(Action::Link, QStringList{dialog->getLinkText(), dialog->getLinkUrl()});
+    QVector<LocationCreatedResource> createdResources;
+    dialog->setResourceCreatedCallback(
+        [&createdResources](const LocationCreatedResource &p_resource) {
+          createdResources.append(p_resource);
+        });
+    const Buffer2 bufferSnapshot = getBuffer();
+    ServiceLocator *services = &getServices();
+    bool inserted = false;
+    const int execResult = dialog->exec();
+    const bool targetValid = tableTarget != 0 ? (editor && editor == m_editor && writable() &&
+                                                 getBuffer().id() == bufferSnapshot.id())
+                                              : current();
+    if (execResult == QDialog::Accepted && targetValid && dialog) {
+      const QStringList args{dialog->getLinkText(), dialog->getLinkUrl()};
+      if (tableTarget != 0) {
+        inserted = editor->completeTableAction(tableTarget, Action::Link, args);
+      } else {
+        inserted = editor->handleTypeAction(Action::Link, args);
+      }
+    } else if (tableTarget != 0 && editor) {
+      editor->cancelTableAction(tableTarget);
+    }
+    if (!inserted) {
+      for (const auto &resource : createdResources) {
+        LocationInputSearchController::rollbackCreatedResource(services, resource, bufferSnapshot);
+      }
     }
     delete dialog.data();
     break;
@@ -1617,6 +1648,9 @@ void AsciiDocViewWindow::applySnippet() {
 
 QString AsciiDocViewWindow::selectedText() const {
   if (m_mode == ViewWindowMode::Edit && m_editor) {
+    if (m_editor->getTextEdit()->isViewportWidgetFocused()) {
+      return m_editor->focusedPreviewSelectedText();
+    }
     return m_editor->getTextEdit()->selectedText();
   }
   return readerCurrent() ? m_viewer->selectedText() : QString();

@@ -130,6 +130,8 @@ void MarkdownEditor::init() {
 
   connect(this, &vte::VMarkdownEditor::imageInsertionRequested, this,
           &MarkdownEditor::showImageInsertDialog);
+  connect(this, &vte::VMarkdownEditor::tableLinkActivated, this,
+          [this](const QString &p_url) { openLink(p_url, false); });
 
   perf.checkpoint("editor_signal_wiring_done");
   setupTableHelper();
@@ -214,7 +216,13 @@ void MarkdownEditor::typeMathBlock() { handleTypeAction(vte::TypeAction::TypeMat
 void MarkdownEditor::typeQuote() { handleTypeAction(vte::TypeAction::TypeQuote); }
 
 void MarkdownEditor::typeLink() {
-  if (handleTypeAction(vte::TypeAction::TypeLink)) {
+  const bool inViewportWidget = m_textEdit->isViewportWidgetFocused();
+  QString tableSelectedText;
+  const quint64 tableRequestId = beginTableCellInsertion(&tableSelectedText);
+  if (inViewportWidget && !tableRequestId) {
+    return;
+  }
+  if (!tableRequestId && handleTypeAction(vte::TypeAction::TypeLink)) {
     return;
   }
 
@@ -225,17 +233,28 @@ void MarkdownEditor::typeLink() {
   // that the Vi visual-mode overridden selection (inclusive of the character
   // under the cursor) is respected, not the off-by-one visible QTextCursor.
   QRegularExpression urlReg("[\\.\\\\/]");
-  const auto &selection = m_textEdit->getSelection();
-  if (selection.isValid()) {
-    auto cursor = m_textEdit->textCursor();
-    cursor.setPosition(selection.start());
-    cursor.setPosition(selection.end(), QTextCursor::KeepAnchor);
-    auto text = vte::TextEditUtils::getSelectedText(cursor).trimmed();
+  if (tableRequestId) {
+    const QString text = tableSelectedText.trimmed();
     if (!text.isEmpty() && !text.contains(QLatin1Char('\n'))) {
       if (text.contains(urlReg) && QUrl::fromUserInput(text).isValid()) {
         linkUrl = text;
       } else {
         linkText = text;
+      }
+    }
+  } else {
+    const auto &selection = m_textEdit->getSelection();
+    if (selection.isValid()) {
+      auto cursor = m_textEdit->textCursor();
+      cursor.setPosition(selection.start());
+      cursor.setPosition(selection.end(), QTextCursor::KeepAnchor);
+      auto text = vte::TextEditUtils::getSelectedText(cursor).trimmed();
+      if (!text.isEmpty() && !text.contains(QLatin1Char('\n'))) {
+        if (text.contains(urlReg) && QUrl::fromUserInput(text).isValid()) {
+          linkUrl = text;
+        } else {
+          linkText = text;
+        }
       }
     }
   }
@@ -277,6 +296,9 @@ void MarkdownEditor::typeLink() {
   if (result != QDialog::Accepted || !guard || !dialog || isReadOnly() ||
       (m_buffer2 ? m_buffer2->id() : QString()) != bufferId ||
       (m_protectedBuffer && m_protectedResourcesRevoked)) {
+    if (guard && tableRequestId) {
+      cancelTableCellInsertion(tableRequestId);
+    }
     for (const auto &resource : createdResources) {
       LocationInputSearchController::rollbackCreatedResource(services, resource, bufferSnapshot);
     }
@@ -284,6 +306,30 @@ void MarkdownEditor::typeLink() {
   }
   linkText = dialog->getLinkText();
   linkUrl = dialog->getLinkUrl();
+
+  if (tableRequestId) {
+    auto sanitizeSingleLine = [](QString p_text) {
+      p_text.replace(QLatin1String("\r\n"), QLatin1String(" "));
+      p_text.replace(QLatin1Char('\r'), QLatin1Char(' '));
+      p_text.replace(QLatin1Char('\n'), QLatin1Char(' '));
+      p_text.replace(QChar::LineSeparator, QLatin1Char(' '));
+      p_text.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
+      return p_text;
+    };
+    const QString mdLink =
+        QStringLiteral("[%1](%2)").arg(sanitizeSingleLine(linkText), sanitizeSingleLine(linkUrl));
+    const bool inserted = completeTableCellInsertion(tableRequestId, mdLink);
+    if (!inserted) {
+      for (const auto &resource : createdResources) {
+        LocationInputSearchController::rollbackCreatedResource(services, resource, bufferSnapshot);
+      }
+      return;
+    }
+    if (guard && !createdResources.isEmpty()) {
+      emit createdLinkInserted(bufferId, createdResources.constLast().openTarget());
+    }
+    return;
+  }
 
   const auto revision = m_textEdit->document()->revision();
   handleTypeAction(vte::TypeAction::TypeLink, QStringList{linkText, linkUrl});
@@ -792,7 +838,22 @@ void MarkdownEditor::handleCanInsertFromMimeData(const QMimeData *p_source, bool
     return;
   }
 
-  if (p_source->hasImage()) {
+  const auto hasEncodedImage = [](const QMimeData *p_mime) {
+    if (!p_mime) {
+      return false;
+    }
+    if (p_mime->hasImage()) {
+      return true;
+    }
+    for (const auto &fmt : p_mime->formats()) {
+      if (fmt.startsWith(QLatin1String("image/"), Qt::CaseInsensitive)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (hasEncodedImage(p_source)) {
     m_shouldTriggerRichPaste = true;
     *p_handled = true;
     *p_allowed = true;
@@ -809,6 +870,25 @@ void MarkdownEditor::handleCanInsertFromMimeData(const QMimeData *p_source, bool
 void MarkdownEditor::handleInsertFromMimeData(const QMimeData *p_source, bool *p_handled) {
   if (m_protectedBuffer && m_protectedResourcesRevoked) {
     *p_handled = true;
+    return;
+  }
+  if (hasActiveTableMimeTarget()) {
+    m_shouldTriggerRichPaste = false;
+    const quint64 tableRequestId = beginTableCellInsertion();
+    if (!tableRequestId) {
+      *p_handled = true;
+      return;
+    }
+    if (processImageFromMimeData(p_source, tableRequestId)) {
+      *p_handled = true;
+      return;
+    }
+    if (processUrlFromMimeData(p_source, tableRequestId)) {
+      *p_handled = true;
+      return;
+    }
+    cancelTableCellInsertion(tableRequestId);
+    *p_handled = !p_source->hasText();
     return;
   }
   if (!m_shouldTriggerRichPaste) {
@@ -1055,53 +1135,107 @@ bool MarkdownEditor::processHtmlFromMimeData(const QMimeData *p_source) {
   return false;
 }
 
-bool MarkdownEditor::processImageFromMimeData(const QMimeData *p_source) {
-  if (!p_source->hasImage()) {
+bool MarkdownEditor::processImageFromMimeData(const QMimeData *p_source, quint64 p_tableRequestId) {
+  auto decodeMimeImage = [](const QMimeData *p_mime) -> QImage {
+    if (!p_mime) {
+      return QImage();
+    }
+    if (p_mime->hasImage()) {
+      const QImage img = qvariant_cast<QImage>(p_mime->imageData());
+      if (!img.isNull()) {
+        return img;
+      }
+    }
+    for (const auto &fmt : p_mime->formats()) {
+      if (fmt.startsWith(QLatin1String("image/"), Qt::CaseInsensitive)) {
+        const QImage img = QImage::fromData(p_mime->data(fmt));
+        if (!img.isNull()) {
+          return img;
+        }
+      }
+    }
+    return QImage();
+  };
+
+  const QImage image = decodeMimeImage(p_source);
+  if (image.isNull()) {
     return false;
   }
 
+  // Snapshot text before opening any modal dialog (system MIME data can expire).
+  const bool hadText = p_source->hasText();
+  const QString mimeText = hadText ? p_source->text() : QString();
+
   // Image url in the clipboard.
-  if (p_source->hasText()) {
+  if (hadText) {
+    const QPointer<MarkdownEditor> guard(this);
+    const QString bufferId = m_buffer2 ? m_buffer2->id() : QString();
     const auto colors = getSelectDialogShortcutColors(m_services);
-    SelectDialog dialog(tr("Insert From Clipboard"), colors.first, colors.second, this);
+    QPointer<SelectDialog> dialog(
+        new SelectDialog(tr("Insert From Clipboard"), colors.first, colors.second, this));
+    const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
     if (m_protectedBuffer) {
-      dialog.addSelection(tr("Insert as Base64"), 3);
+      dialog->addSelection(tr("Insert as Base64"), 3);
       connect(m_services.get<BufferService>()->asQObject(), SIGNAL(protectedLockingChanged(bool)),
-              &dialog, SLOT(reject()));
+              dialog.data(), SLOT(reject()));
     }
-    dialog.addSelection(tr("Insert As Image"), 0);
-    dialog.addSelection(tr("Insert As Text"), 1);
-    dialog.addSelection(tr("Insert As Image Link"), 2);
+    dialog->addSelection(tr("Insert As Image"), 0);
+    dialog->addSelection(tr("Insert As Text"), 1);
+    dialog->addSelection(tr("Insert As Image Link"), 2);
     if (!m_protectedBuffer) {
-      dialog.addSelection(tr("Insert as Base64"), 3);
+      dialog->addSelection(tr("Insert as Base64"), 3);
     }
 
-    if (dialog.exec() == QDialog::Accepted) {
-      int selection = dialog.getSelection();
-      if (selection == 1) {
-        // Insert as text.
-        Q_ASSERT(p_source->hasText() && p_source->hasImage());
-        m_textEdit->insertFromMimeDataOfBase(p_source);
-        return true;
-      } else if (selection == 2) {
-        // Insert as link.
-        auto imageLink = vte::MarkdownUtils::generateImageLink("", p_source->text(), "");
-        m_textEdit->insertPlainText(imageLink);
-        return true;
-      } else {
-        insertImageFromMimeData(p_source, selection == 3);
-        return true;
+    const int result = dialog->exec();
+    if (result != QDialog::Accepted || !guard || !dialog || isReadOnly() ||
+        (m_buffer2 ? m_buffer2->id() : QString()) != bufferId ||
+        (m_protectedBuffer && m_protectedResourcesRevoked)) {
+      if (guard && p_tableRequestId) {
+        cancelTableCellInsertion(p_tableRequestId);
       }
+      return true;
+    }
+    int selection = dialog->getSelection();
+    if (selection == 1) {
+      // Insert as text.
+      if (p_tableRequestId) {
+        QString text = mimeText;
+        text.replace(QLatin1String("\r\n"), QLatin1String(" "));
+        text.replace(QLatin1Char('\r'), QLatin1Char(' '));
+        text.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        text.replace(QChar::LineSeparator, QLatin1Char(' '));
+        text.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
+        completeTableCellInsertion(p_tableRequestId, text);
+      } else {
+        QMimeData textMime;
+        textMime.setText(mimeText);
+        m_textEdit->insertFromMimeDataOfBase(&textMime);
+      }
+      return true;
+    } else if (selection == 2) {
+      // Insert as link.
+      auto imageLink = vte::MarkdownUtils::generateImageLink("", mimeText, "");
+      if (p_tableRequestId) {
+        completeImageInsertion(p_tableRequestId, imageLink);
+      } else {
+        m_textEdit->insertPlainText(imageLink);
+      }
+      return true;
     } else {
+      QMimeData snapshotMime;
+      snapshotMime.setImageData(image);
+      insertImageFromMimeData(&snapshotMime, selection == 3, p_tableRequestId);
       return true;
     }
   }
 
-  insertImageFromMimeData(p_source, m_protectedBuffer);
+  QMimeData snapshotMime;
+  snapshotMime.setImageData(image);
+  insertImageFromMimeData(&snapshotMime, m_protectedBuffer, p_tableRequestId);
   return true;
 }
 
-bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
+bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source, quint64 p_tableRequestId) {
   const auto urls = p_source->urls();
   if (urls.size() > 1) {
     return false;
@@ -1139,6 +1273,7 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
   }
 
   bool isTextFile = false;
+  const QString initialBufferId = m_buffer2 ? m_buffer2->id() : QString();
   if (!isImage && !localFile.isEmpty()) {
     const auto mimeType = QMimeDatabase().mimeTypeForFile(localFile);
     if (mimeType.isValid() && mimeType.inherits(QStringLiteral("text/plain"))) {
@@ -1146,6 +1281,8 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
     }
   }
 
+  const bool hadMimeText = p_source->hasText();
+  const QString snapshotMimeText = hadMimeText ? p_source->text() : QString();
   const QPointer<MarkdownEditor> guard(this);
   int selection = -1;
   {
@@ -1183,7 +1320,7 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
     }
 
     dialog->addSelection(tr("Insert As Text"), 4);
-    if (!localFile.isEmpty() && isTextFile) {
+    if (!p_tableRequestId && !localFile.isEmpty() && isTextFile) {
       dialog->addSelection(tr("Insert File Content"), 5);
     }
 
@@ -1193,16 +1330,23 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
     }
   }
 
-  if (!guard) {
+  if (!guard || isReadOnly() || (m_buffer2 ? m_buffer2->id() : QString()) != initialBufferId ||
+      (m_protectedBuffer && m_protectedResourcesRevoked)) {
+    if (guard && p_tableRequestId) {
+      cancelTableCellInsertion(p_tableRequestId);
+    }
     return true;
   }
 
   if (selection != -1) {
     bool relativeLink = false;
+    QString attachedFilename;
+    QString attachedBufferId;
+    QString attachedFolder;
     switch (selection) {
     case 8:
     case 0: {
-      insertImageFromUrl(PathUtils::urlToPath(url), false, selection == 8);
+      insertImageFromUrl(PathUtils::urlToPath(url), false, selection == 8, p_tableRequestId);
       return true;
     }
 
@@ -1220,17 +1364,38 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
         urlInLink = url.toString(QUrl::EncodeSpaces);
       }
 
-      enterInsertModeIfApplicable();
       const auto imageLink = vte::MarkdownUtils::generateImageLink("", urlInLink, "");
-      m_textEdit->insertPlainText(imageLink);
+      if (p_tableRequestId) {
+        completeImageInsertion(p_tableRequestId, imageLink);
+      } else {
+        enterInsertModeIfApplicable();
+        m_textEdit->insertPlainText(imageLink);
+      }
       return true;
     }
 
     case 6: {
       // Attach And Insert Link.
-      QString filename = m_buffer2->insertAttachment(localFile);
-      if (!filename.isEmpty()) {
-        localFile = QDir(m_buffer2->getAttachmentsFolder()).filePath(filename);
+      if (m_buffer2 && m_buffer2->isValid()) {
+        Buffer2 attachBuffer = *m_buffer2;
+        attachedBufferId = attachBuffer.id();
+        attachedFolder = attachBuffer.getAttachmentsFolder();
+        attachedFilename = attachBuffer.insertAttachment(localFile);
+        if (!guard || isReadOnly() || !m_buffer2 || m_buffer2->id() != attachedBufferId ||
+            m_buffer2->getAttachmentsFolder() != attachedFolder ||
+            (m_protectedBuffer && m_protectedResourcesRevoked)) {
+          if (!attachedFilename.isEmpty() && guard && attachBuffer.isValid() &&
+              attachBuffer.getAttachmentsFolder() == attachedFolder) {
+            attachBuffer.deleteAttachment(attachedFilename);
+          }
+          if (guard && p_tableRequestId) {
+            cancelTableCellInsertion(p_tableRequestId);
+          }
+          return true;
+        }
+        if (!attachedFilename.isEmpty()) {
+          localFile = QDir(attachedFolder).filePath(attachedFilename);
+        }
       }
       Q_FALLTHROUGH();
     }
@@ -1285,6 +1450,14 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
       if (result != QDialog::Accepted || !guard || !linkDialog || isReadOnly() ||
           (m_buffer2 ? m_buffer2->id() : QString()) != bufferId ||
           (m_protectedBuffer && m_protectedResourcesRevoked)) {
+        if (guard && p_tableRequestId) {
+          cancelTableCellInsertion(p_tableRequestId);
+        }
+        if (!attachedFilename.isEmpty() && bufferSnapshot.isValid() &&
+            bufferSnapshot.id() == attachedBufferId &&
+            bufferSnapshot.getAttachmentsFolder() == attachedFolder) {
+          bufferSnapshot.deleteAttachment(attachedFilename);
+        }
         for (const auto &resource : createdResources) {
           LocationInputSearchController::rollbackCreatedResource(services, resource,
                                                                  bufferSnapshot);
@@ -1293,6 +1466,36 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
       }
       linkText = linkDialog->getLinkText();
       linkUrl = linkDialog->getLinkUrl();
+
+      if (p_tableRequestId) {
+        auto sanitizeSingleLine = [](QString p_text) {
+          p_text.replace(QLatin1String("\r\n"), QLatin1String(" "));
+          p_text.replace(QLatin1Char('\r'), QLatin1Char(' '));
+          p_text.replace(QLatin1Char('\n'), QLatin1Char(' '));
+          p_text.replace(QChar::LineSeparator, QLatin1Char(' '));
+          p_text.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
+          return p_text;
+        };
+        const QString mdLink = QStringLiteral("[%1](%2)")
+                                   .arg(sanitizeSingleLine(linkText), sanitizeSingleLine(linkUrl));
+        const bool inserted = completeTableCellInsertion(p_tableRequestId, mdLink);
+        if (!inserted) {
+          if (!attachedFilename.isEmpty() && bufferSnapshot.isValid() &&
+              bufferSnapshot.id() == attachedBufferId &&
+              bufferSnapshot.getAttachmentsFolder() == attachedFolder) {
+            bufferSnapshot.deleteAttachment(attachedFilename);
+          }
+          for (const auto &resource : createdResources) {
+            LocationInputSearchController::rollbackCreatedResource(services, resource,
+                                                                   bufferSnapshot);
+          }
+          return true;
+        }
+        if (guard && !createdResources.isEmpty()) {
+          emit createdLinkInserted(bufferId, createdResources.constLast().openTarget());
+        }
+        return true;
+      }
 
       enterInsertModeIfApplicable();
       const auto revision = m_textEdit->document()->revision();
@@ -1306,11 +1509,18 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
 
     case 4: {
       // Insert As Text.
-      enterInsertModeIfApplicable();
-      if (p_source->hasText()) {
-        m_textEdit->insertPlainText(p_source->text());
+      const QString text = hadMimeText ? snapshotMimeText : url.toString();
+      if (p_tableRequestId) {
+        QString singleLine = text;
+        singleLine.replace(QLatin1String("\r\n"), QLatin1String(" "));
+        singleLine.replace(QLatin1Char('\r'), QLatin1Char(' '));
+        singleLine.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        singleLine.replace(QChar::LineSeparator, QLatin1Char(' '));
+        singleLine.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
+        completeTableCellInsertion(p_tableRequestId, singleLine);
       } else {
-        m_textEdit->insertPlainText(url.toString());
+        enterInsertModeIfApplicable();
+        m_textEdit->insertPlainText(text);
       }
 
       return true;
@@ -1336,6 +1546,9 @@ bool MarkdownEditor::processUrlFromMimeData(const QMimeData *p_source) {
     }
   } else {
     // Nothing happens.
+    if (p_tableRequestId) {
+      cancelTableCellInsertion(p_tableRequestId);
+    }
     return true;
   }
 
@@ -1421,29 +1634,44 @@ bool MarkdownEditor::processMultipleUrlsFromMimeData(const QMimeData *p_source) 
   return isProcessed;
 }
 
-void MarkdownEditor::insertImageFromMimeData(const QMimeData *p_source, bool p_base64) {
+void MarkdownEditor::insertImageFromMimeData(const QMimeData *p_source, bool p_base64,
+                                             quint64 p_tableRequestId) {
   const QImage image = qvariant_cast<QImage>(p_source->imageData());
   if (image.isNull()) {
+    if (p_tableRequestId) {
+      cancelTableCellInsertion(p_tableRequestId);
+    }
     return;
   }
 
-  ImageInsertDialog dialog(tr("Insert Image From Clipboard"), "", "", "",
-                           m_services.get<ConfigMgr2>(), false, this);
-  dialog.setImage(image);
-  dialog.setImageSource(ImageInsertDialog::Source::ImageData);
-  dialog.setEncryptedNote(m_protectedBuffer);
-  dialog.setInsertAsBase64(p_base64);
+  const QPointer<MarkdownEditor> guard(this);
+  const QString bufferId = m_buffer2 ? m_buffer2->id() : QString();
+  QPointer<ImageInsertDialog> dialog(new ImageInsertDialog(
+      tr("Insert Image From Clipboard"), "", "", "", m_services.get<ConfigMgr2>(), false, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+  dialog->setImage(image);
+  dialog->setImageSource(ImageInsertDialog::Source::ImageData);
+  dialog->setEncryptedNote(m_protectedBuffer);
+  dialog->setInsertAsBase64(p_base64);
   if (m_protectedBuffer) {
     connect(m_services.get<BufferService>()->asQObject(), SIGNAL(protectedLockingChanged(bool)),
-            &dialog, SLOT(reject()));
+            dialog.data(), SLOT(reject()));
   }
-  if (dialog.exec() == QDialog::Accepted) {
-    insertImageFromDialog(dialog);
+  if (dialog->exec() == QDialog::Accepted && guard && dialog && !isReadOnly() &&
+      (m_buffer2 ? m_buffer2->id() : QString()) == bufferId &&
+      !(m_protectedBuffer && m_protectedResourcesRevoked)) {
+    insertImageFromDialog(*dialog, p_tableRequestId);
+  } else if (guard && p_tableRequestId) {
+    cancelTableCellInsertion(p_tableRequestId);
   }
 }
 
-void MarkdownEditor::insertImageFromUrl(const QString &p_url, bool p_quiet, bool p_base64) {
+void MarkdownEditor::insertImageFromUrl(const QString &p_url, bool p_quiet, bool p_base64,
+                                        quint64 p_tableRequestId) {
   if (isReadOnly() || (m_protectedBuffer && m_protectedResourcesRevoked)) {
+    if (p_tableRequestId) {
+      cancelTableCellInsertion(p_tableRequestId);
+    }
     return;
   }
   if (p_quiet) {
@@ -1452,6 +1680,9 @@ void MarkdownEditor::insertImageFromUrl(const QString &p_url, bool p_quiet, bool
     QByteArray data;
     if (url.isLocalFile()) {
       if (FileUtils2::readFile(url.toLocalFile(), &data)) {
+        if (p_tableRequestId) {
+          cancelTableCellInsertion(p_tableRequestId);
+        }
         emit statusMessageRequested(tr("Unable to read the selected image"));
         return;
       }
@@ -1461,40 +1692,56 @@ void MarkdownEditor::insertImageFromUrl(const QString &p_url, bool p_quiet, bool
     if (m_protectedBuffer &&
         (m_protectedResourcesRevoked || generation != m_protectedResourceGeneration)) {
       data.fill('\0');
+      if (p_tableRequestId) {
+        cancelTableCellInsertion(p_tableRequestId);
+      }
       return;
     }
     if (p_base64) {
-      insertImageAsBase64(QString(), QString(), data);
+      insertImageAsBase64(QString(), QString(), data, 0, 0, p_tableRequestId);
     } else {
       QByteArray preview;
       QByteArray mime;
       const bool valid = m_protectedBuffer ? ImageUtils::protectedImageData(data, preview, mime)
                                            : !QImage::fromData(data).isNull();
       if (!valid) {
+        if (p_tableRequestId) {
+          cancelTableCellInsertion(p_tableRequestId);
+        }
         emit statusMessageRequested(
             tr("Unable to insert image: unsupported or invalid image data"));
         return;
       }
-      enterInsertModeIfApplicable();
+      if (!p_tableRequestId) {
+        enterInsertModeIfApplicable();
+      }
       if (url.isLocalFile()) {
-        insertImageToBufferFromLocalFile(QString(), QString(), url.toLocalFile());
+        insertImageToBufferFromLocalFile(QString(), QString(), url.toLocalFile(), true, nullptr, 0,
+                                         0, p_tableRequestId);
       } else {
-        insertImageToBufferFromData(QString(), QString(), data);
+        insertImageToBufferFromData(QString(), QString(), data, 0, 0, p_tableRequestId);
       }
     }
     return;
   }
-  ImageInsertDialog dialog(tr("Insert Image From URL"), "", "", "", m_services.get<ConfigMgr2>(),
-                           false, this);
-  dialog.setEncryptedNote(m_protectedBuffer);
-  dialog.setInsertAsBase64(p_base64);
-  dialog.setImagePath(p_url);
+  const QPointer<MarkdownEditor> guard(this);
+  const QString bufferId = m_buffer2 ? m_buffer2->id() : QString();
+  QPointer<ImageInsertDialog> dialog(new ImageInsertDialog(
+      tr("Insert Image From URL"), "", "", "", m_services.get<ConfigMgr2>(), false, this));
+  const auto cleanup = qScopeGuard([dialog] { delete dialog.data(); });
+  dialog->setEncryptedNote(m_protectedBuffer);
+  dialog->setInsertAsBase64(p_base64);
+  dialog->setImagePath(p_url);
   if (m_protectedBuffer) {
     connect(m_services.get<BufferService>()->asQObject(), SIGNAL(protectedLockingChanged(bool)),
-            &dialog, SLOT(reject()));
+            dialog.data(), SLOT(reject()));
   }
-  if (dialog.exec() == QDialog::Accepted) {
-    insertImageFromDialog(dialog);
+  if (dialog->exec() == QDialog::Accepted && guard && dialog && !isReadOnly() &&
+      (m_buffer2 ? m_buffer2->id() : QString()) == bufferId &&
+      !(m_protectedBuffer && m_protectedResourcesRevoked)) {
+    insertImageFromDialog(*dialog, p_tableRequestId);
+  } else if (guard && p_tableRequestId) {
+    cancelTableCellInsertion(p_tableRequestId);
   }
 }
 

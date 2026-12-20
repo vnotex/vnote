@@ -264,6 +264,7 @@ struct Target {
   quint64 sourceGeneration;
   int position;
   int anchor;
+  quint64 tableActionTarget = 0;
   bool inWidget;
   quint64 serial;
 
@@ -272,11 +273,22 @@ struct Target {
         sourceGeneration(p_editor->sourceGeneration()),
         position(p_editor->getTextEdit()->textCursor().position()),
         anchor(p_editor->getTextEdit()->textCursor().anchor()),
-        inWidget(p_editor->getTextEdit()->isViewportWidgetFocused()), serial(p_serial) {}
+        tableActionTarget(p_editor->beginTableAction()),
+        inWidget(tableActionTarget != 0 || p_editor->hasActiveTableMimeTarget() ||
+                 p_editor->getTextEdit()->isViewportWidgetFocused()),
+        serial(p_serial) {}
 
   bool current() const {
     if (!editor || !document || editor->document() != document || editor->isReadOnly() ||
-        !editor->isEnabled() || editor->sourceGeneration() != sourceGeneration) {
+        !editor->isEnabled()) {
+      return false;
+    }
+    if (inWidget) {
+      // Authoritative table target validates cell/structure integrity at completion time;
+      // pending cell edits may flush and advance outer sourceGeneration while a dialog is open.
+      return tableActionTarget != 0;
+    }
+    if (editor->sourceGeneration() != sourceGeneration) {
       return false;
     }
     const auto cursor = editor->getTextEdit()->textCursor();
@@ -752,7 +764,11 @@ void AsciiDocResourceController::insertImage(vte::VAsciiDocEditor *p_editor,
       source = p_mime->text();
     }
   }
-  state.imageDialog(Target(p_editor, ++state.insertion), source, pixels, encoded);
+  const Target target(p_editor, ++state.insertion);
+  if (!state.current(target)) {
+    return;
+  }
+  state.imageDialog(target, source, pixels, encoded);
 }
 
 bool AsciiDocResourceController::insertMimeData(vte::VAsciiDocEditor *p_editor,
@@ -785,7 +801,10 @@ bool AsciiDocResourceController::insertMimeData(vte::VAsciiDocEditor *p_editor,
   }
   auto &state = *m_state;
   if (!state.dialog && !p_editor->isReadOnly() && state.writable()) {
-    state.choose(Target(p_editor, ++state.insertion), urls, text);
+    const Target target(p_editor, ++state.insertion);
+    if (state.current(target)) {
+      state.choose(target, urls, text);
+    }
   }
   return true;
 }
@@ -1109,11 +1128,30 @@ void AsciiDocResourceController::State::apply(const Target &p_target, Choice p_c
     }
   }
   if (!current(target) ||
-      target.editor->getTextEdit()->isViewportWidgetFocused() != target.inWidget) {
+      (!target.inWidget && target.editor->getTextEdit()->isViewportWidgetFocused())) {
+    return;
+  }
+  const auto action = image ? vte::AsciiDocAction::Image : vte::AsciiDocAction::Link;
+  if (target.inWidget) {
+    QList<QPair<vte::AsciiDocAction, QVariant>> actions;
+    actions.reserve(p_items.size());
+    for (const auto &item : p_items) {
+      actions.append({action, QStringList{item.label, item.destination}});
+    }
+    if (!guard || !target.editor || target.serial != insertion || !writable() ||
+        !target.editor->completeTableActions(target.tableActionTarget, actions)) {
+      if (guard) {
+        emit guard->message(tr("The selected resource cannot be inserted here"));
+      }
+      return;
+    }
+    for (auto &item : p_items) {
+      item.created.clear();
+    }
     return;
   }
   auto cursor = target.editor->getTextEdit()->textCursor();
-  const bool batch = p_items.size() > 1 && !target.inWidget;
+  const bool batch = p_items.size() > 1;
   if (batch) {
     cursor.beginEditBlock();
   }
@@ -1122,7 +1160,6 @@ void AsciiDocResourceController::State::apply(const Target &p_target, Choice p_c
       cursor.endEditBlock();
     }
   });
-  const auto action = image ? vte::AsciiDocAction::Image : vte::AsciiDocAction::Link;
   bool first = true;
   for (auto &item : p_items) {
     if (!guard || !target.editor || target.serial != insertion || !writable()) {

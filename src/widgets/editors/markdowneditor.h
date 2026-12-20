@@ -260,10 +260,10 @@ private:
   bool processHtmlFromMimeData(const QMimeData *p_source);
 
   // Return true if it is processed.
-  bool processImageFromMimeData(const QMimeData *p_source);
+  bool processImageFromMimeData(const QMimeData *p_source, quint64 p_tableRequestId = 0);
 
   // Return true if it is processed.
-  bool processUrlFromMimeData(const QMimeData *p_source);
+  bool processUrlFromMimeData(const QMimeData *p_source, quint64 p_tableRequestId = 0);
 
   // Return true if it is processed.
   bool processMultipleUrlsFromMimeData(const QMimeData *p_source);
@@ -271,9 +271,11 @@ private:
   // Return true if it is processed.
   bool processRelativeImagesFromMimeData(const QMimeData *p_source);
 
-  void insertImageFromMimeData(const QMimeData *p_source, bool p_base64);
+  void insertImageFromMimeData(const QMimeData *p_source, bool p_base64,
+                               quint64 p_tableRequestId = 0);
 
-  void insertImageFromUrl(const QString &p_url, bool p_quiet, bool p_base64);
+  void insertImageFromUrl(const QString &p_url, bool p_quiet, bool p_base64,
+                          quint64 p_tableRequestId = 0);
 
   void installProtectedResourceReader();
   bool readProtectedImage(const QString &p_url, QByteArray &p_data,
