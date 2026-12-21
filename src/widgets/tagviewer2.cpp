@@ -319,12 +319,16 @@ QString TagViewer2::tooltipForState(const QString &p_tagName, TagState p_state) 
   const int manual = p_state == TagState::All       ? m_readableCount
                      : p_state == TagState::Partial ? m_tagCounts.value(p_tagName)
                                                     : 0;
+  const bool single = m_readableCount == 1;
   if (manual)
-    lines << tr("Manual: %1 of %2").arg(manual).arg(m_readableCount);
+    lines << (single ? tr("Manual tag")
+                     : tr("Manual: %1 of %2 notes").arg(manual).arg(m_readableCount));
   if (content.m_inline)
-    lines << tr("Inline: %1 of %2").arg(content.m_inline).arg(m_readableCount);
+    lines << (single ? tr("Inline tag")
+                     : tr("Inline: %1 of %2 notes").arg(content.m_inline).arg(m_readableCount));
   if (content.m_yaml)
-    lines << tr("YAML: %1 of %2").arg(content.m_yaml).arg(m_readableCount);
+    lines << (single ? tr("YAML tag")
+                     : tr("YAML: %1 of %2 notes").arg(content.m_yaml).arg(m_readableCount));
   if (content.m_markdown) {
     lines << (isContentOnly(p_tagName) ? tr("Edit this tag in the note")
                                        : tr("Toggle only the manual assignment"));

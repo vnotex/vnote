@@ -826,9 +826,9 @@ void TestTagViewer2::testTooltipShowsManualCoverage() {
   b.relativePath = "b.md";
   viewer.setNodeIds({a, b});
 
-  QVERIFY(itemForTag(&viewer, "work")->toolTip().contains(QStringLiteral("Manual: 2 of 2")));
+  QVERIFY(itemForTag(&viewer, "work")->toolTip().contains(QStringLiteral("Manual: 2 of 2 notes")));
   QCOMPARE(itemForTag(&viewer, "none")->toolTip(), QStringLiteral("none"));
-  QVERIFY(itemForTag(&viewer, "half")->toolTip().contains(QStringLiteral("Manual: 1 of 2")));
+  QVERIFY(itemForTag(&viewer, "half")->toolTip().contains(QStringLiteral("Manual: 1 of 2 notes")));
 }
 
 // A target whose tags cannot be read must not be counted as "has no tags":
@@ -952,9 +952,8 @@ void TestTagViewer2::testMarkdownAndManualSources() {
     QVERIFY(list->row(item) < 3);
     QCOMPARE(item->data(UserRole2).toInt(), int(TagViewer2::TagState::All));
   }
-  QVERIFY(mixed->toolTip().contains("Manual"));
-  QVERIFY(mixed->toolTip().contains("Inline"));
-  QVERIFY(mixed->toolTip().contains("YAML"));
+  QCOMPARE(body->toolTip(), QStringLiteral("body\nInline tag\nEdit this tag in the note"));
+  QVERIFY(mixed->toolTip().contains("Manual tag\nInline tag\nYAML tag"));
   QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
                     list->visualItemRect(body).center());
   list->setCurrentItem(yaml);
@@ -969,7 +968,7 @@ void TestTagViewer2::testMarkdownAndManualSources() {
   QTest::keyClick(list, Qt::Key_Return);
   QCOMPARE(viewer.removedTags(), QSet<QString>{"mixed"});
   QCOMPARE(mixed->data(UserRole2).toInt(), int(TagViewer2::TagState::All));
-  QVERIFY(!mixed->toolTip().contains("Manual:"));
+  QVERIFY(!mixed->toolTip().contains("Manual tag"));
   QTest::keyClick(list, Qt::Key_Return);
   QVERIFY(viewer.removedTags().isEmpty());
   QVERIFY(viewer.addedTags().isEmpty());
@@ -1008,7 +1007,8 @@ void TestTagViewer2::testMixedBatchCoverage() {
   QCOMPARE(viewer.unreadableTargetCount(), 1);
   QCOMPARE(shared->data(UserRole2).toInt(), int(TagViewer2::TagState::All));
   QCOMPARE(only->data(UserRole2).toInt(), int(TagViewer2::TagState::Partial));
-  QVERIFY(only->toolTip().contains("YAML: 1 of 2"));
+  QVERIFY(only->toolTip().contains("Inline: 1 of 2 notes"));
+  QVERIFY(only->toolTip().contains("YAML: 1 of 2 notes"));
   list->setCurrentItem(only);
   QTest::keyClick(list, Qt::Key_Return);
   QVERIFY(viewer.addedTags().isEmpty());
@@ -1082,7 +1082,7 @@ void TestTagViewer2::testUnconfiguredBatchAssignment() {
   viewer.setNodeIds({{nb, "a.md"}, {nb, "b.md"}});
   auto *list = tagList(&viewer);
   auto *item = itemForTag(&viewer, "legacy");
-  QVERIFY(item && item->toolTip().contains("Manual: 1 of 2"));
+  QVERIFY(item && item->toolTip().contains("Manual: 1 of 2 notes"));
   QVERIFY(m_tagCoreService->listTags(nb).isEmpty());
   list->setCurrentItem(item);
   QTest::keyClick(list, Qt::Key_Return);
