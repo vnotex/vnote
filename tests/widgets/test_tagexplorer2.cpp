@@ -513,7 +513,10 @@ void TestTagExplorer2::markdownTagsFollowSaveAndReload() {
   QTRY_COMPARE(count(key), 1);
   QCOMPARE(count(QStringLiteral("Child")), 2);
   QCOMPARE(count(QStringLiteral("reading")), 1);
-  QCOMPARE(index(key).data().toString(), QStringLiteral("#design"));
+  QCOMPARE(index(QStringLiteral("work")).data().toString(), QStringLiteral("work"));
+  QCOMPARE(index(QStringLiteral("reading")).data().toString(), QStringLiteral("reading"));
+  QCOMPARE(index(key).parent().data().toString(), QStringLiteral("home"));
+  QCOMPARE(index(key).data().toString(), QStringLiteral("design"));
   QCOMPARE(index(key).parent().data(TagModel::TagNameRole).toString(), QStringLiteral("home"));
   QCOMPARE(m_model->fullTagPath(key), key);
   QVERIFY(!(index(key).flags() & Qt::ItemIsDragEnabled));

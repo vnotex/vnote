@@ -127,8 +127,7 @@ QVariant TagModel::data(const QModelIndex &p_index, int p_role) const {
   const TagNodeInfo &info = nodeIt.value();
   switch (p_role) {
   case Qt::DisplayRole:
-    return info.implicit ? QStringLiteral("#") + info.name.section(QLatin1Char('/'), -1)
-                         : info.name;
+    return info.implicit ? info.name.section(QLatin1Char('/'), -1) : info.name;
   case TagFilterRole:
     return info.implicit ? QStringLiteral("#") + info.name : info.name;
   case ImplicitTagRole:
