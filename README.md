@@ -20,10 +20,14 @@ VNote runs on **Linux**, **Windows**, and **macOS**, and requires **Qt 6.9+**. Q
 **VNote is more than a Markdown editor — these formats are supported today:**
 
 * **Markdown** (`.md`, `.mkd`, `.rmd`, `.markdown`): write, edit, and preview Markdown notes
+* **AsciiDoc** (`.adoc`, `.asciidoc`, `.asc`): write notes with in-place previews and read them in a dedicated reading view
+* **Rich text** (`.vhtml`): format text visually and insert tables, images, and code blocks
 * **Typst** (`.typst`): write and edit typeset documents with the native Typst editor and live PDF preview
 * **Plain text and source code** (`.txt`, `.log`, `.py`, `.cpp`, `.js`, `.json`, `.yaml`, and more): edit text notes, logs, code, and configuration files
+* **TODO lists** (`.todo`): organize tasks into lists, set due dates, and track progress with checklists
 * **Mind maps** (`.mmm`, `.emind`): create and edit mind maps with the native mind-map editor
 * **PDF** (`.pdf`): read PDF documents with the built-in viewer
+* **Images** (`.png`, `.jpg`, and more): open images in the built-in viewer
 
 <img src="pics/vnote-md.png" alt="VNote Markdown editor" width="800">
 
