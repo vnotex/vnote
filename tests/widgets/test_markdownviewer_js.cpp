@@ -440,6 +440,7 @@ private slots:
   void testClick_noSourceLineReverts();
   void testReject_revertsCheckbox();
   void testTaskList_nativeSourceMapping();
+  void testHashtags_readerStyleAndSelection();
   void testComments_selectionProjection();
   void testComments_liveHighlightsAndExport();
   void testDocument_latestPendingAndCompletion();
@@ -3700,6 +3701,40 @@ vxMarkdownAdapter.commentRunsUpdated.emit('reader', __document.runs);
 return {};
 )JS"),
                      result);
+}
+
+void TestMarkdownViewerJs::testHashtags_readerStyleAndSelection() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  const auto tag = QStringLiteral("#一个中文标签");
+  const auto source = tag + QStringLiteral(" 如何是这样的呢？ 真的吗？");
+  setupCommentPage(page, source);
+  QString error;
+  const auto css = readFile(webDir() + QStringLiteral("/css/markdowndocument.css"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QJsonObject result;
+  evaluateNavigation(
+      page,
+      QStringLiteral(R"JS(
+const style = document.createElement('style');
+style.textContent = %1[0];
+document.head.appendChild(style);
+const paragraph = vxcore.contentContainer.querySelector('p');
+const tag = paragraph.querySelector('.vx-hashtag');
+const fill = () => getComputedStyle(tag).backgroundColor;
+paragraph.style.color = 'black';
+const light = fill();
+paragraph.style.color = 'white';
+return {text: paragraph.textContent, tag: tag.textContent,
+        tinted: light !== fill() && fill() !== getComputedStyle(paragraph).backgroundColor,
+        selection: __select(tag, 0, tag, tag.childNodes.length)};
+)JS")
+          .arg(QString::fromUtf8(QJsonDocument(QJsonArray{css}).toJson(QJsonDocument::Compact))),
+      result);
+  QCOMPARE(result.value(QStringLiteral("text")).toString(), source);
+  QCOMPARE(result.value(QStringLiteral("tag")).toString(), tag);
+  QVERIFY(result.value(QStringLiteral("tinted")).toBool());
+  QCOMPARE(result.value(QStringLiteral("selection")).toArray(), QJsonArray({0, tag.size()}));
 }
 
 void TestMarkdownViewerJs::testComments_selectionProjection() {

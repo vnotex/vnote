@@ -1,3 +1,13 @@
+.vx-hashtag {
+    background-color: color-mix(in srgb, currentColor 11%, transparent);
+    border-radius: 0.4em;
+    padding: 0.06em 0.32em;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
 /* Hide the marker on task items only, so plain items in a mixed list keep
  * their bullet or number. */
 li.task-list-item {
