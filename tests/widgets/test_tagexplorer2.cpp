@@ -532,7 +532,32 @@ void TestTagExplorer2::popupAndBatchTagSources() {
   QVERIFY(list);
   QTRY_COMPARE(list->findItems(QStringLiteral("inline"), Qt::MatchExactly).size(), 1);
   auto *item = list->findItems(QStringLiteral("inline"), Qt::MatchExactly).first();
-  QVERIFY(!item->icon().isNull());
+  auto findTag = [](QListWidget *p_list, const QString &p_name) {
+    return p_list->findItems(p_name, Qt::MatchExactly).value(0);
+  };
+  const auto icon = [list](QListWidgetItem *p_item) {
+    return p_item->icon().pixmap(list->iconSize()).toImage();
+  };
+  auto *yaml = findTag(list, QStringLiteral("reading"));
+  auto *manual = findTag(list, QStringLiteral("Parent"));
+  auto *mixed = findTag(list, QStringLiteral("Child"));
+  QVERIFY(yaml && manual && mixed);
+  const auto inlineIcon = icon(item);
+  const auto yamlIcon = icon(yaml);
+  QVERIFY(!inlineIcon.isNull() && !yamlIcon.isNull());
+  QVERIFY(inlineIcon != yamlIcon && inlineIcon != icon(manual) && yamlIcon != icon(manual));
+  QCOMPARE(icon(mixed), icon(manual));
+  list->setCurrentItem(mixed);
+  QTest::keyClick(list, Qt::Key_Return);
+  QCOMPARE(icon(mixed), inlineIcon);
+  m_theme->switchTheme(QStringLiteral("vscode-dark"));
+  QCOMPARE(icon(mixed), icon(item));
+  QVERIFY(icon(item) != icon(yaml) && icon(item) != icon(manual));
+  m_theme->switchTheme(QStringLiteral("native"));
+  QCOMPARE(icon(yaml), yamlIcon);
+  QCOMPARE(icon(mixed), inlineIcon);
+  QTest::keyClick(list, Qt::Key_Return);
+  QCOMPARE(icon(mixed), icon(manual));
   QVERIFY(item->toolTip().contains(QStringLiteral("Inline")));
   list->setCurrentItem(item);
   QTest::keyClick(list, Qt::Key_Return);
@@ -577,6 +602,9 @@ void TestTagExplorer2::popupAndBatchTagSources() {
   QVERIFY(batch);
   auto *choices = batch->findChild<QListWidget *>();
   QTRY_COMPARE(choices->findItems(QStringLiteral("suggestion"), Qt::MatchExactly).size(), 1);
+  auto *partial = findTag(choices, QStringLiteral("inline"));
+  QVERIFY(partial && partial->font().italic());
+  QCOMPARE(icon(partial), inlineIcon);
   choices->setCurrentItem(
       choices->findItems(QStringLiteral("suggestion"), Qt::MatchExactly).first());
   QTest::keyClick(choices, Qt::Key_Return);

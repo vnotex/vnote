@@ -10,9 +10,6 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QListWidgetItem>
-#include <QPainter>
-#include <QStyle>
-#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
 #include <utility>
@@ -31,56 +28,6 @@
 #include "listwidget.h"
 
 using namespace vnotex;
-
-namespace {
-// Keep the raw name searchable and accessible. The marker is decoration only.
-constexpr int c_sourceRole = Qt::UserRole + 10;
-
-class TagDelegate final : public QStyledItemDelegate {
-public:
-  using QStyledItemDelegate::QStyledItemDelegate;
-
-  QSize sizeHint(const QStyleOptionViewItem &p_option, const QModelIndex &p_index) const override {
-    auto size = QStyledItemDelegate::sizeHint(p_option, p_index);
-    size.rwidth() += markerWidth(p_option, p_index.data(c_sourceRole).toString());
-    return size;
-  }
-
-  void paint(QPainter *p_painter, const QStyleOptionViewItem &p_option,
-             const QModelIndex &p_index) const override {
-    const auto marker = p_index.data(c_sourceRole).toString();
-    if (marker.isEmpty()) {
-      QStyledItemDelegate::paint(p_painter, p_option, p_index);
-      return;
-    }
-    auto option = p_option;
-    const int width = markerWidth(option, marker);
-    const auto &rect = p_option.rect;
-    option.rect = QStyle::visualRect(option.direction, rect, rect.adjusted(0, 0, -width, 0));
-    QStyledItemDelegate::paint(p_painter, option, p_index);
-    const auto badge = QStyle::visualRect(
-        option.direction, rect, QRect(rect.right() - width + 1, rect.top(), width, rect.height()));
-    p_painter->save();
-    p_painter->setFont(markerFont(option));
-    p_painter->setPen(option.palette.color(QPalette::Text));
-    p_painter->drawText(badge, Qt::AlignCenter, marker);
-    p_painter->restore();
-  }
-
-private:
-  static QFont markerFont(const QStyleOptionViewItem &p_option) {
-    auto font = p_option.font;
-    font.setPixelSize(qMax(1, p_option.fontMetrics.height() * 2 / 3));
-    font.setWeight(QFont::DemiBold);
-    return font;
-  }
-
-  static int markerWidth(const QStyleOptionViewItem &p_option, const QString &p_marker) {
-    return p_marker.isEmpty() ? 0
-                              : QFontMetrics(markerFont(p_option)).horizontalAdvance(p_marker) + 8;
-  }
-};
-} // namespace
 
 TagViewer2::TagViewer2(ServiceLocator &p_services, QWidget *p_parent)
     : QFrame(p_parent), m_services(p_services) {
@@ -101,6 +48,9 @@ void TagViewer2::initIcons() {
     m_tagIcon = IconUtils::fetchIcon(themeService->getIconFile(QStringLiteral("tag.svg")));
     m_selectedTagIcon =
         IconUtils::fetchIcon(themeService->getIconFile(QStringLiteral("tag_selected.svg")));
+    m_inlineTagIcon =
+        IconUtils::fetchIcon(themeService->getIconFile(QStringLiteral("tag_inline.svg")));
+    m_yamlTagIcon = IconUtils::fetchIcon(themeService->getIconFile(QStringLiteral("tag_yaml.svg")));
   }
 }
 
@@ -117,7 +67,6 @@ void TagViewer2::setupUI() {
   setFocusProxy(m_searchEdit);
 
   m_tagList = new ListWidget(this);
-  m_tagList->setItemDelegate(new TagDelegate(m_tagList));
   m_tagList->setWrapping(true);
   m_tagList->setFlow(QListView::LeftToRight);
   m_tagList->setIconSize(QSize(18, 18));
@@ -309,8 +258,15 @@ QString TagViewer2::itemTag(const QListWidgetItem *p_item) const {
   return p_item->data(Qt::UserRole).toString();
 }
 
-TagViewer2::TagState TagViewer2::itemTagState(const QListWidgetItem *p_item) const {
-  return static_cast<TagState>(p_item->data(UserRole2).toInt());
+const QIcon &TagViewer2::tagIcon(const QString &p_name, TagState p_manual) const {
+  // Show the editable assignment first. Removing it reveals the Markdown source;
+  // the tooltip always lists all sources, including simultaneous inline and YAML tags.
+  if (p_manual != TagState::None)
+    return p_manual == TagState::All ? m_selectedTagIcon : m_tagIcon;
+  const auto source = m_sources.constFind(p_name);
+  if (source == m_sources.cend())
+    return m_tagIcon;
+  return source->m_inline ? m_inlineTagIcon : m_yamlTagIcon;
 }
 
 QString TagViewer2::tooltipForState(const QString &p_tagName, TagState p_state) const {
@@ -341,17 +297,8 @@ QString TagViewer2::tooltipForState(const QString &p_tagName, TagState p_state) 
 void TagViewer2::setItemTagState(QListWidgetItem *p_item, TagState p_state) {
   const auto tag = itemTag(p_item);
   const auto displayed = effectiveState(tag, p_state);
-  p_item->setIcon(displayed == TagState::All ? m_selectedTagIcon : m_tagIcon);
+  p_item->setIcon(tagIcon(tag, p_state));
   p_item->setData(UserRole2, static_cast<int>(displayed));
-  const auto source = m_sources.value(tag);
-  QStringList markers;
-  if (source.m_markdown && p_state != TagState::None)
-    markers << tr("M", "Manual tag marker");
-  if (source.m_inline)
-    markers << QStringLiteral("#");
-  if (source.m_yaml)
-    markers << QStringLiteral("YAML");
-  p_item->setData(c_sourceRole, markers.join(QLatin1Char(' ')));
 
   QFont f = p_item->font();
   f.setItalic(displayed == TagState::Partial || p_state == TagState::Partial);
@@ -587,6 +534,7 @@ void TagViewer2::refreshIcons() {
   // Re-apply icons to existing tag list items.
   for (int i = 0; i < m_tagList->count(); ++i) {
     auto *item = m_tagList->item(i);
-    item->setIcon(itemTagState(item) == TagState::All ? m_selectedTagIcon : m_tagIcon);
+    const auto tag = itemTag(item);
+    item->setIcon(tagIcon(tag, m_tagStates.value(tag)));
   }
 }

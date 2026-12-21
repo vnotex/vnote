@@ -81,7 +81,7 @@ private:
 
   QString itemTag(const QListWidgetItem *p_item) const;
 
-  TagState itemTagState(const QListWidgetItem *p_item) const;
+  const QIcon &tagIcon(const QString &p_name, TagState p_manual) const;
 
   void setItemTagState(QListWidgetItem *p_item, TagState p_state);
 
@@ -131,6 +131,8 @@ private:
   QIcon m_tagIcon;
 
   QIcon m_selectedTagIcon;
+  QIcon m_inlineTagIcon;
+  QIcon m_yamlTagIcon;
 };
 
 } // namespace vnotex

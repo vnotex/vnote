@@ -25,6 +25,8 @@
         <file>icons/tag_dock.svg</file>
         <file>icons/tag.svg</file>
         <file>icons/tag_selected.svg</file>
+        <file>icons/tag_inline.svg</file>
+        <file>icons/tag_yaml.svg</file>
         <file>icons/menu.svg</file>
         <file>icons/calendar.svg</file>
         <file>icons/sun.svg</file>
