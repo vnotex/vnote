@@ -64,6 +64,8 @@ private slots:
   void testMarkdownSyntaxThemeFallback();
   void testBundledCodeBlockBackground_data();
   void testBundledCodeBlockBackground();
+  void testBundledTableHeaderStyle_data();
+  void testBundledTableHeaderStyle();
 };
 
 void TestTheme::initTestCase() {}
@@ -1261,6 +1263,79 @@ void TestTheme::testBundledCodeBlockBackground() {
   QVERIFY2(codeBg != bodyBg,
            qPrintable(QStringLiteral("%1: --vx-code-block-bg (%2) matches body background (%3)")
                           .arg(themeName, codeBg.name(), bodyBg.name())));
+}
+
+void TestTheme::testBundledTableHeaderStyle_data() { addBundledThemeRows(); }
+
+void TestTheme::testBundledTableHeaderStyle() {
+  QFETCH(QString, themeName);
+  const QString path = findThemePath(themeName);
+  QVERIFY2(!path.isEmpty(), qPrintable(themeName));
+  const auto stubBackfill = [](QJsonObject p_palette) -> QJsonObject {
+    static const QStringList kGroups = {QStringLiteral("active"), QStringLiteral("disabled"),
+                                        QStringLiteral("inactive")};
+    static const QStringList kRoles = {QStringLiteral("window"),
+                                       QStringLiteral("window_text"),
+                                       QStringLiteral("base"),
+                                       QStringLiteral("alternate_base"),
+                                       QStringLiteral("tooltip_base"),
+                                       QStringLiteral("tooltip_text"),
+                                       QStringLiteral("placeholder_text"),
+                                       QStringLiteral("text"),
+                                       QStringLiteral("button"),
+                                       QStringLiteral("button_text"),
+                                       QStringLiteral("bright_text"),
+                                       QStringLiteral("light"),
+                                       QStringLiteral("midlight"),
+                                       QStringLiteral("dark"),
+                                       QStringLiteral("mid"),
+                                       QStringLiteral("shadow"),
+                                       QStringLiteral("highlight"),
+                                       QStringLiteral("highlighted_text"),
+                                       QStringLiteral("link"),
+                                       QStringLiteral("link_visited")};
+    for (const auto &group : kGroups) {
+      QJsonObject groupObj = p_palette.value(group).toObject();
+      for (const auto &role : kRoles) {
+        if (!groupObj.contains(role)) {
+          groupObj.insert(role, QStringLiteral("#ffffff"));
+        }
+      }
+      p_palette.insert(group, groupObj);
+    }
+    return p_palette;
+  };
+  QScopedPointer<vnotex::Theme> theme(vnotex::Theme::fromFolder(path, stubBackfill));
+  QVERIFY(theme);
+  const QString json = theme->fetchTextEditorStyle();
+  QJsonParseError err;
+  const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8(), &err);
+  QVERIFY2(err.error == QJsonParseError::NoError,
+           qPrintable(QStringLiteral("%1 text-editor.theme parse failed: %2")
+                          .arg(themeName, err.errorString())));
+  const QJsonObject editorStyles = doc.object().value(QStringLiteral("editor-styles")).toObject();
+  QVERIFY2(editorStyles.contains(QStringLiteral("TableHeader")),
+           qPrintable(QStringLiteral("%1 missing editor-styles.TableHeader").arg(themeName)));
+  const QJsonObject tableHeader = editorStyles.value(QStringLiteral("TableHeader")).toObject();
+  const QString bgRaw = tableHeader.value(QStringLiteral("background-color")).toString();
+  QVERIFY2(
+      !bgRaw.isEmpty() && !bgRaw.contains(QLatin1Char('@')),
+      qPrintable(
+          QStringLiteral("%1 unresolved TableHeader background-color: %2").arg(themeName, bgRaw)));
+  const QColor bg(bgRaw);
+  QVERIFY2(
+      bg.isValid(),
+      qPrintable(
+          QStringLiteral("%1 invalid TableHeader background-color: %2").arg(themeName, bgRaw)));
+  if (tableHeader.contains(QStringLiteral("text-color"))) {
+    const QString fgRaw = tableHeader.value(QStringLiteral("text-color")).toString();
+    QVERIFY2(!fgRaw.isEmpty() && !fgRaw.contains(QLatin1Char('@')),
+             qPrintable(
+                 QStringLiteral("%1 unresolved TableHeader text-color: %2").arg(themeName, fgRaw)));
+    QVERIFY2(
+        QColor(fgRaw).isValid(),
+        qPrintable(QStringLiteral("%1 invalid TableHeader text-color: %2").arg(themeName, fgRaw)));
+  }
 }
 
 } // namespace tests

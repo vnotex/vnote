@@ -59,6 +59,10 @@
             "//comment" : "Search highlight under cursor",
             "text-color" : "#222222",
             "background-color" : "#66bb6a"
+        },
+        "TableHeader" : {
+            "background-color" : "#f0f1f8",
+            "bold" : true
         }
     },
     "//comment" : "Override the Text style in editor-styles",

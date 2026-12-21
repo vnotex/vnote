@@ -61,6 +61,10 @@
             "//comment" : "Search highlight under cursor",
             "text-color" : "@base#content#fg",
             "background-color" : "@palette#bg_search_current"
+        },
+        "TableHeader" : {
+            "background-color" : "@palette#bg_table_header",
+            "bold" : true
         }
     },
     "//comment" : "Override the Text style in editor-styles",
