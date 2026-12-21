@@ -76,6 +76,7 @@ target_sources(vnote PRIVATE
     editors/imageuploadplaceholder.cpp editors/imageuploadplaceholder.h
     editors/linkinsertutils.cpp editors/linkinsertutils.h
     editors/markdowneditor.cpp editors/markdowneditor.h
+    editors/markdowntagcompleter.cpp editors/markdowntagcompleter.h
     editors/markdowntable.cpp editors/markdowntable.h
     editors/markdowntablehelper.cpp editors/markdowntablehelper.h
     editors/markdownviewer.cpp editors/markdownviewer.h

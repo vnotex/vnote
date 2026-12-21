@@ -30,6 +30,7 @@ class PreviewHelper;
 class Buffer2;
 class MarkdownEditorConfig;
 class MarkdownTableHelper;
+class MarkdownTagCompleter;
 class ImageInsertDialog;
 class ImageHostController;
 class ServiceLocator;
@@ -338,6 +339,7 @@ private:
   const MarkdownEditorConfig &m_config;
 
   Buffer2 *m_buffer2 = nullptr;
+  QScopedPointer<MarkdownTagCompleter> m_tagCompleter;
   bool m_protectedBuffer = false;
   bool m_protectedResourcesRevoked = false;
   quint64 m_protectedResourceGeneration = 0;

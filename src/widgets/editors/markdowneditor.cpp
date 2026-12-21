@@ -75,6 +75,7 @@
 #include "imagelinklookup.h"
 #include "linkinsertutils.h"
 #include "markdowntablehelper.h"
+#include "markdowntagcompleter.h"
 #include "previewhelper.h"
 
 using namespace vnotex;
@@ -476,6 +477,11 @@ void MarkdownEditor::setBuffer2(Buffer2 *p_buffer) {
   }
   m_buffer2 = p_buffer;
   m_protectedBuffer = p_buffer && p_buffer->isEncrypted();
+  m_tagCompleter.reset();
+  if (p_buffer && p_buffer->isValid() && !m_protectedBuffer && !p_buffer->isReadOnly() &&
+      !p_buffer->isMemoryBacked() && p_buffer->nodeId().isValid()) {
+    m_tagCompleter.reset(new MarkdownTagCompleter(m_services, this, p_buffer->nodeId().notebookId));
+  }
   if (m_protectedBuffer) {
     m_protectedLockConnection =
         connect(m_services.get<BufferService>()->asQObject(), SIGNAL(protectedLockingChanged(bool)),

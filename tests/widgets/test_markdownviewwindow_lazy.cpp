@@ -8,12 +8,14 @@
 #include <QBuffer>
 #include <QChildEvent>
 #include <QClipboard>
+#include <QCompleter>
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QInputMethodEvent>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QListWidget>
@@ -79,6 +81,7 @@
 #include <core/services/notebookiogate.h>
 #include <core/services/notelinkservice.h>
 #include <core/services/syncworkqueuemanager.h>
+#include <core/services/tagcoreservice.h>
 #include <core/sessionconfig.h>
 #include <core/theme.h>
 #include <export/exporter.h>
@@ -326,6 +329,7 @@ private slots:
   void init();
   void cleanup();
   void obsoleteImagesRespectSavedReferencesAndAttachments();
+  void inlineTagSuggestions();
   void attachmentScanUsesLiveMarkdown_data();
   void attachmentScanUsesLiveMarkdown();
   void pasteLinkedImagesRewritesOnlyImageDestinations();
@@ -612,6 +616,112 @@ void TestMarkdownViewWindowLazy::showWindow(Window &p_window) {
     QTRY_VERIFY(editor && editor->getTextEdit()->hasFocus());
   }
   QCoreApplication::processEvents();
+}
+
+void TestMarkdownViewWindowLazy::inlineTagSuggestions() {
+  TagCoreService tags(m_context);
+  m_services.registerService(&tags);
+  const auto unregister =
+      qScopeGuard([this]() { m_services.registerService<TagCoreService>(nullptr); });
+  QVERIFY(tags.createTag(m_notebookId, QStringLiteral("Manual")));
+  QVERIFY(tags.createTag(m_notebookId, QStringLiteral("two words")));
+  const auto other =
+      openNote(QStringLiteral("other.md"),
+               "---\ntags: [reading, 工作计划]\n---\n#project/alpha #project/beta #Manual");
+  QVERIFY(other.isValid());
+  const auto buffer = openNote(QStringLiteral("typing.md"), "Text ");
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  auto *edit = editor->getTextEdit();
+  auto *completion = editor->findChild<QCompleter *>(QString(), Qt::FindDirectChildrenOnly);
+  QVERIFY(completion);
+  auto *popup = completion->popup();
+  edit->moveCursor(QTextCursor::End);
+  QTest::keyClicks(edit, "#");
+  QTRY_VERIFY(popup->isVisible());
+  QStringList names;
+  for (int i = 0; i < popup->model()->rowCount(); ++i)
+    names.append(popup->model()->index(i, 0).data().toString());
+  QCOMPARE(names,
+           QStringList({"#Manual", "#project/alpha", "#project/beta", "#reading", "#工作计划"}));
+  QTest::keyClicks(popup, "pro");
+  QCOMPARE(edit->toPlainText(), QStringLiteral("Text #pro"));
+  QVERIFY(popup->isVisible());
+  QCOMPARE(popup->model()->rowCount(), 2);
+  QTest::keyClicks(popup, "ject/b");
+  QCOMPARE(popup->model()->rowCount(), 1);
+  QTest::keyClick(popup, Qt::Key_Backspace);
+  QCOMPARE(popup->model()->rowCount(), 2);
+  QTest::keyClick(popup, Qt::Key_Down);
+  QTest::keyClick(popup, Qt::Key_Tab);
+  QCOMPARE(edit->toPlainText(), QStringLiteral("Text #project/beta"));
+  edit->undo();
+  QCOMPARE(edit->toPlainText(), QStringLiteral("Text #project/"));
+  QTest::keyClick(edit, Qt::Key_Backspace);
+  QTest::keyClicks(edit, "/");
+  QTRY_VERIFY(popup->isVisible());
+  QTest::keyClick(popup, Qt::Key_Escape);
+  QCOMPARE(edit->toPlainText(), QStringLiteral("Text #project/"));
+  QTest::keyClicks(edit, " #ma");
+  QTRY_VERIFY(popup->isVisible());
+  QTest::keyClick(popup, Qt::Key_Return);
+  QVERIFY(edit->toPlainText().endsWith(QStringLiteral(" #Manual")));
+  QTest::keyClicks(edit, " #ma");
+  QTRY_VERIFY(popup->isVisible());
+  QTest::keyClick(popup, Qt::Key_Enter, Qt::KeypadModifier);
+  QVERIFY(edit->toPlainText().endsWith(QStringLiteral(" #Manual #Manual")));
+  QTest::keyClicks(edit, " #rea");
+  QTRY_VERIFY(popup->isVisible());
+  QTest::mouseClick(popup->viewport(), Qt::LeftButton, Qt::NoModifier,
+                    popup->visualRect(popup->currentIndex()).center());
+  QVERIFY(edit->toPlainText().endsWith(QStringLiteral(" #reading")));
+
+  QTest::keyClicks(edit, " #");
+  QTRY_VERIFY(popup->isVisible());
+  QInputMethodEvent preedit(QStringLiteral("gong"), {});
+  QApplication::sendEvent(edit, &preedit);
+  QVERIFY(!popup->isVisible());
+  QInputMethodEvent commit;
+  commit.setCommitString(QStringLiteral("工作"));
+  QApplication::sendEvent(edit, &commit);
+  QTRY_VERIFY(popup->isVisible());
+  QTest::keyClick(popup, Qt::Key_Down);
+  QTest::keyClick(popup, Qt::Key_Tab);
+  QVERIFY(edit->toPlainText().endsWith(QStringLiteral(" #工作计划")));
+  QVERIFY(m_notebooks->getFileInfo(m_notebookId, QStringLiteral("typing.md"))
+              .value("tags")
+              .toArray()
+              .isEmpty());
+
+  QTest::keyClicks(edit, " #pro");
+  QTest::keyClick(edit, Qt::Key_Escape);
+  QSignalSpy parsed(editor->getHighlighter(), &vte::MarkdownHighlighter::highlightCompleted);
+  QTRY_VERIFY(!parsed.isEmpty());
+  QVERIFY(!popup->isVisible());
+  QTest::keyClick(edit, Qt::Key_Return);
+  QTest::keyClicks(edit, "#");
+  QTRY_VERIFY(popup->isVisible());
+  QTest::keyClick(popup, Qt::Key_Space);
+  QVERIFY(!popup->isVisible());
+  QTest::keyClicks(edit, "Heading");
+  QVERIFY(edit->toPlainText().endsWith(QStringLiteral("\n# Heading")));
+  QTest::keyClicks(edit, " #pr");
+  QTRY_VERIFY(popup->isVisible());
+  QTest::keyClicks(popup, "z");
+  QVERIFY(!popup->isVisible());
+  QVERIFY(edit->toPlainText().endsWith(QStringLiteral(" #prz")));
+  QTest::keyClicks(edit, " #rea");
+  QTRY_VERIFY(popup->isVisible());
+  edit->moveCursor(QTextCursor::Left);
+  QVERIFY(!popup->isVisible());
+  edit->moveCursor(QTextCursor::End);
+  QTest::keyClicks(edit, " #ma");
+  QTRY_VERIFY(popup->isVisible());
+  editor->setReadOnly(true);
+  QVERIFY(!popup->isVisible());
 }
 
 void TestMarkdownViewWindowLazy::pasteLinkedImagesRewritesOnlyImageDestinations() {
