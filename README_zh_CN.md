@@ -20,10 +20,14 @@ VNote支持**Linux**、**Windows**和**macOS**平台，需要**Qt 6.9及以上�
 **VNote不只是Markdown编辑器——以下格式现已支持：**
 
 * **Markdown**（`.md`、`.mkd`、`.rmd`、`.markdown`）：编写、编辑和预览Markdown笔记
+* **AsciiDoc**（`.adoc`、`.asciidoc`、`.asc`）：编写笔记时可原地预览，也可切换到专用阅读视图
+* **富文本**（`.vhtml`）：以所见即所得的方式设置文本格式，插入表格、图片和代码块
 * **Typst**（`.typst`）：使用原生Typst编辑器编写和编辑排版文档，并实时预览PDF
 * **纯文本和源代码**（`.txt`、`.log`、`.py`、`.cpp`、`.js`、`.json`、`.yaml`等）：编辑文本笔记、日志、代码和配置文件
+* **待办清单**（`.todo`）：按列表管理任务，设置截止日期，并通过勾选子任务跟踪进度
 * **思维导图**（`.mmm`、`.emind`）：使用原生思维导图编辑器创建和编辑导图
 * **PDF**（`.pdf`）：使用内置阅读器阅读PDF文档
+* **图片**（`.png`、`.jpg`等）：使用内置图片查看器浏览图片
 
 <img src="pics/vnote-md.png" alt="VNote Markdown 编辑器" width="800">
 
