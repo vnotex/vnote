@@ -43,6 +43,7 @@ private slots:
   void onlyValidPositiveIntegersCountAsASize();
   void valuesAreEscaped();
   void anImageWithNoSrcIsDropped();
+  void mergedTableRuleIsInstalled();
 
 private:
   // Run the installed `img_fix` replacement against a node with the given
@@ -162,10 +163,23 @@ void TestTurndownJs::valuesAreEscaped() {
   const QString result =
       convert(QStringLiteral("a&b.png"), QStringLiteral("q\"x"), QString(), QStringLiteral("10"));
   QCOMPARE(result, QStringLiteral("<img src=\"a&amp;b.png\" alt=\"q&quot;x\" width=\"10\" />"));
+  // Standalone sized images preserve newlines in attributes matching C++ MarkdownUtils.
+  const QString multiline = convert(QStringLiteral("a.png"), QStringLiteral("line1\\nline2"),
+                                    QString(), QStringLiteral("10"));
+  QCOMPARE(multiline, QStringLiteral("<img src=\"a.png\" alt=\"line1\nline2\" width=\"10\" />"));
 }
 
 void TestTurndownJs::anImageWithNoSrcIsDropped() {
   QCOMPARE(convert(QString(), QStringLiteral("alt"), QString(), QStringLiteral("500")), QString());
+}
+
+void TestTurndownJs::mergedTableRuleIsInstalled() {
+  const QJSValue installed =
+      m_engine.evaluate(QStringLiteral("typeof installedRules['table_merged']"));
+  QCOMPARE(installed.toString(), QStringLiteral("object"));
+  const QJSValue filter =
+      m_engine.evaluate(QStringLiteral("typeof installedRules['table_merged'].filter"));
+  QCOMPARE(filter.toString(), QStringLiteral("function"));
 }
 
 } // namespace tests

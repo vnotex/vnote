@@ -38,6 +38,8 @@ class TurndownConverter {
 
         this.fixParagraph();
 
+        this.fixTable();
+
         // MUST be called: without it the bundled default image rule wins and
         // every declared size is dropped.
         this.fixImage();
@@ -526,6 +528,293 @@ class TurndownConverter {
         });
     }
 
+    escapeHtmlAttr(p_value, p_encodeNewlines = false) {
+        const escaped = String(p_value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        return p_encodeNewlines
+            ? escaped.replace(/\r/g, '&#13;').replace(/\n/g, '&#10;')
+            : escaped;
+    }
+
+    escapeHtmlText(p_value) {
+        return String(p_value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    // Strict positive-integer parser matching C++ MarkdownUtils and HTML span rules:
+    // rejects percentages, floats, trailing garbage, zero and negatives.
+    parsePositiveInt(p_value) {
+        if (typeof p_value !== 'string' || !/^[0-9]+$/.test(p_value.trim())) {
+            return 0;
+        }
+        const n = parseInt(p_value.trim(), 10);
+        return Number.isSafeInteger(n) && n > 0 ? n : 0;
+    }
+
+    isSafeHtmlUrl(p_url, p_isImgSrc) {
+        if (typeof p_url !== 'string') {
+            return false;
+        }
+        const trimmed = p_url.trim();
+        if (!trimmed) {
+            return false;
+        }
+        let parsed;
+        try {
+            const base = (typeof document !== 'undefined' && document.baseURI)
+                ? document.baseURI
+                : 'https://vnote.local/';
+            parsed = new URL(trimmed, base);
+        } catch (_) {
+            return false;
+        }
+        if (parsed.protocol === 'javascript:' || parsed.protocol === 'vbscript:') {
+            return false;
+        }
+        if (parsed.protocol === 'data:') {
+            return !!p_isImgSrc
+                && /^data:image\/(?:gif|png|jpeg|webp|svg\+xml)[;,]/i.test(parsed.href);
+        }
+        return true;
+    }
+
+    buildCanonicalImageTag(p_node, p_requireSize, p_encodeNewlines = false) {
+        const src = p_node.getAttribute('src') || '';
+        if (!src) {
+            return '';
+        }
+        const alt = p_node.alt || '';
+        const title = p_node.title || '';
+        const width = this.parsePositiveInt(p_node.getAttribute('width'));
+        const height = this.parsePositiveInt(p_node.getAttribute('height'));
+        if (p_requireSize && width === 0 && height === 0) {
+            return null;
+        }
+        let tag = '<img src="' + this.escapeHtmlAttr(src, p_encodeNewlines) + '"';
+        if (alt) {
+            tag += ' alt="' + this.escapeHtmlAttr(alt, p_encodeNewlines) + '"';
+        }
+        if (title) {
+            tag += ' title="' + this.escapeHtmlAttr(title, p_encodeNewlines) + '"';
+        }
+        if (width > 0) {
+            tag += ' width="' + width + '"';
+        }
+        if (height > 0) {
+            tag += ' height="' + height + '"';
+        }
+        return tag + ' />';
+    }
+
+    tableHasMergedCells(p_table) {
+        // Check any descendant th/td (including nested tables): if an inner table has
+        // merged cells, the enclosing table must also stay HTML so GFM tableCell does
+        // not flatten it into a pipe-table cell.
+        const cells = p_table.querySelectorAll('th, td');
+        for (const cell of cells) {
+            const rowspan = this.parsePositiveInt(cell.getAttribute('rowspan'));
+            const colspan = this.parsePositiveInt(cell.getAttribute('colspan'));
+            if (rowspan > 1 || colspan > 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    serializeHtmlTableCellInline(p_node, p_indent) {
+        if (p_node.nodeType === 3) {
+            const collapsed = p_node.data.replace(/[\r\n\t ]+/g, ' ');
+            return this.escapeHtmlText(collapsed);
+        }
+        if (p_node.nodeType !== 1) {
+            return '';
+        }
+        const tag = p_node.nodeName.toLowerCase();
+        if (tag === 'script' || tag === 'style' || tag === 'noscript' ||
+            tag === 'template' || tag === 'iframe' || tag === 'object' || tag === 'embed') {
+            return '';
+        }
+        if (p_node.hasAttribute('data-vnote-math')) {
+            const tex = p_node.getAttribute('data-vnote-math') || '';
+            const singleLine = tex.replace(/\r\n?|\n/g, ' ');
+            return this.escapeHtmlText(p_node.nodeName === 'DIV' ? '$$' + singleLine + '$$' : '$' + singleLine + '$');
+        }
+        if (tag === 'br') {
+            return '<br>';
+        }
+        if (tag === 'table') {
+            return this.serializeHtmlTable(p_node, p_indent);
+        }
+        if (tag === 'img') {
+            const src = p_node.getAttribute('src') || '';
+            if (!this.isSafeHtmlUrl(src, true)) {
+                return '';
+            }
+            return this.buildCanonicalImageTag(p_node, false, true);
+        }
+        if (tag === 'pre') {
+            const raw = (p_node.textContent || '').replace(/\r\n?/g, '\n');
+            // Encode newlines as &#10; so blank lines never terminate the CommonMark
+            // type-6 HTML block while preserving indentation and code.textContent newlines.
+            const html = this.escapeHtmlText(raw).replace(/\n/g, '&#10;');
+            return html ? '<pre><code>' + html + '</code></pre>' : '';
+        }
+        const childrenHtml = this.serializeHtmlTableCellChildren(p_node, p_indent, false);
+        if (tag === 'a') {
+            const href = p_node.getAttribute('href') || '';
+            if (!this.isSafeHtmlUrl(href, false)) {
+                return childrenHtml;
+            }
+            let attrs = ' href="' + this.escapeHtmlAttr(href, true) + '"';
+            const title = p_node.getAttribute('title');
+            if (title) {
+                attrs += ' title="' + this.escapeHtmlAttr(title, true) + '"';
+            }
+            return '<a' + attrs + '>' + childrenHtml + '</a>';
+        }
+        const inlineMap = {
+            strong: 'strong', b: 'strong',
+            em: 'em', i: 'em',
+            code: 'code',
+            del: 'del', s: 'del', strike: 'del',
+            sub: 'sub', sup: 'sup',
+            mark: 'mark',
+            u: 'u'
+        };
+        if (Object.prototype.hasOwnProperty.call(inlineMap, tag)) {
+            const mapped = inlineMap[tag];
+            return childrenHtml ? '<' + mapped + '>' + childrenHtml + '</' + mapped + '>' : '';
+        }
+        return childrenHtml;
+    }
+
+    serializeHtmlTableCellChildren(p_parent, p_indent, p_trimEdges = true) {
+        const blockTags = new Set(['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote']);
+        let out = '';
+        let pendingBreak = false;
+        for (const child of p_parent.childNodes) {
+            if (child.nodeType === 3 && !child.data.trim()) {
+                if (!pendingBreak && !out.endsWith('<br>') && !out.endsWith(' ')) {
+                    if (out || !p_trimEdges) {
+                        out += ' ';
+                    }
+                }
+                continue;
+            }
+            const isBlock = child.nodeType === 1 && blockTags.has(child.nodeName.toLowerCase());
+            const piece = this.serializeHtmlTableCellInline(child, p_indent);
+            if (!piece) {
+                continue;
+            }
+            if (isBlock) {
+                const trimmedBlock = piece.replace(/^ +| +$/g, '');
+                if (!trimmedBlock) {
+                    continue;
+                }
+                if (out && !out.endsWith('<br>')) {
+                    out = out.replace(/ +$/, '') + '<br>';
+                }
+                out += trimmedBlock;
+                pendingBreak = true;
+            } else {
+                if (pendingBreak && piece.trim()) {
+                    if (out && !out.endsWith('<br>')) {
+                        out = out.replace(/ +$/, '') + '<br>';
+                    }
+                    pendingBreak = false;
+                    out += piece.replace(/^ +/, '');
+                } else {
+                    out += piece;
+                }
+            }
+        }
+        // Clean up spaces adjacent to <br> (e.g. Excel's `gg<br />\n    return` -> `gg<br>return`).
+        out = out.replace(/ *<br> */g, '<br>');
+        return p_trimEdges ? out.replace(/^ +| +$/g, '') : out;
+    }
+
+    serializeHtmlTableRow(p_tr, p_indent) {
+        const cellIndent = p_indent + '  ';
+        const lines = [p_indent + '<tr>'];
+        for (const child of p_tr.children) {
+            const tag = child.nodeName.toLowerCase();
+            if (tag !== 'th' && tag !== 'td') {
+                continue;
+            }
+            let attrs = '';
+            const rowspan = this.parsePositiveInt(child.getAttribute('rowspan'));
+            if (rowspan > 1) {
+                attrs += ' rowspan="' + rowspan + '"';
+            }
+            const colspan = this.parsePositiveInt(child.getAttribute('colspan'));
+            if (colspan > 1) {
+                attrs += ' colspan="' + colspan + '"';
+            }
+            const align = (child.getAttribute('align') || '').trim().toLowerCase();
+            if (align === 'left' || align === 'center' || align === 'right') {
+                attrs += ' align="' + align + '"';
+            }
+            const body = this.serializeHtmlTableCellChildren(child, cellIndent);
+            lines.push(cellIndent + '<' + tag + attrs + '>' + body + '</' + tag + '>');
+        }
+        lines.push(p_indent + '</tr>');
+        return lines.join('\n');
+    }
+
+    serializeHtmlTable(p_table, p_indent = '') {
+        let captionHtml = '';
+        const sections = [];
+        for (const child of p_table.children) {
+            const tag = child.nodeName.toLowerCase();
+            if (tag === 'caption' && !captionHtml) {
+                captionHtml = this.serializeHtmlTableCellChildren(child, p_indent + '  ', true);
+            } else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+                const rows = Array.from(child.children).filter(el => el.nodeName.toLowerCase() === 'tr');
+                if (rows.length > 0) {
+                    sections.push({ tag, rows });
+                }
+            } else if (tag === 'tr') {
+                sections.push({ tag: 'tr', rows: [child] });
+            }
+        }
+        const useSectionWrappers = sections.some(s => s.tag === 'thead' || s.tag === 'tfoot') ||
+            sections.filter(s => s.tag === 'tbody').length > 1;
+        const lines = [p_indent + '<table>'];
+        if (captionHtml) {
+            lines.push(p_indent + '  <caption>' + captionHtml + '</caption>');
+        }
+        for (const section of sections) {
+            if (useSectionWrappers && section.tag !== 'tr') {
+                lines.push(p_indent + '  <' + section.tag + '>');
+                for (const tr of section.rows) {
+                    lines.push(this.serializeHtmlTableRow(tr, p_indent + '    '));
+                }
+                lines.push(p_indent + '  </' + section.tag + '>');
+            } else {
+                for (const tr of section.rows) {
+                    lines.push(this.serializeHtmlTableRow(tr, p_indent + '  '));
+                }
+            }
+        }
+        lines.push(p_indent + '</table>');
+        return lines.join('\n');
+    }
+
+    fixTable() {
+        // Keep tables with merged cells (rowspan/colspan > 1) as clean HTML tables
+        // because GFM pipe tables cannot represent merged cells.
+        this.ts.addRule('table_merged', {
+            filter: (node) => node.nodeName === 'TABLE' && this.tableHasMergedCells(node),
+            replacement: (content, node) => '\n\n' + this.serializeHtmlTable(node) + '\n\n'
+        });
+    }
+
     fixImage() {
         // Preserve a declared size on HTML -> Markdown conversion.
         //
@@ -536,55 +825,21 @@ class TurndownConverter {
         // generators round trip through the one C++ scanner. Without this rule
         // the bundled default image rule emits plain Markdown and "Parse to
         // Markdown and Paste" silently strips every size.
-        let escapeAttr = function(value) {
-            return String(value)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
-        };
-
-        // The same "valid positive integer" rule as the C++ side: a percentage,
-        // a non-integer or a non-positive value is no size at all.
-        let positiveInt = function(value) {
-            if (typeof value !== 'string' || !/^[0-9]+$/.test(value.trim())) {
-                return 0;
-            }
-            let n = parseInt(value.trim(), 10);
-            return n > 0 ? n : 0;
-        };
-
         this.ts.addRule('img_fix', {
             filter: 'img',
-            replacement: function (content, node) {
-                let src = node.getAttribute('src') || '';
+            replacement: (content, node) => {
+                const src = node.getAttribute('src') || '';
                 if (!src) {
                     return '';
                 }
 
+                const sizedTag = this.buildCanonicalImageTag(node, true);
+                if (sizedTag) {
+                    return sizedTag;
+                }
+
                 let alt = node.alt || '';
                 let title = node.title || '';
-
-                let width = positiveInt(node.getAttribute('width'));
-                let height = positiveInt(node.getAttribute('height'));
-
-                if (width > 0 || height > 0) {
-                    let tag = '<img src="' + escapeAttr(src) + '"';
-                    if (alt) {
-                        tag += ' alt="' + escapeAttr(alt) + '"';
-                    }
-                    if (title) {
-                        tag += ' title="' + escapeAttr(title) + '"';
-                    }
-                    if (width > 0) {
-                        tag += ' width="' + width + '"';
-                    }
-                    if (height > 0) {
-                        tag += ' height="' + height + '"';
-                    }
-                    return tag + ' />';
-                }
 
                 if (/[\r\n\[\]]/g.test(alt)) {
                     alt = '';
@@ -593,7 +848,7 @@ class TurndownConverter {
                     title = '';
                 }
 
-                let titlePart = title ? ' "' + title + '"' : '';
+                const titlePart = title ? ' "' + title + '"' : '';
                 return '![' + alt + ']' + '(' + src + titlePart + ')';
             }
         });

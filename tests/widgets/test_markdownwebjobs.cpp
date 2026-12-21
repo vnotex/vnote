@@ -672,6 +672,7 @@ private slots:
   void initTestCase();
   void htmlCodeBlocks();
   void htmlHeadings();
+  void htmlTables();
   void htmlMath();
   void htmlMathRoundTrip();
   void htmlMathUnderOver();
@@ -1231,6 +1232,261 @@ void TestMarkdownWebJobs::htmlHeadings() {
                             .arg(QString::fromUtf8(entry.name), entry.markdown,
                                  job->result.value.toString())));
   }
+}
+
+void TestMarkdownWebJobs::htmlTables() {
+  struct Case {
+    const char *name;
+    QString html;
+    QString markdown;
+  };
+  // Captured from Microsoft Excel clipboard HTML with rowspan=2, <col>, <style>, and <br />.
+  const QString excelMergedHtml = QStringLiteral(R"HTML(
+<html xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:x="urn:schemas-microsoft-com:office:excel">
+<head>
+<style>
+<!--table {mso-displayed-decimal-separator:"\.";}
+td {color:black; font-size:11.0pt;}
+.xl65 {white-space:normal;}
+-->
+</style>
+</head>
+<body>
+<table border=0 cellpadding=0 cellspacing=0 width=207 style='border-collapse:
+ collapse;width:153pt'>
+ <col width=69 span=3 style='width:51pt'>
+ <tr height=19 style='height:14.6pt'>
+  <td height=19 width=69 style='height:14.6pt;width:51pt'>a</td>
+  <td width=69 style='width:51pt'>b</td>
+  <td width=69 style='width:51pt'>c</td>
+ </tr>
+ <tr height=19 style='height:14.6pt'>
+  <td rowspan=2 height=38 style='height:29.2pt'>dd</td>
+  <td>e</td>
+  <td rowspan=2 class=xl65 width=69 style='width:51pt'>gg<br />
+    return</td>
+ </tr>
+ <tr height=19 style='height:14.6pt'>
+  <td height=19 style='height:14.6pt'>f</td>
+ </tr>
+</table>
+</body>
+</html>
+)HTML");
+  const QString excelMergedExpected = QStringLiteral("<table>\n"
+                                                     "  <tr>\n"
+                                                     "    <td>a</td>\n"
+                                                     "    <td>b</td>\n"
+                                                     "    <td>c</td>\n"
+                                                     "  </tr>\n"
+                                                     "  <tr>\n"
+                                                     "    <td rowspan=\"2\">dd</td>\n"
+                                                     "    <td>e</td>\n"
+                                                     "    <td rowspan=\"2\">gg<br>return</td>\n"
+                                                     "  </tr>\n"
+                                                     "  <tr>\n"
+                                                     "    <td>f</td>\n"
+                                                     "  </tr>\n"
+                                                     "</table>");
+  const Case cases[] = {
+      {"plain-table-stays-gfm",
+       QStringLiteral("<table><thead><tr><th>A</th><th>B</th></tr></thead>"
+                      "<tbody><tr><td rowspan=\"1\" colspan=\"1\">1</td><td>2</td></tr></tbody>"
+                      "</table>"),
+       QStringLiteral("| A | B |\n| --- | --- |\n| 1 | 2 |")},
+      {"malformed-spans-stay-gfm",
+       QStringLiteral("<table><thead><tr><th colspan=\"2abc\">A</th><th rowspan=\"2.5\">B</th></tr>"
+                      "</thead><tbody><tr><td rowspan=\"0\">1</td><td colspan=\"-2\">2</td></tr>"
+                      "</tbody></table>"),
+       QStringLiteral("| A | B |\n| --- | --- |\n| 1 | 2 |")},
+      {"excel-merged-rowspan", excelMergedHtml, excelMergedExpected},
+      {"colspan-with-thead-and-align",
+       QStringLiteral("<table><thead><tr><th colspan=\"2\" align=\"center\">Title</th></tr>"
+                      "</thead><tbody><tr><td align=\"left\">L</td>"
+                      "<td align=\"right\">R</td></tr></tbody></table>"),
+       QStringLiteral("<table>\n"
+                      "  <thead>\n"
+                      "    <tr>\n"
+                      "      <th colspan=\"2\" align=\"center\">Title</th>\n"
+                      "    </tr>\n"
+                      "  </thead>\n"
+                      "  <tbody>\n"
+                      "    <tr>\n"
+                      "      <td align=\"left\">L</td>\n"
+                      "      <td align=\"right\">R</td>\n"
+                      "    </tr>\n"
+                      "  </tbody>\n"
+                      "</table>")},
+      {"empty-merged-table",
+       QStringLiteral("<table><tr><td colspan=\"2\"></td></tr><tr><td></td><td></td></tr></table>"),
+       QStringLiteral("<table>\n"
+                      "  <tr>\n"
+                      "    <td colspan=\"2\"></td>\n"
+                      "  </tr>\n"
+                      "  <tr>\n"
+                      "    <td></td>\n"
+                      "    <td></td>\n"
+                      "  </tr>\n"
+                      "</table>")},
+      {"mixed-document-merged-and-normal-tables",
+       QStringLiteral(
+           "<h2>Report</h2>"
+           "<table><tr><td colspan=\"2\">Merged</td></tr><tr><td>1</td><td>2</td></tr></table>"
+           "<p>Between</p>"
+           "<table><thead><tr><th>X</th><th>Y</th></tr></thead>"
+           "<tbody><tr><td>3</td><td>4</td></tr></tbody></table>"),
+       QStringLiteral("## Report\n\n"
+                      "<table>\n"
+                      "  <tr>\n"
+                      "    <td colspan=\"2\">Merged</td>\n"
+                      "  </tr>\n"
+                      "  <tr>\n"
+                      "    <td>1</td>\n"
+                      "    <td>2</td>\n"
+                      "  </tr>\n"
+                      "</table>\n\n"
+                      "Between\n\n"
+                      "| X | Y |\n| --- | --- |\n| 3 | 4 |")},
+      {"inline-formatting-blocks-math-links-images-and-xss",
+       QStringLiteral(
+           "<table><caption>Table <b>Summary</b></caption><tr>"
+           "<td colspan=\"2\" onclick=\"alert(1)\"><span>Hello </span><span><b>world</b> </span>"
+           "again &amp; &lt;tag&gt;<script>alert(1)</script><style>.x{color:red}</style></td>"
+           "</tr><tr>"
+           "<td><p>Line 1</p><p>Line 2</p>"
+           "<a href=\"https://example.com/a?x=1&y=2\" title=\"t1\nt2\">ok</a> "
+           "<a href=\"javascript:alert(1)\">bad</a> "
+           "<img src=\"images/a.png\" alt=\"pic\" /> "
+           "<img src=\"images/b.png\" alt=\"m1\nm2\" width=\"40\" /> "
+           "<img src=\"javascript:alert(1)\" alt=\"nope\" /></td>"
+           "<td><math><semantics><mi>x</mi>"
+           "<annotation encoding=\"application/x-tex\">x^2</annotation></semantics></math>"
+           "<pre>\n\n  lineA\n\n    lineB\n</pre></td>"
+           "</tr></table>"),
+       QStringLiteral(
+           "<table>\n"
+           "  <caption>Table <strong>Summary</strong></caption>\n"
+           "  <tr>\n"
+           "    <td colspan=\"2\">Hello <strong>world</strong> again &amp; &lt;tag&gt;</td>\n"
+           "  </tr>\n"
+           "  <tr>\n"
+           "    <td>Line 1<br>Line 2<br>"
+           "<a href=\"https://example.com/a?x=1&amp;y=2\" title=\"t1&#10;t2\">ok</a> bad "
+           "<img src=\"images/a.png\" alt=\"pic\" /> "
+           "<img src=\"images/b.png\" alt=\"m1&#10;m2\" width=\"40\" /></td>\n"
+           "    <td>$x^2$<pre><code>&#10;  lineA&#10;&#10;    lineB&#10;</code></pre></td>\n"
+           "  </tr>\n"
+           "</table>")},
+      {"nested-merged-inside-ordinary-table",
+       QStringLiteral(
+           "<table><tr><td>Outer</td><td>"
+           "<table><tr><td colspan=\"2\">Inner</td></tr><tr><td>1</td><td>2</td></tr></table>"
+           "</td></tr></table>"),
+       QStringLiteral("<table>\n"
+                      "  <tr>\n"
+                      "    <td>Outer</td>\n"
+                      "    <td><table>\n"
+                      "      <tr>\n"
+                      "        <td colspan=\"2\">Inner</td>\n"
+                      "      </tr>\n"
+                      "      <tr>\n"
+                      "        <td>1</td>\n"
+                      "        <td>2</td>\n"
+                      "      </tr>\n"
+                      "    </table></td>\n"
+                      "  </tr>\n"
+                      "</table>")},
+      {"nested-ordinary-inside-merged-table",
+       QStringLiteral("<table><tr><td colspan=\"2\">Head</td></tr><tr><td>L</td><td>"
+                      "<table><tr><td>A</td><td>B</td></tr></table>"
+                      "</td></tr></table>"),
+       QStringLiteral("<table>\n"
+                      "  <tr>\n"
+                      "    <td colspan=\"2\">Head</td>\n"
+                      "  </tr>\n"
+                      "  <tr>\n"
+                      "    <td>L</td>\n"
+                      "    <td><table>\n"
+                      "      <tr>\n"
+                      "        <td>A</td>\n"
+                      "        <td>B</td>\n"
+                      "      </tr>\n"
+                      "    </table></td>\n"
+                      "  </tr>\n"
+                      "</table>")}};
+  Runtime runtime(true);
+  QObject owner;
+  for (const auto &entry : cases) {
+    const auto job = submit(runtime.session, QStringLiteral("markdown.htmlToMarkdown"),
+                            source(entry.html), &owner);
+    QTRY_VERIFY_WITH_TIMEOUT(job->finished, 10000);
+    QVERIFY2(job->result.status == WebViewJobResult::Status::Success, entry.name);
+    QVERIFY2(job->result.value.toString() == entry.markdown,
+             qPrintable(QStringLiteral("%1\nExpected:\n%2\nActual:\n%3")
+                            .arg(QString::fromUtf8(entry.name), entry.markdown,
+                                 job->result.value.toString())));
+    QVERIFY2(!job->result.value.toString().contains(QStringLiteral("<script")), entry.name);
+    QVERIFY2(!job->result.value.toString().contains(QStringLiteral("javascript:")), entry.name);
+  }
+
+  // Round-trip the converted Excel merged table and preformatted cell through VNote's
+  // Markdown renderer with XSS sanitization enabled.
+  evaluate(runtime.page, QStringLiteral("window.vxOptions.protectFromXss = true;"));
+  QSignalSpy rendered(runtime.adapter, &MarkdownViewerAdapter::workFinished);
+  const QString preCellTable =
+      QStringLiteral("<table>\n"
+                     "  <caption>Table <strong>Summary</strong></caption>\n"
+                     "  <tr>\n"
+                     "    <td colspan=\"2\">Hello <strong>world</strong> again</td>\n"
+                     "  </tr>\n"
+                     "  <tr>\n"
+                     "    <td><pre><code>&#10;  lineA&#10;&#10;    lineB&#10;</code></pre></td>\n"
+                     "    <td>ok</td>\n"
+                     "  </tr>\n"
+                     "</table>");
+  const auto document =
+      runtime.renderDocument(excelMergedExpected + QStringLiteral("\n\nAfter.\n\n") + preCellTable +
+                             QStringLiteral("\n\nEnd."));
+  QVERIFY2(document.error.isEmpty(), qPrintable(document.error));
+  QTRY_COMPARE_WITH_TIMEOUT(rendered.count(), 1, 30000);
+  const auto dom = evaluateObject(runtime.page, QStringLiteral(R"JS((() => {
+    const root = vxcore.contentContainer;
+    const tables = Array.from(root.querySelectorAll('table'));
+    const first = tables[0];
+    const second = tables[1];
+    const spans = Array.from(first ? first.querySelectorAll('td[rowspan]') : [],
+                             td => ({text: td.textContent, rowspan: td.getAttribute('rowspan'),
+                                     br: td.querySelectorAll('br').length}));
+    const paragraphs = Array.from(root.querySelectorAll(':scope > p'), p => p.textContent);
+    const code = second ? second.querySelector('pre > code') : null;
+    const caption = second ? second.querySelector('caption') : null;
+    return {
+      tableCount: tables.length,
+      rows: first ? first.querySelectorAll('tr').length : 0,
+      spans,
+      paragraphs,
+      captionText: caption ? caption.textContent : '',
+      codeText: code ? code.textContent : ''
+    };
+  })())JS"));
+  QCOMPARE(dom.value(QStringLiteral("tableCount")).toInt(), 2);
+  QCOMPARE(dom.value(QStringLiteral("rows")).toInt(), 3);
+  const auto spans = dom.value(QStringLiteral("spans")).toArray();
+  QCOMPARE(spans.size(), 2);
+  QCOMPARE(spans.at(0).toObject().value(QStringLiteral("text")).toString(), QStringLiteral("dd"));
+  QCOMPARE(spans.at(0).toObject().value(QStringLiteral("rowspan")).toString(), QStringLiteral("2"));
+  QCOMPARE(spans.at(1).toObject().value(QStringLiteral("text")).toString(),
+           QStringLiteral("ggreturn"));
+  QCOMPARE(spans.at(1).toObject().value(QStringLiteral("rowspan")).toString(), QStringLiteral("2"));
+  QCOMPARE(spans.at(1).toObject().value(QStringLiteral("br")).toInt(), 1);
+  const auto paragraphs = dom.value(QStringLiteral("paragraphs")).toArray();
+  QCOMPARE(paragraphs.size(), 2);
+  QCOMPARE(paragraphs.at(0).toString(), QStringLiteral("After."));
+  QCOMPARE(paragraphs.at(1).toString(), QStringLiteral("End."));
+  QCOMPARE(dom.value(QStringLiteral("captionText")).toString(), QStringLiteral("Table Summary"));
+  QCOMPARE(dom.value(QStringLiteral("codeText")).toString(),
+           QStringLiteral("\n  lineA\n\n    lineB\n"));
 }
 
 void TestMarkdownWebJobs::htmlMath() {
