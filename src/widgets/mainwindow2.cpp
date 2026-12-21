@@ -969,19 +969,25 @@ void MainWindow2::setupCommentPanel() {
     applySwatches();
     connect(themeService, &ThemeService::themeChanged, m_commentPanel, applySwatches);
   }
+  connect(m_commentPanel, &CommentPanel::hasCommentsChanged, this,
+          &MainWindow2::updateCommentDockVisibility);
 }
 
 void MainWindow2::updateCommentDockVisibility() {
+  auto *dock = m_dockWidgetHelper.getDock(DockWidgetHelper::CommentDock);
+  if (!dock) {
+    return;
+  }
   const auto *win = m_viewArea->getCurrentViewWindow();
   const bool supported = win && win->isCommentsSupported();
-  auto *dock = m_dockWidgetHelper.getDock(DockWidgetHelper::CommentDock);
   dock->toggleViewAction()->setEnabled(supported);
 
+  const bool hasComments = supported && m_commentPanel && m_commentPanel->hasComments();
   const auto &keepDocks = m_serviceLocator.get<ConfigMgr2>()
                               ->getWidgetConfig()
                               .getMainWindowKeepDocksExpandingContentArea();
-  dock->setVisible(supported && (!m_contentAreaExpanded || dock->isFloating() ||
-                                 keepDocks.contains(dock->objectName())));
+  dock->setVisible(hasComments && (!m_contentAreaExpanded || dock->isFloating() ||
+                                   keepDocks.contains(dock->objectName())));
 }
 
 void MainWindow2::setupToolsPanel() {
@@ -1430,6 +1436,15 @@ void MainWindow2::setContentAreaExpanded(bool p_expanded) {
     // Save visible docks and hide non-floating/non-keep docks.
     m_visibleDocksBeforeExpand = m_dockWidgetHelper.hideDocks();
   } else {
+    // Do not restore an empty or unsupported Comments dock before reapplying the gate.
+    if (auto *commentDock = m_dockWidgetHelper.getDock(DockWidgetHelper::CommentDock)) {
+      const auto *win = m_viewArea->getCurrentViewWindow();
+      const bool hasComments =
+          win && win->isCommentsSupported() && m_commentPanel && m_commentPanel->hasComments();
+      if (!hasComments) {
+        m_visibleDocksBeforeExpand.removeAll(commentDock->objectName());
+      }
+    }
     // Restore dock widgets to their previous visibility.
     m_dockWidgetHelper.restoreDocks(m_visibleDocksBeforeExpand);
     m_visibleDocksBeforeExpand.clear();

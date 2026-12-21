@@ -287,6 +287,8 @@ void CommentPanel::setCommentProvider(const QSharedPointer<CommentProvider> &p_p
   reload();
 }
 
+bool CommentPanel::hasComments() const { return m_hasComments; }
+
 void CommentPanel::onCommentsChanged() { reload(); }
 
 void CommentPanel::onSelectionChanged() {
@@ -339,6 +341,12 @@ void CommentPanel::reload() {
   m_updating = false;
 
   onSelectionChanged();
+
+  const bool hasCommentsNow = m_provider && !m_provider->getComments().m_comments.isEmpty();
+  if (m_hasComments != hasCommentsNow) {
+    m_hasComments = hasCommentsNow;
+    emit hasCommentsChanged(m_hasComments);
+  }
 }
 
 QString CommentPanel::selectedId() const {

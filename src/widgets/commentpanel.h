@@ -39,6 +39,8 @@ public:
 
   void setCommentProvider(const QSharedPointer<CommentProvider> &p_provider);
 
+  bool hasComments() const;
+
   // Theme switch. Takes the RESOLVER (and the themed border), not a
   // ThemeService: commentpanel.cpp must not name a ThemeService symbol, or
   // test_commentpanel — which compiles this file without themeservice.cpp —
@@ -46,6 +48,9 @@ public:
   // service and the themeChanged connection. Until then the built-in colours
   // are used.
   void setSwatchResolver(CommentColorSwatch::ColorResolver p_resolve, QString p_borderCss);
+
+signals:
+  void hasCommentsChanged(bool p_hasComments);
 
 protected:
   void closeEvent(QCloseEvent *p_event) override;
@@ -124,6 +129,8 @@ private:
   // programmatic setPlainText / setCurrentIndex cannot be mistaken for user
   // input and echo an intent straight back.
   bool m_updating = false;
+
+  bool m_hasComments = false;
 };
 
 } // namespace vnotex

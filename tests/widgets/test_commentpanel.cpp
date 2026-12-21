@@ -52,6 +52,7 @@ private slots:
   void aRepaintFromTheProviderDoesNotEchoAnIntent();
   void aNonEditableProviderDisablesEditing();
   void aNullProviderIsInert();
+  void hasCommentsTracksEmptyTransitions();
 
 private:
   static Comment makeComment(const QString &p_id, int p_page, const QString &p_text);
@@ -534,6 +535,69 @@ void TestCommentPanel::aNullProviderIsInert() {
   deleteButtonOf(&panel)->click();
   editorOf(&panel)->setPlainText(QStringLiteral("typing into nothing"));
   QTest::qWait(600);
+}
+
+void TestCommentPanel::hasCommentsTracksEmptyTransitions() {
+  CommentPanel panel(m_services);
+  QSignalSpy spy(&panel, &CommentPanel::hasCommentsChanged);
+  QVERIFY(!panel.hasComments());
+
+  // Binding an empty provider does not emit a transition.
+  auto emptyProvider = makeProvider(0);
+  panel.setCommentProvider(emptyProvider);
+  QVERIFY(!panel.hasComments());
+  QCOMPARE(spy.count(), 0);
+
+  // Empty -> non-empty emits true once.
+  CommentSet one;
+  one.m_comments.append(makeComment(QStringLiteral("c1"), 0, QStringLiteral("first")));
+  emptyProvider->setComments(one);
+  QVERIFY(panel.hasComments());
+  QCOMPARE(spy.count(), 1);
+  QCOMPARE(spy.at(0).at(0).toBool(), true);
+
+  // Non-empty -> non-empty (adding another or editing text) does not emit.
+  CommentSet two = one;
+  two.m_comments.append(makeComment(QStringLiteral("c2"), 1, QStringLiteral("second")));
+  emptyProvider->setComments(two);
+  QVERIFY(panel.hasComments());
+  QCOMPARE(spy.count(), 1);
+
+  // Switching to another non-empty provider does not emit.
+  auto otherPopulated = makeProvider(1);
+  panel.setCommentProvider(otherPopulated);
+  QVERIFY(panel.hasComments());
+  QCOMPARE(spy.count(), 1);
+
+  // Switching to an empty provider emits false once.
+  auto anotherEmpty = makeProvider(0);
+  panel.setCommentProvider(anotherEmpty);
+  QVERIFY(!panel.hasComments());
+  QCOMPARE(spy.count(), 2);
+  QCOMPARE(spy.at(1).at(0).toBool(), false);
+
+  // Switching to a populated provider emits true once.
+  panel.setCommentProvider(otherPopulated);
+  QVERIFY(panel.hasComments());
+  QCOMPARE(spy.count(), 3);
+  QCOMPARE(spy.at(2).at(0).toBool(), true);
+
+  // Non-empty -> empty (deleting last comment) emits false once.
+  otherPopulated->setComments(CommentSet());
+  QVERIFY(!panel.hasComments());
+  QCOMPARE(spy.count(), 4);
+  QCOMPARE(spy.at(3).at(0).toBool(), false);
+
+  // Populated -> null provider emits false once.
+  panel.setCommentProvider(emptyProvider);
+  QVERIFY(panel.hasComments());
+  QCOMPARE(spy.count(), 5);
+  QCOMPARE(spy.at(4).at(0).toBool(), true);
+
+  panel.setCommentProvider(nullptr);
+  QVERIFY(!panel.hasComments());
+  QCOMPARE(spy.count(), 6);
+  QCOMPARE(spy.at(5).at(0).toBool(), false);
 }
 
 } // namespace tests

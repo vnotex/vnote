@@ -2734,8 +2734,10 @@ second file type needs no dock work at all.
   `getCommentProvider()` returns null by default. `MainWindow2` switches providers before updating
   visibility on `currentViewWindowChanged`, so pending edits flush to the original provider.
   Unsupported views (including no current view) hide Comments and disable its dock/menu toggle.
-  Switching to a supported note shows Comments, except while Expand Content Area hides non-floating,
-  non-kept docks. Startup restoration and expand/collapse apply the same capability gate.
+  Supported views with empty comments keep the dock/menu toggle enabled but do not auto-show
+  Comments (and hide it if the last comment is removed). Switching to a supported note with
+  comments, or adding the first comment, shows Comments, except while Expand Content Area hides
+  non-floating, non-kept docks. Startup restoration and expand/collapse apply the same gate.
   Remembered Comments dimensions are applied only after its dock is shown and laid out;
   unsupported views must not replace them with hidden or pre-layout geometry.
 - `CommentProvider` is a pure DATA + SIGNALS object. It holds a `CommentSet` and a selection, and
