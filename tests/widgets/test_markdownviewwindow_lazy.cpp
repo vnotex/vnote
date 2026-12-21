@@ -964,11 +964,17 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
   QTRY_VERIFY((menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())));
   const auto items = menu->actions();
   QVERIFY(items.contains(reader->pageAction(QWebEnginePage::Copy)));
+  QAction *readerHighlight = nullptr;
   for (auto *item : items) {
-    QVERIFY(item->text() != action->text());
+    if (item->text() == action->text()) {
+      readerHighlight = item;
+    }
   }
-  menu->close();
-  action->trigger();
+  QVERIFY(readerHighlight && readerHighlight->isEnabled());
+  readerHighlight->trigger();
+  if (menu) {
+    menu->close();
+  }
   QTRY_COMPARE(provider->getComments().m_comments.size(), 1);
   const auto comment = provider->getComments().m_comments.first();
   QCOMPARE(MarkdownRangeAnchor::start(comment.m_anchor),
@@ -986,12 +992,33 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
   QVERIFY(!window.isModified());
   emit provider->textEditRequested(comment.m_id, QStringLiteral("review this"));
   emit provider->colorChangeRequested(comment.m_id, QStringLiteral("green"));
+  const auto readGen = reader->adapter()->documentGeneration();
   window.setMode(ViewWindowMode::Edit);
   auto *editor = window.findChild<MarkdownEditor *>();
   QVERIFY(editor && !reader->isHidden());
+  QTRY_VERIFY_WITH_TIMEOUT(reader->adapter()->documentGeneration() != readGen &&
+                               reader->adapter()->isDocumentReady(),
+                           10000);
   auto *edit = editor->getTextEdit();
   emit provider->activateRequested(comment.m_id);
   QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("same"));
+  // Split-view ambiguity: select distinct text in the reader (making reader the most recent
+  // selection) while the editor still has "same" selected, then trigger Highlight from the editor
+  // context menu and verify it highlights the editor selection ("same"), not the reader selection.
+  QCOMPARE(evaluate(reader->page(), QStringLiteral(R"JS((() => {
+    const p = document.querySelector('#vx-content p');
+    const node = p.firstChild;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, 2);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection.toString();
+  })())JS"))
+               .toString(),
+           QStringLiteral("前文"));
+  QTRY_VERIFY(reader->hasSelection());
   bool canCopy = false;
   bool hasHighlight = false;
   QTimer driver;
@@ -1000,9 +1027,16 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
     if (!popup)
       return;
     driver.stop();
+    QAction *choice = nullptr;
     for (auto *item : popup->actions()) {
       canCopy |= item->objectName() == QLatin1String("edit-copy") && item->isEnabled();
-      hasHighlight |= item->text() == action->text();
+      if (item->text() == action->text() && item->isEnabled()) {
+        hasHighlight = true;
+        choice = item;
+      }
+    }
+    if (choice) {
+      choice->trigger();
     }
     popup->close();
   });
@@ -1010,7 +1044,76 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
   const auto where = edit->cursorRect().center();
   QContextMenuEvent event(QContextMenuEvent::Mouse, where, edit->viewport()->mapToGlobal(where));
   QApplication::sendEvent(edit->viewport(), &event);
-  QVERIFY(canCopy && !hasHighlight);
+  QVERIFY(canCopy && hasHighlight);
+  QTRY_COMPARE(provider->getComments().m_comments.size(), 2);
+  const auto editorComment = provider->getComments().m_comments.at(1);
+  QCOMPARE(MarkdownRangeAnchor::text(editorComment.m_anchor), QStringLiteral("same"));
+  QCOMPARE(MarkdownRangeAnchor::start(editorComment.m_anchor),
+           source.lastIndexOf(QStringLiteral("same")));
+  QVERIFY(!window.isModified());
+
+  // Reverse split-view ambiguity: select "Read" in the editor (making editor the most recent
+  // selection) while the reader still has "前文" selected, then trigger Highlight from the reader
+  // context menu and verify it highlights the reader selection ("前文").
+  edit->setTextCursor(edit->document()->find(QStringLiteral("Read")));
+  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("Read"));
+  const auto readerPoint = evaluate(reader->page(), QStringLiteral(R"JS((() => {
+    const r = getSelection().getRangeAt(0).getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  })())JS"))
+                               .toList();
+  QCOMPARE(readerPoint.size(), 2);
+  auto *splitSurface = reader->focusProxy();
+  QVERIFY(splitSurface);
+  QTest::mouseClick(splitSurface, Qt::RightButton, Qt::NoModifier,
+                    QPoint(qRound(readerPoint[0].toDouble() * reader->zoomFactor()),
+                           qRound(readerPoint[1].toDouble() * reader->zoomFactor())));
+  QPointer<QMenu> splitMenu;
+  QTRY_VERIFY((splitMenu = qobject_cast<QMenu *>(QApplication::activePopupWidget())));
+  QAction *splitHighlight = nullptr;
+  for (auto *item : splitMenu->actions()) {
+    if (item->text() == action->text() && item->isEnabled()) {
+      splitHighlight = item;
+    }
+  }
+  QVERIFY(splitHighlight);
+  splitHighlight->trigger();
+  if (splitMenu) {
+    splitMenu->close();
+  }
+  QTRY_COMPARE(provider->getComments().m_comments.size(), 3);
+  const auto readerComment = provider->getComments().m_comments.at(2);
+  QCOMPARE(MarkdownRangeAnchor::text(readerComment.m_anchor), QStringLiteral("前文"));
+  QVERIFY(!window.isModified());
+
+  // Without selection in editor, Highlight is omitted from the editor context menu.
+  auto emptyCursor = edit->textCursor();
+  emptyCursor.clearSelection();
+  edit->setTextCursor(emptyCursor);
+  bool hasHighlightWithoutSelection = false;
+  QTimer noSelDriver;
+  connect(&noSelDriver, &QTimer::timeout, &noSelDriver, [&] {
+    auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!popup)
+      return;
+    noSelDriver.stop();
+    for (auto *item : popup->actions()) {
+      hasHighlightWithoutSelection |= item->text() == action->text();
+    }
+    popup->close();
+  });
+  noSelDriver.start(10);
+  const auto emptyWhere = edit->cursorRect().center();
+  QContextMenuEvent emptyEvent(QContextMenuEvent::Mouse, emptyWhere,
+                               edit->viewport()->mapToGlobal(emptyWhere));
+  QApplication::sendEvent(edit->viewport(), &emptyEvent);
+  QVERIFY(!hasHighlightWithoutSelection);
+
+  // Clean up the two extra split-view comments and restore selection on the first comment.
+  emit provider->deleteRequested(readerComment.m_id);
+  emit provider->deleteRequested(editorComment.m_id);
+  QCOMPARE(provider->getComments().m_comments.size(), 1);
+  emit provider->activateRequested(comment.m_id);
   QCOMPARE(edit->textCursor().selectionStart(),
            edit->toPlainText().lastIndexOf(QStringLiteral("same")));
   QTRY_VERIFY(highlighted());

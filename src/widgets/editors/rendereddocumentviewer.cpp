@@ -459,6 +459,8 @@ void RenderedDocumentViewer::contextMenuEvent(QContextMenuEvent *p_event) {
           });
     }
 
+    emit contextMenuAboutToShow(menu);
+
     p_event->accept();
     // Return from Chromium's context request so the asynchronous hit test can complete.
     menu->popup(p_event->globalPos());
@@ -488,6 +490,7 @@ void RenderedDocumentViewer::contextMenuEvent(QContextMenuEvent *p_event) {
 #endif
 
   addContextActions(menu, p_event, onImage);
+  emit contextMenuAboutToShow(menu);
   // Override "Copy image address" text from Qt's default to title case.
   {
     auto *copyImageUrlAct = pageAction(QWebEnginePage::CopyImageUrlToClipboard);

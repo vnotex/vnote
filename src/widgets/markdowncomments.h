@@ -7,6 +7,7 @@
 #include <QSharedPointer>
 
 class QAction;
+class QMenu;
 class QToolBar;
 
 namespace vte {
@@ -54,6 +55,9 @@ private:
   void updateEditable();
   void syncReaderTool();
   void requestHighlight(const QString &p_reattachId = {});
+  bool canHighlight() const;
+  void addContextHighlightAction(QMenu *p_menu, bool p_forReader);
+  void highlightSelection(bool p_forReader, const QString &p_reattachId = {});
   void addHighlight(int p_start, int p_end, const QString &p_reattachId);
   void activate(const QString &p_id);
   void clearLayers();

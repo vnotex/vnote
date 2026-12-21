@@ -6555,6 +6555,7 @@ void TestViewAreaTabReuse::markdownReaderContextMenus() {
     bool edit = false;
     bool exportAction = false;
     QAction *openLink = nullptr;
+    QAction *highlight = nullptr;
     for (auto *action : menu->actions()) {
       if (!action->isVisible() || action->isSeparator() || action->text().isEmpty())
         continue;
@@ -6564,14 +6565,21 @@ void TestViewAreaTabReuse::markdownReaderContextMenus() {
       exportAction |= text == QLatin1String("Export");
       if (action->objectName() == QLatin1String("openContextLinkAction"))
         openLink = action;
+      if (text == QLatin1String("Highlight"))
+        highlight = action;
     }
     auto *copyLink = reader->pageAction(QWebEnginePage::CopyLinkToClipboard);
+    const bool expectHighlight = context.selection && f->current()->isCommentsSupported();
     QCOMPARE(bool(openLink), context.link);
     QCOMPARE(visible.contains(copyLink), context.link);
     QCOMPARE(edit, !context.link && !context.image);
     QCOMPARE(exportAction, !context.link && !context.image);
+    QCOMPARE(bool(highlight), expectHighlight);
     if (context.link) {
-      QCOMPARE(visible, (QList<QAction *>{openLink, copyLink}));
+      QList<QAction *> expected{openLink, copyLink};
+      if (expectHighlight)
+        expected.append(highlight);
+      QCOMPARE(visible, expected);
       QTRY_VERIFY(openLink->isEnabled());
     } else {
       QVERIFY(visible.contains(reader->pageAction(QWebEnginePage::SelectAll)));

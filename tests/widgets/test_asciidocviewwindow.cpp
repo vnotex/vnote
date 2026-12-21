@@ -1906,8 +1906,12 @@ void TestAsciiDocViewWindow::highlightsInEditorAndReader() {
     QVERIFY(highlightAct->isVisible());
     QVERIFY(highlightAct->isEnabled());
 
-    // One-shot highlight in Edit mode on the wrapped second line.
+    // Without selection in editor, Highlight is not in the context menu.
     auto *edit = window.editor()->getTextEdit();
+    const auto noSelItems = useEditorMenu(edit, edit->cursorRect().center());
+    QVERIFY(!noSelItems.contains(QStringLiteral("Highlight")));
+
+    // Context-menu highlight in Edit mode on the wrapped second line.
     const QString text = edit->toPlainText();
     const int start = static_cast<int>(text.indexOf(QStringLiteral("wrapped")));
     QVERIFY(start >= 0);
@@ -1915,39 +1919,70 @@ void TestAsciiDocViewWindow::highlightsInEditorAndReader() {
     cursor.setPosition(start);
     cursor.setPosition(start + 7, QTextCursor::KeepAnchor);
     edit->setTextCursor(cursor);
-    highlightAct->trigger();
+    const auto selItems =
+        useEditorMenu(edit, edit->cursorRect().center(), QStringLiteral("Highlight"));
+    QVERIFY(selItems.contains(QStringLiteral("Highlight")));
     QTRY_COMPARE(provider->getComments().m_comments.size(), 1);
     const auto first = provider->getComments().m_comments.first();
     QCOMPARE(first.m_anchor.value(QStringLiteral("type")).toString(), AsciiDocRangeAnchor::type());
     QCOMPARE(AsciiDocRangeAnchor::text(first.m_anchor), QStringLiteral("wrapped"));
+    QVERIFY(!window.isModified());
 
     // Switch to Read mode and verify CSS highlight projects onto wrapped paragraph.
     window.setMode(ViewWindowMode::Read);
     QVERIFY(window.ready());
     QTRY_COMPARE(window.evaluate(QStringLiteral("CSS.highlights.size")).toInt(), 1);
 
-    // Select inside the NOTE admonition and highlight it.
-    const bool noteSelected =
+    // Without selection in reader, Highlight is not in the context menu.
+    auto *reader = window.reader();
+    auto *surface = reader->focusProxy();
+    QVERIFY(surface);
+    QTest::mouseClick(surface, Qt::RightButton, Qt::NoModifier, surface->rect().center());
+    QPointer<QMenu> noSelReaderMenu;
+    QTRY_VERIFY((noSelReaderMenu = qobject_cast<QMenu *>(QApplication::activePopupWidget())));
+    for (auto *item : noSelReaderMenu->actions()) {
+      QVERIFY(item->text() != QStringLiteral("Highlight"));
+    }
+    noSelReaderMenu->close();
+
+    // Select inside the NOTE admonition and highlight it via the reader context menu.
+    const auto notePoint =
         window
             .evaluate(
                 QStringLiteral("(() => {"
                                "  const td = document.querySelector('.admonitionblock td.content');"
-                               "  if (!td) return false;"
+                               "  if (!td) return null;"
                                "  const range = document.createRange();"
                                "  range.selectNodeContents(td);"
                                "  const sel = window.getSelection();"
                                "  sel.removeAllRanges();"
                                "  sel.addRange(range);"
-                               "  return true;"
+                               "  const r = td.getBoundingClientRect();"
+                               "  return [r.left + r.width / 2, r.top + r.height / 2];"
                                "})()"))
-            .toBool();
-    QVERIFY(noteSelected);
-    QTRY_VERIFY(window.reader()->hasSelection());
-    highlightAct->trigger();
+            .toList();
+    QCOMPARE(notePoint.size(), 2);
+    QTRY_VERIFY(reader->hasSelection());
+    QTest::mouseClick(surface, Qt::RightButton, Qt::NoModifier,
+                      QPoint(qRound(notePoint[0].toDouble() * reader->zoomFactor()),
+                             qRound(notePoint[1].toDouble() * reader->zoomFactor())));
+    QPointer<QMenu> readerMenu;
+    QTRY_VERIFY((readerMenu = qobject_cast<QMenu *>(QApplication::activePopupWidget())));
+    QAction *readerHighlight = nullptr;
+    for (auto *item : readerMenu->actions()) {
+      if (item->text() == QStringLiteral("Highlight") && item->isEnabled()) {
+        readerHighlight = item;
+      }
+    }
+    QVERIFY(readerHighlight);
+    readerHighlight->trigger();
+    if (readerMenu) {
+      readerMenu->close();
+    }
     QTRY_COMPARE(provider->getComments().m_comments.size(), 2);
     QCOMPARE(AsciiDocRangeAnchor::text(provider->getComments().m_comments.at(1).m_anchor),
              QStringLiteral("Important note."));
-
+    QVERIFY(!window.isModified());
     // Select the second "Same" cell in the table and trigger one-shot highlight.
     const bool selected =
         window
