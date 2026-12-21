@@ -20,6 +20,7 @@
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSet>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -215,6 +216,11 @@ void RichTextViewWindow::setupUI() {
 
   m_editor->setApplySnippetShortcut(editorConfig.getShortcut(EditorConfig::Shortcut::ApplySnippet));
   updateEditorFromConfig();
+  if (auto *shortcut =
+          WidgetUtils::createShortcut(editorConfig.getShortcut(EditorConfig::Shortcut::AltPaste),
+                                      m_editor->getTextEdit(), Qt::WidgetShortcut)) {
+    connect(shortcut, &QShortcut::activated, this, [this]() { pastePlainText(m_operationEpoch); });
+  }
 
   connectEditorSignals();
 
@@ -479,6 +485,7 @@ void RichTextViewWindow::connectEditorSignals() {
           [this](QContextMenuEvent *p_event, bool *, QScopedPointer<QMenu> *p_menu) {
             if (p_menu && *p_menu) {
               addHeadingLinkAction(p_event, p_menu->data());
+              addPastePlainTextAction(p_menu->data());
             }
           });
   connect(m_editor->getTextEdit(), &vte::VTextEdit::contentsChanged, this, [this]() {
@@ -1737,6 +1744,46 @@ void RichTextViewWindow::addHeadingLinkAction(QContextMenuEvent *p_event, QMenu 
           });
   p_menu->insertAction(first, action);
   p_menu->insertSeparator(first);
+}
+
+void RichTextViewWindow::addPastePlainTextAction(QMenu *p_menu) {
+  if (!p_menu || !m_editor || m_editor->isReadOnly()) {
+    return;
+  }
+  auto *pasteAct =
+      WidgetUtils::findActionByObjectName(p_menu->actions(), QStringLiteral("edit-paste"));
+  if (!pasteAct) {
+    return;
+  }
+  const auto &editorConfig = getServices().get<ConfigMgr2>()->getEditorConfig();
+  const bool hasText = QApplication::clipboard() && !QApplication::clipboard()->text().isEmpty();
+  auto *plainAct = new QAction(tr("Paste as Plain Text"), p_menu);
+  plainAct->setObjectName(QStringLiteral("edit-paste-plain-text"));
+  plainAct->setEnabled(pasteAct->isEnabled() && hasText);
+  const QString shortcut = editorConfig.getShortcut(EditorConfig::Shortcut::AltPaste);
+  if (!shortcut.isEmpty()) {
+    WidgetUtils::addActionShortcutText(plainAct, shortcut);
+  }
+  connect(plainAct, &QAction::triggered, this,
+          [this, epoch = m_operationEpoch]() { pastePlainText(epoch); });
+  WidgetUtils::insertActionAfter(p_menu, pasteAct, plainAct);
+}
+
+void RichTextViewWindow::pastePlainText(quint64 p_epoch) {
+  if (!m_editor || !m_editor->getTextEdit() || !canMutateForEpoch(p_epoch) ||
+      m_mimeInsertionActive || m_editor->getTextEdit()->isViewportWidgetFocused()) {
+    return;
+  }
+  const QString text = QApplication::clipboard() ? QApplication::clipboard()->text() : QString();
+  if (text.isEmpty()) {
+    return;
+  }
+  auto *edit = m_editor->getTextEdit();
+  QTextCursor cursor = edit->textCursor();
+  cursor.beginEditBlock();
+  cursor.insertText(text);
+  cursor.endEditBlock();
+  edit->setTextCursor(cursor);
 }
 
 void RichTextViewWindow::handleLinkActivated(const QString &p_href, bool p_fromContextMenu) {

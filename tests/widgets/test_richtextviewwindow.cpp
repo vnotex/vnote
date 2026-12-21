@@ -86,6 +86,7 @@ private slots:
   void testDragAndDropExternalInternalAndReadOnly();
   void testViewDestructionDuringModalLinkAndImageDialogs();
   void testWideImagePreviewParityLinkThemeOwnershipAndHookInvalidation();
+  void testPasteAsPlainText();
 };
 
 struct TestEnv {
@@ -2175,6 +2176,173 @@ void TestRichTextViewWindow::testWideImagePreviewParityLinkThemeOwnershipAndHook
                                ? 0
                                : QDir(buf.getAttachmentsFolder()).entryList(QDir::Files).size();
     QCOMPARE(afterCount, beforeCount); // First uncommitted attachment rolled back.
+  }
+}
+
+void TestRichTextViewWindow::testPasteAsPlainText() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString path = QStringLiteral("plain_paste.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.setContentRaw(QByteArray("<p><i>dest </i></p>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(900, 420);
+  win.show();
+  win.activateWindow();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  auto *edit = editor->getTextEdit();
+  QVERIFY(edit != nullptr);
+  edit->setFocus();
+  QTRY_VERIFY(edit->hasFocus());
+
+  auto buildMenu = [&]() -> std::unique_ptr<QMenu> {
+    QContextMenuEvent ev(QContextMenuEvent::Mouse, QPoint(10, 10),
+                         edit->viewport()->mapToGlobal(QPoint(10, 10)));
+    bool handled = false;
+    QScopedPointer<QMenu> menu;
+    emit edit->contextMenuEventRequested(&ev, &handled, &menu);
+    return std::unique_ptr<QMenu>(menu.take());
+  };
+
+  auto setRichClipboard = [](const QString &p_html, const QString &p_text) {
+    auto *mime = new QMimeData();
+    mime->setHtml(p_html);
+    mime->setText(p_text);
+    QApplication::clipboard()->setMimeData(mime);
+  };
+
+  // 1. Context menu places Paste as Plain Text directly below Paste, enabled with rich HTML+text,
+  //    disabled with image-only clipboard, and omitted in read-only mode.
+  setRichClipboard(QStringLiteral("<span style=\"color:#ff0000;background:#ffff00;"
+                                  "font-weight:bold;\">Styled</span>"),
+                   QStringLiteral("Styled"));
+  {
+    auto menu = buildMenu();
+    QVERIFY(menu != nullptr);
+    const auto acts = menu->actions();
+    int pasteIdx = -1;
+    int plainIdx = -1;
+    for (int i = 0; i < acts.size(); ++i) {
+      if (acts[i]->objectName() == QLatin1String("edit-paste")) {
+        pasteIdx = i;
+      } else if (acts[i]->objectName() == QLatin1String("edit-paste-plain-text")) {
+        plainIdx = i;
+      }
+    }
+    QVERIFY(pasteIdx >= 0);
+    QCOMPARE(plainIdx, pasteIdx + 1);
+    QVERIFY(acts[plainIdx]->isEnabled());
+
+    // Trigger Paste as Plain Text at the end of italic "dest ":
+    // strips source red/yellow/bold and inherits destination italic.
+    QTextCursor cur(editor->document());
+    cur.movePosition(QTextCursor::End);
+    edit->setTextCursor(cur);
+    acts[plainIdx]->trigger();
+    QCoreApplication::processEvents();
+
+    QCOMPARE(editor->document()->toPlainText(), QStringLiteral("dest Styled"));
+    QTextCursor check(editor->document());
+    check.setPosition(7); // inside "Styled"
+    const QTextCharFormat cf = check.charFormat();
+    QVERIFY(cf.fontItalic());
+    QVERIFY(cf.fontWeight() < QFont::Bold);
+    QVERIFY(cf.foreground().color() != QColor(0xff, 0x00, 0x00));
+    QVERIFY(cf.background().color() != QColor(0xff, 0xff, 0x00));
+  }
+
+  // 2. Typing a prefix then pasting without selection keeps an independent undo step.
+  {
+    QTextCursor cur(editor->document());
+    cur.movePosition(QTextCursor::End);
+    edit->setTextCursor(cur);
+    QTest::keyClicks(edit, QStringLiteral(" pre"));
+    QCOMPARE(editor->document()->toPlainText(), QStringLiteral("dest Styled pre"));
+
+    QTest::keyClick(edit, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+    QCoreApplication::processEvents();
+    QCOMPARE(editor->document()->toPlainText(), QStringLiteral("dest Styled preStyled"));
+
+    edit->undo();
+    QCOMPARE(editor->document()->toPlainText(), QStringLiteral("dest Styled pre"));
+  }
+
+  // 3. Replaces active selection and bypasses URL/resource import (no anchor created).
+  {
+    const QString urlText = QStringLiteral("https://example.com/plain");
+    setRichClipboard(QStringLiteral("<a href=\"https://example.com/plain\">link</a>"), urlText);
+    QTextCursor sel(editor->document());
+    sel.setPosition(5);
+    sel.setPosition(11, QTextCursor::KeepAnchor); // selects "Styled"
+    edit->setTextCursor(sel);
+    QTest::keyClick(edit, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+    QCoreApplication::processEvents();
+    QCOMPARE(editor->document()->toPlainText(),
+             QStringLiteral("dest https://example.com/plain pre"));
+    QTextCursor check(editor->document());
+    check.setPosition(10); // inside pasted URL
+    QVERIFY(!check.charFormat().isAnchor());
+  }
+
+  // 4. Image-only clipboard disables the menu action and Ctrl+Shift+V leaves selection untouched.
+  {
+    QImage img(4, 4, QImage::Format_ARGB32);
+    img.fill(Qt::blue);
+    auto *mime = new QMimeData();
+    mime->setImageData(img);
+    QApplication::clipboard()->setMimeData(mime);
+
+    auto menu = buildMenu();
+    QVERIFY(menu != nullptr);
+    auto *plainAct = menu->findChild<QAction *>(QStringLiteral("edit-paste-plain-text"));
+    QVERIFY(plainAct != nullptr);
+    QVERIFY(!plainAct->isEnabled());
+
+    const QString before = editor->document()->toPlainText();
+    QTextCursor sel(editor->document());
+    sel.setPosition(0);
+    sel.setPosition(4, QTextCursor::KeepAnchor);
+    edit->setTextCursor(sel);
+    QTest::keyClick(edit, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+    QCoreApplication::processEvents();
+    QCOMPARE(editor->document()->toPlainText(), before);
+    QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("dest"));
+  }
+
+  // 5. Stale context menu after reload() refuses to paste into the reloaded buffer.
+  {
+    setRichClipboard(QStringLiteral("<b>stale</b>"), QStringLiteral("stale"));
+    QVERIFY(win.save());
+    auto menu = buildMenu();
+    QVERIFY(menu != nullptr);
+    auto *plainAct = menu->findChild<QAction *>(QStringLiteral("edit-paste-plain-text"));
+    QVERIFY(plainAct != nullptr && plainAct->isEnabled());
+    win.reload();
+    QCoreApplication::processEvents();
+    const QString reloaded = editor->document()->toPlainText();
+    plainAct->trigger();
+    QCoreApplication::processEvents();
+    QCOMPARE(editor->document()->toPlainText(), reloaded);
+  }
+
+  // 6. Read-only mode omits Paste as Plain Text from context menu and ignores Ctrl+Shift+V.
+  {
+    editor->setReadOnly(true);
+    QCoreApplication::processEvents();
+    auto menu = buildMenu();
+    QVERIFY(menu != nullptr);
+    QVERIFY(menu->findChild<QAction *>(QStringLiteral("edit-paste-plain-text")) == nullptr);
+    const QString before = editor->document()->toPlainText();
+    QTest::keyClick(edit, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+    QCoreApplication::processEvents();
+    QCOMPARE(editor->document()->toPlainText(), before);
   }
 }
 

@@ -143,6 +143,8 @@ private:
   void scheduleSectionNumbers();
   void applySectionNumbers(bool p_joinPrevious = false);
   void addHeadingLinkAction(QContextMenuEvent *p_event, QMenu *p_menu);
+  void addPastePlainTextAction(QMenu *p_menu);
+  void pastePlainText(quint64 p_epoch);
   void updateOutline();
   void updateCurrentOutlineHeading();
   bool navigateToOutlineHeading(int p_index, bool p_focus);
