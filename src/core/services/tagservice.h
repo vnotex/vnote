@@ -33,6 +33,8 @@ public:
   // Create a tag in a notebook.
   // Fires TagBeforeCreate (cancellable) and TagAfterCreate.
   bool createTag(const QString &p_notebookId, const QString &p_tagName);
+  // All before-hooks must approve before any definition is persisted.
+  bool createTags(const QString &p_notebookId, const QStringList &p_names);
 
   // Delete a tag from a notebook.
   // Fires TagBeforeDelete (cancellable) and TagAfterDelete.

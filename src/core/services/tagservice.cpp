@@ -20,21 +20,26 @@ QObject *TagService::asQObject() { return this; }
 // ============ Tag Lifecycle (with hooks) ============
 
 bool TagService::createTag(const QString &p_notebookId, const QString &p_tagName) {
+  return createTags(p_notebookId, {p_tagName});
+}
+
+bool TagService::createTags(const QString &p_notebookId, const QStringList &p_names) {
   TagOperationEvent event;
   event.notebookId = p_notebookId;
-  event.tagName = p_tagName;
   event.operation = QStringLiteral("create");
-  if (m_hookMgr->doAction(HookNames::TagBeforeCreate, event)) {
-    return false; // Cancelled by plugin.
+  for (const auto &name : p_names) {
+    event.tagName = name;
+    if (m_hookMgr->doAction(HookNames::TagBeforeCreate, event))
+      return false;
   }
-
-  bool ok = TagCoreService::createTag(p_notebookId, p_tagName);
-
-  if (ok) {
+  if (!TagCoreService::createTags(p_notebookId, p_names))
+    return false;
+  for (const auto &name : p_names) {
+    event.tagName = name;
     m_hookMgr->doAction(HookNames::TagAfterCreate, event);
-    emit tagsChanged(p_notebookId);
   }
-  return ok;
+  emit tagsChanged(p_notebookId);
+  return true;
 }
 
 bool TagService::deleteTag(const QString &p_notebookId, const QString &p_tagName) {

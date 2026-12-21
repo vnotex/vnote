@@ -4,16 +4,21 @@
 #include <QDockWidget>
 #include <QFile>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMainWindow>
 #include <QPersistentModelIndex>
+#include <QPushButton>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTabBar>
 #include <QTemporaryDir>
+#include <QToolButton>
 
 #include <memory>
 
 #include <controllers/tagcontroller.h>
+#include <core/hooknames.h>
 #include <core/servicelocator.h>
 #include <core/services/eventbridge.h>
 #include <core/services/hookmanager.h>
@@ -28,7 +33,10 @@
 #include <models/tagmodel.h>
 #include <models/treefilterproxymodel.h>
 #include <views/tagview.h>
+#include <widgets/dialogs/viewtagsdialog2.h>
 #include <widgets/tagexplorer2.h>
+#include <widgets/tagpopup2.h>
+#include <widgets/tagviewer2.h>
 
 #include <vxcore/vxcore.h>
 
@@ -53,6 +61,7 @@ private slots:
   void typedMatchesPreserveNotebookAttribution();
   void postSyncPublicationDefersWhileHidden();
   void markdownTagsFollowSaveAndReload();
+  void popupAndBatchTagSources();
   void badgeWidthUpdatesWithoutReset();
 
 private:
@@ -496,6 +505,93 @@ void TestTagExplorer2::postSyncPublicationDefersWhileHidden() {
   QCOMPARE(reloads.count(), 1);
   QCOMPARE(count(QStringLiteral("Child")), 1);
   QCOMPARE(m_files->rowCount(), 1);
+}
+
+void TestTagExplorer2::popupAndBatchTagSources() {
+  const NodeIdentifier first{m_notebookId, QStringLiteral("one.md")};
+  const NodeIdentifier second{m_notebookId, QStringLiteral("two.md")};
+  QFile note(m_directory->filePath(QStringLiteral("first/one.md")));
+  QVERIFY(note.open(QIODevice::WriteOnly));
+  note.write("---\ntags: [reading, Child]\n---\n#Child #inline\n");
+  note.close();
+  QFile other(m_directory->filePath(QStringLiteral("first/outside.md")));
+  QVERIFY(other.open(QIODevice::WriteOnly));
+  other.write("#suggestion #another");
+  other.close();
+
+  QToolButton button(m_window.get());
+  TagPopup2 popup(*m_services, &button, m_window.get());
+  button.setMenu(&popup);
+  m_window->show();
+  popup.setNodeId(first);
+  popup.popup(button.mapToGlobal(QPoint(0, button.height())));
+  auto *viewer = popup.findChild<TagViewer2 *>();
+  QVERIFY(viewer);
+  QTRY_VERIFY(viewer->isVisible());
+  auto *list = viewer->findChild<QListWidget *>();
+  QVERIFY(list);
+  QTRY_COMPARE(list->findItems(QStringLiteral("inline"), Qt::MatchExactly).size(), 1);
+  auto *item = list->findItems(QStringLiteral("inline"), Qt::MatchExactly).first();
+  QVERIFY(!item->icon().isNull());
+  QVERIFY(item->toolTip().contains(QStringLiteral("Inline")));
+  list->setCurrentItem(item);
+  QTest::keyClick(list, Qt::Key_Return);
+  QVERIFY(viewer->addedTags().isEmpty());
+  QVERIFY(viewer->removedTags().isEmpty());
+  popup.hide();
+  const auto tags =
+      m_notebooks->getFileInfo(m_notebookId, first.relativePath).value("tags").toArray();
+  QCOMPARE(tags.size(), 2);
+  QVERIFY(tags.contains(QStringLiteral("Parent")) && tags.contains(QStringLiteral("Child")));
+
+  const auto before = m_core->listTags(m_notebookId).size();
+  {
+    ViewTagsDialog2 cancelled(*m_services, {first, second}, m_window.get());
+    cancelled.show();
+    auto *search = cancelled.findChild<QLineEdit *>();
+    QVERIFY(search);
+    QTRY_VERIFY(cancelled.findChild<QListWidget *>()->isEnabled());
+    search->setText(QStringLiteral("suggestion"));
+    QTest::keyClick(search, Qt::Key_Return);
+    QCOMPARE(cancelled.addedTags(), QSet<QString>{QStringLiteral("suggestion")});
+    search->setText(QStringLiteral("another"));
+    QTest::keyClick(search, Qt::Key_Return);
+    int attempts = 0;
+    const auto vetoSecond = m_hooks->addAction(
+        HookNames::TagBeforeCreate, [&attempts](HookContext &p_ctx, const QVariantMap &) {
+          if (++attempts == 2)
+            p_ctx.cancel();
+        });
+    cancelled.getDialogButtonBox()->button(QDialogButtonBox::Ok)->click();
+    QVERIFY(m_hooks->removeAction(vetoSecond));
+    QCOMPARE(attempts, 2);
+    QVERIFY(cancelled.isVisible());
+    cancelled.getDialogButtonBox()->button(QDialogButtonBox::Cancel)->click();
+    QCOMPARE(cancelled.result(), int(QDialog::Rejected));
+    QCOMPARE(m_core->listTags(m_notebookId).size(), before);
+  }
+
+  ViewTagsDialog2 dialog(*m_services, {first, second}, m_window.get());
+  dialog.show();
+  auto *batch = dialog.findChild<TagViewer2 *>();
+  QVERIFY(batch);
+  auto *choices = batch->findChild<QListWidget *>();
+  QTRY_COMPARE(choices->findItems(QStringLiteral("suggestion"), Qt::MatchExactly).size(), 1);
+  choices->setCurrentItem(
+      choices->findItems(QStringLiteral("suggestion"), Qt::MatchExactly).first());
+  QTest::keyClick(choices, Qt::Key_Return);
+  QCOMPARE(dialog.addedTags(), QSet<QString>{QStringLiteral("suggestion")});
+  QVERIFY(dialog.removedTags().isEmpty());
+  const auto veto = m_hooks->addAction(
+      HookNames::TagBeforeCreate, [](HookContext &p_ctx, const QVariantMap &) { p_ctx.cancel(); });
+  auto *ok = dialog.getDialogButtonBox()->button(QDialogButtonBox::Ok);
+  ok->click();
+  QVERIFY(dialog.isVisible());
+  QCOMPARE(m_core->listTags(m_notebookId).size(), before);
+  QVERIFY(m_hooks->removeAction(veto));
+  ok->click();
+  QCOMPARE(dialog.result(), int(QDialog::Accepted));
+  QCOMPARE(m_core->listTags(m_notebookId).size(), before + 1);
 }
 
 void TestTagExplorer2::markdownTagsFollowSaveAndReload() {

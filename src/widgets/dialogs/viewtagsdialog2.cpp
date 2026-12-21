@@ -62,6 +62,14 @@ void ViewTagsDialog2::setupUI() {
   setWindowTitle(tr("Tags"));
 }
 
+void ViewTagsDialog2::acceptedButtonClicked() {
+  if (!m_tagViewer->prepareAssignments()) {
+    setInformationText(tr("Failed to create the selected tags"), InformationLevel::Error);
+    return;
+  }
+  ScrollDialog::acceptedButtonClicked();
+}
+
 void ViewTagsDialog2::keyPressEvent(QKeyEvent *p_event) {
   if (p_event->key() == Qt::Key_Enter || p_event->key() == Qt::Key_Return) {
     // Prevent Enter from closing the dialog.

@@ -3,6 +3,7 @@
 ## Unreleased
 
 * **Markdown tags**: Inline `#tags` stand out in both Edit and Read modes. Find notes by inline tags, nested `#project/topic` paths or YAML `tags` in the Tags explorer and tag search. Edit these tags in the note independently of manually assigned tags.
+    * The toolbar and batch tag pickers show where each tag comes from. Edit inline and YAML tags in the note, or apply tags found in other notes as manual tags.
 
 ## v4.20.0
 This release adds native AsciiDoc notes, Markdown highlight comments and images in TODO tasks on top of VNote 4.19.0:

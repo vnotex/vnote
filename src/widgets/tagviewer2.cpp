@@ -10,7 +10,12 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QPainter>
+#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
+
+#include <utility>
 
 #include <core/global.h>
 #include <core/nodeidentifier.h>
@@ -27,10 +32,62 @@
 
 using namespace vnotex;
 
+namespace {
+// Keep the raw name searchable and accessible. The marker is decoration only.
+constexpr int c_sourceRole = Qt::UserRole + 10;
+
+class TagDelegate final : public QStyledItemDelegate {
+public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+  QSize sizeHint(const QStyleOptionViewItem &p_option, const QModelIndex &p_index) const override {
+    auto size = QStyledItemDelegate::sizeHint(p_option, p_index);
+    size.rwidth() += markerWidth(p_option, p_index.data(c_sourceRole).toString());
+    return size;
+  }
+
+  void paint(QPainter *p_painter, const QStyleOptionViewItem &p_option,
+             const QModelIndex &p_index) const override {
+    const auto marker = p_index.data(c_sourceRole).toString();
+    if (marker.isEmpty()) {
+      QStyledItemDelegate::paint(p_painter, p_option, p_index);
+      return;
+    }
+    auto option = p_option;
+    const int width = markerWidth(option, marker);
+    const auto &rect = p_option.rect;
+    option.rect = QStyle::visualRect(option.direction, rect, rect.adjusted(0, 0, -width, 0));
+    QStyledItemDelegate::paint(p_painter, option, p_index);
+    const auto badge = QStyle::visualRect(
+        option.direction, rect, QRect(rect.right() - width + 1, rect.top(), width, rect.height()));
+    p_painter->save();
+    p_painter->setFont(markerFont(option));
+    p_painter->setPen(option.palette.color(QPalette::Text));
+    p_painter->drawText(badge, Qt::AlignCenter, marker);
+    p_painter->restore();
+  }
+
+private:
+  static QFont markerFont(const QStyleOptionViewItem &p_option) {
+    auto font = p_option.font;
+    font.setPixelSize(qMax(1, p_option.fontMetrics.height() * 2 / 3));
+    font.setWeight(QFont::DemiBold);
+    return font;
+  }
+
+  static int markerWidth(const QStyleOptionViewItem &p_option, const QString &p_marker) {
+    return p_marker.isEmpty() ? 0
+                              : QFontMetrics(markerFont(p_option)).horizontalAdvance(p_marker) + 8;
+  }
+};
+} // namespace
+
 TagViewer2::TagViewer2(ServiceLocator &p_services, QWidget *p_parent)
     : QFrame(p_parent), m_services(p_services) {
   initIcons();
   setupUI();
+  m_loadTimer.setSingleShot(true);
+  connect(&m_loadTimer, &QTimer::timeout, this, &TagViewer2::loadTagSources);
 
   auto *themeService = m_services.get<ThemeService>();
   if (themeService) {
@@ -60,6 +117,7 @@ void TagViewer2::setupUI() {
   setFocusProxy(m_searchEdit);
 
   m_tagList = new ListWidget(this);
+  m_tagList->setItemDelegate(new TagDelegate(m_tagList));
   m_tagList->setWrapping(true);
   m_tagList->setFlow(QListView::LeftToRight);
   m_tagList->setIconSize(QSize(18, 18));
@@ -87,13 +145,16 @@ void TagViewer2::setNodeIds(const QList<NodeIdentifier> &p_nodeIds) {
   m_tagStates.clear();
   m_originalStates.clear();
   m_tagCounts.clear();
-  m_readableNodeIds.clear();
+  m_loadTimer.stop();
+  m_sources.clear();
+  m_suggestions.clear();
+  m_assigned.clear();
+  m_readableCount = 0;
+  m_searchEdit->clear();
   updateTagList();
 }
 
-int TagViewer2::unreadableTargetCount() const {
-  return m_nodeIds.size() - m_readableNodeIds.size();
-}
+int TagViewer2::unreadableTargetCount() const { return m_nodeIds.size() - m_readableCount; }
 
 QString TagViewer2::notebookId() const {
   return m_nodeIds.isEmpty() ? QString() : m_nodeIds.first().notebookId;
@@ -101,6 +162,8 @@ QString TagViewer2::notebookId() const {
 
 void TagViewer2::updateTagList() {
   m_tagList->clear();
+  m_tagList->setEnabled(true);
+  m_searchEdit->setPlaceholderText(tr("Search tags..."));
 
   if (m_nodeIds.isEmpty()) {
     return;
@@ -116,7 +179,7 @@ void TagViewer2::updateTagList() {
   // Unreadable targets are therefore excluded from BOTH the counts and the
   // denominator, and reported via unreadableTargetCount() so the dialog can warn.
   auto *notebookSvc = m_services.get<NotebookCoreService>();
-  QStringList orderedFileTags;
+  QJsonArray fileIds;
   if (notebookSvc) {
     for (const auto &id : m_nodeIds) {
       VxCoreError err = VXCORE_OK;
@@ -124,7 +187,8 @@ void TagViewer2::updateTagList() {
       if (err != VXCORE_OK) {
         continue;
       }
-      m_readableNodeIds.append(id);
+      ++m_readableCount;
+      fileIds.append(fileInfo.value(QLatin1String(vxcore::kJsonKeyId)));
       const auto tagsArray = fileInfo.value(QLatin1String(vxcore::kJsonKeyTags)).toArray();
       QSet<QString> seenForThisFile;
       for (const auto &tagVal : tagsArray) {
@@ -134,51 +198,99 @@ void TagViewer2::updateTagList() {
         }
         seenForThisFile.insert(tagName);
         if (!m_tagCounts.contains(tagName)) {
-          orderedFileTags.append(tagName);
+          m_assigned.append(tagName);
         }
         m_tagCounts[tagName] = m_tagCounts.value(tagName) + 1;
       }
     }
   }
 
-  const int targetCount = m_readableNodeIds.size();
+  m_fileIdsJson = m_readableCount && isTagSupported()
+                      ? QJsonDocument(fileIds).toJson(QJsonDocument::Compact)
+                      : QByteArray();
+  loadTagSources();
+}
 
-  // All first, then Partial.
-  QSet<QString> addedNames;
-  for (int pass = 0; pass < 2; ++pass) {
-    const TagState wanted = (pass == 0) ? TagState::All : TagState::Partial;
-    for (const auto &tagName : orderedFileTags) {
-      const int count = m_tagCounts.value(tagName);
-      const TagState state = (count >= targetCount) ? TagState::All : TagState::Partial;
-      if (state != wanted || addedNames.contains(tagName)) {
-        continue;
-      }
-      addedNames.insert(tagName);
-      m_originalStates.insert(tagName, state);
-      addTagItem(tagName, state);
+void TagViewer2::hideEvent(QHideEvent *p_event) {
+  m_loadTimer.stop();
+  QFrame::hideEvent(p_event);
+}
+
+void TagViewer2::loadTagSources() {
+  auto *core = m_services.get<TagCoreService>();
+  if (!core)
+    return;
+  bool pending = false;
+  const auto sources = !m_fileIdsJson.isEmpty()
+                           ? core->tagSources(notebookId(), m_fileIdsJson, pending)
+                           : QVector<TagSourceCounts>();
+  if (pending) {
+    m_tagList->setEnabled(false);
+    m_searchEdit->setPlaceholderText(tr("Loading tags..."));
+    m_loadTimer.start(0);
+    return;
+  }
+  m_tagList->setEnabled(true);
+  m_searchEdit->setPlaceholderText(tr("Search tags..."));
+  for (const auto &source : sources) {
+    if (source.m_markdown > 0) {
+      m_sources.insert(source.m_name, source);
+      if (!m_tagCounts.contains(source.m_name))
+        m_assigned.append(source.m_name);
     }
   }
 
-  // Then the remaining notebook tags, all None.
-  auto *tagSvc = m_services.get<TagService>();
-  if (tagSvc) {
-    const auto allTags = tagSvc->listTags(notebookId());
-    for (const auto &tag : allTags) {
-      const auto &tagName = tag.m_name;
-      if (tagName.isEmpty() || addedNames.contains(tagName)) {
+  // Sort by effective membership, keeping the metadata order within each group.
+  for (const auto wanted : {TagState::All, TagState::Partial}) {
+    for (const auto &tagName : std::as_const(m_assigned)) {
+      const auto manual = stateForCount(m_tagCounts.value(tagName));
+      if (effectiveState(tagName, manual) != wanted)
         continue;
-      }
-      addedNames.insert(tagName);
-      m_originalStates.insert(tagName, TagState::None);
-      addTagItem(tagName, TagState::None);
+      m_originalStates.insert(tagName, manual);
+      addTagItem(tagName, manual);
+    }
+  }
+  // Legacy manual assignments can also lack a configured definition. Only an
+  // explicit addition to more files should promote them.
+  m_suggestions = QSet<QString>(m_assigned.cbegin(), m_assigned.cend());
+  for (const auto &tag : core->listTags(notebookId())) {
+    m_suggestions.remove(tag.m_name);
+    if (!tag.m_name.isEmpty() && !m_tagStates.contains(tag.m_name)) {
+      addTagItem(tag.m_name, TagState::None);
+    }
+  }
+  for (const auto &source : sources) {
+    if (!m_tagStates.contains(source.m_name)) {
+      m_suggestions.insert(source.m_name);
+      addTagItem(source.m_name, TagState::None);
     }
   }
 
-  if (!addedNames.isEmpty()) {
+  if (m_tagList->count()) {
     m_tagList->setCurrentRow(0);
-    // Qt BUG workaround: reset wrapping after setCurrentRow().
     m_tagList->setWrapping(true);
+    if (!m_searchEdit->text().isEmpty())
+      filterTags(m_searchEdit->text());
   }
+}
+
+bool TagViewer2::isContentOnly(const QString &p_name) const {
+  return m_sources.contains(p_name) && !m_tagCounts.contains(p_name);
+}
+
+TagViewer2::TagState TagViewer2::stateForCount(int p_count) const {
+  if (p_count == 0)
+    return TagState::None;
+  return p_count >= m_readableCount ? TagState::All : TagState::Partial;
+}
+
+TagViewer2::TagState TagViewer2::effectiveState(const QString &p_name, TagState p_manual) const {
+  if (p_manual == TagState::All)
+    return TagState::All;
+  const auto content = m_sources.value(p_name);
+  const int manualOnly =
+      p_manual == TagState::Partial ? m_tagCounts.value(p_name) - content.m_manualOverlap : 0;
+  return stateForCount(content.m_markdown + manualOnly);
 }
 
 void TagViewer2::addTagItem(const QString &p_tagName, TagState p_state, bool p_prepend) {
@@ -202,23 +314,45 @@ TagViewer2::TagState TagViewer2::itemTagState(const QListWidgetItem *p_item) con
 }
 
 QString TagViewer2::tooltipForState(const QString &p_tagName, TagState p_state) const {
-  if (p_state == TagState::Partial) {
-    return tr("Applied to %1 of %2 selected files")
-        .arg(m_tagCounts.value(p_tagName))
-        .arg(m_readableNodeIds.size());
+  QStringList lines{p_tagName};
+  const auto content = m_sources.value(p_tagName);
+  const int manual = p_state == TagState::All       ? m_readableCount
+                     : p_state == TagState::Partial ? m_tagCounts.value(p_tagName)
+                                                    : 0;
+  if (manual)
+    lines << tr("Manual: %1 of %2").arg(manual).arg(m_readableCount);
+  if (content.m_inline)
+    lines << tr("Inline: %1 of %2").arg(content.m_inline).arg(m_readableCount);
+  if (content.m_yaml)
+    lines << tr("YAML: %1 of %2").arg(content.m_yaml).arg(m_readableCount);
+  if (content.m_markdown) {
+    lines << (isContentOnly(p_tagName) ? tr("Edit this tag in the note")
+                                       : tr("Toggle only the manual assignment"));
+  } else if (m_suggestions.contains(p_tagName) && !m_tagCounts.contains(p_tagName)) {
+    lines << tr("Found in other notes — apply as a manual tag");
   }
-  return p_tagName;
+  return lines.join(QLatin1Char('\n'));
 }
 
 void TagViewer2::setItemTagState(QListWidgetItem *p_item, TagState p_state) {
-  p_item->setIcon(p_state == TagState::All ? m_selectedTagIcon : m_tagIcon);
-  p_item->setData(UserRole2, static_cast<int>(p_state));
+  const auto tag = itemTag(p_item);
+  const auto displayed = effectiveState(tag, p_state);
+  p_item->setIcon(displayed == TagState::All ? m_selectedTagIcon : m_tagIcon);
+  p_item->setData(UserRole2, static_cast<int>(displayed));
+  const auto source = m_sources.value(tag);
+  QStringList markers;
+  if (source.m_markdown && p_state != TagState::None)
+    markers << tr("M", "Manual tag marker");
+  if (source.m_inline)
+    markers << QStringLiteral("#");
+  if (source.m_yaml)
+    markers << QStringLiteral("YAML");
+  p_item->setData(c_sourceRole, markers.join(QLatin1Char(' ')));
 
   QFont f = p_item->font();
-  f.setItalic(p_state == TagState::Partial);
+  f.setItalic(displayed == TagState::Partial || p_state == TagState::Partial);
   p_item->setFont(f);
 
-  const auto tag = itemTag(p_item);
   p_item->setToolTip(tooltipForState(tag, p_state));
   m_tagStates[tag] = p_state;
 }
@@ -240,7 +374,10 @@ bool TagViewer2::eventFilter(QObject *p_obj, QEvent *p_event) {
 
 void TagViewer2::toggleItemTag(
     QListWidgetItem *p_item) { // Partial -> All, All -> None, None -> All.
-  const TagState next = (itemTagState(p_item) == TagState::All) ? TagState::None : TagState::All;
+  const auto tag = itemTag(p_item);
+  if (!m_readableCount || isContentOnly(tag))
+    return;
+  const TagState next = m_tagStates.value(tag) == TagState::All ? TagState::None : TagState::All;
   setItemTagState(p_item, next);
 }
 
@@ -272,6 +409,8 @@ QListWidgetItem *TagViewer2::findItem(const QString &p_tagName) const {
 
 void TagViewer2::filterTags(const QString &p_text) {
   auto text = p_text.trimmed();
+  if (text.startsWith(QLatin1Char('#')))
+    text.remove(0, 1);
 
   if (text.isEmpty()) {
     ListWidget::forEachItem(m_tagList, [](QListWidgetItem *p_item) {
@@ -282,8 +421,8 @@ void TagViewer2::filterTags(const QString &p_text) {
   }
 
   QListWidgetItem *firstHit = nullptr;
-  ListWidget::forEachItem(m_tagList, [&text, &firstHit](QListWidgetItem *p_item) {
-    if (p_item->text().contains(text, Qt::CaseInsensitive)) {
+  ListWidget::forEachItem(m_tagList, [this, &text, &firstHit](QListWidgetItem *p_item) {
+    if (itemTag(p_item).contains(text, Qt::CaseInsensitive)) {
       p_item->setHidden(false);
       if (!firstHit) {
         firstHit = p_item;
@@ -297,7 +436,11 @@ void TagViewer2::filterTags(const QString &p_text) {
 }
 
 void TagViewer2::handleReturnPressed() {
+  if (m_loadTimer.isActive() || !m_readableCount)
+    return;
   auto tagName = m_searchEdit->text().trimmed();
+  if (tagName.startsWith(QLatin1Char('#')) && !findItem(tagName))
+    tagName.remove(0, 1);
   if (tagName.isEmpty()) {
     return;
   }
@@ -311,22 +454,61 @@ void TagViewer2::handleReturnPressed() {
     return;
   }
 
-  // Check if the leaf tag already exists in the list.
-  if (auto *item = findItem(isPath ? leafName : tagName)) {
-    setItemTagState(item, TagState::All);
-  } else {
-    auto *tagSvc = m_services.get<TagService>();
-    if (tagSvc) {
+  // A discovered path is an exact identity, not the configured leaf of another path.
+  auto *item = findItem(tagName);
+  if (!item && isPath && !m_suggestions.contains(leafName))
+    item = findItem(leafName);
+  if (item) {
+    if (!isContentOnly(itemTag(item)))
+      setItemTagState(item, TagState::All);
+  } else if (m_tagStates.contains(tagName)) {
+    // An earlier path creation configured this parent without displaying a row.
+    addTagItem(tagName, TagState::All, true);
+  } else if (auto *tagSvc = m_services.get<TagService>()) {
+    const bool created = isPath ? tagSvc->createTagPath(notebookId(), tagName)
+                                : tagSvc->createTag(notebookId(), tagName);
+    if (created) {
       if (isPath) {
-        tagSvc->createTagPath(notebookId(), tagName);
+        const auto parents = tagName.left(tagName.lastIndexOf(QLatin1Char('/')))
+                                 .split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        for (const auto &parent : parents) {
+          m_tagStates.tryEmplace(parent, TagState::None);
+          m_suggestions.remove(parent);
+        }
+      }
+      if (auto *leaf = findItem(leafName)) {
+        // An explicit path can create a manual leaf already present in Markdown.
+        // Reuse the row and allow undo without changing the original coverage.
+        m_suggestions.remove(leafName);
+        if (!m_tagCounts.contains(leafName))
+          m_tagCounts.insert(leafName, 0);
+        setItemTagState(leaf, TagState::All);
       } else {
-        tagSvc->createTag(notebookId(), tagName);
+        addTagItem(leafName, TagState::All, true);
       }
     }
-    addTagItem(leafName, TagState::All, true);
   }
 
   m_searchEdit->clear();
+}
+
+bool TagViewer2::prepareAssignments() {
+  if (m_suggestions.isEmpty())
+    return true;
+  auto names = addedTags();
+  names.intersect(m_suggestions);
+  if (names.isEmpty())
+    return true;
+  auto *tags = m_services.get<TagService>();
+  if (!tags)
+    return false;
+  for (const auto &tag : tags->listTags(notebookId()))
+    names.remove(tag.m_name);
+  if (names.isEmpty())
+    return true;
+  QStringList ordered = names.values();
+  ordered.sort();
+  return tags->createTags(notebookId(), ordered);
 }
 
 bool TagViewer2::save() {
@@ -363,6 +545,9 @@ bool TagViewer2::save() {
   if (selected == original) {
     return true;
   }
+
+  if (!prepareAssignments())
+    return false;
 
   // Build JSON array from selected tags.
   QJsonArray tagsArray;

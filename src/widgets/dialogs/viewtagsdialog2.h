@@ -30,6 +30,7 @@ public:
   QSet<QString> removedTags() const;
 
 protected:
+  void acceptedButtonClicked() override;
   void keyPressEvent(QKeyEvent *p_event) override;
 
 private:

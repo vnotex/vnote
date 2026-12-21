@@ -1,3 +1,4 @@
+#include <QFile>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QListWidgetItem>
@@ -65,10 +66,14 @@ private slots:
   void testPartialClickAddsToAll();
   void testAllClickRemovesFromAll();
   void testUntouchedPartialTagStaysOutOfBothDeltas();
-  void testTooltipOnlyCountsForPartial();
+  void testTooltipShowsManualCoverage();
   void testUnreadableTargetIsExcludedFromTriState();
   void testSaveRefusesMultiNodeSelection();
   void testReturnOnListTogglesExactlyOnce();
+  void testMarkdownAndManualSources();
+  void testMixedBatchCoverage();
+  void testDiscoveredLeafPath();
+  void testUnconfiguredBatchAssignment();
 
 private:
   // Find the item carrying p_tag, or nullptr.
@@ -176,7 +181,13 @@ QString TestTagViewer2::createRawTestNotebook(const QString &p_path) {
 
 QListWidget *TestTagViewer2::tagList(TagViewer2 *p_viewer) const {
   auto lists = p_viewer->findChildren<QListWidget *>();
-  return lists.isEmpty() ? nullptr : lists.first();
+  if (lists.isEmpty())
+    return nullptr;
+  // A cold notebook can require multiple owner-thread index steps.
+  if (!QTest::qWaitFor([&] { return lists.first()->isEnabled(); })) {
+    QTest::qFail("Timed out loading tag sources", __FILE__, __LINE__);
+  }
+  return lists.first();
 }
 
 QLineEdit *TestTagViewer2::searchEdit(TagViewer2 *p_viewer) const {
@@ -604,6 +615,14 @@ void TestTagViewer2::testInlineCreateTagPath() {
   QVERIFY(foundProgramming);
   QVERIFY(foundPython);
   QCOMPARE(pythonParent, QStringLiteral("programming"));
+
+  // The parent exists even though only the leaf was shown after creation.
+  QTest::keyClicks(search, "programming");
+  QTest::keyClick(search, Qt::Key_Return);
+  QCOMPARE(viewer.addedTags(), (QSet<QString>{"programming", "python"}));
+  QVERIFY(viewer.save());
+  const auto saved = m_notebookService->getFileInfo(nbId, "pathtest.md").value("tags").toArray();
+  QVERIFY(saved.contains("programming") && saved.contains("python"));
 }
 
 void TestTagViewer2::testInlineSelectExistingTag() {
@@ -787,7 +806,7 @@ void TestTagViewer2::testUntouchedPartialTagStaysOutOfBothDeltas() {
   QVERIFY(viewer.addedTags().contains(QStringLiteral("other")));
 }
 
-void TestTagViewer2::testTooltipOnlyCountsForPartial() {
+void TestTagViewer2::testTooltipShowsManualCoverage() {
   QString nbId = createTestNotebook(m_tempDir.filePath("tv2_tooltip_nb"));
   QVERIFY(!nbId.isEmpty());
 
@@ -807,9 +826,9 @@ void TestTagViewer2::testTooltipOnlyCountsForPartial() {
   b.relativePath = "b.md";
   viewer.setNodeIds({a, b});
 
-  QCOMPARE(itemForTag(&viewer, "work")->toolTip(), QStringLiteral("work"));
+  QVERIFY(itemForTag(&viewer, "work")->toolTip().contains(QStringLiteral("Manual: 2 of 2")));
   QCOMPARE(itemForTag(&viewer, "none")->toolTip(), QStringLiteral("none"));
-  QVERIFY(itemForTag(&viewer, "half")->toolTip() != QStringLiteral("half"));
+  QVERIFY(itemForTag(&viewer, "half")->toolTip().contains(QStringLiteral("Manual: 1 of 2")));
 }
 
 // A target whose tags cannot be read must not be counted as "has no tags":
@@ -897,6 +916,179 @@ void TestTagViewer2::testReturnOnListTogglesExactlyOnce() {
   // One toggle: None -> All. A double fire would have landed back on None.
   QCOMPARE(item->data(UserRole2).toInt(), static_cast<int>(TagViewer2::TagState::All));
   QVERIFY(viewer.addedTags().contains(QStringLiteral("work")));
+}
+
+void TestTagViewer2::testMarkdownAndManualSources() {
+  const auto root = m_tempDir.filePath("tv2_sources");
+  const auto nb = createTestNotebook(root);
+  QVERIFY(!m_notebookService->createFile(nb, "", "test.md").isEmpty());
+  QVERIFY(!m_notebookService->createFile(nb, "", "other.md").isEmpty());
+  QVERIFY(m_tagCoreService->createTag(nb, "mixed"));
+  QVERIFY(m_tagCoreService->createTag(nb, "topic"));
+  QVERIFY(m_tagCoreService->tagFile(nb, "test.md", "mixed"));
+  const QByteArray source = "---\ntags: [mixed, yaml]\n---\n#mixed #body #body\n";
+  QFile file(root + "/test.md");
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  QCOMPARE(file.write(source), source.size());
+  file.close();
+  QFile other(root + "/other.md");
+  QVERIFY(other.open(QIODevice::WriteOnly));
+  QCOMPARE(other.write("#project/topic"), 14);
+  other.close();
+
+  TagViewer2 viewer(m_serviceLocator);
+  viewer.resize(480, 300);
+  viewer.setNodeId({nb, "test.md"});
+  viewer.show();
+  auto *list = tagList(&viewer);
+  QCOMPARE(list->count(), 5);
+  QVERIFY(!itemForTag(&viewer, "project"));
+  auto *mixed = itemForTag(&viewer, "mixed");
+  auto *body = itemForTag(&viewer, "body");
+  auto *yaml = itemForTag(&viewer, "yaml");
+  QVERIFY(mixed && body && yaml);
+  QCOMPARE(body->text(), QStringLiteral("body"));
+  for (auto *item : {mixed, body, yaml}) {
+    QVERIFY(list->row(item) < 3);
+    QCOMPARE(item->data(UserRole2).toInt(), int(TagViewer2::TagState::All));
+  }
+  QVERIFY(mixed->toolTip().contains("Manual"));
+  QVERIFY(mixed->toolTip().contains("Inline"));
+  QVERIFY(mixed->toolTip().contains("YAML"));
+  QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
+                    list->visualItemRect(body).center());
+  list->setCurrentItem(yaml);
+  QTest::keyClick(list, Qt::Key_Return);
+  auto *search = searchEdit(&viewer);
+  search->setText("#body");
+  QTest::keyClick(search, Qt::Key_Return);
+  QVERIFY(viewer.addedTags().isEmpty());
+  QVERIFY(viewer.removedTags().isEmpty());
+  QVERIFY(viewer.save());
+  list->setCurrentItem(mixed);
+  QTest::keyClick(list, Qt::Key_Return);
+  QCOMPARE(viewer.removedTags(), QSet<QString>{"mixed"});
+  QCOMPARE(mixed->data(UserRole2).toInt(), int(TagViewer2::TagState::All));
+  QVERIFY(!mixed->toolTip().contains("Manual:"));
+  QTest::keyClick(list, Qt::Key_Return);
+  QVERIFY(viewer.removedTags().isEmpty());
+  QVERIFY(viewer.addedTags().isEmpty());
+  QTest::keyClick(list, Qt::Key_Return);
+  search->setText("project/topic");
+  QTest::keyClick(search, Qt::Key_Return);
+  QCOMPARE(viewer.addedTags(), QSet<QString>{"project/topic"});
+  QCOMPARE(m_tagCoreService->listTags(nb).size(), 2);
+  QVERIFY(viewer.save());
+  QCOMPARE(m_notebookService->getFileInfo(nb, "test.md").value("tags").toArray(),
+           QJsonArray({QStringLiteral("project/topic")}));
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  QCOMPARE(file.readAll(), source);
+  viewer.setNodeId({nb, "test.md"});
+  QVERIFY(itemForTag(&viewer, "mixed")->toolTip().contains("Edit this tag in the note"));
+}
+
+void TestTagViewer2::testMixedBatchCoverage() {
+  const auto root = m_tempDir.filePath("tv2_mixed_batch");
+  const auto nb = createTestNotebook(root);
+  for (const auto &name : {"a.md", "b.md"}) {
+    QVERIFY(!m_notebookService->createFile(nb, "", name).isEmpty());
+  }
+  QVERIFY(m_tagCoreService->createTag(nb, "shared"));
+  QVERIFY(m_tagCoreService->tagFile(nb, "a.md", "shared"));
+  QFile file(root + "/b.md");
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.write("---\ntags: [only]\n---\n#only #shared");
+  file.close();
+  TagViewer2 viewer(m_serviceLocator);
+  viewer.setNodeIds({{nb, "a.md"}, {nb, "b.md"}, {nb, "missing.md"}});
+  auto *list = tagList(&viewer);
+  auto *shared = itemForTag(&viewer, "shared");
+  auto *only = itemForTag(&viewer, "only");
+  QVERIFY(shared && only);
+  QCOMPARE(viewer.unreadableTargetCount(), 1);
+  QCOMPARE(shared->data(UserRole2).toInt(), int(TagViewer2::TagState::All));
+  QCOMPARE(only->data(UserRole2).toInt(), int(TagViewer2::TagState::Partial));
+  QVERIFY(only->toolTip().contains("YAML: 1 of 2"));
+  list->setCurrentItem(only);
+  QTest::keyClick(list, Qt::Key_Return);
+  QVERIFY(viewer.addedTags().isEmpty());
+  list->setCurrentItem(shared);
+  QTest::keyClick(list, Qt::Key_Return);
+  QCOMPARE(viewer.addedTags(), QSet<QString>{"shared"});
+  QTest::keyClick(list, Qt::Key_Return);
+  QCOMPARE(viewer.removedTags(), QSet<QString>{"shared"});
+  QCOMPARE(shared->data(UserRole2).toInt(), int(TagViewer2::TagState::Partial));
+}
+
+void TestTagViewer2::testDiscoveredLeafPath() {
+  const auto root = m_tempDir.filePath("tv2_leaf");
+  const auto nb = createTestNotebook(root);
+  for (const auto &name : {"body", "other"}) {
+    const auto filename = QString(name) + ".md";
+    QVERIFY(!m_notebookService->createFile(nb, "", filename).isEmpty());
+    QFile file(root + "/" + filename);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QByteArray("#") + name);
+  }
+  TagViewer2 viewer(m_serviceLocator);
+  viewer.setNodeId({nb, "body.md"});
+  auto *list = tagList(&viewer);
+  auto *search = searchEdit(&viewer);
+  for (const auto &name : {"body", "other"}) {
+    search->setText(QStringLiteral("project/") + name);
+    QTest::keyClick(search, Qt::Key_Return);
+    QCOMPARE(list->findItems(name, Qt::MatchExactly).size(), 1);
+    QVERIFY(viewer.addedTags().contains(name));
+  }
+  const auto tags = m_tagCoreService->listTags(nb);
+  QCOMPARE(tags.size(), 3);
+  for (const auto &tag : tags) {
+    if (tag.m_name != "project")
+      QCOMPARE(tag.m_parent, QStringLiteral("project"));
+  }
+  list->setCurrentItem(itemForTag(&viewer, "body"));
+  QTest::keyClick(list, Qt::Key_Return);
+  QCOMPARE(viewer.addedTags(), QSet<QString>{"other"});
+  QVERIFY(viewer.save());
+  QCOMPARE(m_notebookService->getFileInfo(nb, "body.md").value("tags").toArray(),
+           QJsonArray({QStringLiteral("other")}));
+}
+
+void TestTagViewer2::testUnconfiguredBatchAssignment() {
+  const auto root = m_tempDir.filePath("tv2_legacy");
+  const auto nb = createTestNotebook(root);
+  for (const auto &name : {"a.md", "b.md"}) {
+    QVERIFY(!m_notebookService->createFile(nb, "", name).isEmpty());
+  }
+  QVERIFY(m_notebookService->closeNotebook(nb));
+  QFile folder(root + "/vx_notebook/contents/vx.json");
+  QVERIFY(folder.open(QIODevice::ReadOnly));
+  auto json = QJsonDocument::fromJson(folder.readAll()).object();
+  folder.close();
+  auto files = json.value("files").toArray();
+  auto first = files.at(0).toObject();
+  first.insert("tags", QJsonArray({QStringLiteral("legacy")}));
+  files[0] = first;
+  json.insert("files", files);
+  QVERIFY(folder.open(QIODevice::WriteOnly));
+  folder.write(QJsonDocument(json).toJson());
+  folder.close();
+  QFile note(root + "/b.md");
+  QVERIFY(note.open(QIODevice::WriteOnly));
+  note.write("#legacy");
+  note.close();
+  QCOMPARE(m_notebookService->openNotebook(root), nb);
+  TagViewer2 viewer(m_serviceLocator);
+  viewer.setNodeIds({{nb, "a.md"}, {nb, "b.md"}});
+  auto *list = tagList(&viewer);
+  auto *item = itemForTag(&viewer, "legacy");
+  QVERIFY(item && item->toolTip().contains("Manual: 1 of 2"));
+  QVERIFY(m_tagCoreService->listTags(nb).isEmpty());
+  list->setCurrentItem(item);
+  QTest::keyClick(list, Qt::Key_Return);
+  QCOMPARE(viewer.addedTags(), QSet<QString>{"legacy"});
+  QVERIFY(viewer.prepareAssignments());
+  QVERIFY(m_tagService->tagFile(nb, "b.md", "legacy"));
 }
 
 } // namespace tests

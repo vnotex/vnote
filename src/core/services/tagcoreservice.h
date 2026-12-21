@@ -24,11 +24,14 @@ public:
   ~TagCoreService();
 
   bool createTag(const QString &p_notebookId, const QString &p_tagName);
+  bool createTags(const QString &p_notebookId, const QStringList &p_names);
   bool createTagPath(const QString &p_notebookId, const QString &p_tagPath);
   bool deleteTag(const QString &p_notebookId, const QString &p_tagName);
   QVector<TagRecord> listTags(const QString &p_notebookId) const;
-  // Optional incremental refresh for the explorer. Assignment pickers use listTags().
+  // Optional incremental refresh for the explorer.
   QVector<TagRecord> listIndexedTags(const QString &p_notebookId, bool *p_pending = nullptr) const;
+  QVector<TagSourceCounts> tagSources(const QString &p_notebookId, const QByteArray &p_fileIdsJson,
+                                      bool &p_pending) const;
   // Direct note associations for every indexed tag; absent records remain unknown.
   QVector<TagCountRecord> countFilesByTag(const QString &p_notebookId) const;
   bool moveTag(const QString &p_notebookId, const QString &p_tagName, const QString &p_parentTag);
