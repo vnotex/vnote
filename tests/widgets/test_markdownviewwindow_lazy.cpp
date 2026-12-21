@@ -2,13 +2,14 @@
 
 #include "../helpers/test_environment.h"
 
+#include <QAbstractItemView>
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
+#include <QCheckBox>
 #include <QChildEvent>
 #include <QClipboard>
-#include <QCompleter>
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QDir>
@@ -96,6 +97,7 @@
 #include <vxcore/vxcore.h>
 #include <widgets/commentprovider.h>
 #include <widgets/dialogs/selectdialog.h>
+#include <widgets/dialogs/settings/markdowneditorpage.h>
 #include <widgets/dialogs/tableinsertdialog.h>
 #include <widgets/editors/markdowneditor.h>
 #include <widgets/editors/markdownviewer.h>
@@ -636,12 +638,11 @@ void TestMarkdownViewWindowLazy::inlineTagSuggestions() {
   auto *editor = window.findChild<MarkdownEditor *>();
   QVERIFY(editor);
   auto *edit = editor->getTextEdit();
-  auto *completion = editor->findChild<QCompleter *>(QString(), Qt::FindDirectChildrenOnly);
-  QVERIFY(completion);
-  auto *popup = completion->popup();
   edit->moveCursor(QTextCursor::End);
   QTest::keyClicks(edit, "#");
-  QTRY_VERIFY(popup->isVisible());
+  QTRY_VERIFY(editor->isCompletionActive());
+  auto *popup = qobject_cast<QAbstractItemView *>(QApplication::activePopupWidget());
+  QVERIFY(popup);
   QStringList names;
   for (int i = 0; i < popup->model()->rowCount(); ++i)
     names.append(popup->model()->index(i, 0).data().toString());
@@ -651,10 +652,13 @@ void TestMarkdownViewWindowLazy::inlineTagSuggestions() {
   QCOMPARE(edit->toPlainText(), QStringLiteral("Text #pro"));
   QVERIFY(popup->isVisible());
   QCOMPARE(popup->model()->rowCount(), 2);
+  const auto twoRows = popup->height();
   QTest::keyClicks(popup, "ject/b");
   QCOMPARE(popup->model()->rowCount(), 1);
+  QTRY_VERIFY(popup->height() < twoRows);
   QTest::keyClick(popup, Qt::Key_Backspace);
   QCOMPARE(popup->model()->rowCount(), 2);
+  QTRY_COMPARE(popup->height(), twoRows);
   QTest::keyClick(popup, Qt::Key_Down);
   QTest::keyClick(popup, Qt::Key_Tab);
   QCOMPARE(edit->toPlainText(), QStringLiteral("Text #project/beta"));
@@ -721,6 +725,35 @@ void TestMarkdownViewWindowLazy::inlineTagSuggestions() {
   QTest::keyClicks(edit, " #ma");
   QTRY_VERIFY(popup->isVisible());
   editor->setReadOnly(true);
+  QVERIFY(!popup->isVisible());
+  editor->setReadOnly(false);
+
+  MarkdownEditorPage page(m_services);
+  page.load();
+  auto *automatic = page.findChild<QCheckBox *>(QStringLiteral("autoTagCompletionCheckBox"));
+  QVERIFY(automatic && automatic->isChecked());
+  automatic->click();
+  QVERIFY(page.save());
+  editor->updateFromConfig();
+  QTest::keyClicks(edit, " #pro");
+  parsed.clear();
+  QTRY_VERIFY(!parsed.isEmpty());
+  QVERIFY(!editor->isCompletionActive());
+  QTest::keyClicks(edit, " Tex");
+  QTest::keyClick(edit, Qt::Key_N, Qt::ControlModifier);
+  QTRY_VERIFY(editor->isCompletionActive());
+  QCOMPARE(QApplication::activePopupWidget(), popup);
+  QCOMPARE(popup->currentIndex().data().toString(), QStringLiteral("Text"));
+  QTest::keyClick(popup, Qt::Key_Return);
+  QVERIFY(edit->toPlainText().endsWith(QStringLiteral(" #pro Text")));
+  automatic->click();
+  QVERIFY(page.save());
+  editor->updateFromConfig();
+  QTest::keyClicks(edit, " #pro");
+  QTRY_VERIFY(editor->isCompletionActive());
+  QCOMPARE(QApplication::activePopupWidget(), popup);
+  QCOMPARE(popup->currentIndex().data().toString(), QStringLiteral("#project/alpha"));
+  editor->setBuffer2(nullptr);
   QVERIFY(!popup->isVisible());
 }
 

@@ -299,6 +299,7 @@ private:
   void fetchImagesToLocalAndReplace(QString &p_text);
 
   void setupTableHelper();
+  void updateTagCompletion();
 
   void insertTable(int p_bodyRows, int p_columns, Alignment p_alignment);
 

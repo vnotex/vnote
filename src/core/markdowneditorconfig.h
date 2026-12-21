@@ -135,6 +135,9 @@ public:
 
   int getSmartTableInterval() const;
 
+  bool getAutoTagCompletionEnabled() const;
+  void setAutoTagCompletionEnabled(bool p_enabled);
+
   bool getAutoNumberOrderedListsEnabled() const;
   void setAutoNumberOrderedListsEnabled(bool p_enabled);
 
@@ -263,6 +266,8 @@ private:
 
   // Interval time to do smart table format.
   int m_smartTableInterval = 1000;
+
+  bool m_autoTagCompletionEnabled = true;
 
   // Maintain ordered-list numbering after edits, not when loading a note.
   bool m_autoNumberOrderedListsEnabled = true;

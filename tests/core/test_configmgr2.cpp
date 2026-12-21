@@ -120,6 +120,7 @@ private slots:
   void testConcealmentMode_ignoresOldPreferencesAndNormalizes();
   void testConcealmentMode_persistsAllModes();
   void testAlwaysOpenNotesInNewTabs_defaultsMergeAndPersistedOptOut();
+  void testAutoTagCompletion_mergeAndPersistedOptOut();
   void testAutoSectionNumber_defaultsMergeAndPersistedOptIn();
   void testEditSectionNumber_mergeAndIndependentPersistence();
   void testSectionNumberPattern_mergeNormalizationAndPersistence_data();
@@ -2193,6 +2194,22 @@ void TestConfigMgr2::testAlwaysOpenNotesInNewTabs_defaultsMergeAndPersistedOptOu
   ConfigMgr2 restarted(m_configService);
   restarted.init();
   QVERIFY(!restarted.getCoreConfig().getAlwaysOpenNotesInNewTabs());
+}
+
+void TestConfigMgr2::testAutoTagCompletion_mergeAndPersistedOptOut() {
+  const QStringList path{QStringLiteral("editor"), QStringLiteral("markdown_editor"),
+                         QStringLiteral("autoTagCompletion")};
+  MainConfig defaults(m_configMgr);
+  const auto loaded = loadThroughMergePath(withoutKeyAt(defaults.toJson(), path));
+  QCOMPARE(valueAt(loaded, path), QJsonValue(true));
+  {
+    ConfigMgr2 mgr(m_configService);
+    mgr.init();
+    mgr.getEditorConfig().getMarkdownEditorConfig().setAutoTagCompletionEnabled(false);
+  }
+  ConfigMgr2 restarted(m_configService);
+  restarted.init();
+  QVERIFY(!restarted.getEditorConfig().getMarkdownEditorConfig().getAutoTagCompletionEnabled());
 }
 
 void TestConfigMgr2::testAutoSectionNumber_defaultsMergeAndPersistedOptIn() {

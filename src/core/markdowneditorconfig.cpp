@@ -131,6 +131,7 @@ void MarkdownEditorConfig::fromJson(const QJsonObject &p_jobj) {
 
   m_smartTableEnabled = READBOOL(QStringLiteral("smartTable"));
   m_smartTableInterval = READINT(QStringLiteral("smartTableInterval"));
+  m_autoTagCompletionEnabled = READBOOL(QStringLiteral("autoTagCompletion"));
   m_autoNumberOrderedListsEnabled = READBOOL(QStringLiteral("autoNumberOrderedLists"));
   m_alignTableSourceEnabled = READBOOL(QStringLiteral("alignTableSource"));
   m_autoFoldPreviewedBlocksEnabled = READBOOL(QStringLiteral("autoFoldPreviewedBlocks"));
@@ -184,6 +185,7 @@ QJsonObject MarkdownEditorConfig::toJson() const {
   obj[QStringLiteral("inactiveReaderTimeoutMinutes")] = m_inactiveReaderTimeoutMinutes;
   obj[QStringLiteral("smartTable")] = m_smartTableEnabled;
   obj[QStringLiteral("smartTableInterval")] = m_smartTableInterval;
+  obj[QStringLiteral("autoTagCompletion")] = m_autoTagCompletionEnabled;
   obj[QStringLiteral("autoNumberOrderedLists")] = m_autoNumberOrderedListsEnabled;
   obj[QStringLiteral("alignTableSource")] = m_alignTableSourceEnabled;
   obj[QStringLiteral("autoFoldPreviewedBlocks")] = m_autoFoldPreviewedBlocksEnabled;
@@ -509,6 +511,14 @@ void MarkdownEditorConfig::setSmartTableEnabled(bool p_enabled) {
 }
 
 int MarkdownEditorConfig::getSmartTableInterval() const { return m_smartTableInterval; }
+
+bool MarkdownEditorConfig::getAutoTagCompletionEnabled() const {
+  return m_autoTagCompletionEnabled;
+}
+
+void MarkdownEditorConfig::setAutoTagCompletionEnabled(bool p_enabled) {
+  updateConfig(m_autoTagCompletionEnabled, p_enabled, this);
+}
 
 bool MarkdownEditorConfig::getAutoNumberOrderedListsEnabled() const {
   return m_autoNumberOrderedListsEnabled;
