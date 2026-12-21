@@ -16,15 +16,19 @@
 #include <gui/services/themeservice.h>
 #include <gui/utils/commentcolorswatch.h>
 
+#include "asciidocviewwindow.h"
 #include "buttonpopup.h"
 #include "commentprovider.h"
 #include "editors/markdowneditor.h"
 #include "editors/markdownviewer.h"
 #include "editors/markdownvieweradapter.h"
+#include "editors/rendereddocumentadapter.h"
+#include "editors/rendereddocumentviewer.h"
 #include "markdownviewwindow2.h"
 #include "pdfannotationtoolbar.h"
 #include "viewwindowtoolbarhelper2.h"
 
+#include <vtextedit/vasciidoceditor.h>
 using namespace vnotex;
 
 namespace {
@@ -43,8 +47,8 @@ int bomLength(const QTextDocument *p_document) {
   return p_document->characterAt(0) == QChar::ByteOrderMark ? 1 : 0;
 }
 
-bool attached(const Comment &p_comment) {
-  return p_comment.m_anchor.value(QStringLiteral("type")) == MarkdownRangeAnchor::type() &&
+bool attached(const Comment &p_comment, const QString &p_anchorType) {
+  return p_comment.m_anchor.value(QStringLiteral("type")) == p_anchorType &&
          !MarkdownRangeAnchor::isDetached(p_comment.m_anchor);
 }
 } // namespace
@@ -61,15 +65,101 @@ public:
 } // namespace vnotex
 
 MarkdownComments::MarkdownComments(MarkdownViewWindow2 &p_window)
-    : QObject(&p_window), m_window(p_window) {}
+    : QObject(&p_window), m_window(p_window), m_markdownWindow(&p_window),
+      m_anchorType(MarkdownRangeAnchor::type()),
+      m_fingerprintKey(QStringLiteral("markdownSourceSha256")),
+      m_actionObjectName(QStringLiteral("markdownHighlightSelection")) {}
 
-bool MarkdownComments::supported() const {
-  const auto &buffer = m_window.getBuffer();
-  return m_window.m_sourceAvailable && buffer.isValid() && buffer.isFileBacked() &&
-         !buffer.isEncrypted() && !buffer.nodeId().isVirtual() &&
-         m_window.getServices().get<CommentService>();
+MarkdownComments::MarkdownComments(AsciiDocViewWindow &p_window)
+    : QObject(&p_window), m_window(p_window), m_asciiDocWindow(&p_window),
+      m_anchorType(AsciiDocRangeAnchor::type()),
+      m_fingerprintKey(QStringLiteral("asciidocSourceSha256")),
+      m_actionObjectName(QStringLiteral("asciidocHighlightSelection")) {}
+
+bool MarkdownComments::isReadMode() const { return m_window.getMode() == ViewWindowMode::Read; }
+ServiceLocator &MarkdownComments::services() const {
+  return m_markdownWindow ? m_markdownWindow->getServices() : m_asciiDocWindow->getServices();
 }
 
+void MarkdownComments::showMessage(const QString &p_message) const {
+  if (m_markdownWindow) {
+    m_markdownWindow->showMessage(p_message);
+  } else if (m_asciiDocWindow) {
+    m_asciiDocWindow->showMessage(p_message);
+  }
+}
+
+quint64 MarkdownComments::bufferGeneration() const {
+  return m_markdownWindow ? m_markdownWindow->getBufferGeneration()
+                          : m_asciiDocWindow->getBufferGeneration();
+}
+
+vte::VTextEditor *MarkdownComments::editor() const {
+  if (m_markdownWindow) {
+    return m_markdownWindow->m_editor;
+  }
+  return m_asciiDocWindow ? m_asciiDocWindow->m_editor : nullptr;
+}
+
+RenderedDocumentViewer *MarkdownComments::viewer() const {
+  if (m_markdownWindow) {
+    return m_markdownWindow->m_viewer;
+  }
+  return m_asciiDocWindow ? m_asciiDocWindow->m_viewer : nullptr;
+}
+
+RenderedDocumentAdapter *MarkdownComments::adapter() const {
+  if (m_markdownWindow) {
+    return m_markdownWindow->adapter();
+  }
+  return m_asciiDocWindow && m_asciiDocWindow->m_viewer ? m_asciiDocWindow->m_viewer->adapter()
+                                                        : nullptr;
+}
+
+bool MarkdownComments::canPropagateSourceChange() const {
+  if (m_markdownWindow) {
+    return !m_markdownWindow->m_rebindingBuffer &&
+           (m_markdownWindow->m_propagateEditorToBuffer || m_markdownWindow->m_applyingTaskToggle);
+  }
+  return m_asciiDocWindow && !m_asciiDocWindow->m_loading && m_asciiDocWindow->m_sourceAvailable;
+}
+
+bool MarkdownComments::isAuthoringBlocked() const {
+  return m_markdownWindow && m_markdownWindow->isNoteConversionFrozen();
+}
+
+bool MarkdownComments::hasPendingEdits() const {
+  return m_asciiDocWindow && m_asciiDocWindow->hasPendingEdits();
+}
+
+bool MarkdownComments::settlePendingEdits() {
+  return !m_asciiDocWindow || m_asciiDocWindow->settlePendingEdits();
+}
+
+QString MarkdownComments::latestCanonicalSource() const {
+  if (m_asciiDocWindow) {
+    return canonical(m_asciiDocWindow->editorSource());
+  }
+  return canonical(m_window.getLatestContent());
+}
+
+QString MarkdownComments::normalizeFragment(QString p_text) const {
+  p_text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+  if (m_markdownWindow) {
+    p_text.replace(QChar::LineSeparator, QLatin1Char('\n'));
+    p_text.replace(QChar::Nbsp, QLatin1Char(' '));
+  }
+  return p_text;
+}
+
+bool MarkdownComments::supported() const {
+  const bool sourceAvailable = m_markdownWindow
+                                   ? m_markdownWindow->m_sourceAvailable
+                                   : (m_asciiDocWindow && m_asciiDocWindow->m_sourceAvailable);
+  const auto &buffer = m_window.getBuffer();
+  return sourceAvailable && buffer.isValid() && buffer.isFileBacked() && !buffer.isEncrypted() &&
+         !buffer.nodeId().isVirtual() && services().get<CommentService>();
+}
 QSharedPointer<CommentProvider> MarkdownComments::provider() const {
   return supported() ? m_provider : nullptr;
 }
@@ -79,16 +169,16 @@ void MarkdownComments::addTool(QToolBar *p_toolbar) {
   m_separator->setVisible(false);
   m_tools = new PdfAnnotationToolBar({}, {}, this);
   m_tools->installHighlight(p_toolbar, [this](const QString &name) {
-    return ViewWindowToolBarHelper2::generateIcon(m_window.getServices(), name);
+    return ViewWindowToolBarHelper2::generateIcon(services(), name);
   });
   const auto tool = PdfToolOptions::highlightTool();
   m_highlight = m_tools->toolAction(tool);
-  m_highlight->setObjectName(QStringLiteral("markdownHighlightSelection"));
+  m_highlight->setObjectName(m_actionObjectName);
   m_highlight->setToolTip(m_highlight->text());
   m_highlight->setVisible(false);
   m_color = CommentColor::defaultToken();
   m_tools->syncState({}, {{tool, PdfViewerConfig::ToolOptions{m_color}}});
-  auto *theme = m_window.getServices().get<ThemeService>();
+  auto *theme = services().get<ThemeService>();
   const auto refreshSwatches = [this, theme]() {
     m_tools->setSwatchResolver(
         [theme](const QString &token) { return theme->commentHighlightColor(token); },
@@ -103,13 +193,13 @@ void MarkdownComments::addTool(QToolBar *p_toolbar) {
   connect(m_highlight, &QAction::toggled, this, [this](bool armed) {
     if (armed) {
       qApp->installEventFilter(this);
-      if (m_window.m_editor) {
-        m_window.m_editor->getTextEdit()->viewport()->removeEventFilter(this);
+      if (auto *ed = editor()) {
+        ed->getTextEdit()->viewport()->removeEventFilter(this);
       }
     } else {
       qApp->removeEventFilter(this);
-      if (m_window.m_editor) {
-        m_window.m_editor->getTextEdit()->viewport()->installEventFilter(this);
+      if (auto *ed = editor()) {
+        ed->getTextEdit()->viewport()->installEventFilter(this);
       }
     }
     syncReaderTool();
@@ -120,12 +210,12 @@ void MarkdownComments::addTool(QToolBar *p_toolbar) {
     }
     // An existing selection remains a one-shot operation. With no selection the
     // checked tool captures subsequent drags, as it does in the PDF reader.
-    const bool reader =
-        m_window.m_viewer && !m_window.m_viewer->isHidden() && m_window.m_viewer->hasSelection();
-    const bool editor = !m_window.isReadMode() && m_window.m_editor &&
-                        m_window.m_editor->getTextEdit()->textCursor().hasSelection();
-    if (editor || reader) {
-      m_readerSelection = reader && (!editor || m_readerSelection);
+    auto *vw = viewer();
+    auto *ed = editor();
+    const bool reader = vw && !vw->isHidden() && vw->hasSelection();
+    const bool hasEditor = !isReadMode() && ed && ed->getTextEdit()->textCursor().hasSelection();
+    if (hasEditor || reader) {
+      m_readerSelection = reader && (!hasEditor || m_readerSelection);
       m_highlight->setChecked(false);
       requestHighlight();
     }
@@ -133,14 +223,14 @@ void MarkdownComments::addTool(QToolBar *p_toolbar) {
 }
 
 void MarkdownComments::syncReaderTool() {
-  if (auto *adapter = m_window.adapter()) {
-    adapter->setCommentCaptureEnabled(m_highlight->isChecked() && readerCurrent());
+  if (auto *ad = adapter()) {
+    ad->setCommentCaptureEnabled(m_highlight->isChecked() && readerCurrent());
   }
 }
 
 void MarkdownComments::bind(const QString &p_source) {
-  auto &services = m_window.getServices();
-  auto *store = services.get<CommentService>();
+  auto &svc = services();
+  auto *store = svc.get<CommentService>();
   const auto id = m_window.getBuffer().id();
   m_session = store->findChild<MarkdownCommentSession *>(id, Qt::FindDirectChildrenOnly);
   const bool first = !m_session;
@@ -150,10 +240,10 @@ void MarkdownComments::bind(const QString &p_source) {
     if (store->isBusy(node) &&
         store->flushAndWaitForIdle(node.notebookId, node.relativePath, false, 5000).m_status !=
             CommentService::FlushResult::Status::Succeeded) {
-      m_window.showMessage(tr("Unable to load comments while the previous save is pending"));
+      showMessage(tr("Unable to load comments while the previous save is pending"));
       return;
     }
-    m_session = new MarkdownCommentSession(services, store);
+    m_session = new MarkdownCommentSession(svc, store);
     m_session->setObjectName(id);
   }
   ++m_session->views;
@@ -170,7 +260,7 @@ void MarkdownComments::bind(const QString &p_source) {
   connect(session, &CommentController::flushing, provider,
           &CommentProvider::flushPendingTextEditRequested);
   connect(session, &CommentController::failed, this,
-          [this](const QString &message) { m_window.showMessage(message); });
+          [this](const QString &message) { showMessage(message); });
   connect(session, &CommentController::editableChanged, this, &MarkdownComments::updateEditable);
   connect(session, &CommentController::commentsChanged, this, [this](const CommentSet &comments) {
     m_provider->setComments(comments);
@@ -182,8 +272,8 @@ void MarkdownComments::bind(const QString &p_source) {
   });
   if (first) {
     session->setActiveFile(m_window.getBuffer().nodeId());
-    session->initializeMarkdown(p_source);
-    services.get<BufferService>()->observeSavedSource(
+    session->initializeMarkdown(p_source, m_anchorType, m_fingerprintKey);
+    svc.get<BufferService>()->observeSavedSource(
         id, session, [session](const QString &text) { session->markdownSaved(canonical(text)); });
   }
   provider->setComments(session->getComments());
@@ -193,7 +283,7 @@ void MarkdownComments::bind(const QString &p_source) {
 
 void MarkdownComments::updateEditable() {
   const bool editable = m_session && supported() && m_session->isEditable() &&
-                        !m_window.isNoteConversionFrozen() && !m_window.getBuffer().isReadOnly();
+                        !isAuthoringBlocked() && !m_window.getBuffer().isReadOnly();
   if (m_provider) {
     m_provider->setEditable(editable);
   }
@@ -248,7 +338,7 @@ void MarkdownComments::syncSource(const QString &p_source, bool p_modified) {
   if (!m_session) {
     bind(source);
   } else if (source != m_session->markdownSource() || m_session->deferredDraft) {
-    auto *buffers = m_window.getServices().get<BufferService>();
+    auto *buffers = services().get<BufferService>();
     const auto id = m_window.getBuffer().id();
     if (m_session->views == 1 ||
         buffers->isActiveWriter(id, reinterpret_cast<quintptr>(&m_window)) ||
@@ -257,8 +347,8 @@ void MarkdownComments::syncSource(const QString &p_source, bool p_modified) {
       m_session->resetMarkdown(source, !p_modified && !buffers->isSaveQueueBusy(id));
     }
   }
-  if (m_window.m_editor) {
-    m_bom = bomLength(m_window.m_editor->document());
+  if (auto *ed = editor()) {
+    m_bom = bomLength(ed->document());
   }
   m_newCommand = false;
   updateEditable();
@@ -266,12 +356,15 @@ void MarkdownComments::syncSource(const QString &p_source, bool p_modified) {
 }
 
 void MarkdownComments::connectEditor() {
-  auto *editor = m_window.m_editor;
-  auto *edit = editor->getTextEdit();
+  auto *ed = editor();
+  if (!ed) {
+    return;
+  }
+  auto *edit = ed->getTextEdit();
   if (!m_highlight->isChecked()) {
     edit->viewport()->installEventFilter(this);
   }
-  connect(editor->document(), &QTextDocument::undoCommandAdded, this,
+  connect(ed->document(), &QTextDocument::undoCommandAdded, this,
           [this]() { m_newCommand = true; });
   connect(edit, &QTextEdit::selectionChanged, this, [this, edit]() {
     if (edit->textCursor().hasSelection()) {
@@ -282,16 +375,19 @@ void MarkdownComments::connectEditor() {
 
 void MarkdownComments::sourceChanged(int p_position, int p_removed, int p_added) {
   const bool command = std::exchange(m_newCommand, false);
-  if (!m_session || m_window.m_rebindingBuffer || m_window.getBuffer().isEncrypted() ||
-      (!m_window.m_propagateEditorToBuffer && !m_window.m_applyingTaskToggle)) {
+  if (!m_session || m_window.getBuffer().isEncrypted() || !canPropagateSourceChange()) {
     return;
   }
-  auto *doc = m_window.m_editor->document();
+  auto *ed = editor();
+  if (!ed) {
+    return;
+  }
+  auto *doc = ed->document();
   const int bom = bomLength(doc);
   const int previousBom = std::exchange(m_bom, bom);
   if (m_session->views > 1 &&
-      !m_window.getServices().get<BufferService>()->isActiveWriter(
-          m_window.getBuffer().id(), reinterpret_cast<quintptr>(&m_window))) {
+      !services().get<BufferService>()->isActiveWriter(m_window.getBuffer().id(),
+                                                       reinterpret_cast<quintptr>(&m_window))) {
     return;
   }
   if (m_session->getComments().m_comments.isEmpty()) {
@@ -302,49 +398,56 @@ void MarkdownComments::sourceChanged(int p_position, int p_removed, int p_added)
   if (p_position < previousBom || bom != previousBom || !doc->isUndoRedoEnabled() ||
       p_position + p_added >= doc->characterCount() ||
       m_session->markdownSource().size() + p_added - p_removed != doc->characterCount() - 1 - bom) {
-    m_session->resetMarkdown(canonical(doc->toPlainText()), false);
+    m_session->resetMarkdown(latestCanonicalSource(), false);
     return;
   }
   QTextCursor cursor(doc);
   cursor.setPosition(p_position);
   cursor.setPosition(p_position + p_added, QTextCursor::KeepAnchor);
-  auto inserted = cursor.selectedText();
-  inserted.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
-  inserted.replace(QChar::LineSeparator, QLatin1Char('\n'));
-  inserted.replace(QChar::Nbsp, QLatin1Char(' '));
+  const auto inserted = normalizeFragment(cursor.selectedText());
   m_session->updateMarkdown(inserted, p_position - bom, p_removed, p_added,
                             doc->availableUndoSteps(), doc->availableRedoSteps(), command);
 }
 
 bool MarkdownComments::readerCurrent() const {
-  // After an edit the buffer revision can still match an obsolete preview until the
-  // writer is pulled. Only a live native render token authorizes split-view intents.
-  return m_session && supported() && m_window.readerDocumentCurrent() &&
-         (m_window.isReadMode() || !m_window.m_nativeRenderToken.isEmpty()) &&
-         !m_window.m_viewer->isHidden();
+  if (!m_session || !supported()) {
+    return false;
+  }
+  auto *vw = viewer();
+  if (!vw || vw->isHidden()) {
+    return false;
+  }
+  if (m_markdownWindow) {
+    // After an edit the buffer revision can still match an obsolete preview until the
+    // writer is pulled. Only a live native render token authorizes split-view intents.
+    return m_markdownWindow->readerDocumentCurrent() &&
+           (isReadMode() || !m_markdownWindow->m_nativeRenderToken.isEmpty());
+  }
+  return m_asciiDocWindow && m_asciiDocWindow->readerCurrent();
 }
 
 void MarkdownComments::connectReader() {
   // Use the window as receiver: releaseBufferResources disconnects reader-to-window
   // connections before retaining the page for another buffer.
-  auto *viewer = m_window.m_viewer;
-  auto *adapter = m_window.adapter();
-  connect(viewer, &MarkdownViewer::selectionChanged, &m_window, [this, viewer]() {
-    if (viewer->hasSelection()) {
+  auto *vw = viewer();
+  auto *ad = adapter();
+  if (!vw || !ad) {
+    return;
+  }
+  connect(vw, &RenderedDocumentViewer::selectionChanged, &m_window, [this, vw]() {
+    if (vw->hasSelection()) {
       m_readerSelection = true;
     }
   });
-  connect(adapter, &MarkdownViewerAdapter::commentSelectionReady, &m_window,
-          [this, adapter](const QString &generation, int start, int end, const QString &reattach) {
-            if (readerCurrent() && adapter == m_window.adapter() &&
-                generation == adapter->documentGeneration()) {
+  connect(ad, &RenderedDocumentAdapter::commentSelectionReady, &m_window,
+          [this, ad](const QString &generation, int start, int end, const QString &reattach) {
+            if (readerCurrent() && ad == adapter() && generation == ad->documentGeneration()) {
               addHighlight(start, end, reattach);
             }
           });
-  connect(adapter, &MarkdownViewerAdapter::commentActivated, &m_window,
-          [this, adapter](const QString &generation, const QString &id) {
-            if (readerCurrent() && adapter == m_window.adapter() &&
-                generation == adapter->documentGeneration()) {
+  connect(ad, &RenderedDocumentAdapter::commentActivated, &m_window,
+          [this, ad](const QString &generation, const QString &id) {
+            if (readerCurrent() && ad == adapter() && generation == ad->documentGeneration()) {
               m_session->selectComment(id);
             }
           });
@@ -354,17 +457,19 @@ void MarkdownComments::requestHighlight(const QString &p_reattachId) {
   if (!m_session || !supported() || !m_provider->isEditable() || !m_window.isEnabled()) {
     return;
   }
-  const auto *editor = m_window.m_editor;
-  if (m_window.isReadMode() ||
-      (m_readerSelection && m_window.m_viewer && !m_window.m_viewer->isHidden() &&
-       m_window.m_viewer->hasSelection())) {
+  if (hasPendingEdits() && !settlePendingEdits()) {
+    return;
+  }
+  auto *ed = editor();
+  auto *vw = viewer();
+  if (isReadMode() || (m_readerSelection && vw && !vw->isHidden() && vw->hasSelection())) {
     if (readerCurrent()) {
-      m_window.adapter()->requestCommentSelection(p_reattachId);
+      adapter()->requestCommentSelection(p_reattachId);
     } else {
-      m_window.showMessage(tr("Wait for the preview to finish updating"));
+      showMessage(tr("Wait for the preview to finish updating"));
     }
-  } else if (editor) {
-    const auto cursor = editor->getTextEdit()->textCursor();
+  } else if (ed) {
+    const auto cursor = ed->getTextEdit()->textCursor();
     addHighlight(qMax(0, cursor.selectionStart() - m_bom), cursor.selectionEnd() - m_bom,
                  p_reattachId);
   }
@@ -374,13 +479,16 @@ void MarkdownComments::addHighlight(int p_start, int p_end, const QString &p_rea
   if (!m_provider->isEditable() || !m_window.isEnabled() || m_window.getBuffer().isReadOnly()) {
     return;
   }
+  if (hasPendingEdits()) {
+    return;
+  }
   if (m_session->deferredDraft || m_session->views > 1) {
-    const auto source = canonical(m_window.getLatestContent());
+    const auto source = latestCanonicalSource();
     if (m_session->deferredDraft) {
       m_session->deferredDraft = false;
       m_session->resetMarkdown(source, false);
     } else if (source != m_session->markdownSource()) {
-      m_window.showMessage(tr("The note has changed in another view"));
+      showMessage(tr("The note has changed in another view"));
       return;
     }
   }
@@ -395,14 +503,15 @@ void MarkdownComments::activate(const QString &p_id) {
   }
   const auto comment = set.m_comments.at(index);
   m_session->selectComment(p_id);
-  if (!attached(comment)) {
+  if (!attached(comment, m_anchorType)) {
     return;
   }
-  if (!m_window.isReadMode()) {
+  if (!isReadMode()) {
     m_window.navigateToSourcePosition(
         {MarkdownRangeAnchor::start(comment.m_anchor), MarkdownRangeAnchor::end(comment.m_anchor)});
   }
-  if (m_window.isReadMode() || (m_window.m_viewer && !m_window.m_viewer->isHidden())) {
+  auto *vw = viewer();
+  if (isReadMode() || (vw && !vw->isHidden())) {
     m_pendingScroll = p_id;
     refresh(p_id);
   }
@@ -422,16 +531,18 @@ bool MarkdownComments::eventFilter(QObject *p_object, QEvent *p_event) {
       return true;
     }
   }
-  if (p_event->type() == QEvent::MouseButtonRelease && m_session && m_window.m_editor &&
-      p_object == m_window.m_editor->getTextEdit()->viewport() &&
+  auto *ed = editor();
+  if (p_event->type() == QEvent::MouseButtonRelease && m_session && ed &&
+      p_object == ed->getTextEdit()->viewport() &&
       static_cast<QMouseEvent *>(p_event)->button() == Qt::LeftButton) {
-    auto *edit = m_window.m_editor->getTextEdit();
+    auto *edit = ed->getTextEdit();
     if (m_highlight->isChecked()) {
       // The viewport filter runs before QTextEdit finalizes or clears the selection.
-      const auto generation = m_window.getBufferGeneration();
+      const auto generation = bufferGeneration();
       QTimer::singleShot(0, this, [this, edit, generation]() {
-        if (generation != m_window.getBufferGeneration() || !m_highlight->isChecked() ||
-            !m_session || m_window.isReadMode() || !m_window.isEnabled()) {
+        if (generation != bufferGeneration() || !m_highlight->isChecked() || !m_session ||
+            isReadMode() || !m_window.isEnabled() || editor() == nullptr ||
+            editor()->getTextEdit() != edit) {
           return;
         }
         auto cursor = edit->textCursor();
@@ -446,7 +557,8 @@ bool MarkdownComments::eventFilter(QObject *p_object, QEvent *p_event) {
       const auto point = static_cast<QMouseEvent *>(p_event)->position().toPoint();
       const int pos = edit->cursorForPosition(point).position() - m_bom;
       for (const auto &comment : m_session->getComments().m_comments) {
-        if (attached(comment) && MarkdownRangeAnchor::start(comment.m_anchor) <= pos &&
+        if (attached(comment, m_anchorType) &&
+            MarkdownRangeAnchor::start(comment.m_anchor) <= pos &&
             pos < MarkdownRangeAnchor::end(comment.m_anchor)) {
           m_session->selectComment(comment.m_id);
           break;
@@ -458,30 +570,38 @@ bool MarkdownComments::eventFilter(QObject *p_object, QEvent *p_event) {
 }
 
 void MarkdownComments::clearLayers() {
-  for (int layer : std::as_const(m_layers)) {
-    m_window.m_editor->setHighlightLayer(layer, {}, {});
+  if (auto *ed = editor()) {
+    for (int layer : std::as_const(m_layers)) {
+      ed->setHighlightLayer(layer, {}, {});
+    }
   }
+}
+
+void MarkdownComments::resetLayers() {
+  clearLayers();
+  m_layers.clear();
 }
 
 void MarkdownComments::refresh(const QString &p_scrollId) {
   if (!m_session || !supported()) {
     return;
   }
-  auto *editor = m_window.m_editor;
+  auto *ed = editor();
   const bool reader = readerCurrent();
   // Returning to an unchanged reader reuses its DOM without another workFinished.
-  if (auto *adapter = m_window.adapter()) {
-    adapter->setCommentCaptureEnabled(reader && m_highlight->isChecked());
+  if (auto *ad = adapter()) {
+    ad->setCommentCaptureEnabled(reader && m_highlight->isChecked());
   }
-  const auto *theme = m_window.getServices().get<ThemeService>();
+  const auto *theme = services().get<ThemeService>();
   QHash<QString, QList<QTextCursor>> cursors;
   QJsonArray ranges;
   const auto &comments = m_session->getComments().m_comments;
-  const bool current = m_session->views == 1 || comments.isEmpty() ||
-                       canonical(m_window.getLatestContent()) == m_session->markdownSource();
+  const bool current =
+      !hasPendingEdits() && (m_session->views == 1 || comments.isEmpty() ||
+                             latestCanonicalSource() == m_session->markdownSource());
   if (current) {
     for (const auto &comment : comments) {
-      if (!attached(comment)) {
+      if (!attached(comment, m_anchorType)) {
         continue;
       }
       const int start = MarkdownRangeAnchor::start(comment.m_anchor);
@@ -495,31 +615,31 @@ void MarkdownComments::refresh(const QString &p_scrollId) {
                         {QStringLiteral("selected"), selected},
                         {QStringLiteral("color"), theme->commentHighlightColor(comment.m_color)}});
       }
-      if (editor && !m_window.isReadMode() && start >= 0 &&
-          end < editor->document()->characterCount() - m_bom) {
-        QTextCursor cursor(editor->document());
+      if (ed && !isReadMode() && start >= 0 && end < ed->document()->characterCount() - m_bom) {
+        QTextCursor cursor(ed->document());
         cursor.setPosition(start + m_bom);
         cursor.setPosition(end + m_bom, QTextCursor::KeepAnchor);
         const auto key = selected ? comment.m_color + QLatin1Char('*') : comment.m_color;
         cursors[key].append(cursor);
         if (!m_layers.contains(key)) {
-          m_layers.insert(key, editor->registerHighlightLayer());
+          m_layers.insert(key, ed->registerHighlightLayer());
         }
       }
     }
   }
-  for (auto it = m_layers.cbegin(); it != m_layers.cend(); ++it) {
-    const bool selected = it.key().endsWith(QLatin1Char('*'));
-    const auto token = selected ? it.key().chopped(1) : it.key();
-    auto color = CommentColorSwatch::parseCssColor(theme->commentHighlightColor(token));
-    if (selected) {
-      color.setAlphaF(qMin(1.0, color.alphaF() * 1.5));
+  if (ed) {
+    for (auto it = m_layers.cbegin(); it != m_layers.cend(); ++it) {
+      const bool selected = it.key().endsWith(QLatin1Char('*'));
+      const auto token = selected ? it.key().chopped(1) : it.key();
+      auto color = CommentColorSwatch::parseCssColor(theme->commentHighlightColor(token));
+      if (selected) {
+        color.setAlphaF(qMin(1.0, color.alphaF() * 1.5));
+      }
+      ed->setHighlightLayer(it.value(), color, cursors.value(it.key()));
     }
-    editor->setHighlightLayer(it.value(), color, cursors.value(it.key()));
   }
   if (reader) {
-    m_window.adapter()->showCommentHighlights(ranges,
-                                              p_scrollId.isEmpty() ? m_pendingScroll : p_scrollId);
+    adapter()->showCommentHighlights(ranges, p_scrollId.isEmpty() ? m_pendingScroll : p_scrollId);
     m_pendingScroll.clear();
   }
 }

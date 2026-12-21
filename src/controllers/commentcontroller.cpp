@@ -175,8 +175,10 @@ const QString &CommentController::markdownSource() const {
   return m_markdown ? m_markdown->source() : empty;
 }
 
-void CommentController::initializeMarkdown(const QString &p_source) {
-  m_markdown = std::make_unique<MarkdownCommentAnchorTracker>(m_comments);
+void CommentController::initializeMarkdown(const QString &p_source, const QString &p_anchorType,
+                                           const QString &p_fingerprintKey) {
+  m_markdown =
+      std::make_unique<MarkdownCommentAnchorTracker>(m_comments, p_anchorType, p_fingerprintKey);
   if (m_markdown->initialize(p_source) && m_editable) {
     scheduleSave();
   }
@@ -216,14 +218,16 @@ bool CommentController::addMarkdownHighlight(int p_start, int p_end, const QStri
   }
   const int idx = p_reattachId.isEmpty() ? -1 : indexOf(p_reattachId);
   if (!p_reattachId.isEmpty() &&
-      (idx < 0 || !MarkdownRangeAnchor::isValid(m_comments.m_comments.at(idx).m_anchor) ||
+      (idx < 0 || !m_markdown->isTrackedAnchor(m_comments.m_comments.at(idx).m_anchor) ||
        !MarkdownRangeAnchor::isDetached(m_comments.m_comments.at(idx).m_anchor))) {
     return false;
   }
   const auto anchor = m_markdown->highlight(
       p_start, p_end, idx < 0 ? QJsonObject() : m_comments.m_comments.at(idx).m_anchor);
   if (anchor.isEmpty()) {
-    emit failed(tr("Select text that corresponds to the Markdown source"));
+    emit failed(m_markdown->anchorType() == AsciiDocRangeAnchor::type()
+                    ? tr("Select text that corresponds to the AsciiDoc source")
+                    : tr("Select text that corresponds to the Markdown source"));
     return false;
   }
   if (idx < 0) {
@@ -250,8 +254,9 @@ void CommentController::publish() {
 }
 
 void CommentController::addComment(const QJsonObject &p_anchor, const QString &p_color) {
-  // Markdown ranges can only be minted from the controller's current source.
-  if (p_anchor.value(QStringLiteral("type")).toString() != MarkdownRangeAnchor::type()) {
+  // Source ranges can only be minted from the controller's current source.
+  const auto anchorType = p_anchor.value(QStringLiteral("type")).toString();
+  if (anchorType != MarkdownRangeAnchor::type() && anchorType != AsciiDocRangeAnchor::type()) {
     appendComment(p_anchor, p_color);
   }
 }
@@ -274,7 +279,7 @@ bool CommentController::appendComment(const QJsonObject &p_anchor, const QString
   }
 
   m_comments.m_comments.append(comment);
-  if (m_markdown && MarkdownRangeAnchor::isValid(comment.m_anchor)) {
+  if (m_markdown && m_markdown->isTrackedAnchor(comment.m_anchor)) {
     m_markdown->track(comment);
   }
   m_selectedId = comment.m_id;

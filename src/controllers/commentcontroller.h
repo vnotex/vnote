@@ -57,7 +57,9 @@ public:
 
   // Canonical UTF-16 source. Only updateMarkdown takes a fragment: the new
   // text at the QTextDocument contentsChange position, not the whole note.
-  void initializeMarkdown(const QString &p_source);
+  void initializeMarkdown(const QString &p_source,
+                          const QString &p_anchorType = MarkdownRangeAnchor::type(),
+                          const QString &p_fingerprintKey = QStringLiteral("markdownSourceSha256"));
   void updateMarkdown(const QString &p_inserted, int p_position, int p_removed, int p_added,
                       int p_undoSteps, int p_redoSteps, bool p_newCommand);
   void resetMarkdown(const QString &p_source, bool p_durable);

@@ -13,7 +13,6 @@ namespace Range = MarkdownRangeAnchor;
 constexpr int c_context = 32;
 constexpr size_t c_maxEdits = 1024;
 constexpr qsizetype c_maxHistoryCost = 8 * 1024 * 1024;
-const auto c_fingerprint = QStringLiteral("markdownSourceSha256");
 
 bool isBoundary(QStringView p_text, int p_pos) {
   return p_pos >= 0 && p_pos <= p_text.size() &&
@@ -110,16 +109,32 @@ void reconcile(QJsonObject &p_anchor, QStringView p_source, bool p_sameSource) {
 }
 } // namespace
 
-MarkdownCommentAnchorTracker::MarkdownCommentAnchorTracker(CommentSet &p_comments)
-    : m_comments(p_comments) {}
+MarkdownCommentAnchorTracker::MarkdownCommentAnchorTracker(CommentSet &p_comments,
+                                                           QString p_anchorType,
+                                                           QString p_fingerprintKey)
+    : m_comments(p_comments), m_anchorType(std::move(p_anchorType)),
+      m_fingerprintKey(std::move(p_fingerprintKey)) {}
+
+bool MarkdownCommentAnchorTracker::isTrackedAnchor(const QJsonObject &p_anchor) const {
+  if (p_anchor.value(QStringLiteral("type")).toString() != m_anchorType) {
+    return false;
+  }
+  if (m_anchorType == MarkdownRangeAnchor::type()) {
+    return MarkdownRangeAnchor::isValid(p_anchor);
+  }
+  if (m_anchorType == AsciiDocRangeAnchor::type()) {
+    return AsciiDocRangeAnchor::isValid(p_anchor);
+  }
+  return false;
+}
 
 bool MarkdownCommentAnchorTracker::setFingerprint() {
   const auto hash = QString::fromLatin1(
       QCryptographicHash::hash(m_durableSource.toUtf8(), QCryptographicHash::Sha256).toHex());
-  if (m_comments.m_extraKeys.value(c_fingerprint).toString() == hash) {
+  if (m_comments.m_extraKeys.value(m_fingerprintKey).toString() == hash) {
     return false;
   }
-  m_comments.m_extraKeys.insert(c_fingerprint, hash);
+  m_comments.m_extraKeys.insert(m_fingerprintKey, hash);
   return true;
 }
 
@@ -129,7 +144,7 @@ bool MarkdownCommentAnchorTracker::initialize(const QString &p_source) {
   bool changed = false;
   for (auto &comment : m_comments.m_comments) {
     auto &anchor = comment.m_anchor;
-    if (!Range::isValid(anchor)) {
+    if (!isTrackedAnchor(anchor)) {
       continue;
     }
     if (m_durable.isEmpty()) {
@@ -148,7 +163,7 @@ QJsonObject MarkdownCommentAnchorTracker::highlight(int p_start, int p_end,
   if (p_start >= p_end || !isBoundary(m_source, p_start) || !isBoundary(m_source, p_end)) {
     return {};
   }
-  p_anchor.insert(QStringLiteral("type"), Range::type());
+  p_anchor.insert(QStringLiteral("type"), m_anchorType);
   position(p_anchor, p_start, p_end);
   quote(p_anchor, m_source);
   return p_anchor;
@@ -177,7 +192,7 @@ void MarkdownCommentAnchorTracker::remove(const QString &p_id) {
   m_attachedAt.remove(p_id);
   m_cutOffsets.remove(p_id);
   if (m_durable.remove(p_id) && m_durable.isEmpty()) {
-    m_comments.m_extraKeys.remove(c_fingerprint);
+    m_comments.m_extraKeys.remove(m_fingerprintKey);
     m_history.clear();
     m_historyCost = 0;
     m_cut.clear();

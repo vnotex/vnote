@@ -55,6 +55,12 @@ public:
   void scroll(bool p_up);
   void saveContent();
 
+  // Stage the immutable source map immediately before publishing the matching HTML.
+  void setCommentRuns(const QString &p_generation, const QJsonArray &p_runs);
+  void showCommentHighlights(const QJsonArray &p_ranges, const QString &p_scrollId = {});
+  void requestCommentSelection(const QString &p_reattachId = {});
+  void setCommentCaptureEnabled(bool p_enabled);
+
 public slots:
   void activateLink(const QString &p_generation, const QString &p_url);
   void setWorkFinished(const QString &p_generation);
@@ -77,6 +83,11 @@ public slots:
                         const QString &p_foreground);
 
   void cancelTypst(const QString &p_scope);
+
+  void reportCommentSelection(const QString &p_generation, const QString &p_requestId, int p_start,
+                              int p_end);
+  void activateComment(const QString &p_generation, const QString &p_id);
+  void reportCommentGesture(const QString &p_generation, int p_start, int p_end);
 
 signals:
   void asciiDocUpdated(const QString &p_html, const QString &p_generation, const QString &p_css,
@@ -108,6 +119,15 @@ signals:
   void pdfRenderReady();
   void linkRequested(const QString &p_url);
 
+  void commentRunsUpdated(const QString &p_generation, const QJsonArray &p_runs);
+  void commentHighlightsUpdated(const QString &p_generation, const QJsonArray &p_ranges,
+                                const QString &p_scrollId);
+  void commentSelectionRequested(const QString &p_generation, const QString &p_requestId);
+  void commentCaptureChanged(const QString &p_generation, bool p_enabled);
+  void commentSelectionReady(const QString &p_generation, int p_start, int p_end,
+                             const QString &p_reattachId);
+  void commentActivated(const QString &p_generation, const QString &p_id);
+
 protected:
   explicit RenderedDocumentAdapter(ServiceLocator *p_services, QObject *p_parent = nullptr);
 
@@ -121,6 +141,7 @@ protected:
   virtual void pageReset();
   virtual void dispatchPosition(const Position &p_position);
   void retireSavedContent();
+  void retireComments(const QString &p_keepGeneration = {});
 
   void enqueueTypst(const QString &p_id, const QString &p_scope, const QString &p_source,
                     bool p_display, const QString &p_foreground, bool p_markup);
@@ -199,6 +220,17 @@ private:
   qsizetype m_typstQueuedBytes = 0;
   // A cancelled owner can be gone while the facade still owes its terminal callback.
   bool m_typstInFlight = false;
+
+  void deliverCommentSelection(const QString &p_generation, int p_start, int p_end,
+                               const QString &p_reattachId);
+  QString m_commentGeneration;
+  QJsonArray m_commentRuns;
+  QSet<QString> m_commentIds;
+  // An opaque, single-use request token crosses the channel, never the reattach intent.
+  quint64 m_commentSequence = 0;
+  QString m_commentRequest;
+  QString m_commentReattachId;
+  bool m_commentCaptureEnabled = false;
 };
 } // namespace vnotex
 

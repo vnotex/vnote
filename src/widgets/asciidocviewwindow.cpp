@@ -56,6 +56,7 @@
 #include "editors/rendereddocumentviewer.h"
 #include "encodingbutton.h"
 #include "imageviewer.h"
+#include "markdowncomments.h"
 #include "outlinepopup.h"
 #include "propertydefs.h"
 #include "tableinsertpopup.h"
@@ -125,6 +126,7 @@ AsciiDocViewWindow::AsciiDocViewWindow(ServiceLocator &p_services, const Buffer2
                                        QWidget *p_parent, ViewWindowMode p_initialMode)
     : ViewWindow2(p_services, p_buffer, p_parent), m_splitter(new QSplitter(this)),
       m_statusBinder(new EditorStatusBarBinder(this)), m_outline(new OutlineProvider()) {
+  m_comments = new MarkdownComments(*this);
   m_mode = ViewWindowMode::Invalid;
   m_splitter->setChildrenCollapsible(false);
   setCentralWidget(m_splitter);
@@ -237,6 +239,8 @@ void AsciiDocViewWindow::clearBufferResources() {
   m_pendingPrinter.clear();
   m_resources->invalidate();
   m_preview->invalidate();
+  m_comments->unbind();
+  m_comments->resetLayers();
   retireViewer();
   if (m_editor) {
     m_editor->setDocumentRetentionEnabled(false);
@@ -260,15 +264,19 @@ bool AsciiDocViewWindow::aboutToClose(bool p_force) {
     return false;
   }
   if (guard) {
+    m_comments->flush();
+  }
+  if (guard) {
     releaseBufferResources();
   }
   return true;
 }
 
-void AsciiDocViewWindow::handleNodeRetargeted(const NodeIdentifier &) {
+void AsciiDocViewWindow::handleNodeRetargeted(const NodeIdentifier &p_newNodeId) {
   if (!m_controller) {
     return;
   }
+  m_comments->retarget(p_newNodeId);
   ++m_sourceEpoch;
   closeImage();
   m_resources->invalidate();
@@ -302,9 +310,13 @@ void AsciiDocViewWindow::syncEditorFromBuffer() {
     loadEditor();
   }
   if (!m_sourceAvailable) {
+    m_comments->unbind();
     showMessage(tr("Unable to read the AsciiDoc source"));
-  } else if (m_mode != ViewWindowMode::Invalid) {
-    refreshLayout();
+  } else {
+    m_comments->syncSource(editorSource(), getBuffer().isModified());
+    if (m_mode != ViewWindowMode::Invalid) {
+      refreshLayout();
+    }
   }
 }
 
@@ -424,8 +436,36 @@ void AsciiDocViewWindow::ensureEditor() {
     if (!p_pending && m_editorConfigPending) {
       QTimer::singleShot(0, this, &AsciiDocViewWindow::handleEditorConfigChange);
     }
+    if (!p_pending) {
+      m_comments->refresh();
+    }
     emit statusChanged();
   });
+  m_comments->connectEditor();
+  m_documentCharacters = m_editor->document()->characterCount();
+  m_documentReset = false;
+  connect(m_editor->document(), &QTextDocument::contentsChange, this,
+          [this](int p_position, int p_removed, int p_added) {
+            auto *doc = m_editor->document();
+            const int characters = doc->characterCount();
+            const int previousCharacters = m_documentCharacters;
+            const bool reset = p_position == 0 && p_added == 0 &&
+                               p_removed > previousCharacters - 1 && characters == 1;
+            const bool formatOnly = !reset && !m_documentReset && p_position == 0 &&
+                                    p_removed == p_added && p_removed == previousCharacters &&
+                                    p_added == characters;
+            m_documentCharacters = characters;
+            if ((p_removed == 0 && p_added == 0) || formatOnly ||
+                (!doc->isUndoRedoEnabled() && p_position == 0 && p_removed == 0 && p_added == 1 &&
+                 characters == 1)) {
+              return;
+            }
+            m_documentReset = reset && !doc->isUndoRedoEnabled();
+            if (reset && previousCharacters == 1) {
+              return;
+            }
+            m_comments->sourceChanged(p_position, p_removed, p_added);
+          });
   connect(edit, &vte::VTextEdit::contentsChanged, this, [this]() {
     if (m_loading || !m_sourceAvailable) {
       return;
@@ -493,6 +533,7 @@ void AsciiDocViewWindow::ensureEditor() {
             }
           });
   loadEditor();
+  m_comments->syncSource(editorSource(), getBuffer().isModified());
 }
 
 void AsciiDocViewWindow::pastePlainText() {
@@ -727,6 +768,7 @@ bool AsciiDocViewWindow::ensureViewer() {
   m_viewer->setVisible(wantsReader());
   m_preview->setSession(m_viewer->jobSession());
   auto *adapter = m_viewer->adapter();
+  m_comments->connectReader();
   connect(adapter, &RenderedDocumentAdapter::workFinished, this, &AsciiDocViewWindow::readerReady);
   connect(adapter, &RenderedDocumentAdapter::workFailed, this, [this]() {
     m_pendingPrinter.clear();
@@ -878,6 +920,7 @@ void AsciiDocViewWindow::readerReady() {
                                   highlight.m_currentMatchLine);
   }
   updateCurrentHeading();
+  m_comments->refresh();
   if (m_pendingPrinter) {
     printDocument(std::exchange(m_pendingPrinter, {}));
   }
@@ -960,6 +1003,7 @@ void AsciiDocViewWindow::refreshLayout() {
   setFindAndReplaceReplaceEnabled(writable());
   applyReadableWidth();
   updateCurrentHeading();
+  m_comments->refresh();
 }
 
 void AsciiDocViewWindow::showEvent(QShowEvent *p_event) {
@@ -1020,6 +1064,7 @@ void AsciiDocViewWindow::refreshPresentation() {
 void AsciiDocViewWindow::handleThemeChanged() {
   ViewWindow2::handleThemeChanged();
   refreshPresentation();
+  m_comments->refresh();
 }
 
 void AsciiDocViewWindow::handleEditorConfigChange() {
@@ -1108,6 +1153,7 @@ void AsciiDocViewWindow::setupToolBar() {
           [this](int p_rows, int p_columns) { insertTable(QSize(p_columns, p_rows)); });
   connect(popup, &TableInsertPopup::dialogRequested, this,
           [this]() { handleTypeAction(TypeTable); });
+  m_comments->addTool(bar);
   addRightCommonToolBarActions(bar);
 }
 
@@ -1369,6 +1415,14 @@ void AsciiDocViewWindow::publishHeadings(const QVector<vte::adoc::HeadingInfo> &
   }
   m_outline->setOutline(outline);
   updateCurrentHeading();
+}
+
+bool AsciiDocViewWindow::isCommentsSupported() const {
+  return m_comments && m_comments->supported();
+}
+
+QSharedPointer<CommentProvider> AsciiDocViewWindow::getCommentProvider() const {
+  return m_comments ? m_comments->provider() : nullptr;
 }
 
 void AsciiDocViewWindow::updateCurrentHeading() {

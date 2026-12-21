@@ -57,6 +57,8 @@
 #include <core/markdowneditorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
+#include <core/services/commentservice.h>
+#include <core/services/commenttypes.h>
 #include <core/services/configcoreservice.h>
 #include <core/services/filetypecoreservice.h>
 #include <core/services/hookmanager.h>
@@ -74,6 +76,7 @@
 #include <vtextedit/vtextedit.h>
 #include <vxcore/vxcore.h>
 #include <widgets/asciidocviewwindow.h>
+#include <widgets/commentprovider.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/imagesizedialog.h>
 #include <widgets/dialogs/selectdialog.h>
@@ -318,6 +321,7 @@ private slots:
   void bundledRenderers();
   void printCurrentSurface_data();
   void printCurrentSurface();
+  void highlightsInEditorAndReader();
 
 private:
   Buffer2 openNote(const QByteArray &p_source, const QString &p_name = QStringLiteral("test.adoc"));
@@ -340,6 +344,7 @@ private:
   std::unique_ptr<SyncWorkQueueManager> m_queues;
   std::unique_ptr<NotebookCoreService> m_notebooks;
   std::unique_ptr<BufferService> m_buffers;
+  std::unique_ptr<CommentService> m_comments;
   std::unique_ptr<ThemeService> m_theme;
   std::unique_ptr<HtmlTemplateService> m_templates;
   std::unique_ptr<WebEngineProfileService> m_profiles;
@@ -373,6 +378,7 @@ void TestAsciiDocViewWindow::initTestCase() {
   m_buffers =
       std::make_unique<BufferService>(m_context, m_hooks.get(), m_gate.get(), AutoSavePolicy::None);
   m_buffers->setSyncWorkQueueManager(m_queues.get());
+  m_comments = std::make_unique<CommentService>(m_notebooks.get(), m_gate.get(), m_hooks.get());
   m_services.registerService(&m_typst);
   m_services.registerService(m_configCore.get());
   m_services.registerService(m_config.get());
@@ -382,6 +388,7 @@ void TestAsciiDocViewWindow::initTestCase() {
   m_services.registerService(m_queues.get());
   m_services.registerService(m_notebooks.get());
   m_services.registerService(m_buffers.get());
+  m_services.registerService(m_comments.get());
 }
 
 void TestAsciiDocViewWindow::init() {
@@ -433,6 +440,7 @@ void TestAsciiDocViewWindow::cleanup() {
 void TestAsciiDocViewWindow::cleanupTestCase() {
   m_typst.shutdown();
   m_buffers.reset();
+  m_comments.reset();
   m_notebooks.reset();
   m_queues.reset();
   m_gate.reset();
@@ -1871,6 +1879,114 @@ void TestAsciiDocViewWindow::printCurrentSurface() {
   QCOMPARE(text.contains(QStringLiteral("*Unsaved print*")), !read);
   QVERIFY(window.isModified());
   QCOMPARE(readBytes(buffer.resolvedPath()), QByteArray("= Print\n"));
+}
+
+void TestAsciiDocViewWindow::highlightsInEditorAndReader() {
+  const QByteArray source = "= Doc Title\n"
+                            "\n"
+                            "Hello *bold* world.\n"
+                            "Second wrapped line.\n"
+                            "\n"
+                            "NOTE: Important note.\n"
+                            "\n"
+                            "|===\n"
+                            "| Same | Same\n"
+                            "|===\n";
+  const auto buffer = openNote(source, QStringLiteral("highlights.adoc"));
+  QVERIFY(buffer.isValid());
+
+  {
+    Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+    expose(window);
+    QVERIFY(window.isCommentsSupported());
+    auto provider = window.getCommentProvider();
+    QVERIFY(provider);
+    auto *highlightAct = window.findChild<QAction *>(QStringLiteral("asciidocHighlightSelection"));
+    QVERIFY(highlightAct);
+    QVERIFY(highlightAct->isVisible());
+    QVERIFY(highlightAct->isEnabled());
+
+    // One-shot highlight in Edit mode on the wrapped second line.
+    auto *edit = window.editor()->getTextEdit();
+    const QString text = edit->toPlainText();
+    const int start = static_cast<int>(text.indexOf(QStringLiteral("wrapped")));
+    QVERIFY(start >= 0);
+    auto cursor = edit->textCursor();
+    cursor.setPosition(start);
+    cursor.setPosition(start + 7, QTextCursor::KeepAnchor);
+    edit->setTextCursor(cursor);
+    highlightAct->trigger();
+    QTRY_COMPARE(provider->getComments().m_comments.size(), 1);
+    const auto first = provider->getComments().m_comments.first();
+    QCOMPARE(first.m_anchor.value(QStringLiteral("type")).toString(), AsciiDocRangeAnchor::type());
+    QCOMPARE(AsciiDocRangeAnchor::text(first.m_anchor), QStringLiteral("wrapped"));
+
+    // Switch to Read mode and verify CSS highlight projects onto wrapped paragraph.
+    window.setMode(ViewWindowMode::Read);
+    QVERIFY(window.ready());
+    QTRY_COMPARE(window.evaluate(QStringLiteral("CSS.highlights.size")).toInt(), 1);
+
+    // Select inside the NOTE admonition and highlight it.
+    const bool noteSelected =
+        window
+            .evaluate(
+                QStringLiteral("(() => {"
+                               "  const td = document.querySelector('.admonitionblock td.content');"
+                               "  if (!td) return false;"
+                               "  const range = document.createRange();"
+                               "  range.selectNodeContents(td);"
+                               "  const sel = window.getSelection();"
+                               "  sel.removeAllRanges();"
+                               "  sel.addRange(range);"
+                               "  return true;"
+                               "})()"))
+            .toBool();
+    QVERIFY(noteSelected);
+    QTRY_VERIFY(window.reader()->hasSelection());
+    highlightAct->trigger();
+    QTRY_COMPARE(provider->getComments().m_comments.size(), 2);
+    QCOMPARE(AsciiDocRangeAnchor::text(provider->getComments().m_comments.at(1).m_anchor),
+             QStringLiteral("Important note."));
+
+    // Select the second "Same" cell in the table and trigger one-shot highlight.
+    const bool selected =
+        window
+            .evaluate(QStringLiteral("(() => {"
+                                     "  const cells = document.querySelectorAll('table.tableblock "
+                                     "td, table.tableblock th');"
+                                     "  if (cells.length < 2) return false;"
+                                     "  const range = document.createRange();"
+                                     "  range.selectNodeContents(cells[1]);"
+                                     "  const sel = window.getSelection();"
+                                     "  sel.removeAllRanges();"
+                                     "  sel.addRange(range);"
+                                     "  return true;"
+                                     "})()"))
+            .toBool();
+    QVERIFY(selected);
+    QTRY_VERIFY(window.reader()->hasSelection());
+    highlightAct->trigger();
+    QTRY_COMPARE(provider->getComments().m_comments.size(), 3);
+    const auto third = provider->getComments().m_comments.at(2);
+    QCOMPARE(AsciiDocRangeAnchor::text(third.m_anchor), QStringLiteral("Same"));
+    const int thirdStart = AsciiDocRangeAnchor::start(third.m_anchor);
+    QCOMPARE(thirdStart, QString::fromUtf8(source).lastIndexOf(QStringLiteral("Same")));
+
+    QVERIFY(window.aboutToClose(true));
+  }
+
+  // Sidecar persisted and reloads cleanly on reopen.
+  QTRY_VERIFY(!m_comments->isBusy(buffer.nodeId()));
+  const auto loaded = m_comments->load(buffer.nodeId());
+  QCOMPARE(loaded.m_status, CommentService::LoadResult::Status::Loaded);
+  QCOMPARE(loaded.m_comments.m_comments.size(), 3);
+
+  Window reopened(m_services, buffer, nullptr, ViewWindowMode::Read);
+  expose(reopened);
+  QVERIFY(reopened.ready());
+  QCOMPARE(reopened.getCommentProvider()->getComments().m_comments.size(), 3);
+  QTRY_VERIFY(reopened.evaluate(QStringLiteral("CSS.highlights.size")).toInt() >= 1);
+  QVERIFY(reopened.aboutToClose(true));
 }
 
 } // namespace tests

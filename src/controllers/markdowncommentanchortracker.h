@@ -13,10 +13,14 @@ namespace vnotex {
 // ranges. Only durableComments() may cross the sidecar write boundary.
 class MarkdownCommentAnchorTracker {
 public:
-  explicit MarkdownCommentAnchorTracker(CommentSet &p_comments);
+  explicit MarkdownCommentAnchorTracker(
+      CommentSet &p_comments, QString p_anchorType = MarkdownRangeAnchor::type(),
+      QString p_fingerprintKey = QStringLiteral("markdownSourceSha256"));
 
   bool initialize(const QString &p_source);
   const QString &source() const { return m_source; }
+  const QString &anchorType() const { return m_anchorType; }
+  bool isTrackedAnchor(const QJsonObject &p_anchor) const;
   bool update(const QString &p_inserted, int p_position, int p_removed, int p_undoSteps,
               int p_redoSteps, bool p_newCommand);
   void refreshQuotes();
@@ -50,6 +54,8 @@ private:
   bool setFingerprint();
 
   CommentSet &m_comments;
+  QString m_anchorType;
+  QString m_fingerprintKey;
   QString m_source;
   QString m_durableSource;
   QHash<QString, QJsonObject> m_durable;

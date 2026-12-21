@@ -436,6 +436,41 @@ bool MarkdownRangeAnchor::isValid(const QJsonObject &p_anchor) {
                                end(p_anchor) - start(p_anchor) == quote.size());
 }
 
+// ============ AsciiDocRangeAnchor ============
+
+int AsciiDocRangeAnchor::start(const QJsonObject &p_anchor) {
+  return MarkdownRangeAnchor::start(p_anchor);
+}
+
+int AsciiDocRangeAnchor::end(const QJsonObject &p_anchor) {
+  return MarkdownRangeAnchor::end(p_anchor);
+}
+
+QString AsciiDocRangeAnchor::text(const QJsonObject &p_anchor) {
+  return MarkdownRangeAnchor::text(p_anchor);
+}
+
+bool AsciiDocRangeAnchor::isDetached(const QJsonObject &p_anchor) {
+  return MarkdownRangeAnchor::isDetached(p_anchor);
+}
+
+bool AsciiDocRangeAnchor::isValid(const QJsonObject &p_anchor) {
+  const auto detached = p_anchor.value(QStringLiteral("detached"));
+  const auto prefix = p_anchor.value(QStringLiteral("prefix"));
+  const auto suffix = p_anchor.value(QStringLiteral("suffix"));
+  if (p_anchor.value(QLatin1String(c_keyType)).toString() != type() ||
+      (!detached.isUndefined() && !detached.isBool()) ||
+      (!prefix.isUndefined() && !prefix.isString()) ||
+      (!suffix.isUndefined() && !suffix.isString())) {
+    return false;
+  }
+  const auto quote = text(p_anchor);
+  if (quote.isEmpty() || quote.front().isLowSurrogate() || quote.back().isHighSurrogate()) {
+    return false;
+  }
+  return detached.toBool() || (start(p_anchor) >= 0 && end(p_anchor) > start(p_anchor) &&
+                               end(p_anchor) - start(p_anchor) == quote.size());
+}
 namespace {
 // An opaque payload with the same discriminator but a different coordinate
 // schema (for example startOffset/endOffset) must round-trip unchanged.
@@ -451,7 +486,8 @@ bool vnotex::isKnownAnchorType(const QJsonObject &p_anchor) {
   const auto type = p_anchor.value(QLatin1String(c_keyType)).toString();
   return type == PdfQuadsAnchor::type() || type == PdfInkAnchor::type() ||
          type == PdfFreeTextAnchor::type() ||
-         (type == MarkdownRangeAnchor::type() && hasMarkdownCoordinates(p_anchor));
+         ((type == MarkdownRangeAnchor::type() || type == AsciiDocRangeAnchor::type()) &&
+          hasMarkdownCoordinates(p_anchor));
 }
 
 bool vnotex::isAnchorStructurallyValid(const QJsonObject &p_anchor) {
@@ -467,6 +503,9 @@ bool vnotex::isAnchorStructurallyValid(const QJsonObject &p_anchor) {
   }
   if (type == MarkdownRangeAnchor::type() && hasMarkdownCoordinates(p_anchor)) {
     return MarkdownRangeAnchor::isValid(p_anchor);
+  }
+  if (type == AsciiDocRangeAnchor::type() && hasMarkdownCoordinates(p_anchor)) {
+    return AsciiDocRangeAnchor::isValid(p_anchor);
   }
   // Unknown but non-empty: nothing this build can check, and it must survive a
   // round trip untouched.

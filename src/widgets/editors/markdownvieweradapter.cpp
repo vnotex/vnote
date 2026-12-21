@@ -202,116 +202,6 @@ void MarkdownViewerAdapter::pushSectionNumberOptions() {
   }
 }
 
-void MarkdownViewerAdapter::retireComments() {
-  m_commentGeneration.clear();
-  m_commentRuns = {};
-  m_commentIds.clear();
-  m_commentRequest.clear();
-  m_commentReattachId.clear();
-  m_commentCaptureEnabled = false;
-}
-
-void MarkdownViewerAdapter::setCommentRuns(const QString &p_generation, const QJsonArray &p_runs) {
-  if (p_generation == m_generation)
-    return;
-  retireComments();
-  if (!m_protectedView && !p_generation.isEmpty() && !p_runs.isEmpty()) {
-    m_commentGeneration = p_generation;
-    m_commentRuns = p_runs;
-  }
-}
-
-void MarkdownViewerAdapter::showCommentHighlights(const QJsonArray &p_ranges,
-                                                  const QString &p_scrollId) {
-  if (!isDocumentReady() || m_commentGeneration != m_generation)
-    return;
-  m_commentIds.clear();
-  for (const auto &range : p_ranges)
-    m_commentIds.insert(range.toObject().value(QStringLiteral("id")).toString());
-  const auto generation = m_generation;
-  emit commentHighlightsUpdated(generation, p_ranges, p_scrollId);
-}
-
-void MarkdownViewerAdapter::requestCommentSelection(const QString &p_reattachId) {
-  if (!isDocumentReady() || m_protectedView)
-    return;
-  const auto generation = m_generation;
-  if (m_commentGeneration != generation) {
-    emit commentSelectionReady(generation, -1, -1, p_reattachId);
-    return;
-  }
-  const auto request = QString::number(++m_commentSequence);
-  m_commentRequest = request;
-  m_commentReattachId = p_reattachId;
-  emit commentSelectionRequested(generation, request);
-}
-
-void MarkdownViewerAdapter::reportCommentSelection(const QString &p_generation,
-                                                   const QString &p_requestId, int p_start,
-                                                   int p_end) {
-  if (!isDocumentReady() || p_generation != m_generation || p_generation != m_commentGeneration ||
-      p_requestId.isEmpty() || p_requestId != m_commentRequest)
-    return;
-  m_commentRequest.clear();
-  const auto reattachId = std::exchange(m_commentReattachId, QString());
-  deliverCommentSelection(p_generation, p_start, p_end, reattachId);
-}
-
-void MarkdownViewerAdapter::setCommentCaptureEnabled(bool p_enabled) {
-  if (m_commentCaptureEnabled == p_enabled || !isDocumentReady() ||
-      m_generation != m_commentGeneration || m_protectedView) {
-    return;
-  }
-  m_commentCaptureEnabled = p_enabled;
-  emit commentCaptureChanged(m_generation, p_enabled);
-}
-
-void MarkdownViewerAdapter::reportCommentGesture(const QString &p_generation, int p_start,
-                                                 int p_end) {
-  if (m_commentCaptureEnabled && isDocumentReady() && p_generation == m_generation &&
-      p_generation == m_commentGeneration && !m_protectedView) {
-    deliverCommentSelection(p_generation, p_start, p_end, {});
-  }
-}
-
-void MarkdownViewerAdapter::deliverCommentSelection(const QString &p_generation, int p_start,
-                                                    int p_end, const QString &p_reattachId) {
-  // Treat page coordinates as untrusted. Both endpoints must be authored text boundaries,
-  // not a delimiter, a surrogate midpoint or the middle of an encoded character.
-  bool startValid = false;
-  bool endValid = false;
-  if (p_start >= 0 && p_start < p_end) {
-    for (const auto &value : std::as_const(m_commentRuns)) {
-      const auto run = value.toArray();
-      const auto start = run.at(1).toInt();
-      const auto end = run.at(2).toInt();
-      if (end <= p_start || start >= p_end)
-        continue;
-      const auto boundary = [&](int p_offset) {
-        if (run.at(4).isArray())
-          return run.at(4).toArray().contains(p_offset);
-        const auto text = run.at(3).toString();
-        return p_offset == end || !text.at(p_offset - start).isLowSurrogate();
-      };
-      if (p_start >= start)
-        startValid = boundary(p_start);
-      if (p_end <= end)
-        endValid = boundary(p_end);
-      if (startValid && endValid)
-        break;
-    }
-  }
-  if (!startValid || !endValid)
-    p_start = p_end = -1;
-  emit commentSelectionReady(p_generation, p_start, p_end, p_reattachId);
-}
-
-void MarkdownViewerAdapter::activateComment(const QString &p_generation, const QString &p_id) {
-  if (isDocumentReady() && p_generation == m_generation && p_generation == m_commentGeneration &&
-      !p_id.isEmpty() && m_commentIds.contains(p_id))
-    emit commentActivated(p_generation, p_id);
-}
-
 void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString &p_html,
                                             int p_lineNumber, const QByteArray &p_source) {
   if (p_generation.isEmpty()) {
@@ -323,8 +213,7 @@ void MarkdownViewerAdapter::setRenderedHtml(QString p_generation, const QString 
   }
   m_source = p_source;
   m_sourceLength = p_source.size();
-  if (m_commentGeneration != p_generation)
-    retireComments();
+  retireComments(p_generation);
   publish(std::move(p_generation), p_html, p_lineNumber);
 }
 
@@ -584,18 +473,6 @@ bool MarkdownViewerAdapter::documentCurrent() const {
   return m_codeHighlightController->isCurrent(m_generation);
 }
 
-void MarkdownViewerAdapter::finishDocument() {
-  if (m_commentGeneration == m_generation) {
-    const QPointer<MarkdownViewerAdapter> guard(this);
-    const auto generation = m_generation;
-    const auto runs = m_commentRuns;
-    emit commentRunsUpdated(generation, runs);
-    if (!guard || !isDocumentReady() || generation != m_generation)
-      return;
-  }
-  emit workFinished();
-}
-
 void MarkdownViewerAdapter::cancelDocumentWork() { m_codeHighlightController->cancel(); }
 
 void MarkdownViewerAdapter::setPresentationMode(bool p_active, bool p_darkTheme) {
@@ -659,7 +536,6 @@ void MarkdownViewerAdapter::setImageViewState(quint64 p_id, bool p_opened) {
 void MarkdownViewerAdapter::clearDocument() {
   RenderedDocumentAdapter::clearDocument();
   m_source.clear();
-  retireComments();
   m_headings.clear();
   m_headingsHaveSectionNumber = false;
   m_currentHeadingIndex = -1;

@@ -69,15 +69,19 @@ class MarkdownCommentMap {
             line.expected += run[3];
         }
 
+        const strict = !!(window.vxOptions && window.vxOptions.strictDocument);
         const generated = 'button,script,style,nav,figure,svg,math,eq,eqn,mjx-container,' +
             '.vx-section-number,.vx-header-anchor,.vx-frontmatter,.vx-code-gutter,.toolbar,' +
             '.footnote-ref,.footnote-item,.footnote-backref,.katex,.typst-block-container,' +
             '.vx-mermaid-graph,.vx-flowchartjs-graph,.vx-graphviz-graph,.vx-wavedrom-graph,' +
-            '.vx-plantuml-graph,[aria-hidden="true"]';
+            '.vx-plantuml-graph,[aria-hidden="true"]' +
+            (strict ? ',.admonitionblock>table>tbody>tr>td.icon,.sectnum,.conum,#toc,.toc,' +
+                '.footnote,.footnoteref,.image-placeholder' : '');
         const walker = document.createTreeWalker(p_root, NodeFilter.SHOW_TEXT);
         const ambiguous = new Set();
         let owner = null;
         let number = -1;
+        let prevParent = null;
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
             const parent = node.parentElement;
             if (!node.length || parent.closest(generated)) {
@@ -88,19 +92,53 @@ class MarkdownCommentMap {
                 continue;
             }
             let start = 0;
-            if (block !== owner) {
-                owner = block;
-                number = Number(block.dataset.sourceLine);
-                // Fenced blocks mark <code> at the opening fence; indented ones mark <pre>.
-                if (block.matches('pre > code')) {
-                    ++number;
+            let nodeEnd = node.length;
+            // AsciiDoc wraps paragraphs/list-items/admonitions with formatting newlines
+            // outside inline content (e.g. `<div class="paragraph">\n<p>text</p>\n</div>`
+            // or `<td class="content">\nImportant note.\n</td>`).
+            if (strict && !parent.closest('pre,code')) {
+                if (/^[\n\r]+$/.test(node.data) &&
+                    parent.matches('div.paragraph,div.admonitionblock,div.content,li,td.content,' +
+                        'td.tableblock,th.tableblock,tr,tbody,thead,tfoot,table,ul,ol,dl,blockquote')) {
+                    continue;
                 }
-                if (block.firstElementChild && block.firstElementChild.matches('input.task-list-item-checkbox')
-                    && node.data[0] === ' ') {
-                    ++start; // cmark's space following the generated checkbox.
+                if (parent.matches('td.content')) {
+                    if (node === parent.firstChild && node.data[start] === '\n') {
+                        ++start;
+                    }
+                    if (node === parent.lastChild && nodeEnd > start && node.data[nodeEnd - 1] === '\n') {
+                        --nodeEnd;
+                    }
+                    if (start >= nodeEnd) {
+                        continue;
+                    }
                 }
             }
-            if (block.tagName === 'TABLE') {
+            if (block !== owner) {
+                owner = block;
+                prevParent = null;
+                number = Number(block.dataset.sourceLine);
+                // Fenced/delimited listing blocks mark <code> at the opening delimiter;
+                // indented/delimited literal blocks mark <pre>.
+                if (block.matches('pre > code')) {
+                    ++number;
+                } else if (strict && block.tagName === 'PRE' &&
+                    block.closest('.literalblock') && !lines.has(number) && lines.has(number + 1)) {
+                    ++number;
+                }
+                if (!strict && block.firstElementChild &&
+                    block.firstElementChild.matches('input.task-list-item-checkbox') &&
+                    node.data[0] === ' ') {
+                    ++start; // cmark's space following the generated checkbox.
+                }
+                // AsciiDoc emits a literal space right after `<span class="sectnum">1.</span> `.
+                if (strict && /^H[1-6]$/.test(block.tagName) &&
+                    block.firstElementChild && block.firstElementChild.classList.contains('sectnum') &&
+                    node.previousSibling === block.firstElementChild && node.data[0] === ' ') {
+                    ++start;
+                }
+            }
+            if (!strict && block.tagName === 'TABLE') {
                 const row = parent.closest('tr');
                 if (!row || !parent.closest('td,th')) {
                     continue;
@@ -108,26 +146,44 @@ class MarkdownCommentMap {
                 // The delimiter row is not present in the table DOM.
                 number = Number(block.dataset.sourceLine) + row.rowIndex + (row.rowIndex ? 1 : 0);
             }
-            while (start < node.length) {
+            const isCell = strict && (block.tagName === 'TD' || block.tagName === 'TH') &&
+                block.classList.contains('tableblock');
+            while (start < nodeEnd) {
                 const newline = node.data.indexOf('\n', start);
-                const end = newline < 0 ? node.length : newline;
+                const end = (newline < 0 || newline >= nodeEnd) ? nodeEnd : newline;
                 const line = lines.get(number);
-                if (end > start && (!line || (line.owner && line.owner !== block))) {
+                // Multiple AsciiDoc table cells on one source line (`| A | B`) share the
+                // same physical line number; aggregate their text in DOM/source order
+                // instead of marking the line ambiguous.
+                const shareTableLine = isCell && line && line.owner &&
+                    (line.owner.tagName === 'TD' || line.owner.tagName === 'TH') &&
+                    line.owner.classList.contains('tableblock') &&
+                    line.owner.closest('table') === block.closest('table');
+                if (end > start && (!line || (line.owner && line.owner !== block && !shareTableLine))) {
                     ambiguous.add(block);
-                    if (line) {
+                    if (line && line.owner) {
                         ambiguous.add(line.owner);
                     }
                 } else if (end > start) {
-                    line.owner = block;
+                    if (!line.owner) {
+                        line.owner = block;
+                    }
+                    if (shareTableLine) {
+                        if (!line.owners) {
+                            line.owners = new Set([line.owner]);
+                        }
+                        line.owners.add(block);
+                    }
                     line.parts.push({node, start, end});
                     line.text += node.data.slice(start, end);
                 }
-                if (newline < 0) {
+                if (newline < 0 || newline >= nodeEnd) {
                     break;
                 }
                 ++number;
                 start = newline + 1;
             }
+            prevParent = parent;
         }
         for (const line of lines.values()) {
             // A substring search would silently move a duplicate label when a renderer
@@ -135,10 +191,27 @@ class MarkdownCommentMap {
             if (line.owner && line.text !== line.expected) {
                 // An unaccounted newline can also shift later, otherwise identical labels.
                 ambiguous.add(line.owner);
+                if (line.owners) {
+                    for (const o of line.owners) {
+                        ambiguous.add(o);
+                    }
+                }
             }
         }
         for (const line of lines.values()) {
-            if (line.owner && !ambiguous.has(line.owner)) {
+            if (!line.owner) {
+                continue;
+            }
+            let bad = ambiguous.has(line.owner);
+            if (!bad && line.owners) {
+                for (const o of line.owners) {
+                    if (ambiguous.has(o)) {
+                        bad = true;
+                        break;
+                    }
+                }
+            }
+            if (!bad) {
                 this.mapLine(line);
             }
         }

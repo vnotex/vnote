@@ -68,6 +68,7 @@ private slots:
   void markdownLateSavePromotesTheWrittenRevision();
   void markdownReopenIgnoresTheOldSaveReceipt();
   void markdownRecoveryUsesContextAndPreservesUnknownFields();
+  void asciiDocHighlightsTrackPersistAndRecover();
 
 private:
   NodeIdentifier externalFile(const QString &p_name) const;
@@ -741,6 +742,42 @@ void TestCommentController::markdownRecoveryUsesContextAndPreservesUnknownFields
   QVERIFY(result.m_comments.first().m_extraKeys.value(QStringLiteral("extra")).toBool());
   QCOMPARE(result.m_extraKeys.value(QStringLiteral("document")).toString(),
            QStringLiteral("preserve"));
+}
+
+void TestCommentController::asciiDocHighlightsTrackPersistAndRecover() {
+  const auto file = externalFile(QStringLiteral("note.adoc"));
+  const auto source = QStringLiteral("= Title\n\nAlpha beta gamma.\n");
+  {
+    CommentController controller(*m_services);
+    controller.setActiveFile(file);
+    controller.initializeMarkdown(source, AsciiDocRangeAnchor::type(),
+                                  QStringLiteral("asciidocSourceSha256"));
+    const int pos = static_cast<int>(source.indexOf(QStringLiteral("beta")));
+    QVERIFY(controller.addMarkdownHighlight(pos, pos + 4, QStringLiteral("green")));
+    const auto &comments = controller.getComments().m_comments;
+    QCOMPARE(comments.size(), 1);
+    QCOMPARE(comments.first().m_anchor.value(QStringLiteral("type")).toString(),
+             AsciiDocRangeAnchor::type());
+    QCOMPARE(AsciiDocRangeAnchor::start(comments.first().m_anchor), pos);
+    QCOMPARE(AsciiDocRangeAnchor::end(comments.first().m_anchor), pos + 4);
+    QCOMPARE(AsciiDocRangeAnchor::text(comments.first().m_anchor), QStringLiteral("beta"));
+    // Direct addComment for asciidoc-range must be rejected.
+    controller.addComment(comments.first().m_anchor, QStringLiteral("yellow"));
+    QCOMPARE(controller.getComments().m_comments.size(), 1);
+    flushAndSettle(controller);
+  }
+  const auto persisted = m_service->load(file).m_comments;
+  QCOMPARE(persisted.m_comments.size(), 1);
+  QVERIFY(persisted.m_extraKeys.contains(QStringLiteral("asciidocSourceSha256")));
+
+  CommentController reopened(*m_services);
+  reopened.setActiveFile(file);
+  const auto shifted = QStringLiteral(":author: Ada\n") + source;
+  reopened.initializeMarkdown(shifted, AsciiDocRangeAnchor::type(),
+                              QStringLiteral("asciidocSourceSha256"));
+  const auto &anchor = reopened.getComments().m_comments.first().m_anchor;
+  QVERIFY(!AsciiDocRangeAnchor::isDetached(anchor));
+  QCOMPARE(AsciiDocRangeAnchor::start(anchor), shifted.indexOf(QStringLiteral("beta")));
 }
 
 } // namespace tests

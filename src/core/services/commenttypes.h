@@ -256,6 +256,20 @@ bool isValid(const QJsonObject &p_anchor);
 
 } // namespace MarkdownRangeAnchor
 
+// Half-open UTF-16 range in canonical AsciiDoc (LF, no BOM). Detached
+// comments retain their quote and context, but have no source position.
+namespace AsciiDocRangeAnchor {
+
+inline QString type() { return QStringLiteral("asciidoc-range"); }
+
+bool isDetached(const QJsonObject &p_anchor);
+int start(const QJsonObject &p_anchor);
+int end(const QJsonObject &p_anchor);
+QString text(const QJsonObject &p_anchor);
+bool isValid(const QJsonObject &p_anchor);
+
+} // namespace AsciiDocRangeAnchor
+
 // True for any anchor type this build can render and edit. An anchor of ANY
 // other type is still valid-but-opaque and must be carried through untouched.
 bool isKnownAnchorType(const QJsonObject &p_anchor);

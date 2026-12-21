@@ -21,6 +21,7 @@ class AsciiDocRenderController;
 class AsciiDocResourceController;
 class AsciiDocViewWindowController;
 class EditorStatusBarBinder;
+class MarkdownComments;
 class ImageViewer;
 class RenderedDocumentViewer;
 
@@ -28,6 +29,7 @@ class AsciiDocViewWindow : public ViewWindow2 {
   Q_OBJECT
 public:
   friend class TextViewWindowHelper;
+  friend class MarkdownComments;
   AsciiDocViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer,
                      QWidget *p_parent = nullptr,
                      ViewWindowMode p_initialMode = ViewWindowMode::Read);
@@ -43,6 +45,8 @@ public:
   void setInplacePreviewEnabled(bool p_enabled);
   void handleNodeRetargeted(const NodeIdentifier &p_newNodeId) override;
   QSharedPointer<OutlineProvider> getOutlineProvider() const override { return m_outline; }
+  bool isCommentsSupported() const override;
+  QSharedPointer<CommentProvider> getCommentProvider() const override;
   bool navigateToSourcePosition(const SourcePosition &p_position) override;
   void fetchNavigationTargets(NavigationTargetsCallback p_callback) override;
   int getCursorPosition() const override;
@@ -139,6 +143,7 @@ private:
   vte::VAsciiDocEditor *m_editor = nullptr;
   RenderedDocumentViewer *m_viewer = nullptr;
   EditorStatusBarBinder *m_statusBinder = nullptr;
+  MarkdownComments *m_comments = nullptr;
   QPointer<ImageViewer> m_imageViewer;
   QPointer<QDialog> m_resizeDialog;
   QAction *m_editRead = nullptr;
@@ -159,6 +164,8 @@ private:
   bool m_sourceAvailable = false;
   bool m_suspended = false;
   bool m_waitingForDocument = false;
+  int m_documentCharacters = 0;
+  bool m_documentReset = false;
   int m_pendingLine = -1;
   int m_persistentLine = -1;
   QString m_pendingAnchor;
