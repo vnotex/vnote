@@ -21,9 +21,17 @@ public:
     QString parent;
     int noteCount = -1;
     QJsonValue metadata;
+    bool implicit = false;
   };
 
-  enum Roles { TagNameRole = Qt::UserRole + 1, TagParentRole, TagMetadataRole, NoteCountRole };
+  enum Roles {
+    TagNameRole = Qt::UserRole + 1,
+    TagParentRole,
+    TagMetadataRole,
+    NoteCountRole,
+    ImplicitTagRole,
+    TagFilterRole
+  };
 
   explicit TagModel(ServiceLocator &p_services, QObject *p_parent = nullptr);
   ~TagModel() override;
@@ -47,6 +55,7 @@ public:
   QString getNotebookId() const;
 
   void setReloadEnabled(bool p_enabled);
+  bool isReloadPending() const { return m_dirty; }
   void requestReload();
   void reload();
   void setIncompatibleTags(const QStringList &p_tags);

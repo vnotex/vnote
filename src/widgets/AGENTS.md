@@ -435,11 +435,12 @@ notebook switches clear both.
 `TagController` derives compatible tags from the complete tag sets of already-matching
 notes, preserving AND semantics without one query per other tag.
 
-Invalidations come from `TagService::tagsChanged`, queued `EventBridge` membership and
-folder/notebook-config events, and `SyncService::workingTreeChanged` after metadata
-publication. Plain `file.saved` is not a tag invalidation. Do not query from vxcore's
+Invalidations come from `TagService::tagsChanged`, queued `EventBridge` membership,
+save/reload and folder/notebook-config events, and `SyncService::workingTreeChanged` after
+metadata publication. The explorer yields between Markdown indexing batches; only configured
+tags can be moved or deleted here. Edit `#tags` and front matter in the note. Do not query from vxcore's
 synchronous event callback: config publication can precede its SQLite update.
-No configuration/schema changes or migration are needed. Coverage:
+No user configuration migration is needed. Coverage:
 `tests/widgets/test_tagexplorer2.cpp` and `tests/gui/test_treechildcountdelegate.cpp`.
 
 ### ViewArea Framework

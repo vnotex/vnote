@@ -58,6 +58,7 @@ void TagExplorer2::setupUI() {
     m_restoringSelection = true;
   });
   m_tagProxyModel = new TreeFilterProxyModel(this);
+  m_tagProxyModel->setFilterRole(TagModel::TagFilterRole);
   m_tagProxyModel->setSourceModel(m_tagModel);
   m_tagView = new TagView(this);
   m_tagView->setModel(m_tagProxyModel);
@@ -103,7 +104,7 @@ void TagExplorer2::setupUI() {
   connect(m_tagModel, &QAbstractItemModel::modelReset, this, [this]() {
     for (const auto &name : m_selectionBeforeReset) {
       const auto index = m_tagProxyModel->mapFromSource(m_tagModel->indexFromTagName(name));
-      if (!index.isValid()) {
+      if (!index.isValid() || !(index.flags() & Qt::ItemIsSelectable)) {
         continue;
       }
       m_tagView->selectionModel()->select(index,
@@ -122,6 +123,13 @@ void TagExplorer2::setupUI() {
     m_restoringSelection = false;
   });
   connect(m_tagModel, &TagModel::tagsReloaded, this, [this]() {
+    if (!m_pendingReveal.isEmpty() && m_panelVisible) {
+      QString name;
+      name.swap(m_pendingReveal);
+      m_restoringSelection = true;
+      m_tagView->selectAndScrollToTag(name);
+      m_restoringSelection = false;
+    }
     m_selectionDirty = true;
     refreshSelection();
   });
@@ -206,27 +214,15 @@ void TagExplorer2::setupUI() {
   connect(m_tagController, &TagController::tagOperationCompleted, m_tagModel,
           &TagModel::requestReload);
 
-  connect(m_tagController, &TagController::tagCreated, this, [this](const QString &p_tagName) {
-    const auto notebookId = m_notebookId;
-    QMetaObject::invokeMethod(
-        this,
-        [this, notebookId, p_tagName]() {
-          if (m_panelVisible && notebookId == m_notebookId) {
-            m_tagView->selectAndScrollToTag(p_tagName);
-          }
-        },
-        Qt::QueuedConnection);
-  });
-
-  // Resolve the tag after the coalesced reload, never in another notebook or hidden dock.
-  connect(
-      m_tagController, &TagController::tagMoved, this,
-      [this](const QString &p_notebookId, const QString &p_tagName) {
-        if (m_panelVisible && p_notebookId == m_notebookId) {
-          m_tagView->selectAndScrollToTag(p_tagName);
-        }
-      },
-      Qt::QueuedConnection);
+  // The operation requests a coalesced reload. A cold scan may span several
+  // event-loop turns, so resolve the name only once its hierarchy is published.
+  const auto reveal = [this](const QString &p_notebookId, const QString &p_tagName) {
+    if (m_panelVisible && p_notebookId == m_notebookId) {
+      m_pendingReveal = p_tagName;
+    }
+  };
+  connect(m_tagController, &TagController::tagCreated, this, reveal);
+  connect(m_tagController, &TagController::tagMoved, this, reveal);
 
   // 7. Tag compatibility changed -> model state update (MVC)
   connect(m_tagController, &TagController::tagCompatibilityChanged, m_tagModel,
@@ -283,6 +279,7 @@ void TagExplorer2::setNotebookId(const QString &p_notebookId) {
     return;
   }
   m_selectionBeforeReset.clear();
+  m_pendingReveal.clear();
   m_currentTagBeforeReset.clear();
   m_restoringSelection = true;
   m_tagView->clearSelection();
@@ -297,6 +294,9 @@ void TagExplorer2::setNotebookId(const QString &p_notebookId) {
 
 void TagExplorer2::setPanelVisible(bool p_visible) {
   m_panelVisible = p_visible;
+  if (!p_visible) {
+    m_pendingReveal.clear();
+  }
   m_tagModel->setReloadEnabled(p_visible);
   if (p_visible && m_selectionDirty) {
     // Any pending model reload goes first and consumes this selection refresh.
@@ -312,7 +312,7 @@ void TagExplorer2::setPanelVisible(bool p_visible) {
 }
 
 void TagExplorer2::refreshSelection() {
-  if (!m_panelVisible || m_restoringSelection) {
+  if (!m_panelVisible || m_restoringSelection || m_tagModel->isReloadPending()) {
     return;
   }
   m_selectionDirty = false;
@@ -357,7 +357,10 @@ void TagExplorer2::onNewTagRequested(const QString &p_notebookId) {
   // Use selected tag as parent if available.
   const QStringList selected = m_tagView->selectedTagNames();
   const QString parentTag = selected.isEmpty() ? QString() : selected.first();
-  const QString parentPath = parentTag.isEmpty() ? QString() : m_tagModel->fullTagPath(parentTag);
+  const auto parentIndex = m_tagModel->indexFromTagName(parentTag);
+  const QString parentPath = parentIndex.data(TagModel::ImplicitTagRole).toBool()
+                                 ? QString()
+                                 : m_tagModel->fullTagPath(parentTag);
 
   const QString label = parentPath.isEmpty()
                             ? tr("Tag path (e.g. tag1/tag2/tag3):")
@@ -393,7 +396,8 @@ void TagExplorer2::onContextMenuRequested(const QString &p_tagName, const QPoint
 
   menu.addAction(tr("New Tag"), this, [this]() { m_tagController->onNewTagAction(m_notebookId); });
 
-  if (!p_tagName.isEmpty()) {
+  if (!p_tagName.isEmpty() &&
+      !m_tagModel->indexFromTagName(p_tagName).data(TagModel::ImplicitTagRole).toBool()) {
     menu.addAction(tr("Delete"), this, [this, p_tagName]() {
       m_tagController->onDeleteTagAction(m_notebookId, p_tagName);
     });

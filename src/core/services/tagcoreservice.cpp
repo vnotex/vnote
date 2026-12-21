@@ -80,6 +80,33 @@ QVector<TagRecord> TagCoreService::listTags(const QString &p_notebookId) const {
   return tagsFromView(*vxcore_tag_list_view(owner.get()));
 }
 
+QVector<TagRecord> TagCoreService::listIndexedTags(const QString &p_notebookId,
+                                                   bool *p_pending) const {
+  if (p_pending)
+    *p_pending = false;
+  if (!checkContext())
+    return {};
+  VxCoreTagList *raw = nullptr;
+  size_t explicitCount = 0;
+  const auto error = vxcore_tag_list_indexed_typed(m_context, p_notebookId.toUtf8().constData(),
+                                                   p_pending != nullptr, &explicitCount, &raw);
+  const std::unique_ptr<VxCoreTagList, decltype(&vxcore_tag_list_free)> owner(raw,
+                                                                              vxcore_tag_list_free);
+  if (error != VXCORE_OK) {
+    qWarning() << "Tag index refresh failed:" << error;
+    return listTags(p_notebookId);
+  }
+  if (!raw) {
+    *p_pending = true;
+    return {};
+  }
+  auto tags = tagsFromView(*vxcore_tag_list_view(raw));
+  for (auto i = static_cast<qsizetype>(explicitCount); i < tags.size(); ++i) {
+    tags[i].m_implicit = true;
+  }
+  return tags;
+}
+
 QVector<TagRecord> TagCoreService::tagsFromView(const VxCoreTagListView &p_view) {
   const auto &view = p_view;
   QVector<TagRecord> tags;

@@ -27,6 +27,8 @@ public:
   bool createTagPath(const QString &p_notebookId, const QString &p_tagPath);
   bool deleteTag(const QString &p_notebookId, const QString &p_tagName);
   QVector<TagRecord> listTags(const QString &p_notebookId) const;
+  // Optional incremental refresh for the explorer. Assignment pickers use listTags().
+  QVector<TagRecord> listIndexedTags(const QString &p_notebookId, bool *p_pending = nullptr) const;
   // Direct note associations for every indexed tag; absent records remain unknown.
   QVector<TagCountRecord> countFilesByTag(const QString &p_notebookId) const;
   bool moveTag(const QString &p_notebookId, const QString &p_tagName, const QString &p_parentTag);

@@ -79,6 +79,7 @@ private:
   QString m_notebookId;
   QStringList m_selectionBeforeReset;
   QString m_currentTagBeforeReset;
+  QString m_pendingReveal;
   bool m_panelVisible = false;
   bool m_restoringSelection = false;
   bool m_selectionDirty = false;

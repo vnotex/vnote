@@ -52,6 +52,7 @@ private slots:
   void typedMatchesPreserveOwnershipAndActivation();
   void typedMatchesPreserveNotebookAttribution();
   void postSyncPublicationDefersWhileHidden();
+  void markdownTagsFollowSaveAndReload();
   void badgeWidthUpdatesWithoutReset();
 
 private:
@@ -225,7 +226,7 @@ void TestTagExplorer2::firstShowAndInactiveTab() {
   QCOMPARE(m_model->rowCount(), 0);
 
   showTags();
-  QCOMPARE(reloads.count(), 1);
+  QTRY_COMPARE(reloads.count(), 1);
   QCOMPARE(count(QStringLiteral("Parent")), 1);
   QCOMPARE(count(QStringLiteral("Child")), 2);
   QCOMPARE(count(QStringLiteral("Extra")), 1);
@@ -242,7 +243,7 @@ void TestTagExplorer2::notebookArrivesAfterShow() {
   QSignalSpy reloads(m_model, &TagModel::tagsReloaded);
   m_panel->setNotebookId(m_notebookId);
   drainEvents();
-  QCOMPARE(reloads.count(), 1);
+  QTRY_COMPARE(reloads.count(), 1);
   QCOMPARE(count(QStringLiteral("Child")), 2);
   m_panel->setNotebookId(m_notebookId);
   drainEvents();
@@ -348,8 +349,13 @@ void TestTagExplorer2::hierarchyChangesPreserveSelectionAndReveal() {
   QCOMPARE(m_view->selectedTagNames(), QStringList{QStringLiteral("Child")});
   QCOMPARE(count(QStringLiteral("Child")), 2);
   controller->handleNewTagResult(m_notebookId, QStringLiteral("Created"));
+  // A selection while the hierarchy is dirty must not start synchronous queries.
+  QSignalSpy matches(controller, &TagController::matchingNodesChanged);
+  m_view->selectAndScrollToTag(QStringLiteral("Parent"));
+  QCOMPARE(matches.count(), 0);
   drainEvents();
-  QCOMPARE(m_view->selectedTagNames(), QStringList{QStringLiteral("Created")});
+  QTRY_COMPARE(m_view->selectedTagNames(), QStringList{QStringLiteral("Created")});
+  QCOMPARE(matches.count(), 1);
 }
 
 void TestTagExplorer2::hiddenNotebookSwitch() {
@@ -373,6 +379,15 @@ void TestTagExplorer2::hiddenNotebookSwitch() {
   QVERIFY(m_view->selectedTagNames().isEmpty());
   QVERIFY(!m_model->indexFromTagName(QStringLiteral("Parent")).isValid());
   QCOMPARE(m_files->rowCount(), 0);
+
+  // A dialog opened in the first notebook can finish after the switch.
+  auto *controller = m_panel->findChild<TagController *>();
+  QVERIFY(controller);
+  QVERIFY(m_core->createTag(second, QStringLiteral("Late")));
+  controller->handleNewTagResult(m_notebookId, QStringLiteral("Late"));
+  drainEvents();
+  QVERIFY(index(QStringLiteral("Late")).isValid());
+  QVERIFY(m_view->selectedTagNames().isEmpty());
 }
 
 void TestTagExplorer2::compatibilityUsesMatchingIntersection() {
@@ -483,6 +498,48 @@ void TestTagExplorer2::postSyncPublicationDefersWhileHidden() {
   QCOMPARE(m_files->rowCount(), 1);
 }
 
+void TestTagExplorer2::markdownTagsFollowSaveAndReload() {
+  m_panel->setNotebookId(m_notebookId);
+  showTags();
+  const auto notebook = m_notebookId.toUtf8();
+  char *buffer = nullptr;
+  QCOMPARE(vxcore_buffer_open(m_context, notebook.constData(), "one.md", &buffer), VXCORE_OK);
+  const QByteArray body(
+      "---\ntags: [Child, reading]\n---\n#Child #home/design #work/design #work\n");
+  QCOMPARE(vxcore_buffer_set_content_raw(m_context, buffer, body.constData(), body.size()),
+           VXCORE_OK);
+  QCOMPARE(vxcore_buffer_save(m_context, buffer), VXCORE_OK);
+  const auto key = QStringLiteral("home/design");
+  QTRY_COMPARE(count(key), 1);
+  QCOMPARE(count(QStringLiteral("Child")), 2);
+  QCOMPARE(count(QStringLiteral("reading")), 1);
+  QCOMPARE(index(key).data().toString(), QStringLiteral("#design"));
+  QCOMPARE(index(key).parent().data(TagModel::TagNameRole).toString(), QStringLiteral("home"));
+  QCOMPARE(m_model->fullTagPath(key), key);
+  QVERIFY(!(index(key).flags() & Qt::ItemIsDragEnabled));
+  QVERIFY(index(QStringLiteral("work/design")).isValid());
+  QVERIFY(!(index(QStringLiteral("home")).flags() & Qt::ItemIsSelectable));
+  QVERIFY(index(QStringLiteral("work")).flags() & Qt::ItemIsSelectable);
+  for (const auto &query : {key, QStringLiteral("#home/design")}) {
+    m_proxy->setFilterText(query);
+    QVERIFY(index(key).isValid());
+    QVERIFY(!index(QStringLiteral("work/design")).isValid());
+  }
+  m_proxy->setFilterText({});
+  m_view->selectAndScrollToTag(key);
+  QTRY_COMPARE(m_files->rowCount(), 1);
+  QFile file(m_directory->filePath(QStringLiteral("first/one.md")));
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  QCOMPARE(file.write("#external\n"), 10);
+  file.close();
+  QCOMPARE(vxcore_buffer_reload(m_context, buffer), VXCORE_OK);
+  QTRY_COMPARE(count(QStringLiteral("external")), 1);
+  QVERIFY(!index(key).isValid());
+  QCOMPARE(count(QStringLiteral("Child")), 2);
+  QCOMPARE(vxcore_buffer_close(m_context, buffer), VXCORE_OK);
+  vxcore_string_free(buffer);
+}
+
 void TestTagExplorer2::badgeWidthUpdatesWithoutReset() {
   const auto tag = QStringLiteral("Long_") + QString(100, QLatin1Char('w'));
   QVERIFY(m_core->createTag(m_notebookId, tag));
@@ -496,8 +553,8 @@ void TestTagExplorer2::badgeWidthUpdatesWithoutReset() {
   drainEvents();
   m_panel->setNotebookId(m_notebookId);
   showTags();
+  QTRY_COMPARE(count(tag), 99);
   QTRY_VERIFY(m_view->horizontalScrollBar()->maximum() > 0);
-  QCOMPARE(count(tag), 99);
   const int width = m_view->columnWidth(0);
   const int maximum = m_view->horizontalScrollBar()->maximum();
   QPersistentModelIndex row(index(tag));

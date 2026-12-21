@@ -2,8 +2,7 @@
 
 using namespace vnotex;
 
-TreeFilterProxyModel::TreeFilterProxyModel(QObject *p_parent)
-    : QSortFilterProxyModel(p_parent) {
+TreeFilterProxyModel::TreeFilterProxyModel(QObject *p_parent) : QSortFilterProxyModel(p_parent) {
   setRecursiveFilteringEnabled(true);
 }
 
@@ -32,6 +31,7 @@ bool TreeFilterProxyModel::filterAcceptsRow(int p_sourceRow,
     return false;
   }
 
-  QString displayText = index.data(Qt::DisplayRole).toString();
-  return displayText.contains(m_filterText, Qt::CaseInsensitive);
+  return index.data(Qt::DisplayRole).toString().contains(m_filterText, Qt::CaseInsensitive) ||
+         (filterRole() != Qt::DisplayRole &&
+          index.data(filterRole()).toString().contains(m_filterText, Qt::CaseInsensitive));
 }

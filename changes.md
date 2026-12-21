@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+* **Markdown tags**: Find notes by inline `#tags`, nested `#project/topic` paths or YAML `tags` in the Tags explorer and tag search. Edit these tags in the note independently of manually assigned tags.
+
 ## v4.20.0
 This release adds native AsciiDoc notes, Markdown highlight comments and images in TODO tasks on top of VNote 4.19.0:
 

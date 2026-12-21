@@ -35,6 +35,7 @@ struct TagRecord {
   QString m_name;
   QString m_parent;
   QJsonValue m_metadata = QJsonObject();
+  bool m_implicit = false;
 };
 
 struct TagCountRecord {

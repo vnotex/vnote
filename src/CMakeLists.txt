@@ -241,6 +241,7 @@ endif()
 
 get_target_property(VX_SODIUM_SOURCE_DIR sodium SOURCE_DIR)
 get_target_property(VX_PUGIXML_LICENSE pugixml VXCORE_LICENSE_FILE)
+get_target_property(VX_YAML_LICENSE yaml VXCORE_LICENSE_FILE)
 get_target_property(VX_HTTP_LICENSE vnote_http VNOTE_HTTP_LICENSE_FILE)
 if(NOT APPLE)
     get_target_property(VX_CURL_LICENSE vxcore_webdav_curl VXCORE_LICENSE_FILE)
@@ -289,6 +290,9 @@ elseif(APPLE)
         "${VX_PUGIXML_LICENSE}"
         "$<TARGET_FILE_DIR:vnote>/../Resources/LICENSE.pugixml"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${VX_YAML_LICENSE}"
+        "$<TARGET_FILE_DIR:vnote>/../Resources/LICENSE.libyaml"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${PROJECT_SOURCE_DIR}/libs/m3/LICENSE"
         "$<TARGET_FILE_DIR:vnote>/../Resources/LICENSE.m3"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -321,6 +325,7 @@ if (WIN32)
     install(FILES "${VX_SODIUM_SOURCE_DIR}/LICENSE"
         DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME LICENSE.libsodium-cmake)
     install(FILES "${VX_PUGIXML_LICENSE}" DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME LICENSE.pugixml)
+    install(FILES "${VX_YAML_LICENSE}" DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME LICENSE.libyaml)
     install(FILES "${VX_CURL_LICENSE}" DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME LICENSE.curl)
     install(FILES "${PROJECT_SOURCE_DIR}/libs/m3/LICENSE"
         DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME LICENSE.m3)
@@ -366,6 +371,7 @@ else()
     install(FILES "${VX_SODIUM_SOURCE_DIR}/LICENSE"
         DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/vnote RENAME LICENSE.libsodium-cmake)
     install(FILES "${VX_PUGIXML_LICENSE}" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/vnote RENAME LICENSE.pugixml)
+    install(FILES "${VX_YAML_LICENSE}" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/vnote RENAME LICENSE.libyaml)
     install(FILES "${VX_CURL_LICENSE}" DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/vnote RENAME LICENSE.curl)
     install(FILES "${PROJECT_SOURCE_DIR}/libs/m3/LICENSE"
         DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/vnote RENAME LICENSE.m3)
