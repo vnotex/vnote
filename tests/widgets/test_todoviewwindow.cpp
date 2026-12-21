@@ -10,6 +10,7 @@
 #include <QAbstractItemView>
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCalendarWidget>
 #include <QCheckBox>
@@ -1938,22 +1939,54 @@ void TestTodoViewWindow::quickAddDateMenuAndPicker() {
         QLocale().toString(today.addDays(entry.second), QLocale::ShortFormat)));
     QCOMPARE(window->getLatestContent(), original);
   }
-  // Unfiltered Planned hides "Remove Due Date" even when an explicit date is selected.
-  {
+  const auto verifyDueMenu = [&](const char *p_expectedChecked, bool p_expectRemove) {
     QVERIFY(activate(due));
     QTest::mouseClick(due, Qt::LeftButton);
     QTRY_VERIFY(qobject_cast<QMenu *>(QApplication::activePopupWidget()));
     QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    const auto closeMenu = qScopeGuard([&] {
+      if (menu) {
+        menu->close();
+      }
+    });
     QVERIFY(menu && menu->objectName() == QLatin1String("todoAddDueMenu"));
-    QVERIFY(!control<QAction>(menu, "todoClearAddDueAction"));
+    const auto actions = menu->actions();
+    QVERIFY(actions.size() >= 5);
+    QCOMPARE(actions[0]->objectName(), QStringLiteral("todoAddDueTodayAction"));
+    QCOMPARE(actions[1]->objectName(), QStringLiteral("todoAddDueTomorrowAction"));
+    QCOMPARE(actions[2]->objectName(), QStringLiteral("todoAddDueNextWeekAction"));
+    QVERIFY(actions[3]->isSeparator());
+    QCOMPARE(actions[4]->objectName(), QStringLiteral("todoPickAddDueDateAction"));
+    QVERIFY(!actions[4]->isCheckable());
+    auto *group = actions[0]->actionGroup();
+    QVERIFY(group && group->exclusionPolicy() == QActionGroup::ExclusionPolicy::Exclusive);
+    for (int i = 0; i < 3; ++i) {
+      QVERIFY(actions[i]->isCheckable());
+      QCOMPARE(actions[i]->actionGroup(), group);
+      const bool expected =
+          p_expectedChecked && actions[i]->objectName() == QLatin1String(p_expectedChecked);
+      QCOMPARE(actions[i]->isChecked(), expected);
+    }
+    auto *clear = control<QAction>(menu, "todoClearAddDueAction");
+    QCOMPARE(clear != nullptr, p_expectRemove);
+    if (clear) {
+      QVERIFY(!clear->isCheckable());
+      QCOMPARE(clear->actionGroup(), nullptr);
+    }
     QTest::keyClick(menu, Qt::Key_Escape);
-  }
+  };
+  // Unfiltered Planned hides "Remove Due Date" even when an explicit date is selected, and checks
+  // the matching preset.
+  verifyDueMenu("todoAddDueNextWeekAction", false);
   // Clearing an explicit date works in non-Planned views.
   QVERIFY(selectView(window, TodoViewKind::Tasks));
+  verifyDueMenu("todoAddDueNextWeekAction", true);
   QVERIFY(chooseButtonMenu(due, "todoClearAddDueAction"));
   QCOMPARE(due->toolTip(), noDateTooltip);
+  verifyDueMenu(nullptr, false);
   QVERIFY(selectView(window, TodoViewKind::Planned));
   QCOMPARE(due->toolTip(), todayTooltip);
+  verifyDueMenu("todoAddDueTodayAction", false);
   QPointer<QDialog> dialog = openQuickAddDatePicker(window);
   const auto closePicker = qScopeGuard([&] {
     if (dialog)
@@ -2697,11 +2730,50 @@ void TestTodoViewWindow::dueDateMenuAndPicker() {
     window->undo();
     QCOMPARE(window->getLatestContent(), original);
   }
+  const auto verifyDueMenu = [&](const char *p_expectedChecked, bool p_expectRemove) {
+    QVERIFY(activate(due));
+    QTest::mouseClick(due, Qt::LeftButton);
+    QTRY_VERIFY(qobject_cast<QMenu *>(QApplication::activePopupWidget()));
+    QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    const auto closeMenu = qScopeGuard([&] {
+      if (menu) {
+        menu->close();
+      }
+    });
+    QVERIFY(menu && menu->objectName() == QLatin1String("todoDueMenu"));
+    const auto actions = menu->actions();
+    QVERIFY(actions.size() >= 5);
+    QCOMPARE(actions[0]->objectName(), QStringLiteral("todoDueTodayAction"));
+    QCOMPARE(actions[1]->objectName(), QStringLiteral("todoDueTomorrowAction"));
+    QCOMPARE(actions[2]->objectName(), QStringLiteral("todoDueNextWeekAction"));
+    QVERIFY(actions[3]->isSeparator());
+    QCOMPARE(actions[4]->objectName(), QStringLiteral("todoPickDueDateAction"));
+    QVERIFY(!actions[4]->isCheckable());
+    auto *group = actions[0]->actionGroup();
+    QVERIFY(group && group->exclusionPolicy() == QActionGroup::ExclusionPolicy::Exclusive);
+    for (int i = 0; i < 3; ++i) {
+      QVERIFY(actions[i]->isCheckable());
+      QCOMPARE(actions[i]->actionGroup(), group);
+      const bool expected =
+          p_expectedChecked && actions[i]->objectName() == QLatin1String(p_expectedChecked);
+      QCOMPARE(actions[i]->isChecked(), expected);
+    }
+    auto *clear = control<QAction>(menu, "todoClearDueAction");
+    QCOMPARE(clear != nullptr, p_expectRemove);
+    if (clear) {
+      QVERIFY(!clear->isCheckable());
+      QCOMPARE(clear->actionGroup(), nullptr);
+    }
+    QTest::keyClick(menu, Qt::Key_Escape);
+  };
+  verifyDueMenu(nullptr, false);
   controller->setToday(today.addDays(1));
   QVERIFY(chooseButtonMenu(due, "todoDueTodayAction"));
   QCOMPARE(dueDate(), today.addDays(1));
+  verifyDueMenu("todoDueTodayAction", true);
   QVERIFY(chooseButtonMenu(due, "todoClearDueAction"));
   QVERIFY(!dueDate().isValid());
+  verifyDueMenu(nullptr, false);
   window->undo();
   window->undo();
   QCOMPARE(window->getLatestContent(), original);
@@ -2745,6 +2817,7 @@ void TestTodoViewWindow::dueDateMenuAndPicker() {
   QTest::mouseClick(accept, Qt::LeftButton);
   QTRY_VERIFY(!dialog || !dialog->isVisible());
   QCOMPARE(dueDate(), picked);
+  verifyDueMenu(nullptr, true);
   const auto dated = window->getLatestContent();
   window->undo();
   QCOMPARE(window->getLatestContent(), original);

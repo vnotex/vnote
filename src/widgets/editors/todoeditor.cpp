@@ -1734,11 +1734,20 @@ void TodoEditor::showQuickAddDueMenu() {
   }
   const auto token = gesture();
   const auto today = m_controller->getProjection().m_today;
+  const auto currentDue = quickAddDueDate();
   auto *menu = named(new QMenu(this), "todoAddDueMenu", tr("Add Due Date"));
   menu->setAttribute(Qt::WA_DeleteOnClose);
-  const auto addDate = [&](const QString &p_label, const char *p_name, const QDate &p_date) {
+  auto *choices = new QActionGroup(menu);
+  choices->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
+  const auto addDate = [&](const QString &p_label, const char *p_name, const QDate &p_date,
+                           bool p_preset) {
     auto *action = menu->addAction(p_label);
     action->setObjectName(QString::fromLatin1(p_name));
+    if (p_preset) {
+      action->setCheckable(true);
+      choices->addAction(action);
+      action->setChecked(currentDue.isValid() && currentDue == p_date);
+    }
     connect(action, &QAction::triggered, this, [this, token, p_date]() {
       if (accepts(token)) {
         m_addDueDate = p_date;
@@ -1746,9 +1755,10 @@ void TodoEditor::showQuickAddDueMenu() {
       }
     });
   };
-  addDate(tr("Today"), "todoAddDueTodayAction", today);
-  addDate(tr("Tomorrow"), "todoAddDueTomorrowAction", today.addDays(1));
-  addDate(tr("Next Week"), "todoAddDueNextWeekAction", today.addDays(7));
+  addDate(tr("Today"), "todoAddDueTodayAction", today, true);
+  addDate(tr("Tomorrow"), "todoAddDueTomorrowAction", today.addDays(1), true);
+  addDate(tr("Next Week"), "todoAddDueNextWeekAction", today.addDays(7), true);
+  menu->addSeparator();
   auto *pick = menu->addAction(tr("Pick A Date"));
   pick->setObjectName(QStringLiteral("todoPickAddDueDateAction"));
   connect(pick, &QAction::triggered, this, [this, token]() {
@@ -1761,7 +1771,7 @@ void TodoEditor::showQuickAddDueMenu() {
       projection.m_view == TodoViewKind::Planned && supportsQuickAdd(projection);
   if (m_addDueDate.isValid() && !isUnfilteredPlanned) {
     menu->addSeparator();
-    addDate(tr("Remove Due Date"), "todoClearAddDueAction", {});
+    addDate(tr("Remove Due Date"), "todoClearAddDueAction", {}, false);
   }
   menu->popup(m_addDue->mapToGlobal(QPoint(0, m_addDue->height())));
 }
@@ -2338,20 +2348,30 @@ void TodoEditor::showDueMenu() {
   endTyping();
   const auto token = gesture();
   const auto today = m_controller->getProjection().m_today;
+  const auto currentDue = item->m_fields.m_due;
   auto *menu = named(new QMenu(this), "todoDueMenu", tr("Task due date"));
   menu->setAttribute(Qt::WA_DeleteOnClose);
-  const auto addDate = [&](const QString &p_label, const char *p_name, const QDate &p_date) {
+  auto *choices = new QActionGroup(menu);
+  choices->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
+  const auto addDate = [&](const QString &p_label, const char *p_name, const QDate &p_date,
+                           bool p_preset) {
     auto *action = menu->addAction(p_label);
     action->setObjectName(QString::fromLatin1(p_name));
+    if (p_preset) {
+      action->setCheckable(true);
+      choices->addAction(action);
+      action->setChecked(currentDue.isValid() && currentDue == p_date);
+    }
     connect(action, &QAction::triggered, this, [this, token, p_date]() {
       if (accepts(token)) {
         updateTask([&](TodoTaskFields &p_fields) { p_fields.m_due = p_date; });
       }
     });
   };
-  addDate(tr("Today"), "todoDueTodayAction", today);
-  addDate(tr("Tomorrow"), "todoDueTomorrowAction", today.addDays(1));
-  addDate(tr("Next Week"), "todoDueNextWeekAction", today.addDays(7));
+  addDate(tr("Today"), "todoDueTodayAction", today, true);
+  addDate(tr("Tomorrow"), "todoDueTomorrowAction", today.addDays(1), true);
+  addDate(tr("Next Week"), "todoDueNextWeekAction", today.addDays(7), true);
+  menu->addSeparator();
   auto *pick = menu->addAction(tr("Pick A Date"));
   pick->setObjectName(QStringLiteral("todoPickDueDateAction"));
   connect(pick, &QAction::triggered, this, [this, token]() {
@@ -2361,7 +2381,7 @@ void TodoEditor::showDueMenu() {
   });
   if (item->m_fields.m_due.isValid()) {
     menu->addSeparator();
-    addDate(tr("Remove Due Date"), "todoClearDueAction", {});
+    addDate(tr("Remove Due Date"), "todoClearDueAction", {}, false);
   }
   menu->popup(m_due->mapToGlobal(QPoint(0, m_due->height())));
 }
