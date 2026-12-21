@@ -1639,7 +1639,7 @@ bool TodoEditor::canQuickAdd() const {
   if (!supportsQuickAdd(projection) || m_addTask->text().trimmed().isEmpty()) {
     return false;
   }
-  return projection.m_view != TodoViewKind::Planned || m_addDueDate.isValid();
+  return projection.m_view != TodoViewKind::Planned || quickAddDueDate().isValid();
 }
 
 void TodoEditor::refreshQuickAdd() {
@@ -1662,13 +1662,13 @@ void TodoEditor::refreshQuickAdd() {
                                : tr("List no longer exists");
   m_selectList->setToolTip(tr("Select List\n%1").arg(listName));
   m_selectList->setAccessibleDescription(listName);
+  const auto dueDate = quickAddDueDate();
   const auto date =
-      m_addDueDate.isValid() ? QLocale().toString(m_addDueDate, QLocale::ShortFormat) : QString();
+      dueDate.isValid() ? QLocale().toString(dueDate, QLocale::ShortFormat) : QString();
   m_addDue->setToolTip(date.isEmpty() ? tr("Add Due Date") : tr("Add Due Date\n%1").arg(date));
   m_addDue->setAccessibleDescription(date);
-  m_addTask->setToolTip(planned && !m_addDueDate.isValid()
-                            ? tr("Choose a due date before adding to Planned")
-                            : QString());
+  m_addTask->setToolTip(
+      planned && !dueDate.isValid() ? tr("Choose a due date before adding to Planned") : QString());
 }
 
 QString TodoEditor::quickAddDestination() {
@@ -1682,6 +1682,19 @@ QString TodoEditor::quickAddDestination() {
     }
     if (projection.m_view == TodoViewKind::List) {
       return projection.m_listKey;
+    }
+  }
+  return {};
+}
+
+QDate TodoEditor::quickAddDueDate() const {
+  if (m_addDueDate.isValid()) {
+    return m_addDueDate;
+  }
+  if (m_controller) {
+    const auto &projection = m_controller->getProjection();
+    if (projection.m_view == TodoViewKind::Planned && supportsQuickAdd(projection)) {
+      return projection.m_today.isValid() ? projection.m_today : QDate::currentDate();
     }
   }
   return {};
@@ -1743,7 +1756,10 @@ void TodoEditor::showQuickAddDueMenu() {
       pickQuickAddDueDate();
     }
   });
-  if (m_addDueDate.isValid()) {
+  const auto &projection = m_controller->getProjection();
+  const bool isUnfilteredPlanned =
+      projection.m_view == TodoViewKind::Planned && supportsQuickAdd(projection);
+  if (m_addDueDate.isValid() && !isUnfilteredPlanned) {
     menu->addSeparator();
     addDate(tr("Remove Due Date"), "todoClearAddDueAction", {});
   }
@@ -1761,8 +1777,8 @@ void TodoEditor::pickQuickAddDueDate() {
   auto *layout = new QVBoxLayout(dialog);
   auto *calendar =
       named(new QCalendarWidget(dialog), "todoAddDueCalendar", tr("New task due date"));
-  calendar->setSelectedDate(m_addDueDate.isValid() ? m_addDueDate
-                                                   : m_controller->getProjection().m_today);
+  const auto dueDate = quickAddDueDate();
+  calendar->setSelectedDate(dueDate.isValid() ? dueDate : m_controller->getProjection().m_today);
   layout->addWidget(calendar);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
   named(buttons->button(QDialogButtonBox::Ok), "todoAddDueDateAccept", tr("Set due date"));
@@ -2215,20 +2231,27 @@ void TodoEditor::addTask() {
   const auto listKey = quickAddDestination();
   TodoTaskFields fields;
   fields.m_title = m_addTask->text().trimmed();
+  QDate executionToday;
   if (projection.m_view == TodoViewKind::MyDay) {
-    fields.m_myDay = QDate::currentDate();
+    executionToday = QDate::currentDate();
+    fields.m_myDay = executionToday;
   }
   if (projection.m_view == TodoViewKind::Important) {
     fields.m_important = true;
   }
-  fields.m_due = m_addDueDate;
+  if (m_addDueDate.isValid()) {
+    fields.m_due = m_addDueDate;
+  } else if (projection.m_view == TodoViewKind::Planned) {
+    executionToday = QDate::currentDate();
+    fields.m_due = executionToday;
+  }
   const QPointer<TodoEditor> self(this);
   const QPointer<TodoViewWindowController> controller(m_controller);
   const auto generation = m_generation;
-  if (command([this, self, controller, generation, listKey, fields]() {
-        if (fields.m_myDay.isValid()) {
+  if (command([this, self, controller, generation, listKey, fields, executionToday]() {
+        if (executionToday.isValid()) {
           // Keep the captured draft/destination, but show the new day before selecting its task.
-          controller->setToday(fields.m_myDay);
+          controller->setToday(executionToday);
           if (!self || !controller || m_controller != controller || m_generation != generation) {
             return false;
           }

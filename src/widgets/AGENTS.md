@@ -1158,7 +1158,7 @@ draft and destination, then refreshes to its execution date before insertion so 
 remains visible and selected. Explicit date fields in `addTask()` / `updateTask()` stay literal.
 Quick-add places icon-only Select List and Add Due Date buttons after the task input (no Add button;
 Enter submits), with the effective list/date in their tooltips. Their menus change only the draft; the calendar
-requires OK. A chosen date applies in every view; only unfiltered Planned requires one.
+requires OK. A chosen date applies in every view; unfiltered Planned defaults to today (without leaking that default into other views, and refreshes to the execution date on submit).
 All Tasks, Report and search/tag results hide the entire quick-add row and reject submission.
 An explicit destination applies only in the view where it was chosen. Switching lists or smart
 views resets the target to the open real list or, for smart views, the default Tasks list.

@@ -879,6 +879,7 @@ private slots:
   void quickAddPopupsRejectStaleOwner_data();
   void quickAddPopupsRejectStaleOwner();
   void myDayQuickAddBeforeTimer();
+  void plannedQuickAddBeforeTimer();
   void myDayActionsBeforeTimer_data();
   void myDayActionsBeforeTimer();
   void nativeTypingSharesSourceUndo();
@@ -1915,7 +1916,7 @@ void TestTodoViewWindow::quickAddDateMenuAndPicker() {
   createArea();
   QVERIFY(openNote(QStringLiteral("quick-date.todo")).isValid());
   auto *window = current();
-  QVERIFY(window && selectView(window, TodoViewKind::Planned));
+  QVERIFY(window && selectView(window, TodoViewKind::Tasks));
   auto *controller = window->getController();
   auto *input = control<QLineEdit>(window, "todoAddTask");
   auto *due = control<QToolButton>(window, "todoAddDueDate");
@@ -1924,6 +1925,10 @@ void TestTodoViewWindow::quickAddDateMenuAndPicker() {
   const auto original = window->getLatestContent();
   const auto noDateTooltip = due->toolTip();
   const auto today = QDate::currentDate();
+  const auto todayShort = QLocale().toString(today, QLocale::ShortFormat);
+  QVERIFY(selectView(window, TodoViewKind::Planned));
+  QVERIFY(due->toolTip().contains(todayShort));
+  const auto todayTooltip = due->toolTip();
   QVERIFY(typeText(input, QStringLiteral("Calendar draft")));
   for (const auto &entry : QList<QPair<const char *, int>>{{"todoAddDueTodayAction", 0},
                                                            {"todoAddDueTomorrowAction", 1},
@@ -1933,14 +1938,22 @@ void TestTodoViewWindow::quickAddDateMenuAndPicker() {
         QLocale().toString(today.addDays(entry.second), QLocale::ShortFormat)));
     QCOMPARE(window->getLatestContent(), original);
   }
+  // Unfiltered Planned hides "Remove Due Date" even when an explicit date is selected.
+  {
+    QVERIFY(activate(due));
+    QTest::mouseClick(due, Qt::LeftButton);
+    QTRY_VERIFY(qobject_cast<QMenu *>(QApplication::activePopupWidget()));
+    QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    QVERIFY(menu && menu->objectName() == QLatin1String("todoAddDueMenu"));
+    QVERIFY(!control<QAction>(menu, "todoClearAddDueAction"));
+    QTest::keyClick(menu, Qt::Key_Escape);
+  }
+  // Clearing an explicit date works in non-Planned views.
+  QVERIFY(selectView(window, TodoViewKind::Tasks));
   QVERIFY(chooseButtonMenu(due, "todoClearAddDueAction"));
   QCOMPARE(due->toolTip(), noDateTooltip);
-  QVERIFY(activate(input));
-  QTest::keyClick(input, Qt::Key_Return);
-  QCOMPARE(input->text(), QStringLiteral("Calendar draft"));
-  QCOMPARE(window->getLatestContent(), original);
-  QVERIFY(chooseButtonMenu(due, "todoAddDueTodayAction"));
-  const auto todayTooltip = due->toolTip();
+  QVERIFY(selectView(window, TodoViewKind::Planned));
+  QCOMPARE(due->toolTip(), todayTooltip);
   QPointer<QDialog> dialog = openQuickAddDatePicker(window);
   const auto closePicker = qScopeGuard([&] {
     if (dialog)
@@ -1982,8 +1995,9 @@ void TestTodoViewWindow::quickAddDateMenuAndPicker() {
   QVERIFY(created);
   QCOMPARE(created->m_fields.m_title, QStringLiteral("Calendar draft"));
   QCOMPARE(created->m_fields.m_due, today.addDays(1));
-  QCOMPARE(due->toolTip(), noDateTooltip);
+  QCOMPARE(due->toolTip(), todayTooltip);
   QVERIFY(selectView(window, TodoViewKind::Tasks));
+  QCOMPARE(due->toolTip(), noDateTooltip);
   QVERIFY(quickAdd(window, QStringLiteral("Undated after calendar")));
   created = controller->getDocument().findItem(controller->getSelectedItemKey());
   QVERIFY(created && !created->m_fields.m_due.isValid());
@@ -2126,13 +2140,20 @@ void TestTodoViewWindow::smartQuickAdd() {
     QVERIFY(destination->isVisible());
   }
   if (kind == int(TodoViewKind::Planned)) {
-    auto *add = control<QLineEdit>(window, "todoAddTask");
     auto *due = control<QToolButton>(window, "todoAddDueDate");
-    QVERIFY(add && due);
-    QVERIFY(typeText(add, QStringLiteral("Must choose a date")));
-    const auto before = window->getLatestContent();
-    QTest::keyClick(add, Qt::Key_Return);
-    QCOMPARE(window->getLatestContent(), before);
+    QVERIFY(due);
+    QVERIFY(due->toolTip().contains(QLocale().toString(today, QLocale::ShortFormat)));
+    QVERIFY(quickAdd(window, QStringLiteral("Default planned addition")));
+    const auto *defaultAddedList =
+        controller->getDocument().findList(QStringLiteral("id:personal"));
+    QVERIFY(defaultAddedList && defaultAddedList->m_items.size() == 2);
+    QCOMPARE(defaultAddedList->m_items.last().m_fields.m_title,
+             QStringLiteral("Default planned addition"));
+    QCOMPARE(defaultAddedList->m_items.last().m_fields.m_due, today);
+    QVERIFY(taskTitles(window).contains(QStringLiteral("Default planned addition")));
+    window->undo();
+    QCOMPARE(controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size(), 1);
+    QVERIFY(chooseQuickAddList(window, QStringLiteral("id:personal")));
     QVERIFY(chooseButtonMenu(due, "todoAddDueNextWeekAction"));
   }
   QVERIFY(quickAdd(window, QStringLiteral("Smart addition")));
@@ -2186,6 +2207,37 @@ void TestTodoViewWindow::myDayQuickAddBeforeTimer() {
   window->undo();
   QCOMPARE(window->getLatestContent(), before);
   QCOMPARE(taskTitles(window), QStringList{QStringLiteral("Beta")});
+}
+
+void TestTodoViewWindow::plannedQuickAddBeforeTimer() {
+  createArea();
+  QVERIFY(openNote(QStringLiteral("midnight-planned.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window);
+  auto *controller = window->getController();
+  const auto today = QDate::currentDate();
+  const auto yesterday = today.addDays(-1);
+  QVERIFY(selectView(window, TodoViewKind::Planned));
+  QVERIFY(chooseQuickAddList(window, QStringLiteral("id:personal")));
+  auto *add = control<QLineEdit>(window, "todoAddTask");
+  auto *due = control<QToolButton>(window, "todoAddDueDate");
+  QVERIFY(add && due && typeText(add, QStringLiteral("After midnight planned")));
+  // Leave focus in quick-add, with yesterday's projection and no timer delivery.
+  controller->setToday(yesterday);
+  QVERIFY(due->toolTip().contains(QLocale().toString(yesterday, QLocale::ShortFormat)));
+  const auto before = window->getLatestContent();
+  QTest::keyClick(add, Qt::Key_Return);
+  const auto *list = controller->getDocument().findList(QStringLiteral("id:personal"));
+  QVERIFY(list && list->m_items.size() == 2);
+  const auto &added = list->m_items.last();
+  QCOMPARE(added.m_fields.m_title, QStringLiteral("After midnight planned"));
+  QCOMPARE(added.m_fields.m_due, today);
+  QCOMPARE(controller->getProjection().m_today, today);
+  QCOMPARE(controller->getProjection().m_view, TodoViewKind::Planned);
+  QCOMPARE(controller->getSelectedItemKey(), added.m_key);
+  QVERIFY(due->toolTip().contains(QLocale().toString(today, QLocale::ShortFormat)));
+  window->undo();
+  QCOMPARE(window->getLatestContent(), before);
 }
 
 void TestTodoViewWindow::myDayActionsBeforeTimer_data() {
@@ -7467,7 +7519,12 @@ void TestTodoViewWindow::draftDueSurvivesProjections() {
     QCOMPARE(created->m_fields.m_title, title);
     QCOMPARE(created->m_fields.m_due, due);
     QVERIFY(created->m_fields.m_tags.isEmpty());
-    QCOMPARE(date->toolTip(), noDateTooltip);
+    if (destination.view == TodoViewKind::Planned) {
+      QVERIFY(
+          date->toolTip().contains(QLocale().toString(QDate::currentDate(), QLocale::ShortFormat)));
+    } else {
+      QCOMPARE(date->toolTip(), noDateTooltip);
+    }
     if (destination.view != TodoViewKind::Planned) {
       QVERIFY(quickAdd(window, QStringLiteral("Undated next draft %1").arg(number)));
       created = controller->getDocument().findItem(controller->getSelectedItemKey());
