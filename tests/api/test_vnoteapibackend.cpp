@@ -29,6 +29,7 @@
 #include <core/services/searchcoreservice.h>
 #include <core/services/searchservice.h>
 #include <core/services/syncworkqueuemanager.h>
+#include <core/storageownership.h>
 #include <integrations/httpapi/vnoteapibackend.h>
 #include <integrations/owneripc/owneripcserver.h>
 #include <integrations/owneripc/peer.h>
@@ -825,6 +826,12 @@ private slots:
     auto command = fixture.command(ApiCommandKind::ReadNote, control);
     command.notebookId = controlBook;
     QCOMPARE(fixture.execute(command, principal).error.status, 404);
+    const auto backup = fixture.add(QStringLiteral("draft.md.vswp"), QByteArrayLiteral("unsaved"));
+    QVERIFY(!backup.isEmpty());
+    QCOMPARE(fixture.execute(fixture.command(ApiCommandKind::ReadNote, backup)).error.status, 404);
+    const auto listing = fixture.execute(fixture.command(ApiCommandKind::ListNodes));
+    QCOMPARE(listing.error.status, 0);
+    QVERIFY(listing.data.value("items").toArray().isEmpty());
 #ifndef Q_OS_WIN
     const auto id = fixture.add(QStringLiteral("linked.md"), QByteArrayLiteral("original"));
     const auto path =
@@ -869,6 +876,43 @@ private slots:
       QVERIFY(args.first().toInt() != guiToken);
     QCoreApplication::processEvents(); // Destroyed-backend read futures cannot call dangling state.
     QCOMPARE(completed->size(), 3);
+  }
+
+  void cancelledReadDrainsBeforeOwnershipRelease() {
+    Fixture fixture;
+    QVERIFY(fixture.init());
+    const auto id = fixture.add(QStringLiteral("read.md"), QByteArrayLiteral("snapshot"));
+    QVERIFY(!id.isEmpty());
+    const auto root = fixture.directory.filePath("notes");
+    auto lease = std::make_unique<StorageOwnership>(StorageOwnership::Role::Local);
+    QVERIFY(lease->reserveRoot(root));
+    auto *pool = fixture.backend->findChild<QThreadPool *>();
+    QVERIFY(pool);
+    // Occupy the reader so shutdown races a queued real snapshot deterministically.
+    pool->setMaxThreadCount(1);
+    auto principal = fixture.principal();
+    QSemaphore started;
+    auto worker = QtConcurrent::run(pool, [&started, root, cancel = principal.cancelled] {
+      started.release();
+      QDeadlineTimer deadline(5000);
+      while (!cancel->load() && !deadline.hasExpired()) {
+        QThread::msleep(1);
+      }
+      StorageOwnership competing(StorageOwnership::Role::Local);
+      return cancel->load() && !competing.reserveRoot(root);
+    });
+    QVERIFY(started.tryAcquire(1, 5000));
+    ApiResult result;
+    fixture.backend->execute(fixture.command(ApiCommandKind::ReadContent, id), principal,
+                             [&](ApiResult value) { result = std::move(value); });
+    fixture.backend->stop();
+    QVERIFY(worker.isFinished());
+    QVERIFY(worker.result());
+    QCOMPARE(result.error.status, 503);
+    QVERIFY(result.data.isEmpty());
+    lease.reset();
+    StorageOwnership desktop(StorageOwnership::Role::Desktop);
+    QVERIFY(desktop.reserveRoot(root));
   }
 
   void commitRechecksDiskAfterTheSnapshot() {

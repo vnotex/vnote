@@ -94,8 +94,48 @@ private slots:
     QVERIFY(!auth.authenticate(token.secret.toLatin1()));
     QVERIFY(!auth.isAuthorized(*identity, ApiCommand{}));
     QVERIFY(auth.tokens().isEmpty());
+    QVERIFY(!auth.load(&error));
+    QVERIFY(!auth.authenticate(token.secret.toLatin1()));
     // The durable copy still contains the grant. The integration must stop on failed revoke.
     QCOMPARE(store.records.size(), 1);
+  }
+
+  void offlineRequiresReadAndNeverWidensGrants() {
+    MemoryStore store;
+    ApiAuth auth(store);
+    QString error;
+    ApiIssuedToken token;
+    auto offline = grant();
+    offline.scopes = {QStringLiteral("notes:offline"), QStringLiteral("notes:write")};
+    QCOMPARE(auth.issue(offline, &token, &error), ApiAuth::IssueResult::Rejected);
+    QVERIFY(token.secret.isEmpty());
+    QVERIFY(store.records.isEmpty());
+
+    offline.scopes = {QStringLiteral("notes:offline"), QStringLiteral("notes:read")};
+    QCOMPARE(auth.issue(offline, &token, &error), ApiAuth::IssueResult::Issued);
+    const auto principal = auth.authenticate(token.secret.toLatin1());
+    QVERIFY(principal);
+    QCOMPARE(principal->scopes, offline.scopes);
+    ApiCommand command;
+    command.kind = ApiCommandKind::ReadContent;
+    command.notebookId = QStringLiteral("nb-a");
+    const auto commit = auth.authorizer(*principal, command);
+    QVERIFY(commit());
+    command.view = ApiContentView::Live;
+    QVERIFY(!auth.isAuthorized(*principal, command));
+    command.kind = ApiCommandKind::ReplaceContent;
+    QVERIFY(!auth.isAuthorized(*principal, command));
+    command.kind = ApiCommandKind::Search;
+    command.notebookIds = {QStringLiteral("nb-b")};
+    QVERIFY(!auth.isAuthorized(*principal, command));
+
+    // Losing a required scope on disk must invalidate the entire registry, not grant it.
+    auto record = store.records.at(0).toObject();
+    record.insert(QStringLiteral("scopes"), QJsonArray{QStringLiteral("notes:offline")});
+    store.records = {record};
+    QVERIFY(!auth.load(&error));
+    QVERIFY(!auth.authenticate(token.secret.toLatin1()));
+    QVERIFY(!commit());
   }
 
   void scopesAndNotebookIsolation() {

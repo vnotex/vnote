@@ -60,6 +60,7 @@
 #include <core/services/workspacecoreservice.h>
 #include <core/sessionconfig.h>
 #include <core/singleinstanceguard.h>
+#include <core/storageownership.h>
 #include <core/vxcorelogbridge.h>
 #include <gui/services/navigationmodeservice.h>
 #include <gui/services/stickerfactory.h>
@@ -69,6 +70,7 @@
 #include <gui/services/webengineprofileservice.h>
 #include <gui/services/webviewservice.h>
 #include <gui/utils/widgetutils.h>
+#include <integrations/httpapi/apicredentialstore.h>
 #include <integrations/httpapi/httpapicontroller.h>
 #include <integrations/httpapi/vnoteapibackend.h>
 #include <integrations/owneripc/owneripcserver.h>
@@ -384,6 +386,11 @@ int main(int argc, char *argv[]) {
   startup.checkpoint("config_paths");
 
   int ret = 0;
+  // Outlive every service, the activation guard and the native managers, including
+  // their final session writes. A restart must not race our own storage lease.
+  std::unique_ptr<StorageOwnership> storage;
+  std::unique_ptr<ApiCredentialStore> offlineStore;
+  bool servicesDrained = false;
 
   // Scoped block to ensure proper destruction order:
   // All services and UI must be destroyed BEFORE vxcore_context_destroy().
@@ -400,7 +407,7 @@ int main(int argc, char *argv[]) {
     ConfigService configService(context, &hookManager);
     // Create ConfigMgr2 with ConfigCoreService (from ConfigService wrapper)
     ConfigMgr2 configMgr(configService.coreService());
-    configMgr.init();
+    configMgr.init(/*p_deferWrites=*/true);
     serviceLocator.registerService<ConfigMgr2>(&configMgr);
     qInfo() << "ConfigMgr2 registered";
     startup.checkpoint("configuration");
@@ -477,13 +484,13 @@ int main(int argc, char *argv[]) {
       break;
     }
 
-    // Explicit testing bypass: do not acquire the lock or connect/listen for IPC.
+    // The test bypass skips activation IPC, never storage ownership.
     SingleInstanceGuard guard;
     const auto guardResult =
         cmdOptions.m_noSingleInstance ? SingleInstanceGuard::TryRunResult::Primary : guard.tryRun();
     if (cmdOptions.m_noSingleInstance) {
-      qWarning() << "Single-instance lock and IPC disabled for testing;"
-                    " use separate config and notebooks to avoid concurrent writes";
+      qWarning()
+          << "Single-instance lock and IPC disabled for testing; storage checks remain active";
     }
     if (guardResult != SingleInstanceGuard::TryRunResult::Primary) {
       if (guardResult == SingleInstanceGuard::TryRunResult::Secondary) {
@@ -509,6 +516,15 @@ int main(int argc, char *argv[]) {
       break;
     }
     startup.checkpoint("instance_guard");
+
+    storage = std::make_unique<StorageOwnership>(StorageOwnership::Role::Desktop);
+    if (!storage->acquireProfile(configMgr.getAppDataPath(), configMgr.getUserConfigPath()) ||
+        !storage->attach(context)) {
+      fprintf(stderr, "VNote profile is busy or cannot be locked.\n");
+      ret = 1;
+      break;
+    }
+    serviceLocator.registerService(storage.get());
 
     // Unless bypassed for testing, the guard is listening before MainWindow2 exists.
     // Both the splash and ensureExtraData() process events, so retain any
@@ -569,6 +585,7 @@ int main(int argc, char *argv[]) {
       ret = -1;
       break;
     }
+    storage->startupComplete();
     qInfo() << "VxCore context created";
     startup.checkpoint("vxcore_context");
 
@@ -732,7 +749,7 @@ int main(int argc, char *argv[]) {
     // after this call fires.
     QObject::connect(
         &app, &QCoreApplication::aboutToQuit, &app,
-        [&serviceLocator]() {
+        [&serviceLocator, &servicesDrained]() {
           // Settle API response waiters before joining HTTP workers or draining
           // services: no worker may wait for a GUI callback during teardown.
           if (auto *httpApi = serviceLocator.get<HttpApiController>()) {
@@ -750,16 +767,13 @@ int main(int argc, char *argv[]) {
           // enqueued during the drain window. Idempotent (calling twice is
           // safe — the destructor also calls shutdown(5000)).
           auto *queueMgr = serviceLocator.get<vnotex::SyncWorkQueueManager>();
-          if (queueMgr) {
-            queueMgr->shutdown(5000);
-          }
+          const bool syncDrained = queueMgr && queueMgr->shutdown(5000);
           // T7: drain async BufferSaveQueue so in-flight auto-saves complete
           // before BufferService is destroyed. Idempotent — dtor also calls
           // shutdown(5000).
           auto *bufSvc = serviceLocator.get<vnotex::BufferService>();
-          if (bufSvc) {
-            bufSvc->shutdown(5000);
-          }
+          const bool savesDrained = bufSvc && bufSvc->shutdown(5000);
+          servicesDrained = syncDrained && savesDrained;
           // Crash-fix: unregister EventBridge from vxcore EventManager BEFORE
           // SyncService/vxcore teardown to avoid AV in ~EventBridge ->
           // vxcore_off_event (mutex on already-freed EventManager).
@@ -1040,6 +1054,9 @@ int main(int argc, char *argv[]) {
     if (ownerIpc) {
       ownerIpc->stop();
     }
+    if ((ret == 0 || ret == kExitToRestart) && servicesDrained) {
+      offlineStore = httpApiController.takeOfflineStore();
+    }
 
     // The explicit guard.exit() that used to live here is redundant: the guard
     // destructor calls it at scope exit, which is also when the QLocalServer it
@@ -1050,6 +1067,12 @@ int main(int argc, char *argv[]) {
 
   // Cleanup: destroy vxcore context (after all services are destroyed)
   vxcore_context_destroy(context);
+  // Destructors join outstanding comment, search and save workers. A crash during any
+  // of those joins or final session persistence must leave offline grants disarmed.
+  if (offlineStore && !offlineStore->publishOfflineAccess()) {
+    qWarning() << "Offline client access could not be published";
+  }
+  storage.reset();
   qInfo() << "VxCore context destroyed";
 
   if (ret == kExitToRestart) {

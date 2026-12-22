@@ -51,6 +51,7 @@ private slots:
 
   void testConstruction();
   void testInitialization();
+  void deferredBootstrapDoesNotPersistOnEarlyExit();
   void testPathAccessors();
   void testConfigDataFolders();
   void testUpdateMainConfig();
@@ -221,6 +222,16 @@ void TestConfigMgr2::testInitialization() {
   m_configMgr->init();
   QVERIFY(!m_configMgr->getAppDataPath().isEmpty());
   QVERIFY(!m_configMgr->getUserConfigPath().isEmpty());
+}
+
+void TestConfigMgr2::deferredBootstrapDoesNotPersistOnEarlyExit() {
+  const auto before = m_configService->getConfigByName(DataLocation::Local, "session");
+  {
+    ConfigMgr2 early(m_configService);
+    early.init(/*p_deferWrites=*/true);
+    early.updateSessionConfig({{"startup", "not the profile owner"}});
+  }
+  QCOMPARE(m_configService->getConfigByName(DataLocation::Local, "session"), before);
 }
 
 void TestConfigMgr2::testPathAccessors() {

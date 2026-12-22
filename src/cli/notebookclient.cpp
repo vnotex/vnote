@@ -168,7 +168,7 @@ CliResult NotebookClient::decode(int status, const QByteArray &body, bool p_muta
   return {doc.object()};
 }
 
-CliResult NotebookClient::execute(const CommandLine &p_options) {
+CliResult NotebookClient::execute(const CommandLine &p_options, qint64 p_startupMs) {
   CliResult input;
   if (p_options.hasInput()) {
     input = loadWriteInput(p_options);
@@ -176,7 +176,11 @@ CliResult NotebookClient::execute(const CommandLine &p_options) {
       return input;
     }
   }
-  m_deadline = QDeadlineTimer(p_options.timeoutSeconds * 1000, Qt::PreciseTimer);
+  const auto budget = p_options.timeoutSeconds * 1000 - p_startupMs;
+  if (budget <= 0) {
+    return apiFailure(503, "deadline_exceeded");
+  }
+  m_deadline = QDeadlineTimer(budget, Qt::PreciseTimer);
   if (p_options.verbose) {
     std::fputs("Checking VNote API version\n", stderr);
   }

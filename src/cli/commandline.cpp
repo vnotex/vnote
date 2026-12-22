@@ -197,14 +197,15 @@ CliResult parseOptions(const QCommandLineParser &p_parser, CommandLine &p_option
 CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_options) {
   QCommandLineParser parser;
   parser.setApplicationDescription(
-      "Access open notebooks in the running VNote desktop. Defaults to local owner IPC.\n"
-      "Setting VNOTE_API_TOKEN or VNOTE_API_URL selects restricted HTTP instead.\n"
+      "Access open notebooks over owner IPC, or use --backend local for offline saved reads.\n"
+      "VNOTE_API_TOKEN selects restricted access. VNOTE_API_URL requires HTTP.\n"
       "HTTP defaults to http://127.0.0.1:18765/api/v1 (127.0.0.1 or [::1] only).");
   parser.addOption({{"h", "help"}, "Show commands and options."});
   parser.addVersionOption();
   parser.addOptions(
-      {{"auth", "Authentication mode: owner (IPC) or client (HTTP).", "mode"},
-       {"backend", "Connection mode: ipc or http. Never falls back to another mode.", "mode"},
+      {{"auth", "Authentication mode: owner or restricted client.", "mode"},
+       {"backend", "Connection mode: ipc, http or local (offline reads). No automatic fallback.",
+        "mode"},
        {"timeout", "Overall deadline in seconds (1-300, default 30).", "seconds"},
        {{"n", "notebook"}, "Exact authorized notebook name.", "name"},
        {"notebook-id", "Stable notebook ID instead of a name.", "id"},
@@ -276,21 +277,32 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
   }
   const auto auth = parser.value("auth");
   const auto backend = parser.value("backend");
-  if (backend == "auto" || backend == "local") {
-    return {{}, 8, "unsupported_mode", "This backend is not available. Use ipc or http."};
+  if (backend == "auto") {
+    return {
+        {}, 8, "unsupported_mode", "Automatic handoff is not available. Use ipc, http or local."};
   }
   if ((parser.isSet("auth") && auth != "owner" && auth != "client") ||
-      (parser.isSet("backend") && backend != "ipc" && backend != "http")) {
-    return invalid("Use --auth owner --backend ipc or --auth client --backend http.");
+      (parser.isSet("backend") && backend != "ipc" && backend != "http" && backend != "local")) {
+    return invalid("Use --auth owner|client with --backend ipc|http|local.");
   }
   // Even an empty or invalid client setting must not silently grant owner access.
-  const bool client = auth == "client" || backend == "http" ||
-                      qEnvironmentVariableIsSet("VNOTE_API_TOKEN") ||
-                      qEnvironmentVariableIsSet("VNOTE_API_URL");
-  if (client && (auth == "owner" || backend == "ipc")) {
-    return invalid("Owner IPC cannot be combined with client credentials or HTTP settings.");
+  const bool hasUrl = qEnvironmentVariableIsSet("VNOTE_API_URL");
+  parsed.restricted = auth == "client" || backend == "http" || hasUrl ||
+                      qEnvironmentVariableIsSet("VNOTE_API_TOKEN");
+  if (parsed.restricted && (auth == "owner" || backend == "ipc")) {
+    return invalid("Owner access cannot be combined with client credentials or HTTP settings.");
   }
-  parsed.backend = client ? CommandLine::Backend::Http : CommandLine::Backend::Ipc;
+  if (backend == "local") {
+    if (hasUrl) {
+      return invalid("Unset VNOTE_API_URL before selecting offline access.");
+    }
+    if (parsed.live || parsed.mutates() || parsed.action == CommandLine::Action::GetOperation) {
+      return {{}, 8, "unsupported_mode", "Offline access supports only saved reads and search."};
+    }
+    parsed.backend = CommandLine::Backend::Local;
+  } else {
+    parsed.backend = parsed.restricted ? CommandLine::Backend::Http : CommandLine::Backend::Ipc;
+  }
   if (parser.isSet("timeout")) {
     parsed.timeoutSeconds = parser.value("timeout").toInt();
     if (parsed.timeoutSeconds < 1 || parsed.timeoutSeconds > 300) {

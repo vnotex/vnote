@@ -14,7 +14,15 @@ using namespace vnotex;
 
 namespace {
 const QSet<QString> c_scopes = {QStringLiteral("notes:read"), QStringLiteral("notes:read-live"),
-                                QStringLiteral("notes:write"), QStringLiteral("notes:trash")};
+                                QStringLiteral("notes:write"), QStringLiteral("notes:trash"),
+                                QStringLiteral("notes:offline")};
+
+bool validScopes(const QSet<QString> &p_scopes) {
+  return !p_scopes.isEmpty() && c_scopes.contains(p_scopes) &&
+         (!p_scopes.contains(QStringLiteral("notes:offline")) ||
+          p_scopes.contains(QStringLiteral("notes:read")));
+}
+
 struct Record {
   ApiPrincipal principal;
   QString label;
@@ -63,7 +71,7 @@ QJsonArray serialize(const QHash<QString, Record> &p_records) {
 }
 
 bool validId(const QString &p_value) {
-  static const QRegularExpression expression(QStringLiteral("^[A-Za-z0-9_-]{1,128}$"));
+  static const QRegularExpression expression(QStringLiteral("^[A-Za-z0-9_-]{1,128}\\z"));
   return expression.match(p_value).hasMatch();
 }
 
@@ -81,7 +89,8 @@ bool stringSet(const QJsonValue &p_value, QSet<QString> *p_result) {
   return true;
 }
 
-bool permits(const Record &p_record, const ApiPrincipal &p_principal, const ApiCommand &p_command) {
+bool permits(const Record &p_record, const ApiPrincipal &p_principal, const ApiCommand &p_command,
+             bool p_offline) {
   if (!p_record.enabled ||
       (p_record.expiresAt && *p_record.expiresAt <= QDateTime::currentDateTimeUtc())) {
     return false;
@@ -120,6 +129,12 @@ bool permits(const Record &p_record, const ApiPrincipal &p_principal, const ApiC
     scope = QStringLiteral("notes:read");
     break;
   }
+  if (p_offline &&
+      (scope != QStringLiteral("notes:read") || p_command.view != ApiContentView::Saved ||
+       !p_record.principal.scopes.contains(QStringLiteral("notes:offline")) ||
+       !p_principal.scopes.contains(QStringLiteral("notes:offline")))) {
+    return false;
+  }
   if (!p_record.principal.scopes.contains(scope) || !p_principal.scopes.contains(scope)) {
     return false;
   }
@@ -149,6 +164,7 @@ struct ApiAuth::State {
   mutable std::shared_mutex mutex;
   QHash<QString, Record> records;
   bool loaded = false;
+  bool offline = false;
   bool alive = true;
   quint64 generation = 0;
 };
@@ -174,6 +190,9 @@ bool ApiAuth::load(QString *p_error) {
   if (!adminThread(p_error)) {
     return false;
   }
+  if (m_unsavedRevocation) {
+    return fail(p_error, "Token revocation has not been saved");
+  }
   QJsonArray array;
   QHash<QString, Record> records;
   bool valid = m_store.load(&array, p_error);
@@ -184,8 +203,8 @@ bool ApiAuth::load(QString *p_error) {
                                      QStringLiteral("verifier"),  QStringLiteral("notebookIds"),
                                      QStringLiteral("scopes"),    QStringLiteral("issuedAt"),
                                      QStringLiteral("expiresAt"), QStringLiteral("enabled")};
-  static const QRegularExpression hexId(QStringLiteral("^[0-9a-f]{32}$"));
-  static const QRegularExpression hexDigest(QStringLiteral("^[0-9a-f]{64}$"));
+  static const QRegularExpression hexId(QStringLiteral("^[0-9a-f]{32}\\z"));
+  static const QRegularExpression hexDigest(QStringLiteral("^[0-9a-f]{64}\\z"));
   for (const auto &value : array) {
     if (!valid || !value.isObject()) {
       valid = false;
@@ -209,7 +228,7 @@ bool ApiAuth::load(QString *p_error) {
         record.label.size() > 128 || !hexDigest.match(verifier).hasMatch() ||
         !stringSet(object.value(QStringLiteral("notebookIds")), &record.principal.notebookIds) ||
         !stringSet(object.value(QStringLiteral("scopes")), &record.principal.scopes) ||
-        !c_scopes.contains(record.principal.scopes) || !record.issuedAt.isValid() ||
+        !validScopes(record.principal.scopes) || !record.issuedAt.isValid() ||
         (record.expiresAt &&
          (!record.expiresAt->isValid() || *record.expiresAt <= record.issuedAt)) ||
         !object.value(QStringLiteral("enabled")).isBool()) {
@@ -226,9 +245,20 @@ bool ApiAuth::load(QString *p_error) {
     const auto tokenId = record.principal.tokenId;
     records.insert(tokenId, std::move(record));
   }
+  using Session = IApiCredentialStore::Session;
+  const auto session = valid ? m_store.beginSession(array, p_error) : Session::Unavailable;
+  valid = session != Session::Unavailable;
+  if (session == Session::Interrupted) {
+    // A previous desktop may have revoked any of these and failed to save. Never bring
+    // them back, even over HTTP. The next explicit successful edit persists their removal.
+    records.removeIf([](QHash<QString, Record>::iterator it) {
+      return it.value().principal.scopes.contains(QStringLiteral("notes:offline"));
+    });
+  }
   std::unique_lock lock(m_state->mutex);
   ++m_state->generation;
   m_state->loaded = valid;
+  m_state->offline = session == Session::Offline;
   m_state->records = valid ? std::move(records) : QHash<QString, Record>();
   if (!valid && (!p_error || p_error->isEmpty())) {
     fail(p_error, "The token registry is invalid");
@@ -249,7 +279,7 @@ ApiAuth::IssueResult ApiAuth::issue(const ApiTokenGrant &p_grant, ApiIssuedToken
   }
   if (!p_token || p_grant.label.trimmed().isEmpty() || p_grant.label.size() > 128 ||
       p_grant.notebookIds.isEmpty() || p_grant.notebookIds.size() > 256 ||
-      p_grant.scopes.isEmpty() || !c_scopes.contains(p_grant.scopes) ||
+      !validScopes(p_grant.scopes) ||
       (p_grant.expiresAt &&
        (!p_grant.expiresAt->isValid() || *p_grant.expiresAt <= QDateTime::currentDateTimeUtc()))) {
     fail(p_error, "Select notebooks, valid scopes, a label, and a valid expiry option");
@@ -272,6 +302,10 @@ ApiAuth::IssueResult ApiAuth::issue(const ApiTokenGrant &p_grant, ApiIssuedToken
   QHash<QString, Record> next;
   {
     std::shared_lock lock(m_state->mutex);
+    if (m_state->offline) {
+      fail(p_error, "Token administration is unavailable offline");
+      return IssueResult::Unavailable;
+    }
     next = m_state->records;
   }
   const auto now = QDateTime::currentDateTimeUtc();
@@ -305,6 +339,7 @@ ApiAuth::IssueResult ApiAuth::issue(const ApiTokenGrant &p_grant, ApiIssuedToken
   if (!m_store.save(serialize(next), p_error)) {
     return IssueResult::Unavailable;
   }
+  m_unsavedRevocation = false;
   {
     std::unique_lock lock(m_state->mutex);
     m_state->records = std::move(next);
@@ -324,6 +359,9 @@ bool ApiAuth::revoke(const QString &p_id, QString *p_error) {
   QJsonArray records;
   {
     std::unique_lock lock(m_state->mutex);
+    if (m_state->offline) {
+      return fail(p_error, "Token administration is unavailable offline");
+    }
     if (!m_state->loaded || !m_state->records.contains(p_id)) {
       return fail(p_error, "The token no longer exists");
     }
@@ -331,7 +369,8 @@ bool ApiAuth::revoke(const QString &p_id, QString *p_error) {
     records = serialize(m_state->records);
   }
   // In-memory revocation is never rolled back. The controller must stop on save failure.
-  return m_store.save(records, p_error);
+  m_unsavedRevocation = !m_store.save(records, p_error);
+  return !m_unsavedRevocation;
 }
 
 QJsonArray ApiAuth::tokens() const {
@@ -374,7 +413,8 @@ std::optional<ApiPrincipal> ApiAuth::authenticate(const QByteArray &p_bearerValu
 bool ApiAuth::isAuthorized(const ApiPrincipal &p_principal, const ApiCommand &p_command) const {
   std::shared_lock lock(m_state->mutex);
   const auto it = m_state->records.constFind(p_principal.tokenId);
-  return m_state->alive && it != m_state->records.cend() && permits(*it, p_principal, p_command);
+  return m_state->alive && it != m_state->records.cend() &&
+         permits(*it, p_principal, p_command, m_state->offline);
 }
 
 std::function<bool()> ApiAuth::authorizer(const ApiPrincipal &p_principal,
@@ -398,6 +438,6 @@ std::function<bool()> ApiAuth::authorizer(const ApiPrincipal &p_principal,
     std::shared_lock lock(state->mutex);
     const auto it = state->records.constFind(principal.tokenId);
     return state->alive && state->generation == generation && it != state->records.cend() &&
-           permits(*it, principal, command);
+           permits(*it, principal, command, state->offline);
   };
 }

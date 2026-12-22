@@ -58,7 +58,9 @@ public:
   // Initialize configuration system.
   // Loads MainConfig and SessionConfig from disk.
   // Must be called after construction and before using configs.
-  void init();
+  // Desktop bootstrap needs OpenGL and locale before it can claim the profile.
+  // In that case queue migration writes until initAfterQtAppStarted().
+  void init(bool p_deferWrites = false);
 
   void initAfterQtAppStarted();
 
@@ -138,10 +140,10 @@ public:
   static QString getDefaultNotebookPath(const QString &p_parentDir = QString());
 
   // Organization name.
-  static const QString c_orgName;
+  inline static const QString c_orgName = QStringLiteral("VNoteX");
 
   // Application name.
-  static const QString c_appName;
+  inline static const QString c_appName = QStringLiteral("VNote");
 
 public:
   // IConfigMgr interface implementation
@@ -192,6 +194,8 @@ private:
   // Owned config instances
   QScopedPointer<MainConfig> m_mainConfig;
   QScopedPointer<SessionConfig> m_sessionConfig;
+
+  bool m_deferWrites = false;
 
   // Whether version changed since last run
   bool m_versionChanged = false;

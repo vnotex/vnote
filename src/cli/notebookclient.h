@@ -13,7 +13,7 @@ struct Mutation;
 class NotebookClient {
 public:
   virtual ~NotebookClient() = default;
-  CliResult execute(const CommandLine &p_options);
+  CliResult execute(const CommandLine &p_options, qint64 p_startupMs = 0);
   CliResult request(const QString &p_path, const QByteArray &p_searchBody = {});
   CliResult submit(const Mutation &p_mutation);
   qint64 remainingMs() const { return m_deadline.remainingTime(); }
@@ -41,6 +41,7 @@ CliResult resolveTarget(NotebookClient &p_client, const CommandLine &p_options,
 CliResult runReadCommand(NotebookClient &p_client, const CommandLine &p_options,
                          const QJsonArray &p_notebooks);
 CliResult runIpcCommand(const CommandLine &p_options);
+CliResult runLocalCommand(const CommandLine &p_options);
 } // namespace vnotex
 
 #endif // VNOTEX_CLI_NOTEBOOKCLIENT_H

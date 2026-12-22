@@ -53,7 +53,8 @@ The bearer combines a random ID and an OS-random secret. Its verifier is an unke
 of the complete `id.secret` value; no separate signing, encryption or HMAC key is used. Validation
 compares digests in constant time and separately enforces expiry, enabled state and grants.
 
-Scopes are independent grants:
+The HTTP API checks the action scopes below. The additional offline permission applies only
+to the local CLI; it does not grant another HTTP operation.
 
 | Scope | Permission |
 | --- | --- |
@@ -61,6 +62,7 @@ Scopes are independent grants:
 | `notes:read-live` | Additional permission for `view=live`; also requires `notes:read` |
 | `notes:write` | Empty create, replace, exact append and rename |
 | `notes:trash` | Strict reversible trash of supported ordinary notes |
+| `notes:offline` | Allow the CLI to read saved notes while VNote is closed; also requires `notes:read` |
 
 `GET /info` and caller-owned operation polling require a valid token; polling additionally
 rechecks the operation's notebook/action grant. An absent/expired/revoked/malformed token gives
@@ -70,6 +72,21 @@ omitted from listings/search (including names, snippets and counts), even when u
 editor. Direct authorized access fails with `protected_note_unavailable` (422). Binary/specialized
 notes may have metadata with `contentReadable=false`; content access gives
 `unsupported_note_type` (422). Capability flags, not a filename extension, determine support.
+
+### Offline client grants
+
+Select **Allow offline saved reads when VNote is closed** when issuing a token. It is unchecked
+by default. Existing tokens do not gain offline access. The owner must exit VNote normally before
+a newly issued offline token can be used with `vnote-cli --auth client --backend local`.
+The HTTP listener can stay disabled. See [offline CLI usage](vnote-cli-plan.md#m5-headless-ownership-and-offline-reads).
+
+While offline grants exist the registry uses a versioned format that older VNote releases reject.
+Revoke offline grants before downgrading. Opening the registry for desktop administration blocks
+offline access until a clean exit. If shutdown cannot finish saving and checking the registry,
+offline access stays blocked even if `tokens.json` looks complete. Do not remove a `tokens.pending`
+file or restore an earlier registry: doing so can reactivate a revoked grant. After an interrupted
+session or failed credential update, offline-capable tokens may be disabled for both HTTP and
+offline use. Resolve storage errors, revoke affected grants and issue new tokens in Settings.
 
 ## Access auditing
 

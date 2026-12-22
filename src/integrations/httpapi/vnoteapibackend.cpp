@@ -12,13 +12,14 @@
 #include <QScopeGuard>
 #include <QTextCodec>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <chrono>
-#include <core/configmgr2.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
+#include <core/services/configcoreservice.h>
 #include <core/services/filetypecoreservice.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/noteoperationservice.h>
@@ -346,6 +347,8 @@ struct VNoteApiBackend::Impl {
   VNoteApiBackend *owner;
   ServiceLocator &services;
   NoteOperationService operations;
+  QThreadPool snapshotPool;
+  QStringList excludedRoots;
   QHash<quint64, std::shared_ptr<Pending>> pending;
   QList<quint64> searchQueue;
   quint64 nextId = 1, activeSearch = 0;
@@ -354,7 +357,16 @@ struct VNoteApiBackend::Impl {
   QTimer timer;
 
   Impl(VNoteApiBackend *p_owner, ServiceLocator &p_services)
-      : owner(p_owner), services(p_services), operations(p_services), timer(p_owner) {
+      : owner(p_owner), services(p_services), operations(p_services), snapshotPool(p_owner),
+        timer(p_owner) {
+    snapshotPool.setMaxThreadCount(kMaxReadWorkers);
+    if (const auto *config = services.get<ConfigCoreService>()) {
+      const auto app = config->getDataPath(DataLocation::App);
+      const auto local = config->getDataPath(DataLocation::Local);
+      if (!app.isEmpty() && !local.isEmpty()) {
+        excludedRoots = {QCoreApplication::applicationDirPath(), app, local};
+      }
+    }
     QObject::connect(&operations, &NoteOperationService::finished, owner,
                      [this](quint64 token, const NoteOperationResult &result) {
                        operationFinished(token, result);
@@ -378,20 +390,14 @@ struct VNoteApiBackend::Impl {
     timer.start();
   }
 
-  QStringList excludedRoots() const {
-    QStringList roots{QCoreApplication::applicationDirPath()};
-    if (const auto *config = services.get<ConfigMgr2>())
-      roots << config->getAppDataPath() << config->getUserConfigPath();
-    return roots;
-  }
   bool allowedPath(const QString &root, const QString &path, bool folder) const {
-    const auto *config = services.get<ConfigMgr2>();
-    if (!config || config->getUserConfigPath().isEmpty() || config->getAppDataPath().isEmpty())
+    if (excludedRoots.isEmpty())
       return false;
-    if (!ordinaryRelativePath(path, folder) || !safeComponents(root, path))
+    if ((!folder && path.endsWith(QLatin1String(".vswp"), Qt::CaseInsensitive)) ||
+        !ordinaryRelativePath(path, folder) || !safeComponents(root, path))
       return false;
     const auto absolute = QFileInfo(QDir(root).filePath(path)).canonicalFilePath();
-    for (const auto &excluded : excludedRoots()) {
+    for (const auto &excluded : excludedRoots) {
       if (within(absolute, excluded) || within(absolute, QFileInfo(excluded).canonicalFilePath()))
         return false;
     }
@@ -453,13 +459,14 @@ struct VNoteApiBackend::Impl {
     node.name = p_info.name;
     node.folder = folder;
     node.readOnly = core->isNotebookReadOnly(p_nb);
-    node.trash = !node.readOnly && !folder && !core->getRecycleBinPath(p_nb).isEmpty();
+    auto *buffers = services.get<BufferService>();
+    node.trash = buffers && !node.readOnly && !folder && !core->getRecycleBinPath(p_nb).isEmpty();
     if (auto *types = services.get<FileTypeCoreService>()) {
       node.type = types->getFileType(p_path).m_typeName;
       node.readable =
           !folder && (node.type == QLatin1String("Markdown") || node.type == QLatin1String("Text"));
     }
-    if (auto *buffers = services.get<BufferService>()) {
+    if (buffers) {
       for (const auto &entry : buffers->listBuffers()) {
         const auto object = entry.toObject();
         if (object.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString() == p_nb &&
@@ -483,8 +490,8 @@ struct VNoteApiBackend::Impl {
         {QLatin1String(vxcore::kJsonKeyReadOnly), node.readOnly},
         {"capabilities", QJsonObject{{"stableId", true},
                                      {"readContent", node.readable},
-                                     {"writeContent", node.readable && !node.readOnly},
-                                     {"rename", !folder && !node.readOnly},
+                                     {"writeContent", buffers && node.readable && !node.readOnly},
+                                     {"rename", buffers && !folder && !node.readOnly},
                                      {"trash", node.trash && !node.readOnly}}}};
     node.metadata.insert("metadataVersion", version("metadata", node.metadata));
     *p_out = std::move(node);
@@ -552,8 +559,8 @@ struct VNoteApiBackend::Impl {
                        }
                        callback(fresh, disk);
                      });
-    watcher->setFuture(
-        QtConcurrent::run(readSaved, node.root, node.path, node.encoding, item->context.cancelled));
+    watcher->setFuture(QtConcurrent::run(&snapshotPool, readSaved, node.root, node.path,
+                                         node.encoding, item->context.cancelled));
   }
 
   void listNodes(quint64 id) {
@@ -1077,8 +1084,8 @@ struct VNoteApiBackend::Impl {
           else
             submitSearch();
         });
-    watcher->setFuture(
-        QtConcurrent::run([nodes = item->current.nodes, cancelled = item->context.cancelled] {
+    watcher->setFuture(QtConcurrent::run(
+        &snapshotPool, [nodes = item->current.nodes, cancelled = item->context.cancelled] {
           QHash<QString, QByteArray> digests;
           for (const auto &node : nodes) {
             if (cancelled->load())
@@ -1195,49 +1202,50 @@ struct VNoteApiBackend::Impl {
                        }
                        searchStep();
                      });
-    watcher->setFuture(QtConcurrent::run([candidates, digests = item->current.digests,
-                                          cancelled = item->context.cancelled,
-                                          query = item->command.query] {
-      QHash<QString, QString> snippets;
-      for (const auto &candidate : candidates) {
-        if (cancelled->load())
-          break;
-        const auto &node = candidate.first;
-        const auto &file = candidate.second;
-        const auto disk = readSaved(node.root, node.path, node.encoding, cancelled);
-        if (disk.error.error.status || disk.digest != digests.value(node.path) ||
-            file.m_lineMatches.isEmpty())
-          continue;
-        // Validate only returned match lines against the safe saved snapshot. This is not
-        // a second search engine and never trusts text read through a raced core path.
-        bool valid = true;
-        QString snippet;
-        for (const auto &match : file.m_lineMatches) {
-          qsizetype begin = 0;
-          for (int line = 1; line < match.m_lineNumber && begin >= 0; ++line) {
-            const auto newline = disk.text.indexOf(QLatin1Char('\n'), begin);
-            begin = newline < 0 ? -1 : newline + 1;
+    watcher->setFuture(QtConcurrent::run(
+        &snapshotPool, [candidates, digests = item->current.digests,
+                        cancelled = item->context.cancelled, query = item->command.query] {
+          QHash<QString, QString> snippets;
+          for (const auto &candidate : candidates) {
+            if (cancelled->load())
+              break;
+            const auto &node = candidate.first;
+            const auto &file = candidate.second;
+            const auto disk = readSaved(node.root, node.path, node.encoding, cancelled);
+            if (disk.error.error.status || disk.digest != digests.value(node.path) ||
+                file.m_lineMatches.isEmpty())
+              continue;
+            // Validate only returned match lines against the safe saved snapshot. This is not
+            // a second search engine and never trusts text read through a raced core path.
+            bool valid = true;
+            QString snippet;
+            for (const auto &match : file.m_lineMatches) {
+              qsizetype begin = 0;
+              for (int line = 1; line < match.m_lineNumber && begin >= 0; ++line) {
+                const auto newline = disk.text.indexOf(QLatin1Char('\n'), begin);
+                begin = newline < 0 ? -1 : newline + 1;
+              }
+              if (match.m_lineNumber < 1 || begin < 0) {
+                valid = false;
+                break;
+              }
+              const auto newline = disk.text.indexOf(QLatin1Char('\n'), begin);
+              QString savedLine = disk.text.mid(begin, newline < 0 ? -1 : newline - begin);
+              if (savedLine.endsWith(QLatin1Char('\r')))
+                savedLine.chop(1);
+              if (savedLine != match.m_lineText ||
+                  !savedLine.contains(query, Qt::CaseInsensitive)) {
+                valid = false;
+                break;
+              }
+              if (snippet.isEmpty())
+                snippet = savedLine.left(512);
+            }
+            if (valid)
+              snippets.insert(node.path, snippet);
           }
-          if (match.m_lineNumber < 1 || begin < 0) {
-            valid = false;
-            break;
-          }
-          const auto newline = disk.text.indexOf(QLatin1Char('\n'), begin);
-          QString savedLine = disk.text.mid(begin, newline < 0 ? -1 : newline - begin);
-          if (savedLine.endsWith(QLatin1Char('\r')))
-            savedLine.chop(1);
-          if (savedLine != match.m_lineText || !savedLine.contains(query, Qt::CaseInsensitive)) {
-            valid = false;
-            break;
-          }
-          if (snippet.isEmpty())
-            snippet = savedLine.left(512);
-        }
-        if (valid)
-          snippets.insert(node.path, snippet);
-      }
-      return snippets;
-    }));
+          return snippets;
+        }));
   }
   void finishSearch(ApiResult result) {
     const auto id = activeSearch;
@@ -1325,14 +1333,15 @@ struct VNoteApiBackend::Impl {
         if (book.isEmpty())
           continue;
         const bool readOnly = core->isNotebookReadOnly(nb);
+        const bool writable = !readOnly && services.get<BufferService>();
         books.append(QJsonObject{
             {QLatin1String(vxcore::kJsonKeyId), nb},
             {QLatin1String(vxcore::kJsonKeyName), book.value(QLatin1String(vxcore::kJsonKeyName))},
             {QLatin1String(vxcore::kJsonKeyReadOnly), readOnly},
             {"capabilities",
              QJsonObject{{"read", true},
-                         {"write", !readOnly},
-                         {"trash", !readOnly && !core->getRecycleBinPath(nb).isEmpty()}}}});
+                         {"write", writable},
+                         {"trash", writable && !core->getRecycleBinPath(nb).isEmpty()}}}});
       }
       ApiResult result;
       result.data = {{"items", books}};
@@ -1442,6 +1451,9 @@ struct VNoteApiBackend::Impl {
         item->complete(
             failure(503, "stopping", "The API stopped; reconcile any accepted mutation."));
     }
+    // These tasks own snapshots only and never wait for owner-thread callbacks.
+    // Detached waiters alone do not guarantee all filesystem access has ended.
+    snapshotPool.waitForDone();
   }
 };
 

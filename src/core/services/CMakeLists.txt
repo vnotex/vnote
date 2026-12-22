@@ -49,6 +49,8 @@ set(SERVICES_SOURCES
   eventbridge.cpp
   updateservice.cpp
   ${CMAKE_SOURCE_DIR}/src/core/hookevents.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/storageownership.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/storageownership.h
   ${CMAKE_SOURCE_DIR}/src/core/error.cpp
   ${CMAKE_SOURCE_DIR}/src/core/logging.cpp
   ${CMAKE_SOURCE_DIR}/src/core/markdownwebglobaloptions.cpp

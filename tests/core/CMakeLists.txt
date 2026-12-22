@@ -46,6 +46,8 @@ add_qt_test(test_servicelocator
   GUILESS
 )
 
+add_qt_test(test_storageownership SOURCES test_storageownership.cpp GUILESS LINKS core_services)
+
 add_qt_test(test_activitystatsservice
   SOURCES
     test_activitystatsservice.cpp

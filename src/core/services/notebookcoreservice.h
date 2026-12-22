@@ -230,6 +230,16 @@ public:
   // Existing openNotebook(path) is preserved as a thin shim calling this
   // method with "{}". Fires NotebookAfterOpen on success (same as openNotebook).
   QString openNotebookEx(const QString &p_path, const QString &p_optionsJson);
+  // Worker phase: validate the download but never open/register the staging
+  // root. The returned identity is for openDownloadedNotebook, not a live ID.
+  QString downloadNotebookFromUrl(const QString &p_targetDir, const QString &p_configJson,
+                                  const QString &p_credentialsJson,
+                                  VxCoreSyncCancellation *p_cancellationToken,
+                                  VxCoreError &p_error);
+  // Owner thread only. Register a new binding at the final destination and
+  // deliver NotebookAfterClone and NotebookAfterOpen there, in that order.
+  VxCoreError openDownloadedNotebook(const QString &p_path, const QString &p_downloadedId);
+
   // Clone a remote VNote notebook into p_targetDir (which must exist and be
   // empty -- caller's responsibility). Wraps vxcore_sync_clone (T19). On
   // success returns the new notebook id and fires NotebookAfterClone hook
@@ -249,10 +259,8 @@ public:
   //
   // p_outErr: optional out-pointer for the raw VxCoreError code. The empty
   //   QString return value cannot distinguish VXCORE_ERR_CANCELLED from any
-  //   other failure; callers that need this distinction (e.g.,
-  //   OpenNotebookController showing a user-friendly "cancelled" message vs
-  //   a generic error) should pass a non-null p_outErr and inspect it on
-  //   empty return.
+  //   other failure; callers that need this distinction should pass a
+  //   non-null p_outErr and inspect it on empty return.
   QString cloneNotebookFromUrl(const QString &p_targetDir, const QString &p_configJson,
                                const QString &p_credentialsJson,
                                VxCoreSyncCancellation *p_cancellationToken = nullptr,
@@ -686,6 +694,8 @@ signals:
 
 private:
   friend class NoteOperationService;
+  void notifyNotebookOpened(const QString &p_path, const QString &p_id, bool p_fromClone);
+  void notifyNotebookCloned(const QString &p_path, const QString &p_id);
   // Owner-thread phases: hooks run outside NotebookIoGate. The primitive is
   // callback-free at the Qt boundary and must run only under the caller's gate.
   bool beforeFileMutation(const NoteOperationRequest &p_request);

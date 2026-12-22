@@ -173,7 +173,9 @@ private slots:
     run(json + QStringList{"notebook"}, 2, url, reader.secret);
     run(json + QStringList{"info", "extra"}, 2, url, reader.secret);
     run(json + QStringList{"--token", "unused", "info"}, 2, url, reader.secret);
-    run({"--json", "--auth", "owner", "--backend", "local", "info"}, 8, url, reader.secret);
+    run({"--json", "--auth", "owner", "--backend", "local", "info"}, 2, url, reader.secret);
+    run({"--json", "--auth", "client", "--backend", "local", "info"}, 2, url, reader.secret);
+    run({"--json", "--backend", "auto", "info"}, 8, url, reader.secret);
     run(json + QStringList{"--auth", "owner", "info"}, 2, url, reader.secret);
     run({"--auth", "client", "--backend", "--json", "info"}, 2, url, reader.secret);
     for (const auto *value : {"0", "301", "1.5"}) {

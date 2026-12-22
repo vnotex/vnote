@@ -7,7 +7,6 @@
 
 class QThread;
 namespace vnotex {
-class ApiServer;
 class ApiAuth {
 public:
   enum class IssueResult { Issued, Rejected, Unavailable };
@@ -23,16 +22,16 @@ public:
   QJsonArray tokens() const;
   std::optional<ApiPrincipal> authenticate(const QByteArray &p_bearerValue) const;
   bool isAuthorized(const ApiPrincipal &p_principal, const ApiCommand &p_command) const;
-
-private:
-  friend class ApiServer;
-  struct State;
   std::function<bool()> authorizer(const ApiPrincipal &p_principal,
                                    const ApiCommand &p_command) const;
+
+private:
+  struct State;
   bool adminThread(QString *p_error) const;
   IApiCredentialStore &m_store;
   QThread *m_owner;
   std::shared_ptr<State> m_state;
+  bool m_unsavedRevocation = false;
 };
 } // namespace vnotex
 #endif

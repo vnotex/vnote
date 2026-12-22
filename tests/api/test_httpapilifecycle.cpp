@@ -10,10 +10,14 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+
+#include <cstdlib>
+#include <utility>
 
 #include <api/apiauth.h>
 #include <core/configmgr2.h>
@@ -48,6 +52,8 @@
 using namespace vnotex;
 
 namespace {
+enum class Interruption { Crash, Revocation, BeforeRename, AfterRename, Verification };
+
 struct HttpResult {
   int status = 0;
   QByteArray body;
@@ -85,6 +91,23 @@ ApiTokenGrant grant() {
   value.expiresAt = QDateTime::currentDateTimeUtc().addDays(1);
   return value;
 }
+
+ApiTokenGrant offlineGrant() {
+  auto value = grant();
+  value.scopes.insert(QStringLiteral("notes:offline"));
+  return value;
+}
+
+QByteArray registryBytes(const QString &p_path) {
+  QFile file(p_path);
+  return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+bool overwriteRegistry(const QString &p_path, const QByteArray &p_bytes) {
+  QFile file(p_path);
+  return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+         file.write(p_bytes) == p_bytes.size() && file.flush();
+}
 } // namespace
 
 class TestHttpApiLifecycle : public QObject {
@@ -92,6 +115,11 @@ class TestHttpApiLifecycle : public QObject {
 private slots:
   void absentStoreIsReadOnly();
   void credentialsPersistWithoutBearerSecrets();
+  void offlineUpgradeReadOnlyAndDowngrade();
+  void interruptedDesktopRequiresReissue_data();
+  void interruptedDesktopRequiresReissue();
+  void malformedOfflineRegistryIsNeverRepaired();
+  void expiredOfflineGrantIsRejected();
   void unsafeOrCorruptStoreFailsClosed();
   void controllerOwnsStartupDisableAndRevocation();
 };
@@ -105,6 +133,18 @@ void TestHttpApiLifecycle::absentStoreIsReadOnly() {
   QString error;
   QVERIFY2(store.load(&records, &error), qPrintable(error));
   QVERIFY(records.isEmpty());
+  QVERIFY(!QFileInfo::exists(directory));
+  QVERIFY(ApiCredentialStore::directoryForProfile({}, {}).isEmpty());
+  QVERIFY(ApiCredentialStore::directoryForProfile(QStringLiteral("relative"),
+                                                  QStringLiteral("relative"))
+              .isEmpty());
+  ApiCredentialStore offline(directory, ApiCredentialStore::Mode::Offline);
+  ApiAuth auth(offline);
+  QVERIFY(auth.load(&error));
+  ApiIssuedToken token;
+  QCOMPARE(auth.issue(offlineGrant(), &token, &error), ApiAuth::IssueResult::Unavailable);
+  QVERIFY(!offline.save({}, &error));
+  QVERIFY(!offline.publishOfflineAccess());
   QVERIFY(!QFileInfo::exists(directory));
 }
 
@@ -144,6 +184,299 @@ void TestHttpApiLifecycle::credentialsPersistWithoutBearerSecrets() {
   ApiAuth reloaded(reloadedStore);
   QVERIFY2(reloaded.load(&error), qPrintable(error));
   QVERIFY(!reloaded.authenticate(token.secret.toUtf8()).has_value());
+}
+
+void TestHttpApiLifecycle::offlineUpgradeReadOnlyAndDowngrade() {
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  const auto directory = temporary.filePath(QStringLiteral("http-api"));
+  const auto path = QDir(directory).filePath(QStringLiteral("tokens.json"));
+  QString error;
+  ApiIssuedToken online, client;
+  ApiCredentialStore reader(directory, ApiCredentialStore::Mode::Offline);
+  ApiAuth offline(reader);
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth desktop(store);
+    QCOMPARE(desktop.issue(grant(), &online, &error), ApiAuth::IssueResult::Issued);
+    const auto legacy = registryBytes(path);
+    QVERIFY(QJsonDocument::fromJson(legacy).isArray());
+    QVERIFY2(offline.load(&error), qPrintable(error));
+    auto principal = offline.authenticate(online.secret.toLatin1());
+    QVERIFY(principal);
+    QVERIFY(!offline.isAuthorized(*principal, {}));
+    principal->scopes.insert(QStringLiteral("notes:offline"));
+    QVERIFY(!offline.authorizer(*principal, {})());
+    QVERIFY(registryBytes(path) == legacy);
+
+    auto elevated = offlineGrant();
+    elevated.scopes.insert(QStringLiteral("notes:read-live"));
+    elevated.scopes.insert(QStringLiteral("notes:write"));
+    QCOMPARE(desktop.issue(elevated, &client, &error), ApiAuth::IssueResult::Issued);
+    QVERIFY(!offline.load(&error));
+    QVERIFY(store.publishOfflineAccess());
+  }
+
+  const auto ready = registryBytes(path);
+  QVERIFY(!ready.contains(client.secret.section(QLatin1Char('.'), 1).toLatin1()));
+  QVERIFY(!ready.contains(online.secret.section(QLatin1Char('.'), 1).toLatin1()));
+  // A downgrade to the old array-only reader must fail, not discard the offline state.
+  QVERIFY(QJsonDocument::fromJson(ready).isObject());
+  QVERIFY2(offline.load(&error), qPrintable(error));
+  const auto old = offline.authenticate(online.secret.toLatin1());
+  QVERIFY(old);
+  QVERIFY(!offline.isAuthorized(*old, {}));
+  const auto clientPrincipal = offline.authenticate(client.secret.toLatin1());
+  QVERIFY(clientPrincipal);
+  ApiCommand command;
+  command.kind = ApiCommandKind::ReadContent;
+  command.notebookId = QStringLiteral("fixture-notebook");
+  const auto commit = offline.authorizer(*clientPrincipal, command);
+  QVERIFY(commit());
+  auto narrowed = *clientPrincipal;
+  narrowed.scopes.remove(QStringLiteral("notes:offline"));
+  QVERIFY(!offline.authorizer(narrowed, command)());
+  command.notebookId = QStringLiteral("ungranted");
+  QVERIFY(!offline.isAuthorized(*clientPrincipal, command));
+  command.notebookId = QStringLiteral("fixture-notebook");
+  command.view = ApiContentView::Live;
+  QVERIFY(!offline.isAuthorized(*clientPrincipal, command));
+  command.view = ApiContentView::Saved;
+  command.kind = ApiCommandKind::ReplaceContent;
+  QVERIFY(!offline.isAuthorized(*clientPrincipal, command));
+  QVERIFY(!offline.revoke(client.id, &error));
+  QVERIFY(!reader.save({}, &error));
+  QVERIFY(!reader.publishOfflineAccess());
+  QVERIFY(commit());
+  QVERIFY(registryBytes(path) == ready);
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth desktop(store);
+    QVERIFY2(desktop.load(&error), qPrintable(error));
+    QVERIFY(!offline.load(&error));
+    QVERIFY(!commit());
+    QVERIFY(desktop.authenticate(client.secret.toLatin1()));
+    QVERIFY(store.publishOfflineAccess());
+  }
+  QVERIFY2(offline.load(&error), qPrintable(error));
+  QVERIFY(offline.isAuthorized(*clientPrincipal, {}));
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth desktop(store);
+    QVERIFY2(desktop.load(&error), qPrintable(error));
+    QVERIFY2(desktop.revoke(client.id, &error), qPrintable(error));
+    QVERIFY(store.publishOfflineAccess());
+  }
+  QVERIFY(QJsonDocument::fromJson(registryBytes(path)).isArray());
+  QVERIFY2(offline.load(&error), qPrintable(error));
+  QVERIFY(!offline.authenticate(client.secret.toLatin1()));
+  ApiCredentialStore store(directory);
+  ApiAuth desktop(store);
+  QVERIFY2(desktop.load(&error), qPrintable(error));
+  QVERIFY(desktop.authenticate(online.secret.toLatin1()));
+  QVERIFY(!desktop.authenticate(client.secret.toLatin1()));
+}
+
+void TestHttpApiLifecycle::interruptedDesktopRequiresReissue_data() {
+  QTest::addColumn<Interruption>("interruption");
+  QTest::newRow("interrupted-after-disarm") << Interruption::Crash;
+  QTest::newRow("failed-revocation") << Interruption::Revocation;
+  QTest::newRow("failed-publication") << Interruption::BeforeRename;
+  QTest::newRow("publication-sync-failure") << Interruption::AfterRename;
+  QTest::newRow("publication-verification-failure") << Interruption::Verification;
+}
+
+void TestHttpApiLifecycle::interruptedDesktopRequiresReissue() {
+  QFETCH(Interruption, interruption);
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  const auto directory = temporary.filePath(QStringLiteral("http-api"));
+  const auto path = QDir(directory).filePath(QStringLiteral("tokens.json"));
+  QString error;
+  ApiIssuedToken online, client, replacement;
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth auth(store);
+    QCOMPARE(auth.issue(grant(), &online, &error), ApiAuth::IssueResult::Issued);
+    QCOMPARE(auth.issue(offlineGrant(), &client, &error), ApiAuth::IssueResult::Issued);
+    QVERIFY(store.publishOfflineAccess());
+  }
+  ApiCredentialStore reader(directory, ApiCredentialStore::Mode::Offline);
+  ApiAuth offline(reader);
+  QVERIFY2(offline.load(&error), qPrintable(error));
+  QVERIFY(offline.authenticate(client.secret.toLatin1()));
+  if (interruption == Interruption::Crash) {
+    // The child deliberately exits without unwinding the store or running shutdown hooks.
+    QProcess child;
+    child.setWorkingDirectory(directory);
+    child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--interrupt-desktop")});
+    QVERIFY(child.waitForFinished(5000));
+    QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(child.exitCode(), EXIT_SUCCESS);
+  } else {
+    ApiCredentialStore store(directory);
+    ApiAuth auth(store);
+    QVERIFY2(auth.load(&error), qPrintable(error));
+    QVERIFY(!offline.load(&error));
+    const auto principal = auth.authenticate(client.secret.toLatin1());
+    QVERIFY(principal);
+    const auto commit = auth.authorizer(*principal, {});
+    QVERIFY(commit());
+    const auto backup = path + QStringLiteral(".saved");
+    if (interruption == Interruption::AfterRename || interruption == Interruption::Verification) {
+      // Fail after the real rename, or transiently hide the new file from protected readback.
+      if (interruption == Interruption::AfterRename) {
+        store.m_afterPublicationRename = [](const QString &) { return false; };
+      } else {
+        store.m_afterPublicationRename = [](const QString &file) {
+          return QFile::rename(file, file + QStringLiteral(".saved"));
+        };
+      }
+      QVERIFY(!store.publishOfflineAccess());
+      if (interruption == Interruption::Verification) {
+        QVERIFY(QFile::rename(backup, path));
+      }
+      // The same valid, ready bytes that would normally grant access are now visible.
+      const auto candidate = QJsonDocument::fromJson(registryBytes(path)).object();
+      QVERIFY(candidate.value(QStringLiteral("offlineReady")).toBool());
+    } else {
+      QVERIFY(QFile::rename(path, backup));
+      QVERIFY(QDir().mkdir(path));
+      if (interruption == Interruption::Revocation) {
+        QVERIFY(!auth.revoke(client.id, &error));
+        QVERIFY(!commit());
+        QVERIFY(!auth.authenticate(client.secret.toLatin1()));
+      } else {
+        QVERIFY(!store.publishOfflineAccess());
+      }
+      QVERIFY(QDir().rmdir(path));
+      QVERIFY(QFile::rename(backup, path));
+      if (interruption == Interruption::Revocation) {
+        QVERIFY(!auth.load(&error));
+        QVERIFY(!auth.authenticate(client.secret.toLatin1()));
+        QVERIFY(!store.publishOfflineAccess());
+      }
+    }
+    // No successful publication. Destruction must leave the registry disarmed.
+  }
+  QVERIFY(!offline.load(&error));
+  const auto interrupted = registryBytes(path);
+  QVERIFY(!interrupted.isEmpty());
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth auth(store);
+    QVERIFY2(auth.load(&error), qPrintable(error));
+    QVERIFY(!auth.authenticate(client.secret.toLatin1()));
+    QVERIFY(auth.authenticate(online.secret.toLatin1()));
+    QVERIFY(!store.publishOfflineAccess());
+    QVERIFY(registryBytes(path) == interrupted);
+  }
+  QVERIFY(!offline.load(&error));
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth auth(store);
+    QVERIFY2(auth.load(&error), qPrintable(error));
+    QCOMPARE(auth.issue(offlineGrant(), &replacement, &error), ApiAuth::IssueResult::Issued);
+    QVERIFY(!offline.load(&error));
+    QVERIFY(store.publishOfflineAccess());
+  }
+  QVERIFY2(offline.load(&error), qPrintable(error));
+  QVERIFY(!offline.authenticate(client.secret.toLatin1()));
+  const auto recovered = offline.authenticate(replacement.secret.toLatin1());
+  QVERIFY(recovered);
+  QVERIFY(offline.isAuthorized(*recovered, {}));
+  const auto unaffected = offline.authenticate(online.secret.toLatin1());
+  QVERIFY(unaffected);
+  QVERIFY(!offline.isAuthorized(*unaffected, {}));
+}
+
+void TestHttpApiLifecycle::malformedOfflineRegistryIsNeverRepaired() {
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  const auto directory = temporary.filePath(QStringLiteral("http-api"));
+  const auto path = QDir(directory).filePath(QStringLiteral("tokens.json"));
+  QString error;
+  ApiIssuedToken client;
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth auth(store);
+    QCOMPARE(auth.issue(offlineGrant(), &client, &error), ApiAuth::IssueResult::Issued);
+    QVERIFY(store.publishOfflineAccess());
+  }
+  const auto ready = registryBytes(path);
+  const auto valid = QJsonDocument::fromJson(ready).object();
+  const auto records = valid.value(QStringLiteral("records")).toArray();
+  QVERIFY(!records.isEmpty());
+  QList<QByteArray> invalid{QJsonDocument(records).toJson(QJsonDocument::Compact)};
+  auto addInvalid = [&](const QString &key, const QJsonValue &value) {
+    auto envelope = valid;
+    envelope.insert(key, value);
+    invalid.append(QJsonDocument(envelope).toJson(QJsonDocument::Compact));
+  };
+  addInvalid(QStringLiteral("version"), 3);
+  addInvalid(QStringLiteral("offlineReady"), QStringLiteral("true"));
+  addInvalid(QStringLiteral("unknown"), true);
+  addInvalid(QStringLiteral("records"), QJsonArray{records.at(0), records.at(0)});
+  auto record = records.at(0).toObject();
+  record.remove(QStringLiteral("expiresAt"));
+  addInvalid(QStringLiteral("records"), QJsonArray{record});
+  invalid.append(QByteArray("{\"offlineReady\":false,") + ready.mid(1));
+  for (const auto &bytes : std::as_const(invalid)) {
+    QVERIFY(overwriteRegistry(path, bytes));
+    for (const auto mode : {ApiCredentialStore::Mode::Offline, ApiCredentialStore::Mode::Desktop}) {
+      ApiCredentialStore store(directory, mode);
+      ApiAuth auth(store);
+      QVERIFY(!auth.load(&error));
+      QVERIFY(!auth.authenticate(client.secret.toLatin1()));
+      QVERIFY(!store.publishOfflineAccess());
+      QVERIFY(registryBytes(path) == bytes);
+    }
+  }
+
+  // A valid startup does not license overwriting damaged storage later at shutdown.
+  QVERIFY(overwriteRegistry(path, ready));
+  ApiCredentialStore store(directory);
+  ApiAuth auth(store);
+  QVERIFY2(auth.load(&error), qPrintable(error));
+  QVERIFY(overwriteRegistry(path, "{broken"));
+  QVERIFY(!store.publishOfflineAccess());
+  QVERIFY(registryBytes(path) == QByteArray("{broken"));
+}
+
+void TestHttpApiLifecycle::expiredOfflineGrantIsRejected() {
+  QTemporaryDir temporary;
+  QVERIFY(temporary.isValid());
+  const auto directory = temporary.filePath(QStringLiteral("http-api"));
+  const auto path = QDir(directory).filePath(QStringLiteral("tokens.json"));
+  QString error;
+  ApiIssuedToken client;
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth auth(store);
+    QCOMPARE(auth.issue(offlineGrant(), &client, &error), ApiAuth::IssueResult::Issued);
+    QVERIFY(store.publishOfflineAccess());
+  }
+  ApiCredentialStore store(directory, ApiCredentialStore::Mode::Offline);
+  ApiAuth auth(store);
+  QVERIFY2(auth.load(&error), qPrintable(error));
+  const auto principal = auth.authenticate(client.secret.toLatin1());
+  QVERIFY(principal);
+  const auto commit = auth.authorizer(*principal, {});
+  QVERIFY(commit());
+  auto registry = QJsonDocument::fromJson(registryBytes(path)).object();
+  auto record = registry.value(QStringLiteral("records")).toArray().at(0).toObject();
+  const auto now = QDateTime::currentDateTimeUtc();
+  record.insert(QStringLiteral("issuedAt"), now.addDays(-2).toString(Qt::ISODateWithMs));
+  record.insert(QStringLiteral("expiresAt"), now.addDays(-1).toString(Qt::ISODateWithMs));
+  registry.insert(QStringLiteral("records"), QJsonArray{record});
+  const auto expired = QJsonDocument(registry).toJson(QJsonDocument::Compact);
+  QVERIFY(overwriteRegistry(path, expired));
+  QVERIFY2(auth.load(&error), qPrintable(error));
+  QVERIFY(!auth.authenticate(client.secret.toLatin1()));
+  QVERIFY(!auth.isAuthorized(*principal, {}));
+  QVERIFY(!auth.authorizer(*principal, {})());
+  QVERIFY(!commit());
+  QVERIFY(registryBytes(path) == expired);
 }
 
 void TestHttpApiLifecycle::unsafeOrCorruptStoreFailsClosed() {
@@ -237,6 +570,7 @@ void TestHttpApiLifecycle::controllerOwnsStartupDisableAndRevocation() {
   SearchCoreService searchCore(context);
   SearchService search(&searchCore);
   services.registerService<ConfigMgr2>(&config);
+  services.registerService<ConfigCoreService>(&configCore);
   services.registerService<NotebookCoreService>(&notebooks);
   services.registerService<BufferService>(&buffers);
   services.registerService<NotebookIoGate>(&gate);
@@ -265,6 +599,12 @@ void TestHttpApiLifecycle::controllerOwnsStartupDisableAndRevocation() {
 #else
   const auto registryDirectory = config.getFileFromConfigFolder(QStringLiteral("http-api"));
 #endif
+  QCOMPARE(
+      ApiCredentialStore::directoryForProfile(config.getAppDataPath(), config.getUserConfigPath()),
+      registryDirectory);
+  ApiCredentialStore reader(registryDirectory, ApiCredentialStore::Mode::Offline);
+  ApiAuth offline(reader);
+  QString offlineToken;
   const auto registry = QDir(registryDirectory).filePath(QStringLiteral("tokens.json"));
   {
     HttpApiController controller(services);
@@ -343,6 +683,7 @@ void TestHttpApiLifecycle::controllerOwnsStartupDisableAndRevocation() {
     QVERIFY2(stopTimer.elapsed() < 3000, "HTTP shutdown waited for an unfinished socket request");
     QVERIFY(!controller.isListening());
   }
+  std::unique_ptr<ApiCredentialStore> publication;
   {
     HttpApiController controller(services);
     controller.applicationReady();
@@ -350,18 +691,32 @@ void TestHttpApiLifecycle::controllerOwnsStartupDisableAndRevocation() {
     QCOMPARE(request(controller.endpoint(), token).status, 200);
     QVERIFY2(controller.revokeToken(tokenId, &error), qPrintable(error));
     QCOMPARE(request(controller.endpoint(), token).status, 401);
+    QVERIFY2(controller.issueToken(QStringLiteral("Offline agent"), {notebook},
+                                   offlineGrant().scopes, std::nullopt, &offlineToken, &error),
+             qPrintable(error));
+    QVERIFY(!controller.takeOfflineStore());
+    QVERIFY(!offline.load(&error));
     controller.shutdown();
+    QVERIFY(!offline.load(&error));
+    publication = controller.takeOfflineStore();
+    QVERIFY(publication);
+    QVERIFY(!controller.takeOfflineStore());
   }
+  QVERIFY(!offline.load(&error));
+  QVERIFY(publication->publishOfflineAccess());
+  QVERIFY2(offline.load(&error), qPrintable(error));
+  QVERIFY(offline.authenticate(offlineToken.toLatin1()));
   {
     HttpApiController controller(services);
     controller.applicationReady();
     QVERIFY2(controller.isListening(), qPrintable(controller.statusText()));
     QCOMPARE(request(controller.endpoint(), token).status, 401);
+    QVERIFY(!offline.load(&error));
+    QCOMPARE(request(controller.endpoint(), offlineToken).status, 200);
     QVERIFY(notifications.messages().isEmpty());
     QString failureToken;
     QVERIFY2(controller.issueToken(QStringLiteral("Notification failure"), {notebook},
-                                   {QStringLiteral("notes:read")}, std::nullopt, &failureToken,
-                                   &error),
+                                   offlineGrant().scopes, std::nullopt, &failureToken, &error),
              qPrintable(error));
     QVERIFY(notifications.messages().isEmpty());
     const auto backup = registry + QStringLiteral(".saved");
@@ -382,7 +737,35 @@ void TestHttpApiLifecycle::controllerOwnsStartupDisableAndRevocation() {
     QVERIFY(!message.m_text.contains(failureToken));
     controller.shutdown();
   }
+  QVERIFY(!offline.load(&error));
+  {
+    notifications.clearAll();
+    HttpApiController controller(services);
+    controller.applicationReady();
+    QCOMPARE(notifications.activeCount(), 1);
+    const auto &recovery = notifications.messages().constFirst();
+    QCOMPARE(recovery.m_category, QStringLiteral("httpapi"));
+    QCOMPARE(recovery.m_duration, NotificationMessage::Duration::Persist);
+    QVERIFY(!recovery.m_text.contains(offlineToken));
+    QVERIFY2(controller.isListening(), qPrintable(controller.statusText()));
+    QCOMPARE(request(controller.endpoint(), offlineToken).status, 401);
+    controller.shutdown();
+    auto interrupted = controller.takeOfflineStore();
+    QVERIFY(interrupted);
+    QVERIFY(!interrupted->publishOfflineAccess());
+  }
 }
 
-QTEST_GUILESS_MAIN(TestHttpApiLifecycle)
+int main(int argc, char **argv) {
+  QCoreApplication app(argc, argv);
+  const auto arguments = app.arguments();
+  if (arguments.size() == 2 && arguments.at(1) == QStringLiteral("--interrupt-desktop")) {
+    ApiCredentialStore store(QDir::currentPath());
+    ApiAuth auth(store);
+    QString error;
+    std::_Exit(auth.load(&error) && !auth.tokens().isEmpty() ? EXIT_SUCCESS : EXIT_FAILURE);
+  }
+  TestHttpApiLifecycle test;
+  return QTest::qExec(&test, argc, argv);
+}
 #include "test_httpapilifecycle.moc"

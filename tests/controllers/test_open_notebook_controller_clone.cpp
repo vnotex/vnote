@@ -22,7 +22,7 @@
 //
 //   3. testNonNotebookRemoteCleansUp
 //      Clone a bare repo that contains a single text file but NO
-//      vx_notebook/config.json. vxcore_sync_clone validates the post-clone
+//      vx_notebook/config.json. The download validates the post-clone
 //      contents and returns VXCORE_ERR_NOT_FOUND; the controller cleans up
 //      the staging dir and the final dir is never created.
 //
@@ -52,6 +52,7 @@
 #include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QUrl>
 #include <QUuid>
 #include <QtTest>
@@ -60,11 +61,15 @@
 
 #include <controllers/notebooksyncinfocontroller.h>
 #include <controllers/opennotebookcontroller.h>
+#include <core/hooknames.h>
 #include <core/servicelocator.h>
+#include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/synccredentialsstore.h>
 #include <core/services/syncservice.h>
 #include <core/services/syncstateclassifier.h>
+#include <core/services/syncworkqueuemanager.h>
+#include <core/storageownership.h>
 
 #include "../helpers/keychain_guard.h"
 
@@ -136,10 +141,15 @@ private slots:
   void testCloneNoPatWritableS2HappyPath();
   void testValidationRejectsExistingDestDir();
   void testValidationRejectsEmptyDestDir();
+  void testCloneDeniedUnderOwnedRawRoot();
+  void testDestroyControllerDuringClone();
   void testDestinationCreatedDuringCloneIsPreserved();
   void testNonNotebookRemoteCleansUp();
   void testCloneFailureRollback();
   void testCancellationRemovesOnlyOwnedStaging();
+  void testDuplicateDownloadPreservesRawNotebook();
+  void testRollbackRequiresClose();
+  void testCloneOwnsInitialSync();
   void testWebDavAnonymousCloneUsesEmptyOwnedStaging();
   void testWebDavCloneWithIgnoreTlsErrorsSucceedsWithoutCa();
   void testToggleIgnoreTlsErrorsOnRegisteredWebDavNotebook();
@@ -158,7 +168,7 @@ private:
                             const QString &p_notebookName, QTemporaryDir &p_workTemp);
 
   // Initialize a bare git repo seeded with a single non-VNote text file so
-  // vxcore_sync_clone's vx_notebook/config.json validation rejects it.
+  // the download's vx_notebook/config.json validation rejects it.
   QString seedNonVNoteBareRepo(const QString &p_bareRepoPath, QTemporaryDir &p_workTemp);
 
   // Convert a native Windows / POSIX path into a file:// URL acceptable to
@@ -273,6 +283,7 @@ QString TestOpenNotebookControllerClone::seedVNoteBareRepo(const QString &p_bare
       QStringLiteral(
           "{\"id\":\"%1\",\"name\":\"%2\",\"description\":\"Clone test\",\"version\":\"1\","
           "\"imageFolder\":\"_v_images\",\"attachmentFolder\":\"_v_attachments\","
+          "\"syncEnabled\":true,\"syncBackend\":\"git\",\"syncRemoteUrl\":\"file:///old-route\","
           "\"recycleBinFolder\":\"_v_recycle_bin\",\"createdUtc\":1700000000000}")
           .arg(p_notebookGuid, p_notebookName);
   cfg.write(cfgJson.toUtf8());
@@ -365,15 +376,36 @@ void TestOpenNotebookControllerClone::testCloneNoPatWritableS2HappyPath() {
   input.finalDestDir = localTemp.filePath(QStringLiteral("clone_dest_happy"));
   input.autoSyncEnabled = true;
 
+  auto *nbSvc = m_services.get<NotebookCoreService>();
+  HookManager hooks;
+  nbSvc->setHookManager(&hooks);
+  const auto detachHooks = qScopeGuard([&]() { nbSvc->setHookManager(nullptr); });
+  QStringList publishedRoots;
+  hooks.addAction<NotebookCloneEvent>(HookNames::NotebookAfterClone,
+                                      [&](HookContext &, const NotebookCloneEvent &event) {
+                                        QCOMPARE(QThread::currentThread(), nbSvc->thread());
+                                        QCOMPARE(event.notebookId, notebookGuid);
+                                        QVERIFY(!event.isReadOnly);
+                                        publishedRoots.append(event.targetDir);
+                                      });
+  hooks.addAction<NotebookOpenEvent>(HookNames::NotebookAfterOpen,
+                                     [&](HookContext &, const NotebookOpenEvent &event) {
+                                       QCOMPARE(QThread::currentThread(), nbSvc->thread());
+                                       QCOMPARE(event.notebookId, notebookGuid);
+                                       QVERIFY(event.fromClone);
+                                       publishedRoots.append(event.rootFolder);
+                                     });
+  hooks.addAction<NotebookCloseEvent>(
+      HookNames::NotebookBeforeClose, [](HookContext &, const NotebookCloseEvent &) {
+        QFAIL("Opening a download must not register and then close a staging notebook");
+      });
   OpenNotebookController controller(m_services);
   QSignalSpy finishedSpy(&controller, &OpenNotebookController::cloneFinished);
   QVERIFY(finishedSpy.isValid());
 
   controller.cloneAndOpen(input);
 
-  // cloneFinished is emitted via Qt::QueuedConnection from the worker (or
-  // from this call frame for synchronous validation failures). 30s allows
-  // for libgit2 fetch + checkout on slower CI hardware.
+  // Allow for libgit2 fetch + checkout on slower CI hardware.
   QVERIFY2(finishedSpy.wait(30000), "cloneAndOpen must emit cloneFinished within 30s");
   QCOMPARE(finishedSpy.count(), 1);
 
@@ -382,6 +414,7 @@ void TestOpenNotebookControllerClone::testCloneNoPatWritableS2HappyPath() {
            qPrintable(QStringLiteral("expected success; error: %1").arg(result.errorMessage)));
   QCOMPARE(result.notebookId, notebookGuid);
   QCOMPARE(result.notebookName, notebookName);
+  QCOMPARE(publishedRoots, QStringList({input.finalDestDir, input.finalDestDir}));
   QVERIFY2(!result.isReadOnly, "no-PAT clone must be WRITABLE (partial-sync S2), not read-only");
   QVERIFY2(result.partialSyncMissingCredentials, "anonymous clone must open silently in S2");
 
@@ -410,7 +443,6 @@ void TestOpenNotebookControllerClone::testCloneNoPatWritableS2HappyPath() {
   QCOMPARE(readOnly, false);
 
   // Partial sync info (S2) persisted to notebook config: enabled + git + url, no PAT.
-  auto *nbSvc = m_services.get<NotebookCoreService>();
   QVERIFY(!nbSvc->isNotebookTrusted(result.notebookId));
   const QJsonObject cfg = nbSvc->getNotebookConfig(result.notebookId);
   QCOMPARE(cfg.value(QStringLiteral("syncEnabled")).toBool(), true);
@@ -494,6 +526,111 @@ void TestOpenNotebookControllerClone::testValidationRejectsEmptyDestDir() {
               .isEmpty());
 }
 
+void TestOpenNotebookControllerClone::testCloneDeniedUnderOwnedRawRoot() {
+  QTemporaryDir temp(QDir::tempPath() + QStringLiteral("/oc-XXXXXX"));
+  QVERIFY(temp.isValid());
+  const QDir raw(temp.filePath(QStringLiteral("raw")));
+  QVERIFY(QDir().mkdir(raw.path()));
+  QFile note(raw.filePath(QStringLiteral("keep.md")));
+  QVERIFY(note.open(QIODevice::WriteOnly));
+  QCOMPARE(note.write("local note"), 10);
+  note.close();
+
+  CloneAndOpenInput input;
+  input.syncSettings.m_remoteUrl =
+      seedVNoteBareRepo(temp.filePath(QStringLiteral("remote.git")),
+                        QStringLiteral("clone-raw-ancestor"), QStringLiteral("Remote"), temp);
+  QVERIFY(!input.syncSettings.m_remoteUrl.isEmpty());
+  input.finalDestDir = raw.filePath(QStringLiteral("download"));
+
+  StorageOwnership desktop(StorageOwnership::Role::Desktop);
+  QVERIFY(desktop.acquireProfile(temp.filePath(QStringLiteral("app")),
+                                 temp.filePath(QStringLiteral("local"))));
+  desktop.startupComplete();
+  ServiceLocator services;
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  services.registerService(notebooks);
+  services.registerService(&desktop);
+  OpenNotebookController controller(services);
+  QSignalSpy progress(&controller, &OpenNotebookController::cloneProgressUpdated);
+  QSignalSpy finished(&controller, &OpenNotebookController::cloneFinished);
+  QVERIFY(controller.validateCloneInput(input).valid);
+  {
+    // A different profile is reading this whole raw tree, including any
+    // would-be hidden staging siblings. Admission must precede the download.
+    StorageOwnership reader(StorageOwnership::Role::Local);
+    QVERIFY(reader.acquireProfile(temp.filePath(QStringLiteral("other-app")),
+                                  temp.filePath(QStringLiteral("other-local"))));
+    QVERIFY(reader.reserveRoot(raw.path()));
+    controller.cloneAndOpen(input);
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(!finished.takeFirst().first().value<CloneAndOpenResult>().success);
+    QVERIFY(progress.isEmpty());
+    QCOMPARE(raw.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot),
+             QStringList{QStringLiteral("keep.md")});
+    QVERIFY(note.open(QIODevice::ReadOnly));
+    QCOMPARE(note.readAll(), QByteArray("local note"));
+    note.close();
+  }
+
+  controller.cloneAndOpen(input);
+  QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 30000);
+  const auto result = finished.first().first().value<CloneAndOpenResult>();
+  QVERIFY2(result.success, qPrintable(result.errorMessage));
+  QVERIFY(notebooks->closeNotebook(result.notebookId));
+}
+
+void TestOpenNotebookControllerClone::testDestroyControllerDuringClone() {
+  QTemporaryDir temp(QDir::tempPath() + QStringLiteral("/oc-XXXXXX"));
+  QVERIFY(temp.isValid());
+  const auto id = QStringLiteral("clone-destroyed-controller");
+  CloneAndOpenInput input;
+  input.syncSettings.m_remoteUrl = seedVNoteBareRepo(temp.filePath(QStringLiteral("remote.git")),
+                                                     id, QStringLiteral("Remote"), temp);
+  QVERIFY(!input.syncSettings.m_remoteUrl.isEmpty());
+  input.finalDestDir = temp.filePath(QStringLiteral("download"));
+
+  StorageOwnership reader(StorageOwnership::Role::Local);
+  QVERIFY(reader.acquireProfile(temp.filePath(QStringLiteral("other-app")),
+                                temp.filePath(QStringLiteral("other-local"))));
+  QString staging;
+  {
+    StorageOwnership desktop(StorageOwnership::Role::Desktop);
+    QVERIFY(desktop.acquireProfile(temp.filePath(QStringLiteral("app")),
+                                   temp.filePath(QStringLiteral("local"))));
+    desktop.startupComplete();
+    ServiceLocator services;
+    auto *notebooks = m_services.get<NotebookCoreService>();
+    services.registerService(notebooks);
+    services.registerService(&desktop);
+    {
+      OpenNotebookController controller(services);
+      connect(&controller, &OpenNotebookController::cloneProgressUpdated, &controller, [&]() {
+        const auto entries = QDir(temp.path())
+                                 .entryInfoList({QStringLiteral(".*.vnote-clone-pending-*")},
+                                                QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+        QCOMPARE(entries.size(), 1);
+        staging = entries.first().absoluteFilePath();
+        QVERIFY(!reader.reserveRoot(staging));
+        QVERIFY(!reader.reserveRoot(input.finalDestDir));
+      });
+      controller.cloneAndOpen(input);
+      // Deliberately never pump the event loop: even an already-completed
+      // download must be retired without its queued GUI continuation.
+    }
+    QVERIFY(!staging.isEmpty());
+    QVERIFY(!QFileInfo::exists(staging));
+    QVERIFY(!QFileInfo::exists(input.finalDestDir));
+    for (const auto &notebook : notebooks->listNotebooks()) {
+      QVERIFY(notebook.toObject().value(QStringLiteral("id")).toString() != id);
+    }
+    QVERIFY(!reader.reserveRoot(staging));
+    QVERIFY(!reader.reserveRoot(input.finalDestDir));
+  }
+  QVERIFY(reader.reserveRoot(staging));
+  QVERIFY(reader.reserveRoot(input.finalDestDir));
+}
+
 void TestOpenNotebookControllerClone::testDestinationCreatedDuringCloneIsPreserved() {
   QTemporaryDir localTemp(QDir::tempPath() + QStringLiteral("/oc-XXXXXX"));
   const auto url = seedVNoteBareRepo(localTemp.filePath(QStringLiteral("raced.git")),
@@ -545,11 +682,6 @@ void TestOpenNotebookControllerClone::testNonNotebookRemoteCleansUp() {
   OpenNotebookController controller(m_services);
   QSignalSpy finishedSpy(&controller, &OpenNotebookController::cloneFinished);
 
-  // Suppress the expected qWarning from cloneNotebookFromUrl (vxcore returns
-  // VXCORE_ERR_NOT_FOUND when the clone has no vx_notebook/config.json).
-  QTest::ignoreMessage(QtWarningMsg,
-                       QRegularExpression(QStringLiteral("cloneNotebookFromUrl failed.*")));
-
   controller.cloneAndOpen(input);
   QVERIFY2(finishedSpy.wait(30000), "cloneAndOpen must emit cloneFinished within 30s");
   QCOMPARE(finishedSpy.count(), 1);
@@ -585,9 +717,6 @@ void TestOpenNotebookControllerClone::testCloneFailureRollback() {
 
   OpenNotebookController controller(m_services);
   QSignalSpy finishedSpy(&controller, &OpenNotebookController::cloneFinished);
-
-  QTest::ignoreMessage(QtWarningMsg,
-                       QRegularExpression(QStringLiteral("cloneNotebookFromUrl failed.*")));
 
   controller.cloneAndOpen(input);
   QVERIFY2(finishedSpy.wait(30000), "cloneAndOpen must emit cloneFinished within 30s");
@@ -634,6 +763,244 @@ void TestOpenNotebookControllerClone::testCancellationRemovesOnlyOwnedStaging() 
     QVERIFY(notebook.toObject().value(QStringLiteral("id")).toString() !=
             QStringLiteral("clone-cancelled-notebook"));
   }
+}
+
+void TestOpenNotebookControllerClone::testDuplicateDownloadPreservesRawNotebook() {
+  QTemporaryDir temp(QDir::tempPath() + QStringLiteral("/oc-XXXXXX"));
+  QVERIFY(temp.isValid());
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  const auto id =
+      notebooks->createNotebook(temp.filePath(QStringLiteral("raw")),
+                                QStringLiteral(R"({"name":"Original"})"), NotebookType::Raw);
+  QVERIFY(!id.isEmpty());
+  const auto close = qScopeGuard([&]() { notebooks->closeNotebook(id); });
+  const auto file = QStringLiteral("local.md");
+  const auto fileId = notebooks->createFile(id, QString(), file);
+  QVERIFY(!fileId.isEmpty());
+  notebooks->setLastSyncUtc(id, 1700000000123LL);
+  QVERIFY(notebooks->setNotebookTrusted(id, true));
+  QCOMPARE(vxcore_notebook_set_read_only(m_ctx, id.toUtf8().constData(), true), VXCORE_OK);
+  const auto original = notebooks->listNotebooks();
+  // On a case-insensitive volume a different spelling still targets the raw DB.
+  const auto alternate = id.toUpper() == id ? id.toLower() : id.toUpper();
+  char *local = nullptr;
+  QCOMPARE(vxcore_context_get_data_path(m_ctx, VXCORE_DATA_LOCAL, &local), VXCORE_OK);
+  const auto metadata = QDir(QString::fromUtf8(local)).filePath("notebooks/" + alternate);
+  vxcore_string_free(local);
+  if (alternate != id && QFileInfo::exists(metadata)) {
+    const auto alias = temp.filePath("alias");
+    QVERIFY(QDir().mkpath(alias + "/vx_notebook"));
+    QFile config(alias + "/vx_notebook/config.json");
+    QVERIFY(config.open(QIODevice::WriteOnly));
+    const auto bytes = QJsonDocument(QJsonObject{{"id", alternate}, {"name", "Alias"}}).toJson();
+    QCOMPARE(config.write(bytes), bytes.size());
+    config.close();
+    QCOMPARE(notebooks->openDownloadedNotebook(alias, alternate), VXCORE_ERR_ALREADY_EXISTS);
+    QCOMPARE(notebooks->listNotebooks(), original);
+    QCOMPARE(notebooks->getFileInfo(id, file).value("id").toString(), fileId);
+    QCOMPARE(notebooks->getLastSyncUtc(id), 1700000000123LL);
+  }
+
+  auto *store = m_services.get<SyncCredentialsStore>();
+  const SyncCredential saved{QStringLiteral("git"), {}, QStringLiteral("local-test-credential")};
+  QSignalSpy stored(store, &SyncCredentialsStore::credentialsStored);
+  QSignalSpy storeError(store, &SyncCredentialsStore::credentialsStoreError);
+  m_keychainGuard->track(id);
+  store->storeCredentials(id, saved);
+  QTRY_VERIFY(!stored.isEmpty() || !storeError.isEmpty());
+  const bool hasVault = !stored.isEmpty();
+  if (!hasVault) {
+    QCOMPARE(storeError.first().at(1).toString(), QStringLiteral("secure-keychain-unavailable"));
+  }
+  stored.clear();
+  storeError.clear();
+  QSignalSpy deleted(store, &SyncCredentialsStore::credentialsDeleted);
+  QSignalSpy errors(store, &SyncCredentialsStore::credentialsError);
+
+  HookManager hooks;
+  notebooks->setHookManager(&hooks);
+  const auto detachHooks = qScopeGuard([&]() { notebooks->setHookManager(nullptr); });
+  for (const auto &hook : {HookNames::NotebookAfterClone, HookNames::NotebookAfterOpen,
+                           HookNames::NotebookBeforeClose, HookNames::NotebookAfterClose}) {
+    hooks.addAction(hook, [](HookContext &, const QVariantMap &) {
+      QFAIL("An unpublished download must not fire notebook lifecycle hooks");
+    });
+  }
+
+  CloneAndOpenInput input;
+  input.syncSettings.m_remoteUrl = seedVNoteBareRepo(temp.filePath(QStringLiteral("remote.git")),
+                                                     id, QStringLiteral("Duplicate"), temp);
+  QVERIFY(!input.syncSettings.m_remoteUrl.isEmpty());
+  input.syncSettings.m_credentials = {
+      QStringLiteral("git"), {}, QStringLiteral("new-test-credential")};
+  input.finalDestDir = temp.filePath(QStringLiteral("download"));
+  for (const bool cancel : {true, false}) {
+    OpenNotebookController controller(m_services);
+    QSignalSpy finished(&controller, &OpenNotebookController::cloneFinished);
+    bool downloaded = false;
+    connect(&controller, &OpenNotebookController::cloneProgressUpdated, &controller,
+            [&](int current, int, const QString &) {
+              if (!current)
+                return;
+              const auto pending = QDir(temp.path())
+                                       .entryInfoList({QStringLiteral(".*.vnote-clone-pending-*")},
+                                                      QDir::Dirs | QDir::Hidden);
+              QCOMPARE(pending.size(), 1);
+              QVERIFY(QFileInfo::exists(pending.first().absoluteFilePath() +
+                                        QStringLiteral("/vx_notebook/config.json")));
+              downloaded = true;
+              QCOMPARE(notebooks->listNotebooks(), original);
+              if (cancel)
+                controller.cancelClone();
+            });
+    controller.cloneAndOpen(input);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 30000);
+    QVERIFY(downloaded);
+    const auto result = finished.first().first().value<CloneAndOpenResult>();
+    QVERIFY(!result.success);
+    QVERIFY(result.errorMessage.contains(cancel ? QStringLiteral("cancelled")
+                                                : QStringLiteral("already registered")));
+    QVERIFY(!QFileInfo::exists(input.finalDestDir));
+    QVERIFY(QDir(temp.path())
+                .entryList({QStringLiteral(".*.vnote-clone-pending-*")}, QDir::Dirs | QDir::Hidden)
+                .isEmpty());
+    QCOMPARE(notebooks->listNotebooks(), original);
+    QVERIFY(notebooks->isNotebookTrusted(id));
+    QVERIFY(notebooks->isNotebookReadOnly(id));
+    QCOMPARE(notebooks->getLastSyncUtc(id), 1700000000123LL);
+    QCOMPARE(notebooks->getFileInfo(id, file).value(QStringLiteral("id")).toString(), fileId);
+    if (hasVault) {
+      QSignalSpy retrieved(store, &SyncCredentialsStore::credentialsRetrieved);
+      store->retrieveCredentials(id);
+      QTRY_COMPARE(retrieved.count(), 1);
+      QVERIFY(retrieved.first().at(1).value<SyncCredential>().m_secret == saved.m_secret);
+    }
+    QVERIFY(stored.isEmpty() && storeError.isEmpty() && deleted.isEmpty() && errors.isEmpty());
+  }
+}
+
+void TestOpenNotebookControllerClone::testRollbackRequiresClose() {
+  QTemporaryDir temp(QDir::tempPath() + QStringLiteral("/oc-XXXXXX"));
+  QVERIFY(temp.isValid());
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  CloneAndOpenInput input;
+  input.syncSettings.m_remoteUrl = seedVNoteBareRepo(temp.filePath(QStringLiteral("remote.git")),
+                                                     id, QStringLiteral("Rollback"), temp);
+  QVERIFY(!input.syncSettings.m_remoteUrl.isEmpty());
+  input.finalDestDir = temp.filePath(QStringLiteral("download"));
+  HookManager hooks;
+  notebooks->setHookManager(&hooks);
+  const auto detachHooks = qScopeGuard([&]() { notebooks->setHookManager(nullptr); });
+  // Exercise a real configuration failure after owner-thread registration.
+  hooks.addAction<NotebookOpenEvent>(
+      HookNames::NotebookAfterOpen, [&](HookContext &, const NotebookOpenEvent &event) {
+        QCOMPARE(event.notebookId, id);
+        QCOMPARE(vxcore_notebook_set_read_only(m_ctx, id.toUtf8().constData(), true), VXCORE_OK);
+      });
+  const auto original = notebooks->listNotebooks();
+  for (const bool veto : {false, true}) {
+    OpenNotebookController controller(m_services);
+    QSignalSpy finished(&controller, &OpenNotebookController::cloneFinished);
+    const int beforeClose = hooks.addAction<NotebookCloseEvent>(
+        HookNames::NotebookBeforeClose, [&](HookContext &ctx, const NotebookCloseEvent &event) {
+          QCOMPARE(event.notebookId, id);
+          if (veto) {
+            ctx.setMetadata(QStringLiteral("syncCancelReason"), QStringLiteral("Busy notebook"));
+            ctx.cancel();
+          }
+        });
+    QTest::ignoreMessage(QtWarningMsg,
+                         QRegularExpression(QStringLiteral("updateNotebookConfig failed.*")));
+    if (veto) {
+      QTest::ignoreMessage(QtWarningMsg,
+                           QRegularExpression(QStringLiteral(
+                               "OpenNotebookController: failed to roll back notebook at.*")));
+    }
+    controller.cloneAndOpen(input);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 30000);
+    hooks.removeAction(beforeClose);
+    const auto result = finished.first().first().value<CloneAndOpenResult>();
+    QVERIFY(!result.success);
+    QVERIFY2(result.errorMessage.contains(QStringLiteral("Failed to save")),
+             qPrintable(result.errorMessage));
+    QCOMPARE(QDir(input.finalDestDir).exists(), veto);
+    if (veto) {
+      QVERIFY(result.errorMessage.contains(input.finalDestDir));
+      QVERIFY(result.errorMessage.contains(QStringLiteral("Busy notebook")));
+      QCOMPARE(notebooks->getNotebookConfig(id).value(QStringLiteral("rootFolder")).toString(),
+               input.finalDestDir);
+      QVERIFY(QFileInfo::exists(input.finalDestDir + QStringLiteral("/vx_notebook/config.json")));
+      QVERIFY(notebooks->closeNotebook(id));
+    }
+    QCOMPARE(notebooks->listNotebooks(), original);
+  }
+}
+
+void TestOpenNotebookControllerClone::testCloneOwnsInitialSync() {
+  QTemporaryDir temp(QDir::tempPath() + QStringLiteral("/oc-XXXXXX"));
+  QVERIFY(temp.isValid());
+  ServiceLocator services;
+  HookManager hooks;
+  NotebookCoreService notebooks(m_ctx);
+  notebooks.setHookManager(&hooks);
+  SyncWorkQueueManager queue;
+  // Count real vault operations, including those scheduled synchronously by close hooks.
+  struct Store : SyncCredentialsStore {
+    using SyncCredentialsStore::SyncCredentialsStore;
+    int reads = 0, deletes = 0;
+    void retrieveCredentials(const QString &p_id) override {
+      ++reads;
+      SyncCredentialsStore::retrieveCredentials(p_id);
+    }
+    void deleteCredentials(const QString &p_id) override {
+      ++deletes;
+      SyncCredentialsStore::deleteCredentials(p_id);
+    }
+  } store(services);
+  services.registerService(&hooks);
+  services.registerService(&notebooks);
+  services.registerService(&queue);
+  services.registerService<SyncCredentialsStore>(&store);
+  SyncService sync(services);
+  services.registerService(&sync);
+  KeychainGuard vault(&store);
+  const auto cleanup = qScopeGuard([&] { vault.cleanup(); });
+  const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  vault.track(id);
+  CloneAndOpenInput input;
+  input.syncSettings.m_remoteUrl = seedVNoteBareRepo(temp.filePath("sync.git"), id, "Synced", temp);
+  QVERIFY(!input.syncSettings.m_remoteUrl.isEmpty());
+  input.finalDestDir = temp.filePath("download");
+  input.syncSettings.m_credentials = {"git", {}, "test-only"};
+  // Reject dispatch after credential storage to exercise authenticated rollback.
+  QVERIFY(queue.shutdown());
+  int enables = 0;
+  hooks.addAction(HookNames::SyncBeforeEnable, [&](HookContext &, const QVariantMap &) {
+    ++enables;
+    QCOMPARE(notebooks.getNotebookConfig(id).value("syncRemoteUrl").toString(),
+             input.syncSettings.m_remoteUrl);
+  });
+  OpenNotebookController controller(services);
+  QSignalSpy stored(&store, &SyncCredentialsStore::credentialsStored);
+  QSignalSpy storeError(&store, &SyncCredentialsStore::credentialsStoreError);
+  QSignalSpy enabled(&sync, &SyncService::enableFinished);
+  QSignalSpy finished(&controller, &OpenNotebookController::cloneFinished);
+  controller.cloneAndOpen(input);
+  QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 30000);
+  QVERIFY(!finished.first().first().value<CloneAndOpenResult>().success);
+  QCOMPARE(enabled.count(), 1);
+  if (storeError.isEmpty()) {
+    QCOMPARE(stored.count(), 1);
+    QCOMPARE(enabled.first().at(1).value<VxCoreError>(), VXCORE_ERR_SYNC_IN_PROGRESS);
+  } else {
+    QCOMPARE(storeError.first().at(1).toString(), QStringLiteral("secure-keychain-unavailable"));
+  }
+  QCOMPARE(store.reads, 0);
+  QCOMPARE(enables, 1);
+  QCOMPARE(store.deletes, 1);
+  QVERIFY(!QFileInfo::exists(input.finalDestDir));
+  QTRY_VERIFY(!sync.isSyncInProgress(id));
 }
 
 void TestOpenNotebookControllerClone::testWebDavAnonymousCloneUsesEmptyOwnedStaging() {

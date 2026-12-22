@@ -28,6 +28,7 @@ private:
   QListWidget *m_notebooks = nullptr;
   QCheckBox *m_read = nullptr;
   QCheckBox *m_readLive = nullptr;
+  QCheckBox *m_offline = nullptr;
   QCheckBox *m_write = nullptr;
   QCheckBox *m_trash = nullptr;
   QComboBox *m_expiry = nullptr;

@@ -3,8 +3,8 @@
 `vnote-cli` is VNote's console application for people, scripts and the future
 [MCP adapter](vnote-mcp-plan.md). It belongs to the VNote repository, not to the existing
 `vxcli` library utility. Personal commands use the running desktop over local IPC; restricted
-clients use the opt-in HTTP API. Neither mode opens the database directly. See [M4](#m4-personal-access-through-owner-ipc)
-for personal access without a token. Offline access starts with M5.
+clients use the opt-in HTTP API. With VNote closed, explicitly select [offline saved reads](#m5-headless-ownership-and-offline-reads).
+See [M4](#m4-personal-access-through-owner-ipc) for personal access to the running desktop.
 
 ## M1: HTTP discovery
 
@@ -47,8 +47,8 @@ vnote-cli [global-options] <command> [subcommand] [arguments] [options]
 Use `-h`/`--help` for help, `-v`/`--version` for version, `--json` for machine output,
 `-q`/`--quiet` to suppress normal human output and `--verbose` for safe diagnostics on stderr.
 With no connection options or HTTP environment settings, commands use `--auth owner --backend ipc`.
-The M1–M3 examples explicitly select `--auth client --backend http` for automation. These are
-separate authorities, not fallback choices.
+The M1–M3 examples explicitly select `--auth client --backend http` for automation. M5 adds
+`--backend local` for saved reads only. No command falls back to another backend.
 
 One command produces one structured result. In JSON mode write one versioned object to stdout,
 including on failure. Identify the selected backend for executed requests. For example:
@@ -75,8 +75,8 @@ including on failure. Identify the selected backend for executed requests. For e
 | 9 | Deadline exceeded |
 | 10 | Partial or uncertain mutation outcome |
 
-The same notebook commands, validation and result formats apply to HTTP and IPC. `backend` is
-`http` or `ipc` and the operation registry belongs to that backend instance.
+Notebook commands share validation and result formats. `backend` is `http`, `ipc` or `local`.
+The operation registry belongs to the online backend instance that accepted the write.
 Keep credentials, notebook payloads, paths and queries out of diagnostics and audits.
 
 ## M2: Read-only notebook access
@@ -203,9 +203,9 @@ writes in M3. Read-only notebooks, unsaved editor conflicts, protected-note excl
 checks still apply. No delete, arbitrary file access, token administration, shell or GUI commands
 are available through this endpoint.
 
-For automation use `--auth client --backend http`. Either HTTP flag or the presence of
-`VNOTE_API_TOKEN` or `VNOTE_API_URL` selects restricted HTTP, even if the variable is empty.
-Combining these with `--auth owner` or `--backend ipc` is an error. Unset both variables for a
+For online automation use `--auth client --backend http`. Unless `--backend local` is explicit,
+either HTTP flag or the presence of `VNOTE_API_TOKEN` or `VNOTE_API_URL` selects restricted HTTP,
+even if the variable is empty. Combining these with `--auth owner` or `--backend ipc` is an error. Unset both variables for a
 personal shell. A denied or unavailable request never changes backend. **An OS account is the
 owner boundary:** another process with the same user privileges can also request personal access.
 Run untrusted automation under an isolated identity if it must be limited to token grants.
@@ -219,20 +219,38 @@ the testing flag `--no-single-instance` starts neither IPC listener.
 
 ## M5: Headless ownership and offline reads
 
-Use a shared cross-process ownership protocol for the profile and overlapping notebook roots,
-from admission through I/O drains and final context destruction. Give a waiting desktop priority
-after the current bounded operation. An idle agent must not retain ownership.
+Exit VNote and use the CLI from the same installation. The local backend discovers registered
+raw and bundled notebooks in that profile; it does not accept arbitrary notebook directories.
 
-Add a native headless vxcore policy. Load application configuration and discover registered
-notebooks without restoring desktop buffers or workspaces. Suppress desktop session persistence
-on notebook admission, shutdown and destruction, not just implicit restoration. Preserve raw IDs,
-trust and read-only flags. Verify unchanged session files on success, failure and teardown.
+```text
+vnote-cli --backend local doctor
+vnote-cli --backend local notebook list
+vnote-cli --backend local folder list -n Work "Meetings"
+vnote-cli --backend local note read -n Work "Meetings/Today.md"
+vnote-cli --backend local --json search "release notes"
+vnote-cli --auth client --backend local --json note list --notebook-id <notebook-id>
+```
 
-Reuse `ApiAuth` and `ApiCredentialStore`. Client access requires explicit `notes:offline` in
-addition to existing action scopes and notebook grants. Existing tokens gain nothing. Establish
-durable invalidation before credential changes; a failed revocation save must not leave a stale
-registry usable offline. Require durable recovery before restoring access. Test expiry, revocation,
-failed persistence, upgrade and downgrade behavior. Recheck authorization at commitment.
+Unset `VNOTE_API_URL` for local commands. With neither a token nor `--auth client`, the CLI runs
+as the OS owner. If `VNOTE_API_TOKEN` is set, the CLI requires **both** `notes:read` and
+`notes:offline`, even when `--auth` is omitted. Select both permissions when issuing a new token
+in **Settings → HTTP API**. Existing grants are unchanged. Invalid, expired, revoked or
+unpublished credentials never select owner mode. See [grant recovery](http-api.md#offline-client-grants).
+
+Use the M2 selectors and pagination controls. Offline access does not support `--live`, writes,
+operation lookups or synchronization. It does not restore tabs, save the desktop session or run
+desktop notebook repairs. Normal discovery can update the profile's local metadata index. A raw
+notebook needs its existing compatible identity database. Open unavailable notebooks in the
+desktop to resolve missing data, pending recovery or version mismatches. Registrations with
+IDs outside the CLI's supported character set (ASCII letters, digits, `_` and `-`, 1–128
+characters) are omitted, not rewritten.
+
+Desktop and local commands exclude concurrent access to the same profile and overlapping
+notebook trees. A busy or unavailable lock returns exit 7. Wait for shutdown to finish or use
+IPC with a running desktop. The CLI holds ownership for one command through worker and context
+teardown. A starting desktop takes priority over new local commands and waits up to five
+minutes plus five seconds for the current command to finish. Only cooperating versions
+participate; close older releases before using offline mode.
 
 ## M6: Offline writes and automatic handoff
 

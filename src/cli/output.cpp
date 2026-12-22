@@ -18,7 +18,10 @@ namespace {
 QJsonObject envelope(const CommandLine &p_options, const CliResult &p_result) {
   QJsonObject object{{"version", 1}, {"ok", !p_result.exitCode}};
   if (p_options.backend != CommandLine::Backend::None) {
-    object.insert("backend", p_options.backend == CommandLine::Backend::Ipc ? "ipc" : "http");
+    const auto backend = p_options.backend;
+    object.insert("backend", backend == CommandLine::Backend::Local ? "local"
+                             : backend == CommandLine::Backend::Ipc ? "ipc"
+                                                                    : "http");
   }
   if (p_result.exitCode) {
     QJsonObject error{{"code", p_result.code}, {"message", p_result.message}};

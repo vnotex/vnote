@@ -350,8 +350,7 @@ void SyncService::enableSyncForNotebook(const QString &p_notebookId,
     return;
   }
   if (m_deletingCredentials.contains(p_notebookId)) {
-    // Clone closes its staging notebook before reopening the same UUID at the
-    // final root. Let that close's vault delete finish before storing anew.
+    // Reopening a recently closed notebook must wait for its pending vault delete.
     auto deleted = std::make_shared<QMetaObject::Connection>();
     auto failed = std::make_shared<QMetaObject::Connection>();
     const auto resume = [this, p_notebookId, p_settings, deleted, failed]() {
@@ -1016,8 +1015,8 @@ void SyncService::bootstrapAndPersist(const QString &p_notebookId, const SyncSet
   auto conn = std::make_shared<QMetaObject::Connection>();
   *conn = connect(
       this, &SyncService::enableFinished, this,
-      [this, conn, notebookId, remoteUrl, backend, ignoreTlsErrors](const QString &p_finishedId,
-                                                   VxCoreError p_enResult, const QString &p_enMsg) {
+      [this, conn, notebookId, remoteUrl, backend, ignoreTlsErrors](
+          const QString &p_finishedId, VxCoreError p_enResult, const QString &p_enMsg) {
         if (p_finishedId != notebookId) {
           return;
         }
@@ -1694,6 +1693,10 @@ void SyncService::onSyncShouldRun(const QString &p_notebookId) {
 // ---- Reconcile-on-open ------------------------------------------------------
 
 void SyncService::onNotebookAfterOpen(const NotebookOpenEvent &p_event) {
+  // The remote's routing is not the user's choice. The clone controller applies the
+  // selected settings and either enables sync or leaves the notebook anonymous.
+  if (p_event.fromClone)
+    return;
   qCDebug(syncCategory) << "SyncService::onNotebookAfterOpen: notebookId:" << p_event.notebookId;
   reconcileSyncForNotebook(p_event.notebookId);
 }

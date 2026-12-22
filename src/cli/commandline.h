@@ -27,8 +27,9 @@ struct CommandLine {
     GetOperation
   };
   Action action = Action::Help;
-  enum class Backend { None, Http, Ipc };
+  enum class Backend { None, Http, Ipc, Local };
   Backend backend = Backend::None;
+  bool restricted = false;
   int timeoutSeconds = 30;
   bool json = false;
   bool quiet = false;

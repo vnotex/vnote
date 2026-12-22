@@ -41,9 +41,18 @@ not bearer secrets. It is not notebook/session/sync data and not a replacement f
 On Windows the base is `ConfigMgr2::getUserConfigPath()` (local data), giving
 `%LOCALAPPDATA%/VNote/http-api/tokens.json` or portable `config/local/http-api/tokens.json`.
 Reject an empty Windows local-data root rather than resolving against the working directory.
-Other platforms retain `getFileFromConfigFolder()` (application data): their local-data namespace
+Other platforms use the application-data root: their local-data namespace
 is a cache and must not own these credentials. The selected directory is the sole authority.
 This does not change token generation or add machine-bound cryptography.
+Use `ApiCredentialStore::directoryForProfile()` for the shared desktop and CLI policy.
+`notes:offline` is an opt-in modifier of `notes:read`, never implied by an existing grant.
+The CLI reads only a published registry. Disarm offline access before desktop administration,
+and publish only after a successful shutdown and service drains, not on listener reconfiguration.
+Uncertain offline grants require explicit replacement. Do not silently upgrade legacy tokens.
+Before replacing `tokens.json` with ready bytes, durably install the owner-only `tokens.pending`
+marker. While it exists both desktop and CLI must treat ready grants as interrupted. Remove it
+atomically only after syncing and verifying the final registry. This removal commits publication;
+never report a failed publication after it or remove the marker as error cleanup.
 
 - An absent read never creates the store. Explicit owner provisioning works while
   the HTTP listener is disabled.
@@ -52,10 +61,10 @@ This does not change token generation or add machine-bound cryptography.
 - POSIX directories/files require owner-only permissions. Windows requires an
   explicit owner DACL; `QFile::setPermissions` is not a Windows ACL substitute.
 - Windows explicitly assigns the current user as owner of each new, still-empty
-  `QSaveFile` temporary file by handle; elevated tokens may default to Administrators.
+  temporary file by handle; elevated tokens may default to Administrators.
   Never normalize ownership of an existing registry or relax its DACL checks.
-- `QSaveFile` direct-write fallback stays disabled. Verify temporary/final file
-  protections and report persistence failures before publishing successful grants.
+- Use same-directory atomic replacement without copy or direct-write fallback. Verify temporary
+  and final file protections and report persistence failures before publishing successful grants.
 - Issue secrets once. Invalid grants and token-quota rejection leave the listener running;
   storage/protection failures stop it. Revocation removes in-memory authority immediately; if it
   cannot be persisted, stop HTTP and report that revocation is not durable.
@@ -136,7 +145,7 @@ and safe error propagation; never include bearer secrets or notebook paths in th
 
 New opens `NewHttpApiTokenDialog`, using the standard `ScrollDialog` form and button box.
 Load current notebook choices per opening, with no checked notebooks and only read permission
-selected. Put the full-width notebook list below its label/help, and Permissions above all four
+selected. Put the full-width notebook list below its label/help, and Permissions above all five
 scope checkboxes. Expiry is a noneditable combo below its label: 1/7/30/60/90/180 days or Never,
 with 90 days selected initially. Validate the selection before mapping Never to explicit nullopt;
 a missing selection is not Never. Compute finite expiry at submission as local now plus calendar

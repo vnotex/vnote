@@ -14,9 +14,20 @@ int main(int argc, char *argv[]) {
 
   CommandLine options;
   auto result = parseCommandLine(app.arguments(), options);
-  if (!result.exitCode && options.backend != CommandLine::Backend::None) {
-    result = options.backend == CommandLine::Backend::Ipc ? runIpcCommand(options)
-                                                          : runHttpCommand(options);
+  if (!result.exitCode) {
+    switch (options.backend) {
+    case CommandLine::Backend::None:
+      break;
+    case CommandLine::Backend::Http:
+      result = runHttpCommand(options);
+      break;
+    case CommandLine::Backend::Ipc:
+      result = runIpcCommand(options);
+      break;
+    case CommandLine::Backend::Local:
+      result = runLocalCommand(options);
+      break;
+    }
   }
   return writeResult(options, result);
 }

@@ -1,23 +1,27 @@
 #include "opennotebookcontroller.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QPointer>
 #include <QString>
-#include <QTemporaryDir>
 #include <QThread>
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <memory>
+#include <utility>
 
 #include <core/servicelocator.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/synccredentialsstore.h>
 #include <core/services/syncservice.h>
+#include <core/storageownership.h>
 #include <utils/fileutils2.h>
 #include <utils/pathutils.h>
 
@@ -118,13 +122,74 @@ QString trimDiagnostic(QString p_msg) {
 
 } // namespace
 
+struct OpenNotebookController::Clone {
+  std::unique_ptr<VxCoreSyncCancellation, decltype(&vxcore_sync_free_cancellation)> token{
+      vxcore_sync_create_cancellation(), vxcore_sync_free_cancellation};
+  QFutureWatcher<void> worker;
+  bool cancelled = false;
+
+  // The worker owns these from dispatch until completion or a shutdown join.
+  QString stagingDir;
+  QString downloadedId;
+  VxCoreError error = VXCORE_OK;
+
+  // Only a successful rename gives us authority to roll back a final root.
+  QString finalDir;
+  QString marker;
+  QByteArray owner;
+  QMetaObject::Connection enableConnection;
+
+  void keepRoot() {
+    removeCloneMarker(finalDir, marker, owner);
+    finalDir.clear();
+  }
+
+  // Only an acknowledged close permits destructive rollback of a published
+  // notebook. A hook may veto it, or session persistence may fail.
+  void rollback(NotebookCoreService &p_notebooks, QString &p_error) {
+    QString reason;
+    const auto root = p_notebooks.getNotebookConfig(downloadedId)
+                          .value(QLatin1String(vxcore::kJsonKeyRootFolder))
+                          .toString();
+    if (root.isEmpty() || QDir(root) != QDir(finalDir) ||
+        !p_notebooks.closeNotebook(downloadedId, &reason)) {
+      p_error +=
+          tr("\nCould not close the downloaded notebook. Its files were kept at %1.").arg(finalDir);
+      if (!reason.isEmpty()) {
+        p_error += QLatin1Char('\n') + reason;
+      }
+      qWarning() << "OpenNotebookController: failed to roll back notebook at" << finalDir;
+      keepRoot();
+      return;
+    }
+    discardRoot();
+  }
+
+  void discardRoot() {
+    teardownCreatedDir(finalDir, marker, owner);
+    finalDir.clear();
+  }
+
+  ~Clone() {
+    // SyncService can shut down without delivering enableFinished. The
+    // registered notebook is already published; only retire our marker.
+    if (!finalDir.isEmpty()) {
+      removeCloneMarker(finalDir, marker, owner);
+    }
+  }
+};
+
 OpenNotebookController::OpenNotebookController(ServiceLocator &p_services, QObject *p_parent)
     : QObject(p_parent), m_services(p_services) {
   // T22: enable cross-thread marshalling of cloneFinished's struct payload.
   // qRegisterMetaType is idempotent so multiple controller instances are safe.
   qRegisterMetaType<CloneAndOpenResult>("vnotex::CloneAndOpenResult");
   qRegisterMetaType<CloneAndOpenResult>("CloneAndOpenResult");
+  connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
+          &OpenNotebookController::resetClone);
 }
+
+OpenNotebookController::~OpenNotebookController() { resetClone(); }
 
 OpenNotebookValidationResult
 OpenNotebookController::validateRootFolder(const QString &p_path, bool p_expandEnvVars) const {
@@ -306,45 +371,33 @@ OpenNotebookController::validateCloneInput(const CloneAndOpenInput &p_input) con
 }
 
 void OpenNotebookController::cloneAndOpen(const CloneAndOpenInput &p_input) {
-  if (m_currentCloneToken) {
+  if (m_clone) {
     CloneAndOpenResult result;
     result.errorMessage = tr("A remote notebook is already being opened.");
     emit cloneFinished(result);
     return;
   }
-  // Step 1: pre-validate on the caller thread so dialog dismissal happens
-  // synchronously when the user typed something obviously wrong. Returning
-  // early via cloneFinished keeps the contract simple: every call emits
-  // cloneFinished exactly once.
-  const CloneAndOpenValidationResult validation = validateCloneInput(p_input);
-  if (!validation.valid) {
+  const auto postError = [this](const QString &message) {
     CloneAndOpenResult result;
-    result.success = false;
-    result.errorMessage = validation.message;
+    result.errorMessage = message;
     QMetaObject::invokeMethod(
         this, [this, result]() { emit cloneFinished(result); }, Qt::QueuedConnection);
+  };
+  const auto validation = validateCloneInput(p_input);
+  if (!validation.valid) {
+    postError(validation.message);
     return;
   }
 
   auto *notebookService = m_services.get<NotebookCoreService>();
   if (!notebookService) {
-    CloneAndOpenResult result;
-    result.success = false;
-    result.errorMessage = tr("NotebookService not available.");
-    QMetaObject::invokeMethod(
-        this, [this, result]() { emit cloneFinished(result); }, Qt::QueuedConnection);
+    postError(tr("NotebookService not available."));
     return;
   }
   // Resolve services before dispatch; anonymous downloads need no vault access.
   const bool needsSync = !p_input.syncSettings.m_credentials.m_secret.isEmpty();
-  auto *syncService = needsSync ? m_services.get<SyncService>() : nullptr;
-  auto *credStore = needsSync ? m_services.get<SyncCredentialsStore>() : nullptr;
-  if (needsSync && (!syncService || !credStore)) {
-    CloneAndOpenResult result;
-    result.success = false;
-    result.errorMessage = tr("Sync services not available; cannot save credentials.");
-    QMetaObject::invokeMethod(
-        this, [this, result]() { emit cloneFinished(result); }, Qt::QueuedConnection);
+  if (needsSync && (!m_services.get<SyncService>() || !m_services.get<SyncCredentialsStore>())) {
+    postError(tr("Sync services not available; cannot save credentials."));
     return;
   }
 
@@ -353,36 +406,37 @@ void OpenNotebookController::cloneAndOpen(const CloneAndOpenInput &p_input) {
     QString unresolvedVar;
     expandedFinalDir = PathUtils::expandPath(expandedFinalDir, &unresolvedVar);
     if (!unresolvedVar.isEmpty()) {
-      CloneAndOpenResult result;
-      result.success = false;
-      result.errorMessage = tr("Environment variable '%1' is not defined.").arg(unresolvedVar);
-      QMetaObject::invokeMethod(
-          this, [this, result]() { emit cloneFinished(result); }, Qt::QueuedConnection);
+      postError(tr("Environment variable '%1' is not defined.").arg(unresolvedVar));
       return;
     }
   }
   const QString finalDir = QFileInfo(expandedFinalDir).absoluteFilePath();
-  const QFileInfo finalInfo(finalDir);
-  const QString parentDir = finalInfo.absolutePath();
-  const QString leafName = finalInfo.fileName();
+  // libgit2 needs headroom for nested repository paths on Windows. Do not repeat
+  // the destination name in this temporary sibling. Exclusive mkdir claims it.
+  const auto stagingDir = QDir(QFileInfo(finalDir).absolutePath())
+                              .filePath(QStringLiteral(".tmp.vnote-clone-pending-") +
+                                        QUuid::createUuid().toString(QUuid::Id128).left(16));
 
-  // Allocate exclusively beside the final destination. WebDAV Clone requires a
-  // genuinely empty target, so no ownership file is written before the download.
-  QTemporaryDir staging(
-      QDir(parentDir).filePath(QStringLiteral(".%1.vnote-clone-pending-XXXXXX").arg(leafName)));
-  if (!staging.isValid()) {
-    CloneAndOpenResult result;
-    result.success = false;
-    result.errorMessage = tr("Failed to create staging directory: %1").arg(staging.errorString());
-    QMetaObject::invokeMethod(
-        this, [this, result]() { emit cloneFinished(result); }, Qt::QueuedConnection);
+  // Native admission at open time would be too late for both the download
+  // and the rename. These claims belong to the desktop, not to the dialog.
+  auto *ownership = m_services.get<StorageOwnership>();
+  if (ownership && (!ownership->reserveRoot(finalDir) || !ownership->reserveRoot(stagingDir))) {
+    postError(tr("The destination is in use by another VNote process."));
     return;
   }
-  const QString stagingDir = staging.path();
-  staging.setAutoRemove(false); // Owned by the worker until rename or cleanup.
-  const QByteArray cloneOwner = QUuid::createUuid().toString(QUuid::WithoutBraces).toLatin1();
-  const QString cloneMarker =
-      QStringLiteral("vx_notebook/vx_transfer/.clone-owner-") + QString::fromLatin1(cloneOwner);
+  auto clone = std::make_shared<Clone>();
+  if (!clone->token) {
+    postError(tr("Could not start the notebook download."));
+    return;
+  }
+  // Exclusive mkdir, not mkpath: never adopt an existing staging directory.
+  // WebDAV requires an empty target, so defer the marker until after download.
+  if (!QDir().mkdir(stagingDir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) {
+    postError(tr("Failed to create staging directory."));
+    return;
+  }
+  clone->stagingDir = stagingDir;
+  m_clone = std::move(clone);
 
   SyncSettings settings = p_input.syncSettings;
   settings.m_remoteUrl = canonicalSyncRemoteUrl(settings);
@@ -399,219 +453,184 @@ void OpenNotebookController::cloneAndOpen(const CloneAndOpenInput &p_input) {
       needsSync ? syncCredentialsJson(settings.m_credentials) : QString();
   const bool autoSyncEnabled = p_input.autoSyncEnabled;
 
-  // openurl-followups Item 2: create the cancellation token on the GUI
-  // thread BEFORE spawning the worker. The token outlives the worker
-  // (freed below in the GUI-thread tail), so the captured raw pointer the
-  // worker uses is guaranteed valid for the entire clone duration.
-  m_currentCloneToken = vxcore_sync_create_cancellation();
-  VxCoreSyncCancellation *cancellationToken = m_currentCloneToken;
-
-  // Capture pointers + values for the worker; no ServiceLocator access from
-  // the worker thread (the resolution above is the last DI access).
-  // Progress signal fired immediately so the dialog can show indeterminate
-  // feedback.
+  // Progress is synchronous: a listener can cancel or close the dialog here.
+  const QPointer<OpenNotebookController> guard(this);
   emit cloneProgressUpdated(0, 100, tr("Cloning..."));
+  if (!guard || !m_clone) {
+    return;
+  }
 
-  // We deliberately discard the returned QFuture: the worker's only
-  // observable outputs are the queued-signal emissions, and cancellation is
-  // routed through the cancellation token (not the QFuture).
-  (void)QtConcurrent::run([this, notebookService, syncService, credStore, stagingDir, finalDir,
-                           configJson, credentialsJson, settings, needsSync, autoSyncEnabled,
-                           cancellationToken, cloneOwner, cloneMarker]() {
-    // emitFinished: bounces back to the GUI thread, frees the cancellation
-    // token BEFORE emitting cloneFinished (so any listener calling
-    // cancelClone() in response sees nullptr), then emits.
-    auto emitFinished = [this](CloneAndOpenResult result) {
-      QMetaObject::invokeMethod(
-          this,
-          [this, result]() {
-            if (m_currentCloneToken) {
-              vxcore_sync_free_cancellation(m_currentCloneToken);
-              m_currentCloneToken = nullptr;
-            }
-            emit cloneFinished(result);
-          },
-          Qt::QueuedConnection);
-    };
+  // Queue publication separately from the watcher's event so completion can
+  // safely retire the watcher. The worker never waits for this callback.
+  auto *download = m_clone.get();
+  connect(
+      &download->worker, &QFutureWatcher<void>::finished, this,
+      [this, finalDir, settings, autoSyncEnabled]() {
+        finishDownload(finalDir, settings, autoSyncEnabled);
+      },
+      Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+  download->worker.setFuture(QtConcurrent::run([download, notebookService, configJson,
+                                                credentialsJson]() {
+    download->downloadedId = notebookService->downloadNotebookFromUrl(
+        download->stagingDir, configJson, credentialsJson, download->token.get(), download->error);
+    if (download->error != VXCORE_OK) {
+      FileUtils2::removeStagingDir(download->stagingDir, nullptr);
+      download->stagingDir.clear();
+    }
+  }));
+}
 
-    // Step 3: synchronous clone into the staging dir. This blocks the worker
-    // for the full libgit2 fetch + checkout but never touches the UI thread.
-    // openurl-followups Item 2: pass the cancellation token so the call can
-    // be aborted via cancelClone() on the GUI thread, and capture the
-    // underlying VxCoreError so we can distinguish VXCORE_ERR_CANCELLED
-    // from generic failures for the user-facing message.
-    VxCoreError cloneErr = VXCORE_OK;
-    const QString stagingNotebookId = notebookService->cloneNotebookFromUrl(
-        stagingDir, configJson, credentialsJson, cancellationToken, &cloneErr);
-    if (stagingNotebookId.isEmpty()) {
-      // Clone failed: clean up the staging dir; never touch finalDir (it
-      // doesn't exist yet). Branch on VXCORE_ERR_CANCELLED for the
-      // user-friendly cancellation message; everything else gets the
-      // generic "verify URL / PAT / notebook" message.
-      QString rmErr;
-      FileUtils2::removeStagingDir(stagingDir, &rmErr);
-      CloneAndOpenResult result;
-      result.success = false;
-      if (cloneErr == VXCORE_ERR_CANCELLED) {
-        result.errorMessage = tr("Clone cancelled by user.");
-      } else {
-        result.errorMessage = tr("Failed to clone remote notebook. "
-                                 "Verify the URL is reachable, the credentials (if any) are valid, "
-                                 "and the remote is an actual VNote notebook.");
-      }
-      emitFinished(result);
+void OpenNotebookController::finishDownload(const QString &p_finalDir,
+                                            const SyncSettings &p_settings,
+                                            bool p_autoSyncEnabled) {
+  if (!m_clone) {
+    return; // aboutToQuit already drained the download.
+  }
+  const auto op = m_clone;
+  auto &clone = *op;
+  const QPointer<OpenNotebookController> guard(this);
+  if (!clone.cancelled && clone.error == VXCORE_OK) {
+    // Last cancellation point. The validated tree is still private and no
+    // notebook or credential callbacks have run.
+    emit cloneProgressUpdated(90, 100, tr("Opening downloaded notebook..."));
+    if (!guard || m_clone != op) {
       return;
     }
+  }
+  clone.token.reset();
+  const auto fail = [this](const QString &message) {
+    CloneAndOpenResult result;
+    result.errorMessage = message;
+    finishClone(result);
+  };
+  if (clone.cancelled || clone.error == VXCORE_ERR_CANCELLED) {
+    fail(tr("Clone cancelled by user."));
+    return;
+  }
+  if (clone.error != VXCORE_OK) {
+    fail(tr("Failed to clone remote notebook. "
+            "Verify the URL is reachable, the credentials (if any) are valid, "
+            "and the remote is an actual VNote notebook."));
+    return;
+  }
 
-    // Only completed downloads receive an exclusive ownership marker. Keep it
-    // in excluded private storage through reopen/enable so final-root rollback
-    // cannot remove a destination whose ownership changed after the rename.
-    if (!markOwnedClone(stagingDir, cloneMarker, cloneOwner)) {
-      notebookService->closeNotebook(stagingNotebookId);
-      FileUtils2::removeStagingDir(stagingDir, nullptr);
-      CloneAndOpenResult result;
-      result.errorMessage = tr("Could not record ownership of the downloaded notebook.");
-      emitFinished(result);
-      return;
+  clone.owner = QUuid::createUuid().toString(QUuid::WithoutBraces).toLatin1();
+  clone.marker =
+      QStringLiteral("vx_notebook/vx_transfer/.clone-owner-") + QString::fromLatin1(clone.owner);
+  if (!markOwnedClone(clone.stagingDir, clone.marker, clone.owner)) {
+    fail(tr("Could not record ownership of the downloaded notebook."));
+    return;
+  }
+  const QFileInfo destination(p_finalDir);
+  if (destination.exists() || destination.isSymLink() ||
+      !QDir().rename(clone.stagingDir, p_finalDir)) {
+    fail(tr("Failed to move cloned notebook into the destination."));
+    return;
+  }
+  clone.stagingDir.clear();
+  clone.finalDir = p_finalDir;
+
+  // Registration and both lifecycle hooks belong to the desktop owner.
+  auto *notebooks = m_services.get<NotebookCoreService>();
+  const auto &id = clone.downloadedId;
+  const auto openError = notebooks->openDownloadedNotebook(p_finalDir, id);
+  if (openError != VXCORE_OK) {
+    clone.discardRoot();
+    fail(openError == VXCORE_ERR_ALREADY_EXISTS
+             ? tr("The downloaded notebook or its destination is already registered.")
+             : tr("Cloned notebook could not be opened from %1.").arg(p_finalDir));
+    return;
+  }
+  if (!guard || m_clone != op) {
+    // A synchronous hook dismissed the dialog after registration.
+    QString error;
+    clone.rollback(*notebooks, error);
+    return;
+  }
+
+  auto cfg = notebooks->getNotebookConfig(id);
+  const auto name = cfg.value(QLatin1String(vxcore::kJsonKeyName)).toString();
+  cfg[QLatin1String(vxcore::kJsonKeySyncEnabled)] = true;
+  cfg[QLatin1String(vxcore::kJsonKeySyncBackend)] = p_settings.m_backend;
+  cfg[QLatin1String(vxcore::kJsonKeySyncRemoteUrl)] = p_settings.m_remoteUrl;
+  if (p_settings.m_ignoreTlsErrors) {
+    cfg[QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors)] = true;
+  }
+  cfg[QLatin1String(vxcore::kJsonKeyAutoSyncEnabled)] = p_autoSyncEnabled;
+  if (!notebooks->updateNotebookConfig(
+          id, QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)))) {
+    auto error = tr("Failed to save the downloaded notebook's sync settings.");
+    clone.rollback(*notebooks, error);
+    if (guard && m_clone == op) {
+      fail(error);
     }
+    return;
+  }
 
-    // Refuse every foreign destination, including a path created while downloading.
-    const QFileInfo destination(finalDir);
-    if (destination.exists() || destination.isSymLink() || !QDir().rename(stagingDir, finalDir)) {
-      notebookService->closeNotebook(stagingNotebookId);
-      FileUtils2::removeStagingDir(stagingDir, nullptr);
-      CloneAndOpenResult result;
-      result.errorMessage = tr("Failed to move cloned notebook into the destination.");
-      emitFinished(result);
-      return;
-    }
+  if (p_settings.m_credentials.m_secret.isEmpty()) {
+    CloneAndOpenResult result;
+    result.success = true;
+    result.notebookId = id;
+    result.notebookName = name;
+    result.partialSyncMissingCredentials = true;
+    clone.keepRoot();
+    finishClone(result);
+    return;
+  }
 
-    // Step 5: close + re-open with finalDir so vxcore's NotebookRecord
-    // reflects the true root path. This is THE CRITICAL step that the plan
-    // calls out: without it, session restore later cannot find the notebook
-    // because root_folder still points at the obsolete staging dir.
-    notebookService->closeNotebook(stagingNotebookId);
-    // Both the with-PAT (-> S5) and no-PAT (-> S2) remote-clone paths open the
-    // notebook WRITABLE. The no-PAT path no longer opens read-only; instead it
-    // persists partial sync info (S2) below, so the result is a normal, fully
-    // editable notebook that simply will not sync until the user supplies a
-    // token via the Sync Info dialog (S2 -> S5).
-    const QString optionsJson = QStringLiteral("{}");
-    const QString finalNotebookId = notebookService->openNotebookEx(finalDir, optionsJson);
-    if (finalNotebookId.isEmpty()) {
-      // Re-open failed: best-effort cleanup of the just-created finalDir
-      // (which we own — user didn't have anything there before us).
-      teardownCreatedDir(finalDir, cloneMarker, cloneOwner);
-      CloneAndOpenResult result;
-      result.success = false;
-      result.errorMessage = tr("Cloned notebook could not be re-opened from %1.").arg(finalDir);
-      emitFinished(result);
-      return;
-    }
+  // Once enable begins, SyncService owns its worker and shutdown drain. Keep
+  // the rollback alive even if the user dismisses the dialog in the meantime.
+  auto *sync = m_services.get<SyncService>();
+  clone.enableConnection = connect(
+      sync, &SyncService::enableFinished, sync,
+      [controller = guard, op, notebooks, id, name](const QString &p_id, VxCoreError p_error,
+                                                    const QString &p_message) {
+        if (p_id != id) {
+          return;
+        }
+        QObject::disconnect(op->enableConnection);
+        CloneAndOpenResult result;
+        result.success = p_error == VXCORE_OK;
+        if (result.success) {
+          result.notebookId = id;
+          result.notebookName = name;
+          op->keepRoot();
+        } else {
+          result.errorMessage =
+              tr("Cloned notebook but failed to enable sync: %1").arg(trimDiagnostic(p_message));
+          // NotebookAfterClose owns credential cleanup, only after a successful close.
+          op->rollback(*notebooks, result.errorMessage);
+        }
+        if (controller && controller->m_clone == op) {
+          controller->finishClone(result);
+        }
+      },
+      Qt::QueuedConnection);
+  sync->enableSyncForNotebook(id, p_settings);
+}
 
-    const QString notebookName = notebookNameFromConfig(notebookService, finalNotebookId);
-
-    // Anonymous downloads remain writable and silently persist partial S2.
-    // Authenticated downloads persist the same routing before registration.
-    QJsonObject cfg = notebookService->getNotebookConfig(finalNotebookId);
-    cfg[QLatin1String(vxcore::kJsonKeySyncEnabled)] = true;
-    cfg[QLatin1String(vxcore::kJsonKeySyncBackend)] = settings.m_backend;
-    cfg[QLatin1String(vxcore::kJsonKeySyncRemoteUrl)] = settings.m_remoteUrl;
-    if (settings.m_ignoreTlsErrors) {
-      cfg[QLatin1String(vxcore::kJsonKeySyncIgnoreTlsErrors)] = true;
-    }
-    cfg[QLatin1String(vxcore::kJsonKeyAutoSyncEnabled)] = autoSyncEnabled;
-    if (!notebookService->updateNotebookConfig(
-            finalNotebookId,
-            QString::fromUtf8(QJsonDocument(cfg).toJson(QJsonDocument::Compact)))) {
-      notebookService->closeNotebook(finalNotebookId);
-      teardownCreatedDir(finalDir, cloneMarker, cloneOwner);
-      CloneAndOpenResult failed;
-      failed.errorMessage = tr("Failed to save the downloaded notebook's sync settings.");
-      emitFinished(failed);
-      return;
-    }
-    if (!needsSync) {
-
-      CloneAndOpenResult result;
-      result.success = true;
-      result.notebookId = finalNotebookId;
-      result.notebookName = notebookName;
-      result.isReadOnly = false;
-      result.partialSyncMissingCredentials = true;
-      removeCloneMarker(finalDir, cloneMarker, cloneOwner);
-      emitFinished(result);
-      return;
-    }
-
-    // PAT path: enable sync. This itself is async on the SyncService side;
-    // we bounce back to the GUI thread, install a one-shot listener filtered
-    // by notebookId, and emit cloneFinished from the listener so the dialog
-    // sees clone + sync registration as a single atomic step. The
-    // SyncCredentialsStore::storeCredentials call is fired from inside
-    // SyncService::enableSyncForNotebook -- we don't need to duplicate it
-    // here.
-    QMetaObject::invokeMethod(
-        this,
-        [this, syncService, credStore, finalNotebookId, finalDir, notebookName, settings,
-         emitFinished, cloneMarker, cloneOwner]() {
-          auto conn = std::make_shared<QMetaObject::Connection>();
-          *conn = connect(
-              syncService, &SyncService::enableFinished, this,
-              [this, conn, credStore, finalNotebookId, finalDir, notebookName, emitFinished,
-               cloneMarker, cloneOwner](const QString &p_resultId, VxCoreError p_result,
-                                        const QString &p_message) {
-                if (p_resultId != finalNotebookId) {
-                  return;
-                }
-                QObject::disconnect(*conn);
-                if (p_result == VXCORE_OK) {
-                  CloneAndOpenResult ok;
-                  ok.success = true;
-                  ok.notebookId = finalNotebookId;
-                  ok.notebookName = notebookName;
-                  ok.isReadOnly = false;
-                  removeCloneMarker(finalDir, cloneMarker, cloneOwner);
-                  emitFinished(ok);
-                  return;
-                }
-                // Sync enable failed: full rollback. Delete keychain entry,
-                // close notebook in vxcore, delete the on-disk final dir
-                // (which we created -- never user pre-existing per
-                // validation).
-                if (credStore) {
-                  credStore->deleteCredentials(finalNotebookId);
-                }
-                auto *notebookService = m_services.get<NotebookCoreService>();
-                if (notebookService) {
-                  notebookService->closeNotebook(finalNotebookId);
-                }
-                teardownCreatedDir(finalDir, cloneMarker, cloneOwner);
-                CloneAndOpenResult fail;
-                fail.success = false;
-                fail.errorMessage = tr("Cloned notebook but failed to enable sync: %1")
-                                        .arg(trimDiagnostic(p_message));
-                emitFinished(fail);
-              },
-              Qt::QueuedConnection);
-          syncService->enableSyncForNotebook(finalNotebookId, settings);
-        },
-        Qt::QueuedConnection);
-  });
+void OpenNotebookController::finishClone(const CloneAndOpenResult &p_result) {
+  resetClone();
+  emit cloneFinished(p_result);
 }
 
 void OpenNotebookController::cancelClone() {
-  // openurl-followups Item 2: signal cancellation. Lock-free per vxcore docs;
-  // safe to call from the GUI thread (or any thread, but the dialog will
-  // only call from GUI). No-op when no clone is in flight (token is null).
-  //
-  // The actual cleanup (free + null) happens on the GUI thread inside the
-  // emitFinished lambda BEFORE cloneFinished is emitted (see cloneAndOpen).
-  // We deliberately do NOT free the token here — the worker thread may
-  // still be reading the cancellation flag through its captured raw
-  // pointer; freeing would create a use-after-free race. Just flip the
-  // atomic flag and let the worker's cleanup path handle disposal.
-  if (m_currentCloneToken) {
-    vxcore_sync_cancel(m_currentCloneToken);
+  if (m_clone && m_clone->token) {
+    m_clone->cancelled = true;
+    vxcore_sync_cancel(m_clone->token.get());
+  }
+}
+
+void OpenNotebookController::resetClone() {
+  auto clone = std::move(m_clone);
+  if (!clone) {
+    return;
+  }
+  if (clone->token && clone->worker.future().isValid()) {
+    vxcore_sync_cancel(clone->token.get());
+    clone->worker.waitForFinished();
+  }
+  if (!clone->stagingDir.isEmpty()) {
+    FileUtils2::removeStagingDir(clone->stagingDir, nullptr);
   }
 }

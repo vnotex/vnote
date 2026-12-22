@@ -8,9 +8,8 @@
 namespace vnotex {
 class ServiceLocator;
 
-// GUI-owner adapter. Workers retain only owned snapshot inputs, never services or this object.
+// Owner-thread adapter. Workers retain only owned snapshot inputs, never services or this object.
 class VNoteApiBackend final : public QObject, public IApiBackend {
-  Q_OBJECT
 public:
   explicit VNoteApiBackend(ServiceLocator &p_services, QObject *p_parent = nullptr);
   ~VNoteApiBackend() override;

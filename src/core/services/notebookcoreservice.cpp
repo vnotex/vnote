@@ -167,21 +167,54 @@ QString NotebookCoreService::openNotebookEx(const QString &p_path, const QString
     return QString();
   }
   const QString resolvedId = cstrToQString(notebookId);
+  if (!resolvedId.isEmpty()) {
+    notifyNotebookOpened(p_path, resolvedId, false);
+  }
+  return resolvedId;
+}
 
-  // Fire NotebookAfterOpen hook so other modules (e.g., SyncService) can
-  // reconcile per-process runtime state with persisted on-disk config.
-  // Matches openNotebook's behavior; the underlying notebook ID is the same
-  // regardless of whether the caller went through the legacy shim.
-  if (!resolvedId.isEmpty() && m_hookMgr) {
+void NotebookCoreService::notifyNotebookOpened(const QString &p_path, const QString &p_id,
+                                               bool p_fromClone) {
+  if (m_hookMgr) {
     NotebookOpenEvent event;
-    event.notebookId = resolvedId;
+    event.notebookId = p_id;
     event.rootFolder = p_path;
-    const QJsonObject cfg = getNotebookConfig(resolvedId);
-    event.notebookName = cfg.value(QLatin1String(vxcore::kJsonKeyName)).toString();
+    event.fromClone = p_fromClone;
+    event.notebookName =
+        getNotebookConfig(p_id).value(QLatin1String(vxcore::kJsonKeyName)).toString();
     m_hookMgr->doAction(HookNames::NotebookAfterOpen, event);
   }
+}
 
-  return resolvedId;
+QString NotebookCoreService::downloadNotebookFromUrl(const QString &p_targetDir,
+                                                     const QString &p_configJson,
+                                                     const QString &p_credentialsJson,
+                                                     VxCoreSyncCancellation *p_cancellationToken,
+                                                     VxCoreError &p_error) {
+  if (!checkContext()) {
+    p_error = VXCORE_ERR_NOT_INITIALIZED;
+    return {};
+  }
+  char *id = nullptr;
+  p_error = vxcore_sync_download_cancellable(
+      m_context, p_targetDir.toUtf8().constData(), p_configJson.toUtf8().constData(),
+      p_credentialsJson.isEmpty() ? nullptr : p_credentialsJson.toUtf8().constData(),
+      p_cancellationToken, &id);
+  return p_error == VXCORE_OK ? cstrToQString(id) : QString();
+}
+
+VxCoreError NotebookCoreService::openDownloadedNotebook(const QString &p_path,
+                                                        const QString &p_downloadedId) {
+  if (!checkContext()) {
+    return VXCORE_ERR_NOT_INITIALIZED;
+  }
+  const auto error = vxcore_sync_open_download(m_context, p_path.toUtf8().constData(),
+                                               p_downloadedId.toUtf8().constData());
+  if (error == VXCORE_OK) {
+    notifyNotebookCloned(p_path, p_downloadedId);
+    notifyNotebookOpened(p_path, p_downloadedId, true);
+  }
+  return error;
 }
 
 QString NotebookCoreService::cloneNotebookFromUrl(const QString &p_targetDir,
@@ -224,29 +257,24 @@ QString NotebookCoreService::cloneNotebookFromUrl(const QString &p_targetDir,
     return QString();
   }
   const QString resolvedId = cstrToQString(notebookId);
-  if (resolvedId.isEmpty()) {
-    return QString();
+  if (!resolvedId.isEmpty()) {
+    notifyNotebookCloned(p_targetDir, resolvedId);
   }
+  return resolvedId;
+}
 
-  // Determine read-only state for the hook payload. The clone path itself
-  // does NOT set RO (caller's responsibility per snapshot-only MVP); we
-  // query vxcore so the hook reflects the runtime truth even if a future
-  // caller flips RO between clone and hook delivery.
-  bool readOnly = false;
-  const QByteArray idBytes = resolvedId.toUtf8();
-  vxcore_notebook_is_read_only(m_context, idBytes.constData(), &readOnly);
-
-  // Fire NotebookAfterClone hook only on success so plugins never receive
-  // a false-positive clone notification (per T20 acceptance criteria).
+void NotebookCoreService::notifyNotebookCloned(const QString &p_path, const QString &p_id) {
   if (m_hookMgr) {
     NotebookCloneEvent event;
-    event.notebookId = resolvedId;
-    event.targetDir = p_targetDir;
-    event.isReadOnly = readOnly;
-    m_hookMgr->doAction(HookNames::NotebookAfterClone, event);
+    event.notebookId = p_id;
+    event.targetDir = p_path;
+    event.isReadOnly = isNotebookReadOnly(p_id);
+    // Legacy synchronous callers may still run on a private worker. Never
+    // block one waiting for a GUI thread that could be joining it.
+    QMetaObject::invokeMethod(m_hookMgr, [hooks = m_hookMgr, event]() {
+      hooks->doAction(HookNames::NotebookAfterClone, event);
+    });
   }
-
-  return resolvedId;
 }
 
 bool NotebookCoreService::closeNotebook(const QString &p_notebookId, QString *p_errorMessage) {

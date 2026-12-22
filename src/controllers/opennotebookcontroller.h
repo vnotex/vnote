@@ -5,14 +5,9 @@
 #include <QObject>
 #include <QString>
 
-#include <core/services/syncsettings.h>
+#include <memory>
 
-// Forward-declare the opaque C handle in the global namespace so member
-// declarations below match the type used by vxcore's C API
-// (vxcore_sync_create_cancellation / vxcore_sync_cancel /
-// vxcore_sync_free_cancellation). Placing the forward decl inside vnotex
-// would create a distinct unrelated type, breaking conversions at use sites.
-struct VxCoreSyncCancellation_;
+#include <core/services/syncsettings.h>
 
 namespace vnotex {
 
@@ -80,12 +75,13 @@ struct CloneAndOpenValidationResult {
 // Controller for opening existing notebooks (local folder or remote URL).
 //
 // Remote downloads use shared settings validation and never write remotely.
-// Authenticated downloads enable sync only after final rename and reopen.
+// Authenticated downloads enable sync only after final rename and open.
 class OpenNotebookController : public QObject {
   Q_OBJECT
 
 public:
   explicit OpenNotebookController(ServiceLocator &p_services, QObject *p_parent = nullptr);
+  ~OpenNotebookController() override;
 
   // Validate root folder path for opening.
   // Checks: path exists, is a valid VNote notebook, not already open.
@@ -102,34 +98,18 @@ public:
   CloneAndOpenValidationResult validateCloneInput(const CloneAndOpenInput &p_input) const;
 
   // T22: Clone a remote notebook into p_input.finalDestDir and open it.
-  // Asynchronous: returns immediately and emits cloneProgressUpdated /
-  // cloneFinished signals when the worker completes. Use QueuedConnection
-  // when subscribing from the GUI thread (which the dialog already does
-  // via QObject::connect default).
+  // The download runs on a worker. The controller publishes the result and
+  // delivers cloneFinished on the GUI thread.
   //
-  // Clone into owned staging, rename, close/reopen against the final root, then
-  // register authenticated sync or persist anonymous S2 settings. Failure removes
-  // only staging/the final root created by this operation, never an existing path.
+  // Download to unregistered staging, rename, then open the final root and
+  // register authenticated sync or persist anonymous S2 settings. Failure
+  // removes only owned, unregistered trees. A failed close preserves the root.
   //
-  // openurl-followups Item 2: cancellation. The controller now creates a
-  // VxCoreSyncCancellation token at clone start, stores it in
-  // m_currentCloneToken, and forwards it to
-  // NotebookCoreService::cloneNotebookFromUrl. Callers may invoke
-  // cancelClone() from the GUI thread to request an in-flight abort. The
-  // token is freed on the GUI thread BEFORE cloneFinished is emitted so any
-  // listener calling cancelClone() in response sees a nullptr (safe no-op).
+  // Cancellation and destruction both roll back an unpublished download.
+  // Destruction joins the worker even after the GUI event loop has stopped.
   void cloneAndOpen(const CloneAndOpenInput &p_input);
 
-  // openurl-followups Item 2: request cancellation of an in-flight clone.
-  // Safe to call from the GUI thread at any time:
-  //   - When no clone is in flight: no-op (m_currentCloneToken is null).
-  //   - When a clone is in flight: flips the token's atomic cancel flag.
-  //     The worker thread's libgit2 progress callback observes the flag on
-  //     the next chunk and aborts with VXCORE_ERR_CANCELLED. The worker
-  //     then runs the staging-dir cleanup rollback and emits cloneFinished
-  //     with errorMessage set to a "cancelled by user" message.
-  //
-  // Lock-free per vxcore_sync_cancel's documented contract.
+  // GUI-thread only. Requests cancellation until publication begins.
   void cancelClone();
 
 signals:
@@ -139,46 +119,24 @@ signals:
   // largely opaque so callers typically use this for "alive" feedback.
   void cloneProgressUpdated(int current, int total, const QString &phase);
 
-  // T22: Fires exactly once per cloneAndOpen call. Always emitted on the GUI
-  // thread (the worker thread posts back via QMetaObject::invokeMethod with
-  // QueuedConnection). On failure result.errorMessage is non-empty.
+  // Fires once per call unless the controller or application is shutting down.
+  // On failure result.errorMessage is non-empty.
   void cloneFinished(const CloneAndOpenResult &p_result);
 
 private:
-  ServiceLocator &m_services;
+  struct Clone;
+  void finishDownload(const QString &p_finalDir, const SyncSettings &p_settings,
+                      bool p_autoSyncEnabled);
+  void finishClone(const CloneAndOpenResult &p_result);
+  void resetClone();
 
-  // openurl-followups Item 2: cancellation handle for an in-flight clone.
-  //
-  // Ownership / lifecycle (CRITICAL — read carefully before changing):
-  //   * CREATED on the GUI thread inside cloneAndOpen, AFTER validation and
-  //     BEFORE QtConcurrent::run spawns the worker. Allocation happens via
-  //     vxcore_sync_create_cancellation (lock-free per vxcore docs).
-  //   * READ from BOTH threads while the clone is in flight:
-  //       - GUI thread: cancelClone() calls vxcore_sync_cancel(token). The
-  //         token API is documented lock-free, so no extra mutex.
-  //       - Worker thread: receives the same pointer through the closure
-  //         capture and passes it into
-  //         NotebookCoreService::cloneNotebookFromUrl, which forwards into
-  //         vxcore_sync_clone_cancellable -> libgit2 progress callback.
-  //   * FREED on the GUI thread inside the QMetaObject::invokeMethod
-  //     callback that bounces back from the worker, BEFORE emitting
-  //     cloneFinished. Setting m_currentCloneToken=nullptr before the
-  //     emission guarantees any listener calling cancelClone() in response
-  //     to cloneFinished sees a null pointer (safe no-op per vxcore's
-  //     null-safety contract).
-  //
-  // Because the GUI thread is the SOLE thread that mutates this member
-  // (initialization in cloneAndOpen and cleanup in the GUI-thread tail of
-  // the worker), no synchronization beyond Qt's thread affinity is needed.
-  // The worker thread reads its own captured copy of the raw pointer; the
-  // member itself is only TOUCHED on the GUI thread.
-  ::VxCoreSyncCancellation_ *m_currentCloneToken = nullptr;
+  ServiceLocator &m_services;
+  std::shared_ptr<Clone> m_clone;
 };
 
 } // namespace vnotex
 
-// T22: register CloneAndOpenResult so the cloneFinished signal can be marshalled
-// across the worker -> GUI thread queued connection.
+// Allow queued connections to cloneFinished.
 Q_DECLARE_METATYPE(vnotex::CloneAndOpenResult)
 
 #endif // OPENNOTEBOOKCONTROLLER_H

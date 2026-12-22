@@ -27,6 +27,9 @@ public:
   void applicationReady();
   bool apply(QString *p_error = nullptr);
   void shutdown();
+  // Transfer disarmed credentials on shutdown. Publication belongs to the profile owner
+  // after all services and the native context have been destroyed.
+  std::unique_ptr<ApiCredentialStore> takeOfflineStore();
   bool isListening() const;
   QString statusText() const;
   QString endpoint() const;
@@ -43,6 +46,7 @@ signals:
 
 private:
   bool ensureCredentials(QString *p_error);
+  void notifyCredentialFailure(const QString &p_title, const QString &p_message);
   void stopRuntime();
   bool fail(const QString &p_message, QString *p_error);
 

@@ -36,10 +36,6 @@ constexpr char kSessionFileBaseName[] = "session";
 
 const QVersionNumber ConfigMgr2::c_version{4, 20, 0};
 
-const QString ConfigMgr2::c_orgName = QStringLiteral("VNoteX");
-
-const QString ConfigMgr2::c_appName = QStringLiteral("VNote");
-
 ConfigMgr2::ConfigMgr2(ConfigCoreService *p_configService, QObject *p_parent)
     : QObject(p_parent), m_configService(p_configService), m_mainConfig(new MainConfig(this)),
       m_sessionConfig(new SessionConfig(this)) {
@@ -140,7 +136,8 @@ static QJsonValue applyMergePatch(const QJsonValue &p_target, const QJsonValue &
   return result;
 }
 
-void ConfigMgr2::init() {
+void ConfigMgr2::init(bool p_deferWrites) {
+  m_deferWrites = p_deferWrites;
   qCDebug(lcConfig) << "ConfigMgr2 initializing with paths:"
                     << "app=" << m_appDataPath << "user=" << m_localDataPath;
 
@@ -271,6 +268,15 @@ void ConfigMgr2::init() {
 }
 
 void ConfigMgr2::initAfterQtAppStarted() {
+  if (m_deferWrites) {
+    m_deferWrites = false;
+    if (!m_pendingMainConfig.isEmpty()) {
+      scheduleMainConfigWrite();
+    }
+    if (!m_pendingSessionConfig.isEmpty()) {
+      scheduleSessionConfigWrite();
+    }
+  }
   // Handle version upgrade after Qt app is ready.
 #if defined(VX_DEBUG_REFRESH)
   qInfo() << "application version may not have changed, but forced to update for debugging";
@@ -444,9 +450,17 @@ void ConfigMgr2::updateSessionConfig(const QJsonObject &p_jobj) {
   emit sessionConfigChanged();
 }
 
-void ConfigMgr2::scheduleMainConfigWrite() { m_mainConfigWriteTimer->start(); }
+void ConfigMgr2::scheduleMainConfigWrite() {
+  if (!m_deferWrites) {
+    m_mainConfigWriteTimer->start();
+  }
+}
 
-void ConfigMgr2::scheduleSessionConfigWrite() { m_sessionConfigWriteTimer->start(); }
+void ConfigMgr2::scheduleSessionConfigWrite() {
+  if (!m_deferWrites) {
+    m_sessionConfigWriteTimer->start();
+  }
+}
 
 void ConfigMgr2::doWriteMainConfig() {
   if (m_pendingMainConfig.isEmpty()) {
