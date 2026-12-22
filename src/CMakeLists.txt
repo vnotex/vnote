@@ -13,6 +13,7 @@ qt_standard_project_setup()
 
 add_subdirectory(http)
 add_subdirectory(api)
+add_subdirectory(cli)
 
 # Application icon on Windows
 set(VX_APP_ICON_RC_WIN data/core/icons/vnote.rc)
