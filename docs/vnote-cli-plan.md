@@ -45,7 +45,7 @@ vnote-cli [global-options] <command> [subcommand] [arguments] [options]
 
 Use `-h`/`--help` for help, `-v`/`--version` for version, `--json` for machine output,
 `-q`/`--quiet` to suppress normal human output and `--verbose` for safe diagnostics on stderr.
-M1 and M2 require explicit `--auth client --backend http` for data commands. Owner access and
+M1–M3 require explicit `--auth client --backend http` for data commands. Owner access and
 other backends are roadmap items, not silent fallbacks.
 
 One command produces one structured result. In JSON mode write one versioned object to stdout,
@@ -123,9 +123,40 @@ notes remain unavailable, even if unlocked in an editor.
 
 ## M3: HTTP writes
 
-Add `note create`, `note append`, `note edit`, `note replace`, `note rename` and `operation get`.
-Accept text via `--stdin` or an explicitly selected local `--input` file for personal use.
-Never expose arbitrary input files through RPC. Require `notes:write` for client mutations.
+Use a token with `notes:write`. To resolve names and paths, edit a saved snapshot, or create
+with input, also grant `notes:read`. A write-only token can create an empty note by notebook
+and optional parent ID, or append, replace and rename by stable IDs with a known validator.
+
+```text
+vnote-cli --auth client --backend http --json note create -n Work "Meetings/Today.md" --input draft.md
+vnote-cli --auth client --backend http note append -n Work "Meetings/Today.md" --if-match <contentVersion> --stdin
+vnote-cli --auth client --backend http note edit -n Work "Meetings/Today.md" --if-match <contentVersion> --input edit.json
+vnote-cli --auth client --backend http note replace --notebook-id <book> --id <note> --if-match <contentVersion> --stdin
+vnote-cli --auth client --backend http note rename -n Work "Meetings/Today.md" --name Final.md --if-match <metadataVersion>
+vnote-cli --auth client --backend http --json operation get <operation-id>
+```
+
+For create, include the extension. The default format is `text` for `.txt`, otherwise `markdown`;
+use `--format text` or `--format markdown` for other configured extensions. A filename alone
+creates at the root unless `--parent-id` selects an existing folder. Rename takes a filename,
+not a destination path. It preserves the note ID.
+
+Use exactly one of `--stdin` or `--input <file>` for append, replace and edit; omit both to create
+an empty note. Input must be UTF-8 without NUL characters and at most 1 MiB. The JSON-encoded
+write must also fit the server request limit. Whitespace and trailing newlines are significant.
+Empty replacement input clears the note. `--input` is a local CLI option, never an RPC parameter.
+
+For `note edit`, the input is a JSON object with exactly these two string fields:
+
+```json
+{"oldText":"- [ ] Review minutes","newText":"- [x] Review minutes"}
+```
+
+Matching is case-sensitive and literal, including line endings. Empty, missing or multiple matches
+(even overlapping ones) fail. `newText` may be empty. Pass `--if-match` the exact version string
+from `note read --json` (saved view) or `note info --json` (rename), without HTTP quotes.
+
+### Outcomes and recovery
 
 - Revalidate notebook, parent and note IDs before mutation. A previously resolved name or path
   is not proof that the same resource is still there.
@@ -138,9 +169,18 @@ Never expose arbitrary input files through RPC. Require `notes:write` for client
   Preserve operation IDs, `committed`, `saved` and `recoveryRequired` where available, including
   on failure. Distinguish pending from unknown and never replay an uncertain mutation.
 
-Test concurrent edits, ambiguous matches, partial creation, failed saves, after-hook failures,
-lost responses, polling expiry and previous-instance operations. This is the first complete
-HTTP read/write release candidate.
+In JSON mode a successful operation is in `data`; a failed or unfinished one is in
+`error.operation` when available. `id` is the operation ID, **not** the note ID (`resource.id`).
+The resource may supply new versions or `refreshRequired`. For two-stage creation, `creation`
+records the first operation, including the new note ID, even if the second stage fails.
+
+Exit 6 means an uncommitted conflict: resolve unsaved edits or read again and reconsider the
+change. Exit 10 means partial, pending or uncertain. `operation get` checks once with the same
+token. If `state` is `pending` or `running`, check again later. `unknown` means the response was
+lost or the operation is no longer available; unknown commitment and save flags are null. Check
+the actual resource before taking further action. Never blindly repeat a write. A failed save
+can leave changes in memory, and a failed after-save hook can leave a saved note on disk.
+The HTTP deadline starts after input has been read; all requests and polls share that deadline.
 
 ## M4: Personal access through owner IPC
 

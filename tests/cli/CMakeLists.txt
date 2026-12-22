@@ -1,4 +1,4 @@
-foreach(target IN ITEMS test_cli_http test_cli_commands)
+foreach(target IN ITEMS test_cli_http test_cli_commands test_cli_writes)
   add_qt_test(${target} SOURCES ${target}.cpp GUILESS LINKS vnote_api Qt6::Network)
   add_dependencies(${target} vnote-cli)
   target_compile_definitions(${target} PRIVATE VNOTE_CLI_PATH="$<TARGET_FILE:vnote-cli>")

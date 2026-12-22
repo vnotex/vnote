@@ -21,7 +21,11 @@ QJsonObject envelope(const CommandLine &p_options, const CliResult &p_result) {
     object.insert("backend", "http");
   }
   if (p_result.exitCode) {
-    object.insert("error", QJsonObject{{"code", p_result.code}, {"message", p_result.message}});
+    QJsonObject error{{"code", p_result.code}, {"message", p_result.message}};
+    if (!p_result.data.isEmpty()) {
+      error.insert("operation", p_result.data);
+    }
+    object.insert("error", error);
   } else {
     object.insert("data", p_result.data);
   }
@@ -33,8 +37,42 @@ QString display(const QJsonValue &p_value) {
   return p_value.toString().replace(controls, " ");
 }
 
+void printOperation(QTextStream &p_out, const QJsonObject &p_operation) {
+  if (p_operation.contains("creation")) {
+    p_out << "Creation: ";
+    printOperation(p_out, p_operation.value("creation").toObject());
+  }
+  if (!p_operation.contains("state")) {
+    return;
+  }
+  p_out << p_operation.value("state").toString();
+  if (p_operation.contains("id")) {
+    p_out << "  operation=" << p_operation.value("id").toString();
+  }
+  if (p_operation.contains("error")) {
+    p_out << "  error=" << p_operation.value("error").toObject().value("code").toString();
+  }
+  for (const auto *key : {"committed", "saved"}) {
+    const auto value = p_operation.value(key);
+    p_out << "  " << key << '=' << (value.isNull() ? "unknown" : value.toBool() ? "true" : "false");
+  }
+  p_out << '\n';
+  const auto resource = p_operation.value("resource").toObject();
+  for (auto it = resource.constBegin(); it != resource.constEnd(); ++it) {
+    p_out << "  " << it.key() << ": " << it.value().toVariant().toString() << '\n';
+  }
+}
+
 void printData(QTextStream &p_out, CommandLine::Action p_action, const QJsonObject &p_data) {
   switch (p_action) {
+  case CommandLine::Action::CreateNote:
+  case CommandLine::Action::AppendNote:
+  case CommandLine::Action::EditNote:
+  case CommandLine::Action::ReplaceNote:
+  case CommandLine::Action::RenameNote:
+  case CommandLine::Action::GetOperation:
+    printOperation(p_out, p_data);
+    break;
   case CommandLine::Action::Help:
     p_out << p_data.value("help").toString();
     break;
@@ -122,7 +160,11 @@ int vnotex::writeResult(const CommandLine &p_options, const CliResult &p_result)
   if (p_options.json) {
     out << QJsonDocument(envelope(p_options, p_result)).toJson(QJsonDocument::Compact) << '\n';
   } else if (p_result.exitCode) {
-    QTextStream(stderr) << "vnote-cli: " << p_result.message << '\n';
+    QTextStream err(stderr);
+    err << "vnote-cli: " << p_result.message << '\n';
+    if (!p_result.data.isEmpty()) {
+      printOperation(err, p_result.data);
+    }
   } else if (!p_options.quiet) {
     if (p_options.live) {
       QTextStream(stderr) << "view=" << p_result.data.value("view").toString()

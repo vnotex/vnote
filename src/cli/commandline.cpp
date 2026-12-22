@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QRegularExpression>
 
+#include "operations.h"
 #include "output.h"
 
 using namespace vnotex;
@@ -22,7 +23,58 @@ CliResult invalidCommand() {
   return {{}, 2, "invalid_command", "Unknown command. See vnote-cli --help."};
 }
 
-CliResult parseReadOptions(const QCommandLineParser &p_parser, CommandLine &p_options) {
+CliResult parseWriteOptions(const QCommandLineParser &p_parser, CommandLine &p_options) {
+  const bool create = p_options.action == Action::CreateNote;
+  const bool rename = p_options.action == Action::RenameNote;
+  const bool conditional = p_options.mutates() && !create;
+  p_options.inputFile = p_parser.value("input");
+  p_options.fromStdin = p_parser.isSet("stdin");
+  if (p_options.fromStdin && !p_options.inputFile.isEmpty()) {
+    return invalid("Choose either --stdin or --input, not both.");
+  }
+  if (!create && p_options.hasInput() != (conditional && !rename)) {
+    return invalid("Only create, append, edit and replace take input. Supply --stdin or --input.");
+  }
+  p_options.expectedVersion = p_parser.value("if-match");
+  if (conditional != p_parser.isSet("if-match") ||
+      (conditional && !validPrecondition(p_options.expectedVersion))) {
+    return invalid(
+        "Use --if-match with one unquoted observed version for append, edit, replace or rename.");
+  }
+  if (rename != p_parser.isSet("name")) {
+    return invalid("Specify --name only for note rename.");
+  }
+  if (create) {
+    if (p_options.path.isEmpty()) {
+      return invalid("Supply the new note's relative path including its extension.");
+    }
+    p_options.name = p_options.path.takeLast();
+    p_options.nodeId = p_parser.value("parent-id");
+    if (!p_options.nodeId.isEmpty() && (!isCliId(p_options.nodeId) || !p_options.path.isEmpty())) {
+      return invalid("Use --parent-id with a filename, not a path.");
+    }
+    p_options.format = p_parser.isSet("format") ? p_parser.value("format")
+                       : p_options.name.endsWith(".txt", Qt::CaseInsensitive) ? "text"
+                                                                              : "markdown";
+    if (p_options.format != "markdown" && p_options.format != "text") {
+      return invalid("Use --format markdown or --format text.");
+    }
+  } else if (p_parser.isSet("format") || p_parser.isSet("parent-id")) {
+    return invalid("Only note create accepts --format or --parent-id.");
+  } else if (rename) {
+    p_options.name = p_parser.value("name");
+  }
+  if (create || rename) {
+    const auto &name = p_options.name;
+    if (name.size() > 255 || name.contains('/') || name.contains('\\') || name.contains(':') ||
+        name.lastIndexOf('.') <= 0 || name.endsWith('.') || name.endsWith(' ')) {
+      return invalid("Supply a single filename with an explicit extension.");
+    }
+  }
+  return {};
+}
+
+CliResult parseOptions(const QCommandLineParser &p_parser, CommandLine &p_options) {
   const auto args = p_parser.positionalArguments();
   Action action;
   if (args == QStringList{"info"}) {
@@ -33,6 +85,12 @@ CliResult parseReadOptions(const QCommandLineParser &p_parser, CommandLine &p_op
     action = Action::ListNotebooks;
   } else if (args == QStringList{"notebook", "info"}) {
     action = Action::NotebookInfo;
+  } else if (args.size() == 3 && args.first() == "operation" && args.at(1) == "get") {
+    action = Action::GetOperation;
+    p_options.operationId = args.last();
+    if (!validOperationId(p_options.operationId)) {
+      return invalid("Supply a valid VNote operation ID.");
+    }
   } else if (args.size() == 2 && args.first() == "search") {
     action = Action::Search;
     p_options.query = args.last();
@@ -48,6 +106,16 @@ CliResult parseReadOptions(const QCommandLineParser &p_parser, CommandLine &p_op
       action = Action::NoteInfo;
     } else if (args.first() == "note" && args.at(1) == "read") {
       action = Action::ReadNote;
+    } else if (args.first() == "note" && args.at(1) == "create") {
+      action = Action::CreateNote;
+    } else if (args.first() == "note" && args.at(1) == "append") {
+      action = Action::AppendNote;
+    } else if (args.first() == "note" && args.at(1) == "edit") {
+      action = Action::EditNote;
+    } else if (args.first() == "note" && args.at(1) == "replace") {
+      action = Action::ReplaceNote;
+    } else if (args.first() == "note" && args.at(1) == "rename") {
+      action = Action::RenameNote;
     } else {
       return invalidCommand();
     }
@@ -64,17 +132,21 @@ CliResult parseReadOptions(const QCommandLineParser &p_parser, CommandLine &p_op
     return invalidCommand();
   }
 
-  for (const auto *option : {"notebook", "notebook-id", "id", "cursor", "limit", "offset"}) {
+  for (const auto *option : {"notebook", "notebook-id", "id", "cursor", "limit", "offset",
+                             "parent-id", "format", "input", "if-match", "name"}) {
     if (p_parser.values(option).size() > 1 ||
         (p_parser.isSet(option) && p_parser.value(option).isEmpty())) {
-      return invalid("Supply each selector or page option once with a nonempty value.");
+      return invalid("Supply each option once with a nonempty value.");
     }
   }
+  p_options.action = action;
   const bool listing = action == Action::ListFolder || action == Action::ListNotes;
   const bool read = action == Action::ReadNote;
-  const bool note = read || action == Action::NoteInfo;
+  const bool note =
+      read || action == Action::NoteInfo || (p_options.mutates() && action != Action::CreateNote);
   const bool search = action == Action::Search;
-  const bool needsBook = listing || note || action == Action::NotebookInfo;
+  const bool needsBook =
+      listing || note || action == Action::NotebookInfo || action == Action::CreateNote;
   p_options.notebookName = p_parser.value("notebook");
   p_options.notebookId = p_parser.value("notebook-id");
   p_options.nodeId = p_parser.value("id");
@@ -118,15 +190,14 @@ CliResult parseReadOptions(const QCommandLineParser &p_parser, CommandLine &p_op
       }
     }
   }
-  p_options.action = action;
-  return {};
+  return parseWriteOptions(p_parser, p_options);
 }
 } // namespace
 
 CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_options) {
   QCommandLineParser parser;
   parser.setApplicationDescription(
-      "Read open VNote notebooks. Supply VNOTE_API_TOKEN in the process environment.\n"
+      "Access open VNote notebooks. Supply VNOTE_API_TOKEN in the process environment.\n"
       "VNOTE_API_URL defaults to http://127.0.0.1:18765/api/v1 (127.0.0.1 or [::1] only).");
   parser.addOption({{"h", "help"}, "Show commands and options."});
   parser.addVersionOption();
@@ -142,6 +213,12 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
        {"limit", "Search hits (1-50) or one JSON page (1-200 nodes or 1-131072 UTF-8 bytes).", "n"},
        {"cursor", "Continue a JSON page using its nextCursor.", "cursor"},
        {"offset", "UTF-8 byte position for a note continuation.", "bytes"},
+       {"stdin", "Read UTF-8 input from stdin."},
+       {"input", "Read UTF-8 input from a local file instead of stdin.", "file"},
+       {"if-match", "Observed saved contentVersion, or metadataVersion for rename.", "version"},
+       {"parent-id", "Create inside this folder instead of using a relative path.", "id"},
+       {"format", "Create markdown or text (default: text for .txt, otherwise markdown).", "type"},
+       {"name", "New filename for rename, including extension.", "filename"},
        {"json", "Write a single JSON result to stdout."},
        {{"q", "quiet"}, "Suppress normal human-readable output."},
        {"verbose", "Report HTTP request stages on stderr."}});
@@ -155,6 +232,12 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
       "note list [path]    List non-folder children.\n"
       "note info <path>    Show note metadata.\n"
       "note read <path>    Read saved text or use --live.\n"
+      "note create <path>  Create an empty note or initialize from input.\n"
+      "note append <path>  Append input exactly, without a separator.\n"
+      "note edit <path>    Replace a unique match using JSON input: oldText and newText.\n"
+      "note replace <path> Replace all content with input.\n"
+      "note rename <path>  Rename using --name.\n"
+      "operation get <id>  Check a write once without replaying it.\n"
       "search <query>      Search selected or all visible notebooks.",
       "<command>");
 
@@ -182,7 +265,7 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
     return {QJsonObject{{"version", QCoreApplication::applicationVersion()}}};
   }
 
-  const auto command = parseReadOptions(parser, parsed);
+  const auto command = parseOptions(parser, parsed);
   if (command.exitCode) {
     return command;
   }

@@ -18,7 +18,13 @@ struct CommandLine {
     ListNotes,
     NoteInfo,
     ReadNote,
-    Search
+    Search,
+    CreateNote,
+    AppendNote,
+    EditNote,
+    ReplaceNote,
+    RenameNote,
+    GetOperation
   };
   Action action = Action::Help;
   int timeoutSeconds = 30;
@@ -32,6 +38,15 @@ struct CommandLine {
   qint64 offset = 0;
   bool live = false;
   bool names = false;
+  QString name, format, expectedVersion, operationId, inputFile;
+  bool fromStdin = false;
+
+  bool hasInput() const { return fromStdin || !inputFile.isEmpty(); }
+  bool mutates() const {
+    return action == Action::CreateNote || action == Action::AppendNote ||
+           action == Action::EditNote || action == Action::ReplaceNote ||
+           action == Action::RenameNote;
+  }
 
   bool usesHttp() const { return action != Action::Help && action != Action::Version; }
 };

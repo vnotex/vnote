@@ -210,10 +210,12 @@ CliResult search(HttpClient &p_client, const CommandLine &p_options, const QStri
 }
 } // namespace
 
-CliResult vnotex::runReadCommand(HttpClient &p_client, const CommandLine &p_options,
-                                 const QJsonArray &p_notebooks) {
-  QString book = p_options.notebookId;
-  if (!p_options.notebookName.isEmpty() || p_options.action == Action::NotebookInfo) {
+CliResult vnotex::resolveTarget(HttpClient &p_client, const CommandLine &p_options,
+                                const QJsonArray &p_notebooks, QString &book, QString &id) {
+  const bool create = p_options.action == Action::CreateNote;
+  book = p_options.notebookId;
+  if (!p_options.notebookName.isEmpty() || p_options.action == Action::NotebookInfo ||
+      (create && p_options.hasInput())) {
     QJsonObject selected;
     for (const auto &entry : p_notebooks) {
       const auto item = entry.toObject();
@@ -233,13 +235,9 @@ CliResult vnotex::runReadCommand(HttpClient &p_client, const CommandLine &p_opti
     }
     book = selected.value("id").toString();
   }
-  if (p_options.action == Action::Search) {
-    return search(p_client, p_options, book, p_notebooks);
-  }
-
-  const bool listing =
-      p_options.action == Action::ListFolder || p_options.action == Action::ListNotes;
-  QString id = p_options.nodeId;
+  const bool folderTarget =
+      create || p_options.action == Action::ListFolder || p_options.action == Action::ListNotes;
+  id = p_options.nodeId;
   for (qsizetype i = 0; i < p_options.path.size(); ++i) {
     const auto match = children(p_client, p_options, book, id, p_options.path.at(i));
     if (match.exitCode) {
@@ -249,11 +247,27 @@ CliResult vnotex::runReadCommand(HttpClient &p_client, const CommandLine &p_opti
     if (id.isEmpty()) {
       return {{}, 8, "unstable_id", "The selected entry has no stable identity."};
     }
-    const bool folder = listing || i + 1 < p_options.path.size();
+    const bool folder = folderTarget || i + 1 < p_options.path.size();
     if ((match.data.value("type") == "folder") != folder) {
       return notFound();
     }
   }
+  return {};
+}
+
+CliResult vnotex::runReadCommand(HttpClient &p_client, const CommandLine &p_options,
+                                 const QJsonArray &p_notebooks) {
+  QString book, id;
+  auto resolution = resolveTarget(p_client, p_options, p_notebooks, book, id);
+  if (resolution.exitCode || p_options.action == Action::NotebookInfo) {
+    return resolution;
+  }
+  if (p_options.action == Action::Search) {
+    return search(p_client, p_options, book, p_notebooks);
+  }
+
+  const bool listing =
+      p_options.action == Action::ListFolder || p_options.action == Action::ListNotes;
   if (listing) {
     return children(p_client, p_options, book, id);
   }

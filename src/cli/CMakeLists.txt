@@ -2,6 +2,8 @@ add_executable(vnote-cli
     main.cpp
     commandline.cpp commandline.h
     commands/readcommands.cpp
+    commands/writecommands.cpp
+    operations.cpp operations.h
     httpclient.cpp httpclient.h
     output.cpp output.h
 )
