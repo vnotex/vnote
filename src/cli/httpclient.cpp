@@ -1,16 +1,12 @@
 #include "httpclient.h"
 
-#include <QDeadlineTimer>
 #include <QEventLoop>
-#include <QJsonArray>
-#include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTimer>
-#include <cstdio>
 #include <cstring>
 
 #include "commandline.h"
@@ -20,8 +16,6 @@
 using namespace vnotex;
 
 namespace {
-constexpr qsizetype c_maxResponseBytes = 1024 * 1024;
-
 // Qt may retry a request on a closed keep-alive connection. A mutation must
 // never be replayed, even when the peer closes before returning its 202.
 class SingleUseUpload final : public QIODevice {
@@ -53,137 +47,9 @@ private:
 
 } // namespace
 
-CliResult vnotex::invalidResponse() {
-  return {{}, 1, "invalid_response", "Invalid VNote API response."};
-}
-
-CliResult vnotex::apiFailure(int p_status, const QString &p_code) {
-  // Never forward arbitrary server text, response bodies or network diagnostics.
-  switch (p_status) {
-  case 400:
-    return {{}, 2, "invalid_request", "The API rejected the request parameters."};
-  case 401:
-    return {{}, 3, "invalid_token", "A valid client token is required."};
-  case 403:
-    if (p_code == "read_only") {
-      return {{}, 4, p_code, "The selected notebook or note is read-only."};
-    }
-    return {{}, 4, "permission_denied", "The client token does not grant this action."};
-  case 404:
-    return {{}, 5, "not_found", "The requested resource was not found."};
-  case 409:
-    if (p_code == "unsaved_changes") {
-      return {{}, 6, p_code, "Resolve unsaved editor changes before writing."};
-    }
-    if (p_code == "name_conflict") {
-      return {{}, 6, p_code, "A note with that name already exists."};
-    }
-    return {{}, 6, "conflict", "The request conflicts with the current notebook state."};
-  case 410:
-    return {{},
-            10,
-            "operation_gone",
-            "Operation is no longer available. Reconcile the note before writing again."};
-  case 412:
-    return {{}, 6, "precondition_failed", "The requested snapshot has changed."};
-  case 413:
-    return {{}, 8, "too_large", "The requested data exceeds the VNote API limit."};
-  case 422:
-    return {{}, 8, "unsupported_resource", "This resource is protected or unsupported."};
-  case 428:
-    return {{}, 2, "precondition_required", "A current resource version is required."};
-  case 500:
-    return {{}, 1, "operation_failed", "The VNote operation failed."};
-  case 503:
-    if (p_code == "deadline_exceeded") {
-      return {{}, 9, "deadline_exceeded", "The VNote backend request timed out."};
-    }
-    [[fallthrough]];
-  case 0:
-  case 429:
-    return {{}, 7, "unavailable", "VNote HTTP API is unavailable or busy."};
-  default:
-    return invalidResponse();
-  }
-}
-
-namespace {
-
-bool validInfo(const QJsonObject &p_info) {
-  static const QRegularExpression instance(R"(\A[0-9a-f]{32}\z)");
-  static const QStringList capabilities{"savedContent", "liveContent", "search", "create",
-                                        "replace",      "append",      "rename", "trash"};
-  static const QStringList limits{"requestBodyBytes",
-                                  "listItems",
-                                  "searchItems",
-                                  "contentBytes",
-                                  "backendDeadlineSeconds",
-                                  "activeOperations",
-                                  "activeOperationsPerToken",
-                                  "retainedOperations",
-                                  "operationRetentionSeconds",
-                                  "activeAndQueuedSearches"};
-  if (p_info.size() != 4 || !instance.match(p_info.value("instanceId").toString()).hasMatch() ||
-      !p_info.value("capabilities").isArray()) {
-    return false;
-  }
-  for (const auto &value : p_info.value("capabilities").toArray()) {
-    if (!capabilities.contains(value.toString())) {
-      return false;
-    }
-  }
-  const auto bounds = p_info.value("limits").toObject();
-  for (const auto &key : limits) {
-    if (bounds.value(key).toInteger() < 1) {
-      return false;
-    }
-  }
-  return bounds.size() == limits.size();
-}
-
-bool validNotebooks(const QJsonObject &p_data) {
-  if (p_data.size() != 1 || !p_data.value("items").isArray()) {
-    return false;
-  }
-  for (const auto &item : p_data.value("items").toArray()) {
-    const auto book = item.toObject();
-    const auto caps = book.value("capabilities").toObject();
-    const auto notebookId = book.value("id").toString();
-    if (book.size() != 4 || !isCliId(notebookId) || !book.value("name").isString() ||
-        !book.value("readOnly").isBool() || caps.size() != 3 || !caps.value("read").isBool() ||
-        !caps.value("write").isBool() || !caps.value("trash").isBool()) {
-      return false;
-    }
-  }
-  return true;
-}
-
-} // namespace
-
-HttpClient::HttpClient(const QString &p_base, const QByteArray &p_token, int p_timeoutSeconds)
-    : m_base(p_base), m_token(p_token), m_deadline(p_timeoutSeconds * 1000, Qt::PreciseTimer) {
+HttpClient::HttpClient(const QString &p_base, const QByteArray &p_token)
+    : m_base(p_base), m_token(p_token) {
   m_manager.setProxy(QNetworkProxy::NoProxy);
-}
-
-CliResult HttpClient::request(const QString &p_path, const QByteArray &p_searchBody) {
-  return send(p_path, p_searchBody, nullptr);
-}
-
-void HttpClient::setServerInfo(const QJsonObject &p_info) {
-  m_instanceId = p_info.value("instanceId").toString();
-  m_bodyLimit = qMin<qint64>(
-      c_maxResponseBytes, p_info.value("limits").toObject().value("requestBodyBytes").toInteger());
-}
-
-CliResult HttpClient::submit(const Mutation &p_mutation) {
-  if (p_mutation.body.size() > m_bodyLimit) {
-    return {{}, 8, "too_large", "The encoded write exceeds the server request limit."};
-  }
-  QString path = "/notebooks/" + p_mutation.notebookId + "/notes";
-  if (!p_mutation.nodeId.isEmpty()) {
-    path += '/' + p_mutation.nodeId + p_mutation.suffix;
-  }
-  return send(path, p_mutation.body, &p_mutation);
 }
 
 CliResult HttpClient::send(const QString &p_path, const QByteArray &p_body,
@@ -260,41 +126,17 @@ CliResult HttpClient::send(const QString &p_path, const QByteArray &p_body,
     }
     return {{}, 1, "response_too_large", "VNote API response exceeds 1 MiB."};
   }
-  m_remainingBytes -= body.size();
-  if (m_remainingBytes < 0) {
-    if (p_mutation) {
-      return unknownOutcome();
-    }
-    return {{}, 8, "too_large", "The command exceeded its total response limit."};
-  }
   const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  if (status != (p_mutation ? 202 : 200)) {
-    const auto problem = QJsonDocument::fromJson(body).object();
-    const auto code =
-        problem.value("status").toInt() == status ? problem.value("code").toString() : QString();
-    // Only an explicit admission rejection proves a write did not start.
-    if (p_mutation && !((status >= 400 && status < 500) || (status == 503 && code == "stopping"))) {
-      return unknownOutcome();
-    }
-    return apiFailure(status, code);
-  }
-  if (reply->error() != QNetworkReply::NoError ||
-      reply->header(QNetworkRequest::ContentTypeHeader)
-              .toString()
-              .section(';', 0, 0)
-              .trimmed()
-              .compare("application/json", Qt::CaseInsensitive) != 0) {
+  if (status == (p_mutation ? 202 : 200) &&
+      (reply->error() != QNetworkReply::NoError ||
+       reply->header(QNetworkRequest::ContentTypeHeader)
+               .toString()
+               .section(';', 0, 0)
+               .trimmed()
+               .compare("application/json", Qt::CaseInsensitive) != 0)) {
     return p_mutation ? unknownOutcome() : invalidResponse();
   }
-  const auto doc = QJsonDocument::fromJson(body);
-  // Refuse a reflected credential, including JSON-escaped representations.
-  const auto secret = QByteArrayView(m_token).sliced(33);
-  if (!doc.isObject() || QByteArrayView(body).contains(secret) ||
-      (body.contains("\\u") &&
-       QByteArrayView(doc.toJson(QJsonDocument::Compact)).contains(secret))) {
-    return p_mutation ? unknownOutcome() : invalidResponse();
-  }
-  return {doc.object()};
+  return decode(status, body, p_mutation != nullptr, m_token);
 }
 
 CliResult vnotex::runHttpCommand(const CommandLine &p_options) {
@@ -314,70 +156,8 @@ CliResult vnotex::runHttpCommand(const CommandLine &p_options) {
     return {{}, 3, "invalid_token", "Set VNOTE_API_TOKEN to a valid VNote client token."};
   }
 
-  // Finish reading the local input before resolving names or starting the HTTP deadline.
-  CliResult input;
-  if (p_options.hasInput()) {
-    input = loadWriteInput(p_options);
-    if (input.exitCode) {
-      return input;
-    }
-  }
-  HttpClient client(base, token, p_options.timeoutSeconds);
-  if (p_options.verbose) {
-    std::fputs("Checking VNote API version\n", stderr);
-  }
-  auto info = client.request("/info");
-  if (info.exitCode) {
-    return info;
-  }
-  const auto version = info.data.value("apiVersion");
-  if (!version.isString()) {
-    return invalidResponse();
-  }
-  if (version.toString() != "1") {
-    return {{}, 8, "unsupported_api", "The server does not support VNote HTTP API v1."};
-  }
-  if (!validInfo(info.data)) {
-    return invalidResponse();
-  }
-  if (p_options.action == CommandLine::Action::Info) {
-    return info;
-  }
-  client.setServerInfo(info.data);
-  if (p_options.action == CommandLine::Action::GetOperation) {
-    return getOperation(client, p_options.operationId);
-  }
-  const bool doctor = p_options.action == CommandLine::Action::Doctor;
-  const bool list = p_options.action == CommandLine::Action::ListNotebooks;
-  QJsonArray notebooks;
-  if (doctor || list || p_options.action == CommandLine::Action::NotebookInfo ||
-      !p_options.notebookName.isEmpty() ||
-      (p_options.action == CommandLine::Action::CreateNote && p_options.hasInput()) ||
-      (p_options.action == CommandLine::Action::Search && p_options.notebookId.isEmpty())) {
-    if (p_options.verbose) {
-      std::fputs("Listing granted open notebooks\n", stderr);
-    }
-    auto books = client.request("/notebooks");
-    if (books.exitCode) {
-      return books;
-    }
-    if (!validNotebooks(books.data)) {
-      return invalidResponse();
-    }
-    if (list) {
-      return books;
-    }
-    notebooks = books.data.value("items").toArray();
-    if (doctor) {
-      return {QJsonObject{{"apiVersion", version},
-                          {"instanceId", info.data.value("instanceId")},
-                          {"visibleNotebookCount", notebooks.size()}}};
-    }
-  }
-  if (p_options.mutates()) {
-    return runWriteCommand(client, p_options, notebooks, input.data);
-  }
-  auto result = runReadCommand(client, p_options, notebooks);
+  HttpClient client(base, token);
+  auto result = client.execute(p_options);
   // A token split across content pages cannot be detected on either page alone.
   if (p_options.action == CommandLine::Action::ReadNote &&
       result.data.value("text").toString().contains(QString::fromLatin1(token.sliced(33)))) {

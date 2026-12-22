@@ -2,8 +2,9 @@
 
 `vnote-cli` is VNote's console application for people, scripts and the future
 [MCP adapter](vnote-mcp-plan.md). It belongs to the VNote repository, not to the existing
-`vxcli` library utility. Deliver HTTP access first, then personal desktop access and finally
-local operation with the desktop closed. Each milestone below has its own acceptance criteria.
+`vxcli` library utility. Personal commands use the running desktop over local IPC; restricted
+clients use the opt-in HTTP API. Neither mode opens the database directly. See [M4](#m4-personal-access-through-owner-ipc)
+for personal access without a token. Offline access starts with M5.
 
 ## M1: HTTP discovery
 
@@ -45,8 +46,9 @@ vnote-cli [global-options] <command> [subcommand] [arguments] [options]
 
 Use `-h`/`--help` for help, `-v`/`--version` for version, `--json` for machine output,
 `-q`/`--quiet` to suppress normal human output and `--verbose` for safe diagnostics on stderr.
-M1–M3 require explicit `--auth client --backend http` for data commands. Owner access and
-other backends are roadmap items, not silent fallbacks.
+With no connection options or HTTP environment settings, commands use `--auth owner --backend ipc`.
+The M1–M3 examples explicitly select `--auth client --backend http` for automation. These are
+separate authorities, not fallback choices.
 
 One command produces one structured result. In JSON mode write one versioned object to stdout,
 including on failure. Identify the selected backend for executed requests. For example:
@@ -73,10 +75,8 @@ including on failure. Identify the selected backend for executed requests. For e
 | 9 | Deadline exceeded |
 | 10 | Partial or uncertain mutation outcome |
 
-Separate argument parsing, command workflows and rendering from transport. Introduce a shared
-backend interface when adding the second implementation. Reuse the existing `ApiCommand` and
-`ApiResult` operation vocabulary where applicable; `IApiBackend` is a server-side interface,
-not an HTTP client. Share domain operations, not wire parsing, between the desktop and CLI.
+The same notebook commands, validation and result formats apply to HTTP and IPC. `backend` is
+`http` or `ipc` and the operation registry belongs to that backend instance.
 Keep credentials, notebook payloads, paths and queries out of diagnostics and audits.
 
 ## M2: Read-only notebook access
@@ -176,20 +176,46 @@ records the first operation, including the new note ID, even if the second stage
 
 Exit 6 means an uncommitted conflict: resolve unsaved edits or read again and reconsider the
 change. Exit 10 means partial, pending or uncertain. `operation get` checks once with the same
-token. If `state` is `pending` or `running`, check again later. `unknown` means the response was
+backend and identity. If `state` is `pending` or `running`, check again later. `unknown` means the response was
 lost or the operation is no longer available; unknown commitment and save flags are null. Check
 the actual resource before taking further action. Never blindly repeat a write. A failed save
 can leave changes in memory, and a failed after-save hook can leave a saved note on disk.
-The HTTP deadline starts after input has been read; all requests and polls share that deadline.
+The command deadline starts after input has been read; all requests and polls share that deadline.
 
 ## M4: Personal access through owner IPC
 
-Add a dedicated owner-only `QLocalServer`/`QLocalSocket` protocol with OS peer verification,
-bounded framing, concurrency and deadlines. Leave `SingleInstanceGuard` activation IPC alone.
-Start after session restoration, independently of the HTTP listener; stop admission and detach
-waiters before service shutdown. Dispatch through shared notebook services. Do not expose shell
-execution or general application control. Verify access with HTTP disabled, peer rejection,
-client-mode isolation, partial messages, disconnects, concurrent processes and startup/exit races.
+Start VNote normally and wait for session restoration. Use the CLI from the same installation
+and OS account. For a portable profile, keep the executable beside VNote and its `config/`
+directory. On Windows, use the same login session and elevation level. No HTTP listener or
+client token is required.
+
+```text
+vnote-cli doctor
+vnote-cli notebook list
+vnote-cli --json note read -n Work "Meetings/Today.md"
+vnote-cli --auth owner --backend ipc search --names "Today"
+vnote-cli note append -n Work "Meetings/Today.md" --if-match <contentVersion> --stdin
+vnote-cli operation get <operation-id>
+```
+
+The owner can browse open notebooks, search, read saved and live text, and perform the conditional
+writes in M3. Read-only notebooks, unsaved editor conflicts, protected-note exclusions and version
+checks still apply. No delete, arbitrary file access, token administration, shell or GUI commands
+are available through this endpoint.
+
+For automation use `--auth client --backend http`. Either HTTP flag or the presence of
+`VNOTE_API_TOKEN` or `VNOTE_API_URL` selects restricted HTTP, even if the variable is empty.
+Combining these with `--auth owner` or `--backend ipc` is an error. Unset both variables for a
+personal shell. A denied or unavailable request never changes backend. **An OS account is the
+owner boundary:** another process with the same user privileges can also request personal access.
+Run untrusted automation under an isolated identity if it must be limited to token grants.
+
+Both peers verify OS credentials before exchanging notebook data. Local IPC accepts one bounded
+request per connection, up to 16 concurrent connections. Partial requests and stalled replies
+expire after five seconds; backend reads have a 20-second deadline. A restart invalidates the
+discovered desktop instance. Disconnecting cancels reads but does not undo an admitted mutation.
+The listener shuts down before notebook services. The separate show/open-file IPC is unchanged;
+the testing flag `--no-single-instance` starts neither IPC listener.
 
 ## M5: Headless ownership and offline reads
 

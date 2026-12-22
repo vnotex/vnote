@@ -27,6 +27,8 @@ struct CommandLine {
     GetOperation
   };
   Action action = Action::Help;
+  enum class Backend { None, Http, Ipc };
+  Backend backend = Backend::None;
   int timeoutSeconds = 30;
   bool json = false;
   bool quiet = false;
@@ -47,8 +49,6 @@ struct CommandLine {
            action == Action::EditNote || action == Action::ReplaceNote ||
            action == Action::RenameNote;
   }
-
-  bool usesHttp() const { return action != Action::Help && action != Action::Version; }
 };
 
 bool isCliId(const QString &p_id);

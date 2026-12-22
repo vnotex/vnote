@@ -169,7 +169,7 @@ private slots:
   }
 
   void invalidArguments() {
-    run({"--json", "info"}, 2, url, reader.secret);
+    run({"--json", "--auth", "client", "--backend", "ipc", "info"}, 2, url, reader.secret);
     run(json + QStringList{"notebook"}, 2, url, reader.secret);
     run(json + QStringList{"info", "extra"}, 2, url, reader.secret);
     run(json + QStringList{"--token", "unused", "info"}, 2, url, reader.secret);
@@ -194,6 +194,8 @@ private slots:
 
   void infoAndGrantedNotebooks() {
     QJsonObject data;
+    run({"--json", "info"}, 0, url, reader.secret, &data);
+    QCOMPARE(data.value("instanceId").toString(), server.instanceId());
     run(info, 0, url, reader.secret, &data);
     QVERIFY(data.value("apiVersion").toString() == "1");
     QVERIFY(data.value("instanceId").toString() == server.instanceId());

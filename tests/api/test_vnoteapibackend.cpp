@@ -1,10 +1,13 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLibraryInfo>
 #include <QMap>
 #include <QPointer>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QSignalSpy>
@@ -27,6 +30,8 @@
 #include <core/services/searchservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <integrations/httpapi/vnoteapibackend.h>
+#include <integrations/owneripc/owneripcserver.h>
+#include <integrations/owneripc/peer.h>
 #include <stdexcept>
 #include <vxcore/vxcore.h>
 
@@ -195,6 +200,63 @@ struct Fixture {
   ApiResult execute(ApiCommand command) { return execute(std::move(command), principal()); }
 };
 
+struct OwnerCli {
+  QString program;
+  QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+  QJsonObject result;
+
+  bool install(const QDir &appDir) {
+    const QFileInfo binary(QStringLiteral(VNOTE_CLI_PATH));
+    program = appDir.filePath(binary.fileName());
+    if (!appDir.mkpath("config") || !QFile::copy(binary.absoluteFilePath(), program))
+      return false;
+
+    environment.remove("VNOTE_API_TOKEN");
+    environment.remove("VNOTE_API_URL");
+    // The isolated portable executable no longer has its build-tree siblings.
+    environment.insert("QT_PLUGIN_PATH",
+                       QCoreApplication::libraryPaths().join(QDir::listSeparator()));
+#ifdef Q_OS_WIN
+    const auto libraryPath = QStringLiteral("PATH");
+    const auto qtDir = QLibraryInfo::path(QLibraryInfo::BinariesPath);
+#else
+#ifdef Q_OS_MACOS
+    const auto libraryPath = QStringLiteral("DYLD_LIBRARY_PATH");
+#else
+    const auto libraryPath = QStringLiteral("LD_LIBRARY_PATH");
+#endif
+    const auto qtDir = QLibraryInfo::path(QLibraryInfo::LibrariesPath);
+#endif
+    QStringList paths{binary.absolutePath(), QCoreApplication::applicationDirPath(), qtDir};
+    if (!environment.value(libraryPath).isEmpty())
+      paths.append(environment.value(libraryPath));
+    environment.insert(libraryPath, QDir::toNativeSeparators(paths.join(QDir::listSeparator())));
+    return true;
+  }
+
+  void run(const QStringList &args, int expectedExit = 0, const QByteArray &input = {}) {
+    result = {};
+    QProcess cli;
+    cli.setProcessEnvironment(environment);
+    QSignalSpy finished(&cli, &QProcess::finished);
+    cli.start(program, QStringList{"--json"} + args);
+    if (!input.isEmpty())
+      QCOMPARE(cli.write(input), input.size());
+    cli.closeWriteChannel();
+    // Dispatch the owner listener and real notebook work on this thread while the child runs.
+    QVERIFY2(!finished.isEmpty() || finished.wait(10000), qPrintable(cli.errorString()));
+    QCOMPARE(cli.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(cli.exitCode(), expectedExit);
+    const auto envelope = QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+    QCOMPARE(envelope.value("version").toInt(), 1);
+    QCOMPARE(envelope.value("backend").toString(), QStringLiteral("ipc"));
+    QCOMPARE(envelope.value("ok"), QJsonValue(expectedExit == 0));
+    result = envelope.value(expectedExit ? "error" : "data").toObject();
+    if (expectedExit)
+      QVERIFY(!result.value("code").toString().isEmpty());
+  }
+};
+
 void notebookTypes() {
   QTest::addColumn<int>("notebookType");
   QTest::newRow("bundled") << static_cast<int>(NotebookType::Bundled);
@@ -205,6 +267,95 @@ void notebookTypes() {
 class TestVNoteApiBackend : public QObject {
   Q_OBJECT
 private slots:
+  void ownerCliWithoutHttp_data() { notebookTypes(); }
+  void ownerCliWithoutHttp() {
+    QFETCH(int, notebookType);
+    Fixture fixture;
+    QVERIFY(fixture.init(static_cast<NotebookType>(notebookType)));
+    const QDir appDir(fixture.directory.filePath("portable"));
+    OwnerCli cli;
+    QVERIFY(cli.install(appDir));
+    const auto endpoint = owneripc::endpointName(appDir.absolutePath());
+    QVERIFY(!endpoint.isEmpty());
+    QVERIFY(endpoint != owneripc::endpointName(fixture.directory.path()));
+
+    // No HTTP listener, token store or desktop activation socket in this fixture.
+    cli.run({"info"}, 7);
+    OwnerIpcServer server(*fixture.backend, [&] { return QSet<QString>{fixture.notebookId}; });
+    QVERIFY(server.start(endpoint, owneripc::currentIdentity()));
+    cli.run({"info"});
+    QCOMPARE(cli.result.value("instanceId").toString(), server.instanceId());
+    cli.run({"--auth", "owner", "--backend", "ipc", "notebook", "list"});
+    const auto books = cli.result.value("items").toArray();
+    QCOMPARE(books.size(), 1);
+    QCOMPARE(books.first().toObject().value("id").toString(), fixture.notebookId);
+
+    const auto name = QStringLiteral("owner.md");
+    const auto path = fixture.notebooks->buildAbsolutePath(fixture.notebookId, name);
+    const auto initial = QStringLiteral("needle \u03bb\n");
+    cli.run({"note", "create", "--notebook-id", fixture.notebookId, name, "--stdin"}, 0,
+            initial.toUtf8());
+    const auto id = cli.result.value("resource").toObject().value("id").toString();
+    QVERIFY(!id.isEmpty());
+    QCOMPARE(readFile(path), initial.toUtf8());
+
+    const auto protectedName = QStringLiteral("hidden.vne");
+    const auto protectedPath =
+        fixture.notebooks->buildAbsolutePath(fixture.notebookId, protectedName);
+    const auto protectedBytes = QByteArrayLiteral("private needle");
+    QVERIFY(writeFile(protectedPath, protectedBytes));
+    if (notebookType == static_cast<int>(NotebookType::Bundled))
+      QVERIFY(fixture.notebooks->indexNode(fixture.notebookId, protectedName));
+    const auto protectedId =
+        fixture.notebooks->getFileInfo(fixture.notebookId, protectedName).value("id").toString();
+    QVERIFY(!protectedId.isEmpty());
+    cli.run({"note", "list", "--notebook-id", fixture.notebookId});
+    const auto notes = cli.result.value("items").toArray();
+    QCOMPARE(notes.size(), 1);
+    QCOMPARE(notes.first().toObject().value("id").toString(), id);
+    cli.run({"search", "needle"});
+    const auto hits = cli.result.value("items").toArray();
+    QCOMPARE(hits.size(), 1);
+    QCOMPARE(hits.first().toObject().value("id").toString(), id);
+
+    const QStringList read{"note", "read", "--notebook-id", fixture.notebookId, name};
+    cli.run(read);
+    QCOMPARE(cli.result.value("text").toString(), initial);
+    const auto version = cli.result.value("contentVersion").toString();
+    QVERIFY(!version.isEmpty());
+    const QStringList append{"note",       "append", "--notebook-id", fixture.notebookId,
+                             "--if-match", version,  "--stdin",       "--id"};
+    cli.run(append + QStringList{id}, 0, "second\n");
+    const auto operation = cli.result;
+    QCOMPARE(operation.value("state").toString(), QStringLiteral("succeeded"));
+    QVERIFY(operation.value("committed").toBool() && operation.value("saved").toBool());
+    QCOMPARE(operation.value("resource").toObject().value("id").toString(), id);
+    cli.run({"operation", "get", operation.value("id").toString()});
+    QCOMPARE(cli.result, operation);
+    cli.run(append + QStringList{id}, 6, "stale\n");
+    QCOMPARE(cli.result.value("code").toString(), QStringLiteral("precondition_failed"));
+    const auto failed = cli.result.value("operation").toObject();
+    QCOMPARE(failed.value("committed"), QJsonValue(false));
+    QCOMPARE(failed.value("saved"), QJsonValue(false));
+    cli.run(append + QStringList{protectedId}, 8, "forbidden\n");
+    QCOMPARE(cli.result.value("code").toString(), QStringLiteral("protected_note_unavailable"));
+    QCOMPARE(readFile(protectedPath), protectedBytes);
+
+    auto buffer = fixture.buffers->openBuffer({fixture.notebookId, name});
+    QVERIFY(buffer.isValid());
+    fixture.buffers->registerActiveWriter(buffer.id(), 1, [] { return QStringLiteral("draft"); });
+    fixture.buffers->markDirty(buffer.id());
+    cli.run(read + QStringList{"--live"});
+    fixture.buffers->unregisterActiveWriter(buffer.id(), 1);
+    QCOMPARE(cli.result.value("view").toString(), QStringLiteral("live"));
+    QCOMPARE(cli.result.value("text").toString(), QStringLiteral("draft"));
+    QVERIFY(cli.result.value("dirty").toBool());
+    QCOMPARE(readFile(path), initial.toUtf8() + "second\n");
+
+    server.stop();
+    cli.run({"info"}, 7);
+  }
+
   void savedAndLiveAreDifferentAndNonmutating_data() { notebookTypes(); }
   void savedAndLiveAreDifferentAndNonmutating() {
     QFETCH(int, notebookType);

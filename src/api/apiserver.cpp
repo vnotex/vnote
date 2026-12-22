@@ -3,6 +3,7 @@
 #include "apiaudit.h"
 #include "apiauth.h"
 #include "apioperations.h"
+#include "apiprotocol.h"
 #include "iapibackend.h"
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -21,6 +22,7 @@
 #include <optional>
 
 using namespace vnotex;
+using namespace vnotex::apiprotocol;
 
 namespace {
 constexpr int c_deadlineSeconds = 20;
@@ -227,17 +229,10 @@ private:
   qsizetype m_pos = 0;
 };
 
-struct Route {
-  ApiCommand command;
-  enum class Local { None, Info, Operation } local = Local::None;
-  QString operationId;
-  QByteArray allowed;
-  QString auditTemplate;
-  bool mutation = false;
-  bool body = false;
-};
+} // namespace
 
-ApiError parseRoute(const HttpRequest &p_request, Route *p_route, bool p_headersOnly) {
+ApiError vnotex::apiprotocol::parseRoute(const HttpRequest &p_request, Route *p_route,
+                                         bool p_headersOnly) {
   if (!p_request.target.startsWith("/api/v1/") || p_request.target.contains('#') ||
       p_request.target.contains('\\') || p_request.target.size() > 4096) {
     return invalid(QStringLiteral("Invalid request target"));
@@ -507,6 +502,29 @@ ApiError parseRoute(const HttpRequest &p_request, Route *p_route, bool p_headers
   return {};
 }
 
+QJsonObject vnotex::apiprotocol::info(const QString &p_instance, qint64 p_maxBodyBytes,
+                                      bool p_trash) {
+  QJsonArray capabilities{"savedContent", "liveContent", "search", "create",
+                          "replace",      "append",      "rename"};
+  if (p_trash) {
+    capabilities.append("trash");
+  }
+  return {{"apiVersion", "1"},
+          {"instanceId", p_instance},
+          {"capabilities", capabilities},
+          {"limits", QJsonObject{{"requestBodyBytes", p_maxBodyBytes},
+                                 {"listItems", 200},
+                                 {"searchItems", 50},
+                                 {"contentBytes", 1048576},
+                                 {"backendDeadlineSeconds", c_deadlineSeconds},
+                                 {"activeOperations", 16},
+                                 {"activeOperationsPerToken", 4},
+                                 {"retainedOperations", 256},
+                                 {"operationRetentionSeconds", 900},
+                                 {"activeAndQueuedSearches", 3}}}};
+}
+
+namespace {
 struct Waiter {
   std::mutex mutex;
   std::condition_variable ready;
@@ -641,24 +659,7 @@ struct ApiServer::Impl {
       return problem(policy, requestId);
     }
     if (route.local == Route::Local::Info) {
-      return json(
-          {{QStringLiteral("apiVersion"), QStringLiteral("1")},
-           {QStringLiteral("instanceId"), instance},
-           {QStringLiteral("capabilities"),
-            QJsonArray{"savedContent", "liveContent", "search", "create", "replace", "append",
-                       "rename", "trash"}},
-           {QStringLiteral("limits"),
-            QJsonObject{{QStringLiteral("requestBodyBytes"), static_cast<qint64>(maxBodyBytes)},
-                        {QStringLiteral("listItems"), 200},
-                        {QStringLiteral("searchItems"), 50},
-                        {QStringLiteral("contentBytes"), 1048576},
-                        {QStringLiteral("backendDeadlineSeconds"), c_deadlineSeconds},
-                        {QStringLiteral("activeOperations"), 16},
-                        {QStringLiteral("activeOperationsPerToken"), 4},
-                        {QStringLiteral("retainedOperations"), 256},
-                        {QStringLiteral("operationRetentionSeconds"), 900},
-                        {QStringLiteral("activeAndQueuedSearches"), 3}}}},
-          requestId);
+      return json(apiprotocol::info(instance, maxBodyBytes, true), requestId);
     }
     if (route.local == Route::Local::Operation) {
       const auto result = shared->operations.lookup(route.operationId, identity->tokenId);

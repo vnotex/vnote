@@ -17,8 +17,8 @@ using namespace vnotex;
 namespace {
 QJsonObject envelope(const CommandLine &p_options, const CliResult &p_result) {
   QJsonObject object{{"version", 1}, {"ok", !p_result.exitCode}};
-  if (p_options.usesHttp()) {
-    object.insert("backend", "http");
+  if (p_options.backend != CommandLine::Backend::None) {
+    object.insert("backend", p_options.backend == CommandLine::Backend::Ipc ? "ipc" : "http");
   }
   if (p_result.exitCode) {
     QJsonObject error{{"code", p_result.code}, {"message", p_result.message}};
@@ -80,7 +80,7 @@ void printData(QTextStream &p_out, CommandLine::Action p_action, const QJsonObje
     p_out << "vnote-cli " << p_data.value("version").toString() << '\n';
     break;
   case CommandLine::Action::Info: {
-    p_out << "VNote HTTP API v" << p_data.value("apiVersion").toString() << '\n'
+    p_out << "VNote API v" << p_data.value("apiVersion").toString() << '\n'
           << "Instance: " << p_data.value("instanceId").toString() << '\n'
           << "Capabilities:";
     for (const auto &capability : p_data.value("capabilities").toArray()) {
@@ -94,7 +94,7 @@ void printData(QTextStream &p_out, CommandLine::Action p_action, const QJsonObje
     break;
   }
   case CommandLine::Action::Doctor:
-    p_out << "VNote HTTP API v" << p_data.value("apiVersion").toString()
+    p_out << "VNote API v" << p_data.value("apiVersion").toString()
           << ": authenticated; visible granted notebooks: "
           << p_data.value("visibleNotebookCount").toInt() << '\n';
     break;

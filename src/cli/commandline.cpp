@@ -197,13 +197,14 @@ CliResult parseOptions(const QCommandLineParser &p_parser, CommandLine &p_option
 CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_options) {
   QCommandLineParser parser;
   parser.setApplicationDescription(
-      "Access open VNote notebooks. Supply VNOTE_API_TOKEN in the process environment.\n"
-      "VNOTE_API_URL defaults to http://127.0.0.1:18765/api/v1 (127.0.0.1 or [::1] only).");
+      "Access open notebooks in the running VNote desktop. Defaults to local owner IPC.\n"
+      "Setting VNOTE_API_TOKEN or VNOTE_API_URL selects restricted HTTP instead.\n"
+      "HTTP defaults to http://127.0.0.1:18765/api/v1 (127.0.0.1 or [::1] only).");
   parser.addOption({{"h", "help"}, "Show commands and options."});
   parser.addVersionOption();
   parser.addOptions(
-      {{"auth", "Authentication mode (required: client).", "mode"},
-       {"backend", "Connection mode (required: http).", "mode"},
+      {{"auth", "Authentication mode: owner (IPC) or client (HTTP).", "mode"},
+       {"backend", "Connection mode: ipc or http. Never falls back to another mode.", "mode"},
        {"timeout", "Overall deadline in seconds (1-300, default 30).", "seconds"},
        {{"n", "notebook"}, "Exact authorized notebook name.", "name"},
        {"notebook-id", "Stable notebook ID instead of a name.", "id"},
@@ -221,7 +222,7 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
        {"name", "New filename for rename, including extension.", "filename"},
        {"json", "Write a single JSON result to stdout."},
        {{"q", "quiet"}, "Suppress normal human-readable output."},
-       {"verbose", "Report HTTP request stages on stderr."}});
+       {"verbose", "Report request stages on stderr."}});
   parser.addPositionalArgument(
       "command",
       "info             Show API version, capabilities and limits.\n"
@@ -269,19 +270,27 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
   if (command.exitCode) {
     return command;
   }
-  if (parser.values("auth").size() != 1 || parser.values("backend").size() != 1 ||
+  if (parser.values("auth").size() > 1 || parser.values("backend").size() > 1 ||
       parser.values("timeout").size() > 1) {
-    return {{}, 2, "invalid_arguments", "Specify --auth client --backend http once."};
+    return invalid("Specify each connection option at most once.");
   }
   const auto auth = parser.value("auth");
   const auto backend = parser.value("backend");
-  if (auth != "client" || backend != "http") {
-    if ((auth == "owner" || auth == "client") &&
-        QStringList{"http", "auto", "ipc", "local"}.contains(backend)) {
-      return {{}, 8, "unsupported_mode", "Only --auth client --backend http is supported."};
-    }
-    return {{}, 2, "invalid_arguments", "Expected --auth client --backend http."};
+  if (backend == "auto" || backend == "local") {
+    return {{}, 8, "unsupported_mode", "This backend is not available. Use ipc or http."};
   }
+  if ((parser.isSet("auth") && auth != "owner" && auth != "client") ||
+      (parser.isSet("backend") && backend != "ipc" && backend != "http")) {
+    return invalid("Use --auth owner --backend ipc or --auth client --backend http.");
+  }
+  // Even an empty or invalid client setting must not silently grant owner access.
+  const bool client = auth == "client" || backend == "http" ||
+                      qEnvironmentVariableIsSet("VNOTE_API_TOKEN") ||
+                      qEnvironmentVariableIsSet("VNOTE_API_URL");
+  if (client && (auth == "owner" || backend == "ipc")) {
+    return invalid("Owner IPC cannot be combined with client credentials or HTTP settings.");
+  }
+  parsed.backend = client ? CommandLine::Backend::Http : CommandLine::Backend::Ipc;
   if (parser.isSet("timeout")) {
     parsed.timeoutSeconds = parser.value("timeout").toInt();
     if (parsed.timeoutSeconds < 1 || parsed.timeoutSeconds > 300) {

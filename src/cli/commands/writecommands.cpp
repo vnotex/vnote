@@ -1,5 +1,5 @@
 #include "../commandline.h"
-#include "../httpclient.h"
+#include "../notebookclient.h"
 #include "../operations.h"
 #include "../output.h"
 
@@ -59,7 +59,7 @@ QByteArray encode(const QJsonObject &p_object) {
   return QJsonDocument(p_object).toJson(QJsonDocument::Compact);
 }
 
-CliResult savedContent(HttpClient &p_client, const QString &p_book, const QString &p_id,
+CliResult savedContent(NotebookClient &p_client, const QString &p_book, const QString &p_id,
                        bool p_checkEmpty) {
   CommandLine read;
   read.action = Action::ReadNote;
@@ -70,7 +70,7 @@ CliResult savedContent(HttpClient &p_client, const QString &p_book, const QStrin
   return runReadCommand(p_client, read, {});
 }
 
-CliResult createNote(HttpClient &p_client, const CommandLine &p_options, const QString &p_book,
+CliResult createNote(NotebookClient &p_client, const CommandLine &p_options, const QString &p_book,
                      const QString &p_parent, const QJsonObject &p_input) {
   // Check the escaped payload size before creating anything. An explicit empty
   // input already has its intended contents after a successful empty create.
@@ -112,7 +112,7 @@ CliResult createNote(HttpClient &p_client, const CommandLine &p_options, const Q
   return result;
 }
 
-CliResult editNote(HttpClient &p_client, const CommandLine &p_options, const QString &p_book,
+CliResult editNote(NotebookClient &p_client, const CommandLine &p_options, const QString &p_book,
                    const QString &p_id, const QJsonObject &p_input) {
   const auto snapshot = savedContent(p_client, p_book, p_id, false);
   if (snapshot.exitCode) {
@@ -194,7 +194,7 @@ CliResult vnotex::loadWriteInput(const CommandLine &p_options) {
   return {edit};
 }
 
-CliResult vnotex::runWriteCommand(HttpClient &p_client, const CommandLine &p_options,
+CliResult vnotex::runWriteCommand(NotebookClient &p_client, const CommandLine &p_options,
                                   const QJsonArray &p_notebooks, const QJsonObject &p_input) {
   QString book, id;
   const auto resolution = resolveTarget(p_client, p_options, p_notebooks, book, id);

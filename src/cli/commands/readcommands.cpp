@@ -1,5 +1,5 @@
 #include "../commandline.h"
-#include "../httpclient.h"
+#include "../notebookclient.h"
 #include "../output.h"
 
 #include <QJsonArray>
@@ -60,7 +60,7 @@ bool validCursor(const QJsonValue &p_next, const QString &p_current) {
 
 // Resolution must inspect every page, including display-only entries. Keep only the
 // matching record while resolving, not entire ancestor listings.
-CliResult children(HttpClient &p_client, const CommandLine &p_options, const QString &p_book,
+CliResult children(NotebookClient &p_client, const CommandLine &p_options, const QString &p_book,
                    const QString &p_parent, const QString &p_match = {}) {
   const bool resolving = !p_match.isEmpty();
   const bool onePage = !resolving && p_options.limit;
@@ -110,7 +110,7 @@ CliResult children(HttpClient &p_client, const CommandLine &p_options, const QSt
   }
 }
 
-CliResult readNote(HttpClient &p_client, const CommandLine &p_options, const QString &p_book,
+CliResult readNote(NotebookClient &p_client, const CommandLine &p_options, const QString &p_book,
                    const QString &p_id, const QString &p_path) {
   const int limit = p_options.limit ? p_options.limit : 65536;
   const auto path = p_path + "/content?view=" + (p_options.live ? "live" : "saved") +
@@ -171,7 +171,7 @@ CliResult readNote(HttpClient &p_client, const CommandLine &p_options, const QSt
   }
 }
 
-CliResult search(HttpClient &p_client, const CommandLine &p_options, const QString &p_book,
+CliResult search(NotebookClient &p_client, const CommandLine &p_options, const QString &p_book,
                  const QJsonArray &p_notebooks) {
   const int limit = p_options.limit ? p_options.limit : 50;
   QJsonObject body{
@@ -210,7 +210,7 @@ CliResult search(HttpClient &p_client, const CommandLine &p_options, const QStri
 }
 } // namespace
 
-CliResult vnotex::resolveTarget(HttpClient &p_client, const CommandLine &p_options,
+CliResult vnotex::resolveTarget(NotebookClient &p_client, const CommandLine &p_options,
                                 const QJsonArray &p_notebooks, QString &book, QString &id) {
   const bool create = p_options.action == Action::CreateNote;
   book = p_options.notebookId;
@@ -255,7 +255,7 @@ CliResult vnotex::resolveTarget(HttpClient &p_client, const CommandLine &p_optio
   return {};
 }
 
-CliResult vnotex::runReadCommand(HttpClient &p_client, const CommandLine &p_options,
+CliResult vnotex::runReadCommand(NotebookClient &p_client, const CommandLine &p_options,
                                  const QJsonArray &p_notebooks) {
   QString book, id;
   auto resolution = resolveTarget(p_client, p_options, p_notebooks, book, id);

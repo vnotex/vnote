@@ -2,6 +2,7 @@
 
 #include "commandline.h"
 #include "httpclient.h"
+#include "notebookclient.h"
 #include "output.h"
 
 using namespace vnotex;
@@ -13,8 +14,9 @@ int main(int argc, char *argv[]) {
 
   CommandLine options;
   auto result = parseCommandLine(app.arguments(), options);
-  if (!result.exitCode && options.usesHttp()) {
-    result = runHttpCommand(options);
+  if (!result.exitCode && options.backend != CommandLine::Backend::None) {
+    result = options.backend == CommandLine::Backend::Ipc ? runIpcCommand(options)
+                                                          : runHttpCommand(options);
   }
   return writeResult(options, result);
 }

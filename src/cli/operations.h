@@ -8,7 +8,7 @@ class QJsonArray;
 class QJsonObject;
 
 namespace vnotex {
-class HttpClient;
+class NotebookClient;
 struct CommandLine;
 struct CliResult;
 
@@ -24,10 +24,10 @@ struct Mutation {
 bool validOperationId(const QString &p_id);
 bool validPrecondition(const QString &p_version);
 CliResult unknownOutcome(const QString &p_id = {});
-CliResult getOperation(HttpClient &p_client, const QString &p_id);
-CliResult executeMutation(HttpClient &p_client, const Mutation &p_mutation);
+CliResult getOperation(NotebookClient &p_client, const QString &p_id);
+CliResult executeMutation(NotebookClient &p_client, const Mutation &p_mutation);
 CliResult loadWriteInput(const CommandLine &p_options);
-CliResult runWriteCommand(HttpClient &p_client, const CommandLine &p_options,
+CliResult runWriteCommand(NotebookClient &p_client, const CommandLine &p_options,
                           const QJsonArray &p_notebooks, const QJsonObject &p_input);
 } // namespace vnotex
 

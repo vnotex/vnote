@@ -5,7 +5,7 @@
 #include <QThread>
 
 #include "commandline.h"
-#include "httpclient.h"
+#include "notebookclient.h"
 #include "output.h"
 
 using namespace vnotex;
@@ -78,7 +78,7 @@ bool resourceFacts(const QJsonObject &p_source, QJsonObject &p_result) {
   return true;
 }
 
-CliResult status(HttpClient &p_client, const QString &p_id, const Mutation *p_mutation) {
+CliResult status(NotebookClient &p_client, const QString &p_id, const Mutation *p_mutation) {
   auto response = p_client.request("/operations/" + p_id);
   if (response.exitCode) {
     if (response.code == "operation_gone") {
@@ -152,11 +152,11 @@ CliResult status(HttpClient &p_client, const QString &p_id, const Mutation *p_mu
 }
 } // namespace
 
-CliResult vnotex::getOperation(HttpClient &p_client, const QString &p_id) {
+CliResult vnotex::getOperation(NotebookClient &p_client, const QString &p_id) {
   return status(p_client, p_id, nullptr);
 }
 
-CliResult vnotex::executeMutation(HttpClient &p_client, const Mutation &p_mutation) {
+CliResult vnotex::executeMutation(NotebookClient &p_client, const Mutation &p_mutation) {
   const auto admission = p_client.submit(p_mutation);
   if (admission.exitCode) {
     return admission;
