@@ -359,7 +359,7 @@ private slots:
     QVERIFY(capabilities.contains("savedContent") && capabilities.contains("search"));
     for (const auto *operation : {"create", "replace", "append", "rename"})
       QVERIFY(capabilities.contains(operation));
-    QVERIFY(!capabilities.contains("liveContent") && !capabilities.contains("trash"));
+    QVERIFY(!capabilities.contains("liveContent") && capabilities.contains("trash"));
     run({"--auth", "owner", "doctor"});
     QCOMPARE(data.value("visibleNotebookCount").toInt(), 2);
     run({"notebook", "list"});
@@ -370,7 +370,7 @@ private slots:
       const auto book = entry.toObject();
       const auto caps = book.value("capabilities").toObject();
       QCOMPARE(caps.value("write"), QJsonValue(book.value("id") == bookId));
-      QCOMPARE(caps.value("trash"), QJsonValue(false));
+      QCOMPARE(caps.value("trash"), QJsonValue(book.value("id") == bookId));
       flags.insert(book.value("id").toString(), book.value("readOnly").toBool());
     }
     QVERIFY(flags.contains(bookId) && !flags.value(bookId));
@@ -384,7 +384,7 @@ private slots:
     const auto caps = data.value("capabilities").toObject();
     QCOMPARE(caps.value("writeContent"), QJsonValue(true));
     QCOMPARE(caps.value("rename"), QJsonValue(true));
-    QCOMPARE(caps.value("trash"), QJsonValue(false));
+    QCOMPARE(caps.value("trash"), QJsonValue(true));
     run({"note", "list", "--notebook-id", rawId});
     const auto notes = data.value("items").toArray();
     QCOMPARE(notes.size(), 1);

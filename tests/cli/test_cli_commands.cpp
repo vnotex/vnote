@@ -110,7 +110,7 @@ private:
   ApiAuth auth{store};
   NotebookBackend backend;
   ApiServer server{backend, auth};
-  ApiIssuedToken reader, liveReader;
+  ApiIssuedToken reader, liveReader, recycler;
   QString url;
   QJsonObject data;
   QByteArray out, err;
@@ -131,21 +131,21 @@ private:
   const QJsonObject end = content(last, 5, 10);
 
   void run(const QStringList &p_args, int p_exit, QList<ApiResult> p_replies = {},
-           bool p_plain = false, bool p_allowLive = false) {
+           bool p_plain = false, const ApiIssuedToken *p_token = nullptr) {
     QStringList args{"--auth", "client", "--backend", "http"};
     if (!p_plain) {
       args.append("--json");
     }
-    invoke(args + p_args, p_exit, std::move(p_replies), p_plain, p_allowLive);
+    invoke(args + p_args, p_exit, std::move(p_replies), p_plain, p_token);
   }
 
   void invoke(const QStringList &p_args, int p_exit, QList<ApiResult> p_replies = {},
-              bool p_plain = false, bool p_allowLive = false) {
+              bool p_plain = false, const ApiIssuedToken *p_token = nullptr) {
     backend.requests.clear();
     backend.replies = std::move(p_replies);
     const auto expected = backend.replies.size();
     data = {};
-    const auto &token = p_allowLive ? liveReader : reader;
+    const auto &token = p_token ? *p_token : reader;
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert("VNOTE_API_URL", url);
     env.insert("VNOTE_API_TOKEN", token.secret);
@@ -190,6 +190,9 @@ private slots:
         ApiAuth::IssueResult::Issued);
     QCOMPARE(auth.issue({"live", {"nb-a"}, {"notes:read", "notes:read-live"}, std::nullopt},
                         &liveReader, &error),
+             ApiAuth::IssueResult::Issued);
+    QCOMPARE(auth.issue({"recycler", {"nb-a"}, {"notes:read", "notes:trash"}, std::nullopt},
+                        &recycler, &error),
              ApiAuth::IssueResult::Issued);
     QTcpServer reserve;
     QVERIFY(reserve.listen(QHostAddress::LocalHost));
@@ -244,6 +247,68 @@ private slots:
     run({"folder", "list", "--notebook-id", "nb-a", "--limit", "201"}, 2);
     run({"search", "needle", "--limit", "0"}, 2);
     run({"search", "needle", "--limit", "51"}, 2);
+  }
+
+  void invalidManagementOptions() {
+    run({"notebook", "create", "Work"}, 2);
+    run({"notebook", "create", "--name", "Work"}, 2);
+    run({"notebook", "open", "Work", "--type", "unknown"}, 2);
+    run({"notebook", "open", "Work", "--name", "Other"}, 2);
+    run({"notebook", "open", "Work", "-n", "Work"}, 2);
+    run({"notebook", "close", "-n", "Work"}, 2);
+    run({"notebook", "close", "-n", "Work", "--confirm", "--confirm"}, 2);
+    run({"folder", "create", "-n", "Work", "Parent/Leaf", "--parent-id", "dir"}, 2);
+    run({"folder", "create", "-n", "Work", "Leaf", "--id", "dir"}, 2);
+    run({"folder", "rename", "-n", "Work", "Folder", "--name", "New"}, 2);
+    run({"folder", "rename", "-n", "Work", "Folder", "--name", "New/Leaf", "--if-match", "v"}, 2);
+    run({"folder", "move", "-n", "Work", "Folder", "--to", "."}, 2);
+    const QStringList move{"note", "move", "-n", "Work", "Notes.md", "--if-match", "metadata-1"};
+    run(move, 2);
+    run(move + QStringList{"--to", "A", "--to-id", "dir"}, 2);
+    run(move + QStringList{"--to", "../A"}, 2);
+    run(move + QStringList{"--to", ".", "--to-notebook-id", "bad/id"}, 2);
+    run(move + QStringList{"--to-id", "dir", "--id", "note-1"}, 2);
+    run({"tag", "list", "-n", "Work", "--tag", "private"}, 2);
+    run({"tag", "create", "-n", "Work", "--tag", "one", "--tag", "two"}, 2);
+    run({"tag", "add", "-n", "Work", "--tag", "private"}, 2);
+    run({"tag", "remove", "-n", "Work", "Note.md"}, 2);
+    run({"tag", "delete", "-n", "Work", "--tag", "private"}, 2);
+    run({"tag", "delete", "-n", "Work", "Note.md", "--tag", "private", "--confirm"}, 2);
+    run({"note", "read", "-n", "Work", "Note.md", "--to", "."}, 2);
+    const QStringList trash{"note", "trash", "--notebook-id", "nb-a", "--id", "note-1"};
+    run(trash, 2);
+    run(trash + QStringList{"--if-match", "*"}, 2);
+    run(trash + QStringList{"--if-match", "state-1", "--stdin"}, 2);
+    run(trash + QStringList{"--if-match", "state-1", "--confirm"}, 2);
+  }
+
+  void conditionalTrashRequiresItsOwnGrant() {
+    const QStringList direct{"note", "trash",  "--notebook-id", "nb-a",
+                             "--id", "note-1", "--if-match",    "state-abc"};
+    run(direct, 4);
+    run(direct, 6, {{{}, {412, "precondition_failed", "Stale note"}}}, false, &recycler);
+    run(direct, 8, {{{}, {422, "unsupported_trash", "No recycle bin"}}}, false, &recycler);
+    const auto error = QJsonDocument::fromJson(out).object().value("error").toObject();
+    QCOMPARE(error.value("code").toString(), "unsupported_trash");
+    QCOMPARE(error.value("operation").toObject().value("committed"), QJsonValue(false));
+
+    const ApiResult recycled{{{"notebookId", "nb-a"}, {"id", "note-1"}}, {}, true, true};
+    run({"note", "trash", "-n", "Field notes", "Programming/Qt/Signals.md", "--if-match",
+         "state-abc"},
+        0,
+        {{listing({node("other", "Other.md")}, cursor)},
+         {listing({folder})},
+         {listing({nested})},
+         {listing({note})},
+         recycled},
+        false, &recycler);
+    QCOMPARE(data.value("resource").toObject(), recycled.data);
+    QCOMPARE(data.value("saved"), QJsonValue(true));
+    const auto command = backend.requests.value(4);
+    QCOMPARE(command.kind, ApiCommandKind::TrashNote);
+    QCOMPARE(command.notebookId, "nb-a");
+    QCOMPARE(command.nodeId, "note-1");
+    QCOMPARE(command.expectedVersion, "state-abc");
   }
 
   void nestedLookupAndMetadata() {
@@ -367,10 +432,10 @@ private slots:
     run(args, 4);
     for (bool live : {true, false}) {
       const auto page = content(first + last, 0, 10, QJsonValue::Null, live);
-      run(args, 0, {{page}}, false, true);
+      run(args, 0, {{page}}, false, &liveReader);
       QCOMPARE(backend.requests.value(0).view, ApiContentView::Live);
       QVERIFY(data == page);
-      run(args, 0, {{page}}, true, true);
+      run(args, 0, {{page}}, true, &liveReader);
       QVERIFY(out == (first + last).toUtf8());
       QVERIFY(err.contains(live ? "live" : "saved"));
       QVERIFY(err.contains("dirty") && err.contains(live ? "true" : "false"));

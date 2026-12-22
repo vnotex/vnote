@@ -209,7 +209,7 @@ private slots:
     QCOMPARE(response.data.value("instanceId").toString(), first.server.instanceId());
     const auto capabilities = response.data.value("capabilities").toArray();
     QVERIFY(capabilities.contains("savedContent") && capabilities.contains("append"));
-    QVERIFY(!capabilities.contains("trash"));
+    QVERIFY(capabilities.contains("trash"));
   }
 
   void fragmentedRequestWaitsForLastByte() {
@@ -300,6 +300,38 @@ private slots:
     QCOMPARE(exchange(info).status, 200);
   }
 
+  void managementFramesRequireCurrentOwnerAndCanonicalSelectors() {
+    Backend backend;
+    int calls = 0;
+    OwnerIpcServer server(
+        backend, [] { return QSet<QString>{"nb-a"}; },
+        [&](const owneripc::ManagementRequest &, const ApiRequestContext &) -> ApiResult {
+          ++calls;
+          return {{{"items", QJsonArray{}}}};
+        });
+    QVERIFY(server.start(name, identity));
+    const auto request = [&](const QString &instance, const QByteArray &body) {
+      return exchange(owneripc::requestFrame(instance, "POST", "/api/v1/owner", {}, body));
+    };
+    const auto instance = server.instanceId();
+    const QByteArray list = R"({"action":"tag.list","book":"nb-a"})";
+    QCOMPARE(request({}, list).status, 409);
+    QCOMPARE(request(instance, R"({"action":"tag.list","book":"nb-a","book":"nb-b"})").status, 400);
+    QCOMPARE(request(instance, R"({"action":"tag.list","book":"nb-a","root":"secret"})").status,
+             400);
+    QCOMPARE(
+        request(instance, R"({"action":"folder.create","book":"nb-a","name":"../out"})").status,
+        400);
+    QCOMPARE(request(instance, R"({"action":"folder.create","book":"nb-a","name":"VX_NOTEBOOK"})")
+                 .status,
+             400);
+    QCOMPARE(request(instance, R"({"action":"note.move","book":"nb-a","node":"n"})").status, 400);
+    QCOMPARE(calls, 0);
+    QCOMPARE(request(instance, list).status, 200);
+    QCOMPARE(calls, 1);
+    QVERIFY(backend.calls.isEmpty());
+  }
+
   void unsupportedCommandsAndRestartBeforeSubmission() {
     Owner first;
     QVERIFY(first.server.start(name, identity));
@@ -316,10 +348,9 @@ private slots:
     QCOMPARE(exchange(listRequest(discovered)).status, 409);
     const auto unknown = exchange(owneripc::requestFrame(current, "GET", "/api/v1/launch"));
     QVERIFY(unknown.status == 400 || unknown.status == 404);
-    QCOMPARE(exchange(owneripc::requestFrame(current, "DELETE", "/api/v1/notebooks/nb-a/notes/n-1",
-                                             "state-old"))
-                 .status,
-             405);
+    QCOMPARE(
+        exchange(owneripc::requestFrame(current, "DELETE", "/api/v1/notebooks/nb-a/nodes")).status,
+        405);
     QVERIFY(first.backend.calls.isEmpty() && next.backend.calls.isEmpty());
     QCOMPARE(exchange(appendRequest(current)).status, 202);
     QTRY_COMPARE(next.backend.calls.size(), 1);

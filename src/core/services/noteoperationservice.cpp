@@ -205,6 +205,12 @@ bool NoteOperationService::validate(Operation &p_operation, NoteOperationResult 
     fail(p_result, QStringLiteral("read_only"));
     return false;
   }
+  // A retained move can have a receipt only at the destination. Neither
+  // side may change until source removal has been finalized.
+  if (notebooks->checkTransferState(request.notebookId) != VXCORE_OK) {
+    fail(p_result, QStringLiteral("recovery_required"));
+    return false;
+  }
   const bool create = request.kind == NoteOperationKind::Create;
   if (!ordinaryPath(request.relativePath, create)) {
     fail(p_result, QStringLiteral("not_found"));
@@ -272,6 +278,14 @@ bool NoteOperationService::validate(Operation &p_operation, NoteOperationResult 
         !buffers->isNotebookBundled(request.notebookId)) {
       fail(p_result, QStringLiteral("unsupported_operation"));
       return false;
+    }
+    if (request.kind == NoteOperationKind::Trash) {
+      const auto backup =
+          notebooks->buildAbsolutePath(request.notebookId, request.relativePath) + ".vswp";
+      if (QFileInfo::exists(backup) || QFileInfo(backup).isSymLink()) {
+        fail(p_result, QStringLiteral("recovery_required"));
+        return false;
+      }
     }
     for (const auto &value : buffers->listBuffers()) {
       const auto info = value.toObject();
@@ -391,7 +405,9 @@ void NoteOperationService::start(quint64 p_token) {
       const auto source =
           request.kind == NoteOperationKind::Create ? QString() : request.relativePath;
       const auto error =
-          notebooks->prepareOfflineWrite(request.notebookId, source, operation->targetPath);
+          request.kind == NoteOperationKind::Trash
+              ? notebooks->prepareOwnerMutation(request.notebookId)
+              : notebooks->prepareOfflineWrite(request.notebookId, source, operation->targetPath);
       if (error != VXCORE_OK) {
         // Preparation refused the operation before any note mutation. Unlike an
         // incomplete publication this is a definite, uncommitted conflict.
@@ -726,6 +742,8 @@ void NoteOperationService::complete(quint64 p_token, NoteOperationResult p_resul
     operation->reserved = false;
   }
   operation->maintenance.release();
+  if (operation->request.kind == NoteOperationKind::Trash && p_result.committed)
+    emit m_services.get<NotebookCoreService>()->ownerTreeChanged(operation->request.notebookId);
   if (operation->watcher) {
     disconnect(operation->watcher, nullptr, this, nullptr);
     operation->watcher->deleteLater();

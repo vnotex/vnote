@@ -4,7 +4,8 @@
 [MCP adapter](vnote-mcp-plan.md). It belongs to the VNote repository, not to the existing
 `vxcli` library utility. Personal commands use the running desktop over local IPC; restricted
 clients use the opt-in HTTP API. With VNote closed, [automatic handoff](#m6-offline-writes-and-automatic-handoff)
-uses exclusive local access for saved reads and note changes.
+uses exclusive local access for saved reads and changes. [M7](#m7-notebook-management)
+adds explicit owner commands for notebook registration, organization and recycling.
 See [M4](#m4-personal-access-through-owner-ipc) for personal access to the running desktop.
 
 ## M1: HTTP discovery
@@ -202,8 +203,8 @@ vnote-cli operation get <operation-id>
 
 The owner can browse open notebooks, search, read saved and live text, and perform the conditional
 writes in M3. Read-only notebooks, unsaved editor conflicts, protected-note exclusions and version
-checks still apply. No delete, arbitrary file access, token administration, shell or GUI commands
-are available through this endpoint.
+checks still apply. Owner management and reversible trash are described in M7. No permanent
+note deletion, arbitrary file access, token administration, shell or GUI commands are exposed.
 
 For online-only automation use `--auth client --backend http`. Either `--auth client`,
 `--backend http` or the presence of `VNOTE_API_TOKEN` or `VNOTE_API_URL` selects restricted access,
@@ -312,12 +313,85 @@ never a replay of the command.
 
 ## M7: Notebook management
 
-Add owner IPC and local operations for `notebook create/open/close`, `folder create/rename/move`,
-`note move/trash` and `tag list/create/add/remove/delete`. Notebook registration is an explicit
-session-management workflow, separate from headless note access. Keep clients restricted to
-supported operations with explicit grants. Require `notes:trash` and reversible trash support;
-raw notebooks never fall back to permanent deletion. Use `NodeTransferService` for cross-notebook
-operations. Test backend capability differences, failed transfers, denied actions and recycling.
+Use personal owner access (no `VNOTE_API_TOKEN` or `VNOTE_API_URL`) with the default automatic
+backend, or explicitly select `--backend ipc` or `--backend local`. Registration, folder changes,
+moves and tags are **owner-only**. A client token, even one with all scopes, cannot use them.
+
+### Register or close a notebook
+
+```text
+vnote-cli notebook create ./Work --name Work
+vnote-cli notebook create ./Scratch --name Scratch --type raw
+vnote-cli notebook open ./ExistingBundle
+vnote-cli notebook open ./ExistingDirectory --type raw
+vnote-cli notebook close -n Work --confirm
+```
+
+Only `notebook create` and `notebook open` take a filesystem directory. Relative directories
+start at the caller's working directory. Create uses a new or empty directory. Open defaults
+to an existing bundled notebook; `--type raw` registers an existing directory under its name.
+Use separate roots outside the installation and profile. Registration does not grant trust or
+extend client token permissions. Local registration preserves unrelated desktop session state.
+
+Close removes the registration, **not the notebook files**. Close open notes first. Resolve
+pending sync or recovery work in VNote. Use the desktop to close a synced notebook so its
+stored credentials can be retired. Removing a raw registration discards its local index;
+registering the directory again gives it new identities.
+
+### Organize notes and folders
+
+```text
+vnote-cli folder create -n Work Inbox
+vnote-cli folder create -n Work Inbox/Drafts
+vnote-cli --json folder list -n Work Inbox
+vnote-cli folder rename -n Work Inbox/Drafts --name Ready --if-match <metadataVersion>
+vnote-cli folder move -n Work Inbox/Ready --to . --if-match <metadataVersion>
+vnote-cli note move -n Work Draft.md --to Ready --if-match <metadataVersion>
+vnote-cli note move -n Work Ready/Draft.md --to-notebook-id <other-book> --to-id <folder-id> --if-match <metadataVersion>
+```
+
+Create one folder under an existing parent (or use `--parent-id` with a single name).
+`--id` replaces the source path; `--notebook-id` replaces `-n`. Get the current `metadataVersion`
+from the source's entry in its parent's `folder list --json` or from `note info --json`. Read it
+again after a rename or move. For moves specify an existing destination folder with `--to` or
+`--to-id`; `--to .` selects the root. Close notes in a subtree before moving it.
+
+Cross-notebook moves require two writable bundled notebooks. A folder move is refused if
+it would leave assets behind. A name collision can result in a suffixed destination; look up
+the returned `resource.id` in `resource.notebookId`. A transfer
+can commit the destination without removing the source. On exit 10, inspect `sourceRetained`
+and `recoveryRequired` in `error.operation.resource`. Reconcile or resume in VNote; do not
+repeat the move. Until recovery, automated edits to either notebook are blocked. Offline
+clients can also be blocked if their grants exclude a notebook with unresolved transfers.
+Offline changes to synced notebooks remain pending for desktop sync.
+
+### Recycle an ordinary note
+
+```text
+vnote-cli --json note read -n Work Ready/Draft.md
+vnote-cli note trash -n Work Ready/Draft.md --if-match <noteStateVersion>
+```
+
+Use the saved read's **`noteStateVersion`**, not `contentVersion` or `metadataVersion`.
+Resolve any recovery draft first. Trash only moves a supported note to a bundled notebook's
+recycle bin. Raw notebooks have no reversible trash and never fall back to deletion.
+Restricted clients can use `note trash`
+only through the running desktop's HTTP API with `notes:trash` for that notebook. Resolving
+names and reading the saved version also require `notes:read`. No token permits offline trash.
+
+### Manage bundled notebook tags
+
+```text
+vnote-cli tag list -n Work
+vnote-cli tag create -n Work --tag Review
+vnote-cli tag add -n Work Ready/Draft.md --tag Review
+vnote-cli tag remove -n Work Ready/Draft.md --tag Review
+vnote-cli tag delete -n Work --tag Review --confirm
+```
+
+`tag list` returns names and parents. Add and remove change a note's manual assignment, not
+its text. Delete removes the definition, its descendants and their assignments; it does not
+delete notes. Raw notebooks do not support manual tag management.
 
 ## M8: RPC and distribution
 

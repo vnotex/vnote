@@ -130,9 +130,7 @@ CliResult HttpClient::sendBound(const QUrl &p_url, const QByteArray &p_body,
   const auto unavailable = [&] {
     return apiFailure(503, m_deadline.hasExpired() ? "deadline_exceeded" : "unavailable");
   };
-  const auto instance = m_endpoint.mid(m_base.size() + 1, 32);
-  const auto key = QByteArray::fromHex(m_endpoint.last(64));
-  const auto challenge = QUuid::createUuid().toByteArray(QUuid::Id128);
+  const auto instance = m_profile ? m_endpoint.mid(m_base.size() + 1, 32) : instanceId().toLatin1();
   const auto host = p_url.authority().toLatin1();
   QTcpSocket socket;
   socket.setProxy(QNetworkProxy::NoProxy);
@@ -140,20 +138,24 @@ CliResult HttpClient::sendBound(const QUrl &p_url, const QByteArray &p_body,
   socket.connectToHost(QHostAddress(p_url.host()), quint16(p_url.port()));
   if (!socket.waitForConnected(int(m_deadline.remainingTime())))
     return unavailable();
-  const auto mac = [&](const QByteArray &role) {
-    return QMessageAuthenticationCode::hash(role + challenge + instance, key,
-                                            QCryptographicHash::Sha256)
-        .toHex();
-  };
-  const auto probe = "OPTIONS /api/v1/info HTTP/1.1\r\nHost: " + host +
-                     "\r\nAuthorization: VNote-Probe " + challenge + mac("client") + "\r\n\r\n";
-  DesktopResponse handshake;
-  if (socket.write(probe) != probe.size() || !handshake.read(socket, m_deadline, 0) ||
-      handshake.status != 204 || handshake.proof != mac("server") ||
-      m_profile->advertisedEndpoint() != m_endpoint || m_deadline.hasExpired())
-    return unavailable();
+  if (m_profile) {
+    const auto key = QByteArray::fromHex(m_endpoint.last(64));
+    const auto challenge = QUuid::createUuid().toByteArray(QUuid::Id128);
+    const auto mac = [&](const QByteArray &role) {
+      return QMessageAuthenticationCode::hash(role + challenge + instance, key,
+                                              QCryptographicHash::Sha256)
+          .toHex();
+    };
+    const auto probe = "OPTIONS /api/v1/info HTTP/1.1\r\nHost: " + host +
+                       "\r\nAuthorization: VNote-Probe " + challenge + mac("client") + "\r\n\r\n";
+    DesktopResponse handshake;
+    if (socket.write(probe) != probe.size() || !handshake.read(socket, m_deadline, 0) ||
+        handshake.status != 204 || handshake.proof != mac("server") ||
+        m_profile->advertisedEndpoint() != m_endpoint || m_deadline.hasExpired())
+      return unavailable();
+  }
 
-  // Only this connected socket has proved possession of the listener key.
+  // Never let the transport reconnect a verified socket or replay a bodyless DELETE.
   const auto method =
       p_mutation ? p_mutation->method : QByteArray(p_body.isEmpty() ? "GET" : "POST");
   auto headers = method + ' ' + p_url.toEncoded(QUrl::RemoveScheme | QUrl::RemoveAuthority) +
@@ -174,7 +176,7 @@ CliResult HttpClient::sendBound(const QUrl &p_url, const QByteArray &p_body,
   if (response.status == (p_mutation ? 202 : 200) && response.type != "application/json")
     return p_mutation ? unknownOutcome() : invalidResponse();
   auto result = decode(response.status, response.body, p_mutation != nullptr, m_token);
-  if (!result.exitCode && p_url.path() == "/api/v1/info" &&
+  if (m_profile && !result.exitCode && p_url.path() == "/api/v1/info" &&
       result.data.value("instanceId").toString().toLatin1() != instance)
     return unavailable();
   return result;
@@ -188,7 +190,7 @@ CliResult HttpClient::send(const QString &p_path, const QByteArray &p_body,
   if (m_profile && m_profile->advertisedEndpoint() != m_endpoint)
     return apiFailure(503, "unavailable");
   const QUrl url(m_base + p_path, QUrl::StrictMode);
-  if (m_profile)
+  if (m_profile || (p_mutation && p_mutation->method == "DELETE"))
     return sendBound(url, p_body, p_mutation);
   QNetworkRequest request(url);
   // The desktop checks the literal Host including the port, even for port 80.

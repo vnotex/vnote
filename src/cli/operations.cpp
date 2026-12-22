@@ -38,7 +38,7 @@ CliResult vnotex::unknownOutcome(const QString &p_id) {
   }
   return {
       operation, 10, "outcome_unknown",
-      "Write outcome unknown. Check the operation or reconcile the note; do not replay the write."};
+      "Write outcome unknown. Check the operation or reconcile the resource; do not replay it."};
 }
 
 namespace {
@@ -68,7 +68,7 @@ bool resourceFacts(const QJsonObject &p_source, QJsonObject &p_result) {
       p_result.insert(key, p_source.value(key));
     }
   }
-  for (const auto *key : {"refreshRequired", "recoveryRequired"}) {
+  for (const auto *key : {"refreshRequired", "recoveryRequired", "sourceRetained"}) {
     if (p_source.contains(key)) {
       if (!p_source.value(key).isBool()) {
         return false;
@@ -98,8 +98,12 @@ CliResult operationResult(const QJsonObject &record, const QString &p_id,
   if ((state != "succeeded" && state != "failed" && state != "cancelled") ||
       !record.value("resource").isObject() ||
       !resourceFacts(record.value("resource").toObject(), resource) ||
-      (p_mutation && resource.contains(QLatin1String(vxcore::kJsonKeyNotebookId)) &&
+      (p_mutation && !p_mutation->notebookId.isEmpty() &&
+       resource.contains(QLatin1String(vxcore::kJsonKeyNotebookId)) &&
        resource.value(QLatin1String(vxcore::kJsonKeyNotebookId)) != p_mutation->notebookId) ||
+      (p_mutation && p_mutation->management && p_mutation->notebookId.isEmpty() &&
+       resource.contains("id") && resource.contains(QLatin1String(vxcore::kJsonKeyNotebookId)) &&
+       resource.value("id") != resource.value(QLatin1String(vxcore::kJsonKeyNotebookId))) ||
       (p_mutation && !p_mutation->nodeId.isEmpty() && resource.contains("id") &&
        resource.value("id") != p_mutation->nodeId)) {
     return unknownOutcome(p_id);
@@ -109,13 +113,15 @@ CliResult operationResult(const QJsonObject &record, const QString &p_id,
   if (!p_id.isEmpty())
     operation.insert("id", p_id);
   const bool recovery = resource.value("recoveryRequired").toBool();
+  const bool retained = resource.value("sourceRetained").toBool();
   if (state == "succeeded") {
     if (record.contains("error") || !resource.contains("id") ||
         !resource.contains(QLatin1String(vxcore::kJsonKeyNotebookId))) {
       return unknownOutcome(p_id);
     }
-    if (!committed || !saved || recovery) {
-      return {operation, 10, "incomplete_write", "Check the note before making another change."};
+    if (!committed || !saved || recovery || retained) {
+      return {operation, 10, "incomplete_write",
+              "Check the affected resources. Do not replay the write."};
     }
     return {operation};
   }
@@ -130,7 +136,7 @@ CliResult operationResult(const QJsonObject &record, const QString &p_id,
   auto result = apiFailure(httpStatus, code);
   result.code = code;
   result.data = operation;
-  if (committed || saved || recovery) {
+  if (committed || saved || recovery || retained) {
     result.exitCode = 10;
     result.message =
         "The write failed after making changes or requires recovery. Do not replay it.";

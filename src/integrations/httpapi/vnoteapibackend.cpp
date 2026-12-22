@@ -354,6 +354,7 @@ struct VNoteApiBackend::Impl {
   VNoteApiBackend *owner;
   ServiceLocator &services;
   const bool offline;
+  const bool offlineOwner;
   NoteOperationService operations;
   QThreadPool snapshotPool;
   QStringList excludedRoots;
@@ -366,8 +367,9 @@ struct VNoteApiBackend::Impl {
   QTimer timer;
 
   Impl(VNoteApiBackend *p_owner, ServiceLocator &p_services, Mode p_mode)
-      : owner(p_owner), services(p_services), offline(p_mode == Mode::Offline),
-        operations(p_services), snapshotPool(p_owner), timer(p_owner) {
+      : owner(p_owner), services(p_services), offline(p_mode != Mode::Desktop),
+        offlineOwner(p_mode == Mode::OfflineOwner), operations(p_services), snapshotPool(p_owner),
+        timer(p_owner) {
     snapshotPool.setMaxThreadCount(kMaxReadWorkers);
     if (const auto *config = services.get<ConfigCoreService>()) {
       const auto app = config->getDataPath(DataLocation::App);
@@ -549,9 +551,9 @@ struct VNoteApiBackend::Impl {
                      {"rename", supportsWrites && !folder && !node.readOnly},
                      {"trash", node.trash && !node.readOnly}}}};
     node.metadata.insert("metadataVersion", version("metadata", node.metadata));
-    // Validators describe the same underlying resource across handoff. The local
-    // command surface is narrower than the notebook's desktop capabilities.
-    if (offline && node.trash) {
+    // Validators stay the same across handoff. Restricted offline grants
+    // do not authorize recycling, even when the online token grants trash.
+    if (offline && !offlineOwner && node.trash) {
       auto capabilities = node.metadata.value("capabilities").toObject();
       capabilities.insert("trash", false);
       node.metadata.insert("capabilities", capabilities);
@@ -1363,6 +1365,10 @@ struct VNoteApiBackend::Impl {
       complete(unavailable());
       return;
     }
+    if (offline && !offlineOwner && command.kind == ApiCommandKind::TrashNote) {
+      complete(failure(403, "insufficient_scope", "Offline recycling requires the owner."));
+      return;
+    }
     const bool write = command.kind == ApiCommandKind::CreateNote ||
                        command.kind == ApiCommandKind::ReplaceContent ||
                        command.kind == ApiCommandKind::AppendContent ||
@@ -1410,7 +1416,7 @@ struct VNoteApiBackend::Impl {
             {QLatin1String(vxcore::kJsonKeyReadOnly), readOnly},
             {"capabilities", QJsonObject{{"read", true},
                                          {"write", writable},
-                                         {"trash", !offline && writable &&
+                                         {"trash", (!offline || offlineOwner) && writable &&
                                                        !core->getRecycleBinPath(nb).isEmpty()}}}});
       }
       ApiResult result;
@@ -1538,6 +1544,34 @@ void VNoteApiBackend::execute(ApiCommand p_command, ApiRequestContext p_context,
                               Completion p_complete) {
   Q_ASSERT(QThread::currentThread() == thread());
   m_impl->execute(std::move(p_command), std::move(p_context), std::move(p_complete));
+}
+ApiResult VNoteApiBackend::resolveOwnerNode(const ApiRequestContext &p_context,
+                                            const QString &p_book, const QString &p_id,
+                                            bool p_folder, const QString &p_version) {
+  Q_ASSERT(QThread::currentThread() == thread());
+  if (m_impl->stopped || !authorized(p_context) || m_impl->notebook(p_book, p_context).isEmpty())
+    return unavailable();
+  m_impl->refreshRoots();
+  if (p_id.isEmpty() && p_folder) {
+    auto *core = m_impl->services.get<NotebookCoreService>();
+    const auto root = core->buildAbsolutePath(p_book, QStringLiteral("."));
+    if (!m_impl->allowedPath(root, {}, true))
+      return unavailable();
+    return {{{"path", QString()},
+             {"type", "folder"},
+             {"id", core->getFileInfo(p_book, {}).value("id")}}};
+  }
+  Impl::Node node;
+  auto result = m_impl->resolve(p_book, p_id, p_context, &node, p_folder);
+  if (result.error.status)
+    return result;
+  if (node.folder != p_folder || node.path == QLatin1String("."))
+    return unavailable();
+  if (node.readOnly)
+    return failure(403, "read_only", "The resource is read-only.");
+  if (!p_version.isEmpty() && node.metadata.value("metadataVersion") != p_version)
+    return changed();
+  return {node.metadata};
 }
 void VNoteApiBackend::stop() {
   Q_ASSERT(QThread::currentThread() == thread());

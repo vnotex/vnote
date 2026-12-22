@@ -42,6 +42,8 @@ CliResult resolveTarget(NotebookClient &p_client, const CommandLine &p_options,
                         const QJsonArray &p_notebooks, QString &p_book, QString &p_id);
 CliResult runReadCommand(NotebookClient &p_client, const CommandLine &p_options,
                          const QJsonArray &p_notebooks);
+CliResult runManagementCommand(NotebookClient &p_client, const CommandLine &p_options,
+                               const QJsonArray &p_notebooks);
 CliResult runIpcCommand(const CommandLine &p_options);
 CliResult runProfileCommand(CommandLine &p_options);
 } // namespace vnotex

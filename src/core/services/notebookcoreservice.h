@@ -227,6 +227,15 @@ public:
   bool acknowledgeOfflineSync(const QString &p_notebookId, const QString &p_generation) const;
 
   // Notebook operations (7 methods).
+  // Owner-only management operations. Scoped guards are synchronous, run after
+  // lifecycle hooks under the IO gate and must never pump events or emit signals.
+  using CommitGuard = std::function<bool()>;
+  VxCoreError registerOwnerNotebook(const QString &p_root, const QString &p_name,
+                                    NotebookType p_type, bool p_create, QString &p_id,
+                                    bool &p_created);
+  VxCoreError prepareOwnerMutation(const QString &p_notebookId);
+  VxCoreError checkOwnerClose(const QString &p_notebookId) const;
+  VxCoreError checkTransferState(const QString &p_notebookId) const;
   QString createNotebook(const QString &p_path, const QString &p_configJson, NotebookType p_type);
   QString openNotebook(const QString &p_path);
   // Extended open accepting JSON options string. Currently honors:
@@ -274,7 +283,8 @@ public:
   //   blocking the close while a sync is in flight). It is cleared at entry and
   //   filled only on hook cancellation - a raw vxcore failure leaves it empty so
   //   the caller falls back to its own generic message.
-  bool closeNotebook(const QString &p_notebookId, QString *p_errorMessage = nullptr);
+  bool closeNotebook(const QString &p_notebookId, QString *p_errorMessage = nullptr,
+                     const CommitGuard &p_guard = {}, VxCoreError *p_result = nullptr);
   QJsonArray listNotebooks() const;
   QJsonObject getNotebookConfig(const QString &p_notebookId) const;
   bool updateNotebookConfig(const QString &p_notebookId, const QString &p_configJson);
@@ -452,7 +462,8 @@ public:
   void setLastSyncUtc(const QString &p_notebookId, qint64 p_utcMillis);
   // Folder operations (10 methods).
   QString createFolder(const QString &p_notebookId, const QString &p_parentPath,
-                       const QString &p_folderName);
+                       const QString &p_folderName, const CommitGuard &p_guard = {},
+                       VxCoreError *p_result = nullptr);
   QString createFolderPath(const QString &p_notebookId, const QString &p_folderPath);
   // Delete a folder. Fires NodeBeforeDelete hook (cancellable) before deletion.
   // Returns false if cancelled by hook or if deletion fails.
@@ -469,12 +480,14 @@ public:
   // Rename a folder. Fires NodeBeforeRename hook (cancellable) before rename,
   // and NodeAfterRename hook after success. Returns false if cancelled or failed.
   bool renameFolder(const QString &p_notebookId, const QString &p_folderPath,
-                    const QString &p_newName, QString *p_error = nullptr);
+                    const QString &p_newName, QString *p_error = nullptr,
+                    const CommitGuard &p_guard = {}, VxCoreError *p_result = nullptr);
 
   // Move a folder. Fires NodeBeforeMove hook (cancellable) before move.
   // Returns false if cancelled or failed.
   bool moveFolder(const QString &p_notebookId, const QString &p_srcPath,
-                  const QString &p_destParentPath, QString *p_error = nullptr);
+                  const QString &p_destParentPath, QString *p_error = nullptr,
+                  const CommitGuard &p_guard = {}, VxCoreError *p_result = nullptr);
   QString copyFolder(const QString &p_notebookId, const QString &p_srcPath,
                      const QString &p_destParentPath, const QString &p_newName,
                      QString *p_error = nullptr);
@@ -635,7 +648,8 @@ public:
   // Move a file. Fires NodeBeforeMove hook (cancellable) before move.
   // Returns false if cancelled or failed.
   bool moveFile(const QString &p_notebookId, const QString &p_srcFilePath,
-                const QString &p_destFolderPath, QString *p_error = nullptr);
+                const QString &p_destFolderPath, QString *p_error = nullptr,
+                const CommitGuard &p_guard = {}, VxCoreError *p_result = nullptr);
   QString copyFile(const QString &p_notebookId, const QString &p_srcFilePath,
                    const QString &p_destFolderPath, const QString &p_newName,
                    QString *p_error = nullptr);
@@ -683,6 +697,10 @@ public:
   QJsonArray listAttachments(const QString &p_notebookId, const QString &p_filePath) const;
 
 signals:
+  // Commands outside the explorer have no initiating view to update.
+  void ownerRegistrationChanged();
+  void ownerTreeChanged(const QString &p_notebookId);
+
   // Synchronous folder-rename boundary, after cancellable hooks. Every started
   // operation finishes, including failures; observers may release OS handles.
   void folderRenameStarted(const QString &p_notebookId);
@@ -700,7 +718,7 @@ private:
   friend class NoteOperationService;
   VxCoreError prepareOfflineWrite(const QString &p_notebookId, const QString &p_source,
                                   const QString &p_target);
-  void notifyNotebookOpened(const QString &p_path, const QString &p_id, bool p_fromClone);
+  bool notifyNotebookOpened(const QString &p_path, const QString &p_id, bool p_fromClone);
   void notifyNotebookCloned(const QString &p_path, const QString &p_id);
   // Owner-thread phases: hooks run outside NotebookIoGate. The primitive is
   // callback-free at the Qt boundary and must run only under the caller's gate.

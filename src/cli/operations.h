@@ -19,6 +19,7 @@ struct Mutation {
   QString suffix;
   QByteArray body;
   QString version;
+  bool management = false;
 };
 
 bool validOperationId(const QString &p_id);

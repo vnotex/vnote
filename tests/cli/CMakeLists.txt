@@ -1,4 +1,4 @@
-foreach(target IN ITEMS test_cli_http test_cli_commands test_cli_writes test_cli_ipc test_cli_local)
+foreach(target IN ITEMS test_cli_http test_cli_commands test_cli_writes test_cli_ipc test_cli_local test_cli_management)
   add_qt_test(${target} SOURCES ${target}.cpp GUILESS LINKS vnote_api Qt6::Network)
   add_dependencies(${target} vnote-cli)
   target_compile_definitions(${target} PRIVATE VNOTE_CLI_PATH="$<TARGET_FILE:vnote-cli>")
@@ -6,3 +6,6 @@ endforeach()
 target_link_libraries(test_cli_ipc PRIVATE vnote_owneripc_server core_services)
 target_link_libraries(test_cli_writes PRIVATE core_services)
 target_link_libraries(test_cli_local PRIVATE vnote_httpapi core_services)
+target_link_libraries(test_cli_management PRIVATE vnote_owneripc_server core_configs Qt6::Core5Compat)
+# The portable parent runs both backend matrices in a child with its own 300 s bound.
+set_tests_properties(test_cli_management PROPERTIES TIMEOUT 330)

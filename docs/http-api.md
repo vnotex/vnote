@@ -61,7 +61,7 @@ to the local CLI; neither grants another HTTP operation.
 | `notes:read` | Notebook/node listings, metadata, saved content and saved-content search |
 | `notes:read-live` | Additional permission for `view=live`; also requires `notes:read` |
 | `notes:write` | Empty create, replace, exact append and rename |
-| `notes:trash` | Strict reversible trash of supported ordinary notes |
+| `notes:trash` | Strict reversible trash of supported ordinary notes over HTTP only |
 | `notes:offline` | Allow the CLI to read saved notes while VNote is closed; also requires `notes:read` |
 | `notes:offline-write` | Allow the CLI to create, replace, append and rename while VNote is closed; requires `notes:offline`, `notes:read` and `notes:write` |
 
@@ -96,6 +96,8 @@ Existing tokens retain their grants. Even a token with both `notes:offline` and 
 can only read offline unless explicitly issued with `notes:offline-write`. Issue a new token
 and revoke the old one to change permissions. Offline access is limited to the selected notebooks
 and never includes live editor text, trash or operation polling.
+The CLI's [notebook, folder and tag management commands](vnote-cli-plan.md#m7-notebook-management)
+are personal owner operations. They are not HTTP routes and cannot be enabled by token scopes.
 
 Exit VNote normally before using a newly issued offline token with
 `vnote-cli --auth client --backend local`. The HTTP listener can stay disabled.

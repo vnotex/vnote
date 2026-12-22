@@ -4,6 +4,7 @@
 #include <QDeadlineTimer>
 #include <QJsonObject>
 #include <QStringList>
+#include <integrations/owneripc/management.h>
 
 namespace vnotex {
 struct CliResult;
@@ -26,6 +27,8 @@ struct CommandLine {
     EditNote,
     ReplaceNote,
     RenameNote,
+    TrashNote,
+    Management,
     GetOperation
   };
   Action action = Action::Help;
@@ -44,15 +47,24 @@ struct CommandLine {
   bool live = false;
   bool names = false;
   QString name, format, expectedVersion, operationId, inputFile;
+  owneripc::ManagementRequest owner;
+  QStringList destinationPath;
   bool fromStdin = false;
   QJsonObject input;
   QDeadlineTimer deadline;
 
   bool hasInput() const { return fromStdin || !inputFile.isEmpty(); }
+  bool management() const { return action == Action::Management; }
+  bool registration() const {
+    using Op = owneripc::ManagementAction;
+    return management() && (owner.action == Op::CreateNotebook ||
+                            owner.action == Op::OpenNotebook || owner.action == Op::CloseNotebook);
+  }
   bool mutates() const {
     return action == Action::CreateNote || action == Action::AppendNote ||
            action == Action::EditNote || action == Action::ReplaceNote ||
-           action == Action::RenameNote;
+           action == Action::RenameNote || action == Action::TrashNote ||
+           (management() && owner.mutates());
   }
 };
 

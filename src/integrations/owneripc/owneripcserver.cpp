@@ -4,6 +4,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
+#include <QScopedValueRollback>
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
@@ -158,6 +159,8 @@ struct OwnerIpcServer::Impl {
 
   IApiBackend &backend;
   std::function<QSet<QString>()> notebooks;
+  ManagementHandler manage;
+  bool managing = false;
   const QString instance = QUuid::createUuid().toString(QUuid::Id128);
   const std::shared_ptr<ApiOperations> operations = std::make_shared<ApiOperations>(instance);
   std::unique_ptr<QLockFile> lock;
@@ -166,8 +169,9 @@ struct OwnerIpcServer::Impl {
   QLocalServer listener;
   const std::shared_ptr<std::atomic_bool> stopped = std::make_shared<std::atomic_bool>(false);
 
-  Impl(IApiBackend &p_backend, std::function<QSet<QString>()> p_notebooks)
-      : backend(p_backend), notebooks(std::move(p_notebooks)) {
+  Impl(IApiBackend &p_backend, std::function<QSet<QString>()> p_notebooks,
+       ManagementHandler p_manage)
+      : backend(p_backend), notebooks(std::move(p_notebooks)), manage(std::move(p_manage)) {
     listener.setMaxPendingConnections(c_maxConnections);
     QObject::connect(&listener, &QLocalServer::newConnection, &listener, [this] {
       while (auto *socket = listener.nextPendingConnection()) {
@@ -192,18 +196,30 @@ struct OwnerIpcServer::Impl {
     }
     const auto &request = decoded.request;
     if (request.method != "GET" && request.method != "POST" && request.method != "PUT" &&
-        request.method != "PATCH") {
+        request.method != "PATCH" && request.method != "DELETE") {
       p_connection.reply(failure(405, "method_not_allowed"));
       return;
     }
     apiprotocol::Route route;
-    const auto error = apiprotocol::parseRoute(request, &route, false);
-    if (error.status) {
-      p_connection.reply(failure(error.status, error.code));
-      return;
+    owneripc::ManagementRequest command;
+    const bool management = request.target == "/api/v1/owner";
+    if (management) {
+      if (!manage || request.method != "POST" || request.headerCount("If-Match") ||
+          !owneripc::decodeManagement(request.body, command)) {
+        p_connection.reply(failure(400, "invalid_request"));
+        return;
+      }
+      route.mutation = command.mutates();
+      route.auditTemplate = QStringLiteral("/owner");
+    } else {
+      const auto error = apiprotocol::parseRoute(request, &route, false);
+      if (error.status) {
+        p_connection.reply(failure(error.status, error.code));
+        return;
+      }
     }
     if (route.local == apiprotocol::Route::Local::Info) {
-      p_connection.reply(response(200, apiprotocol::info(instance, owneripc::c_maxBody, false)));
+      p_connection.reply(response(200, apiprotocol::info(instance, owneripc::c_maxBody, true)));
       return;
     }
     // Each call opens a new connection. Do not apply work planned against a
@@ -217,9 +233,14 @@ struct OwnerIpcServer::Impl {
       return;
     }
 
+    if (managing) {
+      p_connection.reply(failure(409, "resource_busy"));
+      return;
+    }
     ApiRequestContext context;
     context.requestId = QUuid::createUuid().toString(QUuid::Id128);
-    context.principal = {c_owner, notebooks(), {"notes:read", "notes:read-live", "notes:write"}};
+    context.principal = {
+        c_owner, notebooks(), {"notes:read", "notes:read-live", "notes:write", "notes:trash"}};
     const auto &ids = context.principal.notebookIds;
     if ((!route.command.notebookId.isEmpty() && !ids.contains(route.command.notebookId)) ||
         !std::all_of(route.command.notebookIds.cbegin(), route.command.notebookIds.cend(),
@@ -244,6 +265,13 @@ struct OwnerIpcServer::Impl {
       p_connection.reply(response(
           202, {{"id", id}, {"state", "pending"}, {"committed", false}, {"saved", false}}));
       if (operations->running(id)) {
+        if (management) {
+          // Flush the receipt before transfer preparation can run a nested event loop.
+          p_connection.socket->flush();
+          QScopedValueRollback guard(managing, true);
+          operations->complete(id, manage(command, context));
+          return;
+        }
         backend.execute(std::move(route.command), std::move(context),
                         [registry = operations, id](ApiResult result) {
                           registry->complete(id, std::move(result));
@@ -252,6 +280,11 @@ struct OwnerIpcServer::Impl {
       return;
     }
 
+    if (management) {
+      QScopedValueRollback guard(managing, true);
+      p_connection.reply(resultFrame(manage(command, context)));
+      return;
+    }
     p_connection.cancelled = context.cancelled;
     auto delivery = std::shared_ptr<ReadDelivery>(
         new ReadDelivery, [](ReadDelivery *p_delivery) { p_delivery->deleteLater(); });
@@ -262,8 +295,9 @@ struct OwnerIpcServer::Impl {
   }
 };
 
-OwnerIpcServer::OwnerIpcServer(IApiBackend &p_backend, std::function<QSet<QString>()> p_notebooks)
-    : m_impl(std::make_unique<Impl>(p_backend, std::move(p_notebooks))) {}
+OwnerIpcServer::OwnerIpcServer(IApiBackend &p_backend, std::function<QSet<QString>()> p_notebooks,
+                               ManagementHandler p_manage)
+    : m_impl(std::make_unique<Impl>(p_backend, std::move(p_notebooks), std::move(p_manage))) {}
 
 OwnerIpcServer::~OwnerIpcServer() { stop(); }
 

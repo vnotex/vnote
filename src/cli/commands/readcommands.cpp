@@ -239,8 +239,12 @@ CliResult vnotex::resolveTarget(NotebookClient &p_client, const CommandLine &p_o
     }
     book = selected.value("id").toString();
   }
+  using Op = owneripc::ManagementAction;
   const bool folderTarget =
-      create || p_options.action == Action::ListFolder || p_options.action == Action::ListNotes;
+      create || p_options.action == Action::ListFolder || p_options.action == Action::ListNotes ||
+      (p_options.management() &&
+       (p_options.owner.action == Op::CreateFolder || p_options.owner.action == Op::RenameFolder ||
+        p_options.owner.action == Op::MoveFolder));
   id = p_options.nodeId;
   for (qsizetype i = 0; i < p_options.path.size(); ++i) {
     const auto match = children(p_client, p_options, book, id, p_options.path.at(i));

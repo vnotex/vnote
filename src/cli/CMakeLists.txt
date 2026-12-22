@@ -3,6 +3,7 @@ add_executable(vnote-cli
     commandline.cpp commandline.h
     commands/readcommands.cpp
     commands/writecommands.cpp
+    commands/managementcommands.cpp
     operations.cpp operations.h
     httpclient.cpp httpclient.h
     notebookclient.cpp notebookclient.h ipcclient.cpp
@@ -11,5 +12,5 @@ add_executable(vnote-cli
 )
 target_compile_features(vnote-cli PRIVATE cxx_std_17)
 target_compile_definitions(vnote-cli PRIVATE VNOTE_CLI_VERSION="${PROJECT_VERSION}")
-target_link_libraries(vnote-cli PRIVATE vnote_owneripc_wire vnote_httpapi core_services
+target_link_libraries(vnote-cli PRIVATE vnote_owner_management
     Qt6::Core Qt6::Network)

@@ -35,7 +35,7 @@ CliResult vnotex::apiFailure(int p_status, const QString &p_code) {
       return {{}, 6, p_code, "Resolve unsaved editor changes before writing."};
     }
     if (p_code == "name_conflict") {
-      return {{}, 6, p_code, "A note with that name already exists."};
+      return {{}, 6, p_code, "An entry with that name already exists."};
     }
     if (p_code == "recovery_required") {
       return {{}, 6, p_code, "Open VNote to resolve pending recovery before writing."};
@@ -45,7 +45,7 @@ CliResult vnotex::apiFailure(int p_status, const QString &p_code) {
     return {{},
             10,
             "operation_gone",
-            "Operation is no longer available. Reconcile the note before writing again."};
+            "Operation is no longer available. Reconcile the resource before writing again."};
   case 412:
     return {{}, 6, "precondition_failed", "The requested snapshot has changed."};
   case 413:
@@ -131,6 +131,9 @@ CliResult NotebookClient::submit(const Mutation &p_mutation) {
   if (p_mutation.body.size() > m_bodyLimit) {
     return {{}, 8, "too_large", "The encoded write exceeds the server request limit."};
   }
+  if (p_mutation.management) {
+    return send("/owner", p_mutation.body, &p_mutation);
+  }
   QString path = "/notebooks/" + p_mutation.notebookId + "/notes";
   if (!p_mutation.nodeId.isEmpty()) {
     path += '/' + p_mutation.nodeId + p_mutation.suffix;
@@ -174,6 +177,14 @@ CliResult NotebookClient::decode(int status, const QByteArray &body, bool p_muta
 }
 
 CliResult NotebookClient::execute(const CommandLine &p_options) {
+  if (p_options.management() &&
+      (p_options.restricted || p_options.backend == CommandLine::Backend::Http)) {
+    return apiFailure(403, "permission_denied");
+  }
+  if (p_options.action == CommandLine::Action::TrashNote && p_options.restricted &&
+      p_options.backend != CommandLine::Backend::Http) {
+    return apiFailure(403, "permission_denied");
+  }
   m_synchronousWrites = p_options.backend == CommandLine::Backend::Local;
   m_deadline = p_options.deadline;
   if (m_deadline.hasExpired())
@@ -231,6 +242,9 @@ CliResult NotebookClient::execute(const CommandLine &p_options) {
                           {"instanceId", info.data.value("instanceId")},
                           {"visibleNotebookCount", notebooks.size()}}};
     }
+  }
+  if (p_options.management()) {
+    return runManagementCommand(*this, p_options, notebooks);
   }
   if (p_options.mutates()) {
     return runWriteCommand(*this, p_options, notebooks, p_options.input);

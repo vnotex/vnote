@@ -70,6 +70,17 @@ void printOperation(QTextStream &p_out, const QJsonObject &p_operation) {
 
 void printData(QTextStream &p_out, CommandLine::Action p_action, const QJsonObject &p_data) {
   switch (p_action) {
+  case CommandLine::Action::Management:
+    if (p_data.contains("items")) {
+      p_out << "TAG\tPARENT\n";
+      for (const auto &entry : p_data.value("items").toArray()) {
+        const auto tag = entry.toObject();
+        p_out << display(tag.value("name")) << '\t' << display(tag.value("parent")) << '\n';
+      }
+      break;
+    }
+    [[fallthrough]];
+  case CommandLine::Action::TrashNote:
   case CommandLine::Action::CreateNote:
   case CommandLine::Action::AppendNote:
   case CommandLine::Action::EditNote:

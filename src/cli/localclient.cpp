@@ -22,14 +22,17 @@
 #include <core/services/configcoreservice.h>
 #include <core/services/filetypecoreservice.h>
 #include <core/services/hookmanager.h>
+#include <core/services/nodetransferservice.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
 #include <core/services/searchcoreservice.h>
 #include <core/services/searchservice.h>
 #include <core/services/syncworkqueuemanager.h>
+#include <core/services/tagservice.h>
 #include <core/storageownership.h>
 #include <integrations/httpapi/apicredentialstore.h>
 #include <integrations/httpapi/vnoteapibackend.h>
+#include <integrations/owneripc/management.h>
 #include <vxcore/notebook_json_keys.h>
 #include <vxcore/vxcore.h>
 #include <vxcore/vxcore_log.h>
@@ -47,9 +50,10 @@ CliResult unavailable() {
 
 class LocalClient final : public NotebookClient {
 public:
-  LocalClient(VNoteApiBackend &p_backend, const ApiPrincipal &p_principal, const ApiAuth *p_auth,
-              const QByteArray &p_token)
-      : m_backend(p_backend), m_principal(p_principal), m_auth(p_auth), m_token(p_token) {}
+  LocalClient(ServiceLocator &p_services, VNoteApiBackend &p_backend,
+              const ApiPrincipal &p_principal, const ApiAuth *p_auth, const QByteArray &p_token)
+      : m_services(p_services), m_backend(p_backend), m_principal(p_principal), m_auth(p_auth),
+        m_token(p_token) {}
 
 private:
   CliResult send(const QString &p_path, const QByteArray &p_body,
@@ -68,20 +72,31 @@ private:
       request.headers.emplaceBack("Content-Type", "application/json");
     }
     apiprotocol::Route route;
-    const auto error = apiprotocol::parseRoute(request, &route, false);
-    if (error.status) {
-      return apiFailure(error.status, error.code);
+    const bool management = p_path == QLatin1String("/owner");
+    owneripc::ManagementRequest command;
+    if (management) {
+      if (m_auth)
+        return apiFailure(403, "insufficient_scope");
+      if (!owneripc::decodeManagement(p_body, command))
+        return apiFailure(400, "invalid_request");
+      route.mutation = command.mutates();
+    } else {
+      const auto error = apiprotocol::parseRoute(request, &route, false);
+      if (error.status)
+        return apiFailure(error.status, error.code);
     }
     if (route.mutation != bool(p_mutation) || route.local == apiprotocol::Route::Local::Operation ||
-        route.command.kind == ApiCommandKind::TrashNote ||
+        (m_auth && route.command.kind == ApiCommandKind::TrashNote) ||
         route.command.view != ApiContentView::Saved) {
       return apiFailure(422, "unsupported_operation");
     }
     if (route.local == apiprotocol::Route::Local::Info) {
       auto info =
           apiprotocol::info(QUuid::createUuid().toString(QUuid::Id128), c_maxResponseBytes, false);
-      info.insert("capabilities",
-                  QJsonArray{"savedContent", "search", "create", "append", "replace", "rename"});
+      QJsonArray capabilities{"savedContent", "search", "create", "append", "replace", "rename"};
+      if (!m_auth)
+        capabilities.append("trash");
+      info.insert("capabilities", capabilities);
       return {info};
     }
     const auto &ids = m_principal.notebookIds;
@@ -119,10 +134,14 @@ private:
         pending->loop.quit();
     });
     timer.start(int(remainingMs()));
-    m_backend.execute(std::move(route.command), context, [pending](ApiResult result) {
-      pending->result = std::move(result);
-      pending->loop.quit();
-    });
+    if (management) {
+      pending->result = owneripc::manage({m_services, m_backend, context, true}, command);
+    } else {
+      m_backend.execute(std::move(route.command), context, [pending](ApiResult result) {
+        pending->result = std::move(result);
+        pending->loop.quit();
+      });
+    }
     if (!pending->result)
       pending->loop.exec();
     if (!pending->result)
@@ -160,6 +179,7 @@ private:
     return decode(200, body, false, m_token);
   }
 
+  ServiceLocator &m_services;
   VNoteApiBackend &m_backend;
   ApiPrincipal m_principal;
   const ApiAuth *m_auth;
@@ -199,6 +219,10 @@ CliResult vnotex::runProfileCommand(CommandLine &p_options) {
   if (!ownership.attach(context))
     return busy();
 
+  const bool management =
+      p_options.management() || p_options.action == CommandLine::Action::TrashNote;
+  if (management && p_options.restricted)
+    return {{}, 4, "permission_denied", "Offline management and recycling require owner access."};
   ApiPrincipal principal;
   QByteArray token;
   std::unique_ptr<ApiCredentialStore> store;
@@ -237,8 +261,10 @@ CliResult vnotex::runProfileCommand(CommandLine &p_options) {
       ids.append(id.constData());
     }
   }
-  const auto status = vxcore_context_finish_headless_startup(
-      context, p_options.restricted ? ids.constData() : nullptr, ids.size());
+  const auto status =
+      management ? vxcore_context_finish_owner_startup(context, p_options.registration())
+                 : vxcore_context_finish_headless_startup(
+                       context, p_options.restricted ? ids.constData() : nullptr, ids.size());
   if (status != VXCORE_OK) {
     return status == VXCORE_ERR_BUSY ? busy() : unavailable();
   }
@@ -251,7 +277,7 @@ CliResult vnotex::runProfileCommand(CommandLine &p_options) {
   services.registerService(&types);
   if (!auth) {
     principal.tokenId = QStringLiteral("local-owner");
-    principal.scopes = {"notes:read", "notes:write"};
+    principal.scopes = {"notes:read", "notes:write", "notes:trash"};
     for (const auto &entry : notebooks.listNotebooks()) {
       const auto id = entry.toObject().value(QLatin1String(vxcore::kJsonKeyId)).toString();
       if (isCliId(id)) {
@@ -272,7 +298,9 @@ CliResult vnotex::runProfileCommand(CommandLine &p_options) {
   std::optional<SyncWorkQueueManager> queues;
   std::optional<BufferService> buffers;
   std::optional<CommentService> comments;
-  if (p_options.mutates()) {
+  std::optional<TagService> tags;
+  std::optional<NodeTransferService> transfers;
+  if (p_options.mutates() || management) {
     services.registerService(&hooks.emplace());
     services.registerService(&gate.emplace());
     services.registerService(&queues.emplace());
@@ -280,10 +308,17 @@ CliResult vnotex::runProfileCommand(CommandLine &p_options) {
     notebooks.setNotebookIoGate(&*gate);
     services.registerService(&buffers.emplace(context, &*hooks, &*gate, AutoSavePolicy::None));
     buffers->setSyncWorkQueueManager(&*queues);
-    services.registerService(&comments.emplace(&notebooks, &*gate, nullptr));
+    services.registerService(&comments.emplace(&notebooks, &*gate, management ? &*hooks : nullptr));
+    if (management) {
+      services.registerService(&tags.emplace(context, &*hooks));
+      services.registerService(
+          &transfers.emplace(&notebooks, &*buffers, &*comments, &*queues, &*gate, &*hooks));
+    }
   }
-  VNoteApiBackend backend(services, nullptr, VNoteApiBackend::Mode::Offline);
-  LocalClient client(backend, principal, auth.get(), token);
+  VNoteApiBackend backend(services, nullptr,
+                          auth ? VNoteApiBackend::Mode::Offline
+                               : VNoteApiBackend::Mode::OfflineOwner);
+  LocalClient client(services, backend, principal, auth.get(), token);
   auto result = client.execute(p_options);
   backend.stop();
   // Drain the native search worker before releasing the profile or publishing data.

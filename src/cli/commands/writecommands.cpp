@@ -217,6 +217,8 @@ CliResult vnotex::runWriteCommand(NotebookClient &p_client, const CommandLine &p
     return executeMutation(
         p_client,
         {book, id, "PATCH", {}, encode({{"name", p_options.name}}), p_options.expectedVersion});
+  case Action::TrashNote:
+    return executeMutation(p_client, {book, id, "DELETE", {}, {}, p_options.expectedVersion});
   default:
     Q_UNREACHABLE();
   }

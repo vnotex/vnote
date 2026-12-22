@@ -141,6 +141,74 @@ void NotebookCoreService::setNotebookIoGate(NotebookIoGate *p_ioGate) { m_ioGate
 
 NotebookCoreService::~NotebookCoreService() {}
 
+namespace {
+template <typename Event>
+bool nodeHookAccepted(HookManager &p_hooks, const QString &p_name, const Event &p_event,
+                      const NotebookCoreService::CommitGuard &p_guard, VxCoreError *p_result,
+                      bool p_after) {
+  if (!p_guard) {
+    const bool cancelled = p_hooks.doAction(p_name, p_event);
+    return p_after || !cancelled;
+  }
+  HookContext context;
+  const bool cancelled = p_hooks.doAction(p_name, p_event.toVariantMap(), &context);
+  if (!cancelled && !context.hasFailed())
+    return true;
+  if (p_result)
+    *p_result = p_after ? VXCORE_ERR_MUTATION_RECOVERY_REQUIRED : VXCORE_ERR_CANCELLED;
+  return false;
+}
+
+template <typename Commit>
+VxCoreError commitGuarded(NotebookIoGate *p_gate, const QString &p_id,
+                          const NotebookCoreService::CommitGuard &p_guard, VxCoreError *p_result,
+                          Commit p_commit) {
+  const auto run = [&]() -> VxCoreError {
+    if (!p_guard)
+      return p_commit();
+    if (!p_gate)
+      return VXCORE_ERR_NOT_INITIALIZED;
+    NotebookIoGate::ScopedTryLock lock(*p_gate, p_id, 0);
+    if (!lock.isLocked())
+      return VXCORE_ERR_BUSY;
+    return p_guard() ? p_commit() : VXCORE_ERR_FILE_CHANGED_OUTSIDE;
+  };
+  const auto error = run();
+  if (p_result)
+    *p_result = error;
+  return error;
+}
+} // namespace
+
+VxCoreError NotebookCoreService::registerOwnerNotebook(const QString &p_root, const QString &p_name,
+                                                       NotebookType p_type, bool p_create,
+                                                       QString &p_id, bool &p_created) {
+  char *id = nullptr;
+  const auto error = vxcore_notebook_owner_register(
+      m_context, p_root.toUtf8().constData(), p_name.toUtf8().constData(),
+      static_cast<VxCoreNotebookType>(p_type), p_create, &id, &p_created);
+  p_id = cstrToQString(id);
+  if (error == VXCORE_OK) {
+    const bool notified = notifyNotebookOpened(p_root, p_id, false);
+    emit ownerRegistrationChanged();
+    if (!notified)
+      return VXCORE_ERR_MUTATION_RECOVERY_REQUIRED;
+  }
+  return error;
+}
+
+VxCoreError NotebookCoreService::prepareOwnerMutation(const QString &p_notebookId) {
+  return vxcore_notebook_prepare_owner_mutation(m_context, p_notebookId.toUtf8().constData());
+}
+
+VxCoreError NotebookCoreService::checkOwnerClose(const QString &p_notebookId) const {
+  return vxcore_notebook_check_owner_close(m_context, p_notebookId.toUtf8().constData());
+}
+
+VxCoreError NotebookCoreService::checkTransferState(const QString &p_notebookId) const {
+  return vxcore_notebook_check_transfer_state(m_context, p_notebookId.toUtf8().constData());
+}
+
 // Notebook operations.
 QString NotebookCoreService::createNotebook(const QString &p_path, const QString &p_configJson,
                                             NotebookType p_type) {
@@ -192,7 +260,7 @@ QString NotebookCoreService::openNotebookEx(const QString &p_path, const QString
   return resolvedId;
 }
 
-void NotebookCoreService::notifyNotebookOpened(const QString &p_path, const QString &p_id,
+bool NotebookCoreService::notifyNotebookOpened(const QString &p_path, const QString &p_id,
                                                bool p_fromClone) {
   if (m_hookMgr) {
     NotebookOpenEvent event;
@@ -201,8 +269,11 @@ void NotebookCoreService::notifyNotebookOpened(const QString &p_path, const QStr
     event.fromClone = p_fromClone;
     event.notebookName =
         getNotebookConfig(p_id).value(QLatin1String(vxcore::kJsonKeyName)).toString();
-    m_hookMgr->doAction(HookNames::NotebookAfterOpen, event);
+    HookContext context;
+    m_hookMgr->doAction(HookNames::NotebookAfterOpen, event.toVariantMap(), &context);
+    return !context.hasFailed();
   }
+  return true;
 }
 
 QString NotebookCoreService::downloadNotebookFromUrl(const QString &p_targetDir,
@@ -296,7 +367,8 @@ void NotebookCoreService::notifyNotebookCloned(const QString &p_path, const QStr
   }
 }
 
-bool NotebookCoreService::closeNotebook(const QString &p_notebookId, QString *p_errorMessage) {
+bool NotebookCoreService::closeNotebook(const QString &p_notebookId, QString *p_errorMessage,
+                                        const CommitGuard &p_guard, VxCoreError *p_result) {
   // Always clear at entry so a caller-owned QString can never carry a stale
   // reason from a previous call into this one.
   if (p_errorMessage) {
@@ -312,7 +384,8 @@ bool NotebookCoreService::closeNotebook(const QString &p_notebookId, QString *p_
     NotebookCloseEvent event;
     event.notebookId = p_notebookId;
     HookContext ctx;
-    if (m_hookMgr->doAction(HookNames::NotebookBeforeClose, event, &ctx)) {
+    if (m_hookMgr->doAction(HookNames::NotebookBeforeClose, event, &ctx) ||
+        (p_guard && ctx.hasFailed())) {
       // The handler that cancelled may have stashed a user-visible reason.
       // This is the in-band channel that replaces the modal SyncService used to
       // pop from inside core_services (which is deliberately Qt-Widgets-free).
@@ -323,7 +396,9 @@ bool NotebookCoreService::closeNotebook(const QString &p_notebookId, QString *p_
     }
   }
 
-  VxCoreError err = vxcore_notebook_close(m_context, p_notebookId.toUtf8().constData());
+  const auto err = commitGuarded(m_ioGate, p_notebookId, p_guard, p_result, [&] {
+    return vxcore_notebook_close(m_context, p_notebookId.toUtf8().constData());
+  });
   if (err != VXCORE_OK) {
     qWarning() << "closeNotebook failed:" << QString::fromUtf8(vxcore_error_message(err));
     return false;
@@ -333,7 +408,13 @@ bool NotebookCoreService::closeNotebook(const QString &p_notebookId, QString *p_
   if (m_hookMgr) {
     NotebookCloseEvent event;
     event.notebookId = p_notebookId;
-    m_hookMgr->doAction(HookNames::NotebookAfterClose, event);
+    HookContext context;
+    m_hookMgr->doAction(HookNames::NotebookAfterClose, event, &context);
+    if (p_guard && context.hasFailed()) {
+      if (p_result)
+        *p_result = VXCORE_ERR_MUTATION_RECOVERY_REQUIRED;
+      return false;
+    }
   }
 
   return true;
@@ -1224,7 +1305,8 @@ void NotebookCoreService::setLastSyncUtc(const QString &p_notebookId, qint64 p_u
 
 // Folder operations.
 QString NotebookCoreService::createFolder(const QString &p_notebookId, const QString &p_parentPath,
-                                          const QString &p_folderName) {
+                                          const QString &p_folderName, const CommitGuard &p_guard,
+                                          VxCoreError *p_result) {
   qCDebug(syncCategory) << "NotebookCoreService::createFolder: entry notebookId:" << p_notebookId
                         << "parentPath:" << p_parentPath << "name:" << p_folderName;
   if (!checkContext()) {
@@ -1232,9 +1314,11 @@ QString NotebookCoreService::createFolder(const QString &p_notebookId, const QSt
   }
 
   char *folderId = nullptr;
-  VxCoreError err = vxcore_folder_create(m_context, p_notebookId.toUtf8().constData(),
-                                         p_parentPath.toUtf8().constData(),
-                                         p_folderName.toUtf8().constData(), &folderId);
+  const auto err = commitGuarded(m_ioGate, p_notebookId, p_guard, p_result, [&] {
+    return vxcore_folder_create(m_context, p_notebookId.toUtf8().constData(),
+                                p_parentPath.toUtf8().constData(),
+                                p_folderName.toUtf8().constData(), &folderId);
+  });
   qCDebug(syncCategory) << "NotebookCoreService::createFolder: vxResult:" << static_cast<int>(err)
                         << "newFolderId:"
                         << (folderId ? QString::fromUtf8(folderId) : QStringLiteral("(null)"));
@@ -1357,7 +1441,8 @@ QJsonObject NotebookCoreService::getFolderMetadata(const QString &p_notebookId,
 }
 
 bool NotebookCoreService::renameFolder(const QString &p_notebookId, const QString &p_folderPath,
-                                       const QString &p_newName, QString *p_error) {
+                                       const QString &p_newName, QString *p_error,
+                                       const CommitGuard &p_guard, VxCoreError *p_result) {
   if (p_error) {
     p_error->clear();
   }
@@ -1376,7 +1461,8 @@ bool NotebookCoreService::renameFolder(const QString &p_notebookId, const QStrin
     event.isFolder = true;
     event.oldName = p_folderPath.mid(p_folderPath.lastIndexOf(QLatin1Char('/')) + 1);
     event.newName = p_newName;
-    if (m_hookMgr->doAction(HookNames::NodeBeforeRename, event)) {
+    if (!nodeHookAccepted(*m_hookMgr, HookNames::NodeBeforeRename, event, p_guard, p_result,
+                          false)) {
       if (p_error) {
         *p_error = tr("Operation was cancelled by a plugin or hook.");
       }
@@ -1385,9 +1471,10 @@ bool NotebookCoreService::renameFolder(const QString &p_notebookId, const QStrin
   }
 
   emit folderRenameStarted(p_notebookId);
-  VxCoreError err =
-      vxcore_node_rename(m_context, p_notebookId.toUtf8().constData(),
-                         p_folderPath.toUtf8().constData(), p_newName.toUtf8().constData());
+  const auto err = commitGuarded(m_ioGate, p_notebookId, p_guard, p_result, [&] {
+    return vxcore_node_rename(m_context, p_notebookId.toUtf8().constData(),
+                              p_folderPath.toUtf8().constData(), p_newName.toUtf8().constData());
+  });
   // Capture diagnostic detail immediately before emitting folderRenameFinished,
   // whose connected slots may call back into vxcore and overwrite last_error.
   const QString errDetail =
@@ -1411,14 +1498,15 @@ bool NotebookCoreService::renameFolder(const QString &p_notebookId, const QStrin
     event.isFolder = true;
     event.oldName = p_folderPath.mid(p_folderPath.lastIndexOf(QLatin1Char('/')) + 1);
     event.newName = p_newName;
-    m_hookMgr->doAction(HookNames::NodeAfterRename, event);
+    return nodeHookAccepted(*m_hookMgr, HookNames::NodeAfterRename, event, p_guard, p_result, true);
   }
 
   return true;
 }
 
 bool NotebookCoreService::moveFolder(const QString &p_notebookId, const QString &p_srcPath,
-                                     const QString &p_destParentPath, QString *p_error) {
+                                     const QString &p_destParentPath, QString *p_error,
+                                     const CommitGuard &p_guard, VxCoreError *p_result) {
   if (p_error) {
     p_error->clear();
   }
@@ -1437,7 +1525,7 @@ bool NotebookCoreService::moveFolder(const QString &p_notebookId, const QString 
     event.isFolder = true;
     event.name = p_srcPath.mid(p_srcPath.lastIndexOf(QLatin1Char('/')) + 1);
     event.operation = QStringLiteral("move");
-    if (m_hookMgr->doAction(HookNames::NodeBeforeMove, event)) {
+    if (!nodeHookAccepted(*m_hookMgr, HookNames::NodeBeforeMove, event, p_guard, p_result, false)) {
       if (p_error) {
         *p_error = tr("Operation was cancelled by a plugin or hook.");
       }
@@ -1445,9 +1533,10 @@ bool NotebookCoreService::moveFolder(const QString &p_notebookId, const QString 
     }
   }
 
-  VxCoreError err =
-      vxcore_node_move(m_context, p_notebookId.toUtf8().constData(), p_srcPath.toUtf8().constData(),
-                       p_destParentPath.toUtf8().constData());
+  const auto err = commitGuarded(m_ioGate, p_notebookId, p_guard, p_result, [&] {
+    return vxcore_node_move(m_context, p_notebookId.toUtf8().constData(),
+                            p_srcPath.toUtf8().constData(), p_destParentPath.toUtf8().constData());
+  });
   if (err != VXCORE_OK) {
     const QString destDisplay = p_destParentPath.isEmpty() ? QStringLiteral(".") : p_destParentPath;
     const QString errDetail =
@@ -1474,7 +1563,8 @@ bool NotebookCoreService::moveFolder(const QString &p_notebookId, const QString 
     moveEvent.oldRelativePath = p_srcPath;
     moveEvent.newRelativePath = newPath;
     moveEvent.isFolder = true;
-    m_hookMgr->doAction(HookNames::NodeAfterMove, moveEvent);
+    return nodeHookAccepted(*m_hookMgr, HookNames::NodeAfterMove, moveEvent, p_guard, p_result,
+                            true);
   }
   return true;
 }
@@ -2437,7 +2527,8 @@ VxCoreError NotebookCoreService::commitFileMutation(const NoteOperationRequest &
 }
 
 bool NotebookCoreService::moveFile(const QString &p_notebookId, const QString &p_srcFilePath,
-                                   const QString &p_destFolderPath, QString *p_error) {
+                                   const QString &p_destFolderPath, QString *p_error,
+                                   const CommitGuard &p_guard, VxCoreError *p_result) {
   if (p_error) {
     p_error->clear();
   }
@@ -2456,7 +2547,7 @@ bool NotebookCoreService::moveFile(const QString &p_notebookId, const QString &p
     event.isFolder = false;
     event.name = p_srcFilePath.mid(p_srcFilePath.lastIndexOf(QLatin1Char('/')) + 1);
     event.operation = QStringLiteral("move");
-    if (m_hookMgr->doAction(HookNames::NodeBeforeMove, event)) {
+    if (!nodeHookAccepted(*m_hookMgr, HookNames::NodeBeforeMove, event, p_guard, p_result, false)) {
       if (p_error) {
         *p_error = tr("Operation was cancelled by a plugin or hook.");
       }
@@ -2464,9 +2555,11 @@ bool NotebookCoreService::moveFile(const QString &p_notebookId, const QString &p
     }
   }
 
-  VxCoreError err =
-      vxcore_node_move(m_context, p_notebookId.toUtf8().constData(),
-                       p_srcFilePath.toUtf8().constData(), p_destFolderPath.toUtf8().constData());
+  const auto err = commitGuarded(m_ioGate, p_notebookId, p_guard, p_result, [&] {
+    const auto move = p_guard ? vxcore_node_move_managed : vxcore_node_move;
+    return move(m_context, p_notebookId.toUtf8().constData(), p_srcFilePath.toUtf8().constData(),
+                p_destFolderPath.toUtf8().constData());
+  });
   if (err != VXCORE_OK) {
     const QString destDisplay = p_destFolderPath.isEmpty() ? QStringLiteral(".") : p_destFolderPath;
     const QString errDetail =
@@ -2493,7 +2586,8 @@ bool NotebookCoreService::moveFile(const QString &p_notebookId, const QString &p
     moveEvent.oldRelativePath = p_srcFilePath;
     moveEvent.newRelativePath = newPath;
     moveEvent.isFolder = false;
-    m_hookMgr->doAction(HookNames::NodeAfterMove, moveEvent);
+    return nodeHookAccepted(*m_hookMgr, HookNames::NodeAfterMove, moveEvent, p_guard, p_result,
+                            true);
   }
   return true;
 }

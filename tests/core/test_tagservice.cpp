@@ -1,13 +1,16 @@
 #include <QFile>
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <stdexcept>
 
 #include <core/hookcontext.h>
 #include <core/hookevents.h>
 #include <core/hooknames.h>
 #include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notebookiogate.h>
 #include <core/services/tagcoreservice.h>
 #include <core/services/tagservice.h>
 #include <temp_dir_fixture.h>
@@ -46,6 +49,8 @@ private slots:
   void testMoveTagHookFires();
   void testTagFileHookFires();
   void testUntagFileHookFires();
+  void testCheckedAssignmentAfterHook();
+  void testCheckedCascadeDenied();
   void testListTagsNoHook();
   void testSearchByTagsNoHook();
 
@@ -637,6 +642,91 @@ void TestTagService::testUntagFileHookFires() {
 
   m_hookMgr->removeAction(beforeId);
   m_hookMgr->removeAction(afterId);
+}
+
+void TestTagService::testCheckedAssignmentAfterHook() {
+  const auto book = createTestNotebook(m_tempDir.filePath("checked_assignment"));
+  const auto file = m_notebookService->createFile(book, {}, "first.md");
+  QVERIFY(!file.isEmpty());
+  QVERIFY(m_tagService->createTag(book, "work"));
+  NotebookIoGate gate;
+  bool replace = true;
+  QString replacement;
+  int after = 0;
+  const auto beforeHook = m_hookMgr->addAction(
+      HookNames::FileBeforeTag,
+      [&](HookContext &, const QVariantMap &) {
+        NotebookIoGate::ScopedTryLock lock(gate, book, 0);
+        QVERIFY(lock.isLocked());
+        if (replace) {
+          QVERIFY(m_notebookService->renameFile(book, "first.md", "renamed.md"));
+          replacement = m_notebookService->createFile(book, {}, "first.md");
+          QVERIFY(!replacement.isEmpty());
+          replace = false;
+        }
+      },
+      10);
+  const auto afterHook = m_hookMgr->addAction(
+      HookNames::FileAfterTag,
+      [&](HookContext &, const QVariantMap &) {
+        NotebookIoGate::ScopedTryLock lock(gate, book, 0);
+        QVERIFY(lock.isLocked());
+        ++after;
+      },
+      10);
+  const auto cleanupHooks = qScopeGuard([&] {
+    m_hookMgr->removeAction(beforeHook);
+    m_hookMgr->removeAction(afterHook);
+  });
+  TagEdit edit{TagEdit::Kind::Add, book, "work", "first.md", file};
+  const auto allow = [](QStringList &) { return VXCORE_OK; };
+  QCOMPARE(m_tagService->editTagChecked(edit, gate, allow), VXCORE_ERR_FILE_CHANGED_OUTSIDE);
+  QCOMPARE(after, 0);
+  QVERIFY(m_tagService->findFilesByTags(book, {"work"}).isEmpty());
+
+  edit.fileId = replacement;
+  QCOMPARE(m_tagService->editTagChecked(edit, gate, allow), VXCORE_OK);
+  QCOMPARE(after, 1);
+  const auto files = m_tagService->findFilesByTags(book, {"work"});
+  QCOMPARE(files.size(), 1);
+  QCOMPARE(files.first().m_filePath, QStringLiteral("first.md"));
+  edit.kind = TagEdit::Kind::Remove;
+  QCOMPARE(m_tagService->editTagChecked(edit, gate, allow), VXCORE_OK);
+  QVERIFY(m_tagService->findFilesByTags(book, {"work"}).isEmpty());
+}
+
+void TestTagService::testCheckedCascadeDenied() {
+  const auto book = createTestNotebook(m_tempDir.filePath("checked_cascade"));
+  const auto file = m_notebookService->createFile(book, {}, "busy.md");
+  QVERIFY(!file.isEmpty());
+  QVERIFY(m_tagService->createTagPath(book, "parent/child"));
+  QVERIFY(m_tagService->tagFile(book, "busy.md", "child"));
+  const TagEdit edit{TagEdit::Kind::Delete, book, "parent", {}, {}};
+  NotebookIoGate gate;
+  const auto veto = m_hookMgr->addAction(
+      HookNames::TagBeforeDelete, [](HookContext &ctx, const QVariantMap &) { ctx.cancel(); }, 10);
+  const auto allow = [](QStringList &) { return VXCORE_OK; };
+  const auto denied = m_tagService->editTagChecked(edit, gate, allow);
+  m_hookMgr->removeAction(veto);
+  QCOMPARE(denied, VXCORE_ERR_CANCELLED);
+  const auto broken =
+      m_hookMgr->addAction(HookNames::TagBeforeDelete, [](HookContext &, const QVariantMap &) {
+        throw std::runtime_error("hook failed");
+      });
+  const auto failed = m_tagService->editTagChecked(edit, gate, allow);
+  m_hookMgr->removeAction(broken);
+  QCOMPARE(failed, VXCORE_ERR_CANCELLED);
+  QCOMPARE(m_tagService->editTagChecked(edit, gate,
+                                        [&](QStringList &busy) {
+                                          busy.append(file);
+                                          return VXCORE_OK;
+                                        }),
+           VXCORE_ERR_BUSY);
+  QCOMPARE(m_tagService->listTags(book).size(), 2);
+  QCOMPARE(m_tagService->findFilesByTags(book, {"child"}).size(), 1);
+  QCOMPARE(m_tagService->editTagChecked(edit, gate, allow), VXCORE_OK);
+  QVERIFY(m_tagService->listTags(book).isEmpty());
+  QVERIFY(m_tagService->findFilesByTags(book, {"child"}).isEmpty());
 }
 
 void TestTagService::testListTagsNoHook() {

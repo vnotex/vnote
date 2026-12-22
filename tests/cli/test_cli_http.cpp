@@ -162,6 +162,8 @@ private slots:
       run({flag}, 0, "invalid", {}, nullptr, &text);
       if (QByteArray(flag).endsWith('h') || QByteArray(flag) == "--help") {
         QVERIFY(text.contains("--auth") && text.contains("notebook"));
+        QVERIFY(text.contains("--to-notebook-id") && text.contains("--confirm") &&
+                text.contains("noteStateVersion") && text.contains("notes:trash"));
       } else {
         QVERIFY(text.contains('.'));
       }
@@ -180,6 +182,72 @@ private slots:
     for (const auto *value : {"0", "301", "1.5"}) {
       run(json + QStringList{"--timeout", value, "info"}, 2, url, reader.secret);
     }
+  }
+
+  void restrictedManagementNeverConnects() {
+    QTcpServer peer;
+    QVERIFY(peer.listen(QHostAddress::LocalHost));
+    const auto endpoint = apiUrl(peer.serverPort());
+    QSignalSpy contacts(&peer, &QTcpServer::newConnection);
+    const QList<QStringList> commands{
+        {"notebook", "create", "New", "--name", "Work"},
+        {"notebook", "open", "Existing", "--type", "raw"},
+        {"notebook", "close", "--notebook-id", "nb-a", "--confirm"},
+        {"folder", "create", "-n", "Work", "Leaf", "--parent-id", "parent"},
+        {"folder", "rename", "-n", "Work", "Folder", "--name", "Next", "--if-match", "metadata-1"},
+        {"folder", "move", "-n", "Work", "Folder", "--to", ".", "--if-match", "metadata-2"},
+        {"note", "move", "--notebook-id", "nb-a", "--id", "note-1", "--to-notebook-id", "nb-b",
+         "--to-id", "folder-1", "--if-match", "metadata-3"},
+        {"tag", "list", "-n", "Work"},
+        {"tag", "create", "-n", "Work", "--tag", "Tasks"},
+        {"tag", "add", "-n", "Work", "Note.md", "--tag", "Tasks"},
+        {"tag", "remove", "-n", "Work", "--id", "note-1", "--tag", "Tasks"},
+        {"tag", "delete", "-n", "Work", "--tag", "Tasks", "--confirm"}};
+    for (const auto &command : commands) {
+      run(json + QStringList{"--timeout", "1"} + command, 4, endpoint, reader.secret);
+    }
+    // A configured endpoint restricts authority even with no auth option or token.
+    run({"--json", "tag", "list", "-n", "Work"}, 4, endpoint, {});
+    QVERIFY(contacts.isEmpty());
+  }
+
+  void lostDeleteReplyIsNeverReplayed() {
+    QJsonObject metadata;
+    run(info, 0, url, reader.secret, &metadata);
+    const auto discovery = QJsonDocument(metadata).toJson(QJsonDocument::Compact);
+    int deletions = 0;
+    QTcpServer peer;
+    QVERIFY(peer.listen(QHostAddress::LocalHost));
+    connect(&peer, &QTcpServer::newConnection, &peer, [&] {
+      auto *socket = peer.nextPendingConnection();
+      connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+        const auto bytes = socket->peek(socket->bytesAvailable());
+        const auto split = bytes.indexOf("\r\n\r\n");
+        if (split < 0) {
+          return;
+        }
+        socket->read(split + 4);
+        if (bytes.startsWith("GET /api/v1/info ")) {
+          // Keep the discovery socket reusable to exercise connection-level retries.
+          socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                        QByteArray::number(discovery.size()) + "\r\n\r\n" + discovery);
+          return;
+        }
+        ++deletions;
+        socket->disconnectFromHost();
+        QVERIFY(bytes.startsWith("DELETE /api/v1/notebooks/nb-a/notes/note-1 "));
+        QCOMPARE(bytes.size(), split + 4);
+        const auto headers = bytes.toLower();
+        QVERIFY(headers.contains("\r\nif-match: \"state-1\"\r\n"));
+        QVERIFY(!headers.contains("\r\ntransfer-encoding:"));
+        QVERIFY(!headers.contains("\r\ncontent-length:") ||
+                headers.contains("\r\ncontent-length: 0\r\n"));
+      });
+    });
+    run(json + QStringList{"--timeout", "2", "note", "trash", "--notebook-id", "nb-a", "--id",
+                           "note-1", "--if-match", "state-1"},
+        10, apiUrl(peer.serverPort()), reader.secret);
+    QCOMPARE(deletions, 1);
   }
 
   void onlyExplicitLoopbackApiUrls() {

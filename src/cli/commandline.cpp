@@ -2,6 +2,7 @@
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDir>
 #include <QRegularExpression>
 
 #include "operations.h"
@@ -16,6 +17,7 @@ bool vnotex::isCliId(const QString &p_id) {
 
 namespace {
 using Action = CommandLine::Action;
+using Op = owneripc::ManagementAction;
 
 CliResult invalid(const QString &p_message) { return {{}, 2, "invalid_arguments", p_message}; }
 
@@ -23,23 +25,141 @@ CliResult invalidCommand() {
   return {{}, 2, "invalid_command", "Unknown command. See vnote-cli --help."};
 }
 
+bool relativePath(const QString &p_text, QStringList &p_path) {
+  p_path = p_text.split('/');
+  for (const auto &part : std::as_const(p_path)) {
+    if (part.isEmpty() || part == "." || part == ".." || part.contains('\\') ||
+        part.contains(':')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool managementCommand(const QStringList &p_args, Op &p_action) {
+  static constexpr struct {
+    const char *noun;
+    const char *verb;
+    Op action;
+  } commands[] = {{"notebook", "create", Op::CreateNotebook},
+                  {"notebook", "open", Op::OpenNotebook},
+                  {"notebook", "close", Op::CloseNotebook},
+                  {"folder", "create", Op::CreateFolder},
+                  {"folder", "rename", Op::RenameFolder},
+                  {"folder", "move", Op::MoveFolder},
+                  {"note", "move", Op::MoveNote},
+                  {"tag", "list", Op::ListTags},
+                  {"tag", "create", Op::CreateTag},
+                  {"tag", "add", Op::AddTag},
+                  {"tag", "remove", Op::RemoveTag},
+                  {"tag", "delete", Op::DeleteTag}};
+  for (const auto &command : commands) {
+    if (p_args.first() == command.noun && p_args.at(1) == command.verb) {
+      p_action = command.action;
+      return true;
+    }
+  }
+  return false;
+}
+
+CliResult parseManagementOptions(const QCommandLineParser &p_parser, CommandLine &p_options) {
+  auto &request = p_options.owner;
+  const auto action = request.action;
+  const bool directory = action == Op::CreateNotebook || action == Op::OpenNotebook;
+  const bool move = action == Op::MoveFolder || action == Op::MoveNote;
+  const bool conditional = move || action == Op::RenameFolder;
+  const bool tag = action == Op::CreateTag || action == Op::DeleteTag || action == Op::AddTag ||
+                   action == Op::RemoveTag;
+  if (p_parser.isSet("input") || p_parser.isSet("stdin") || p_parser.isSet("format")) {
+    return invalid("Management commands do not take note content or --format.");
+  }
+  if (p_parser.isSet("confirm") != (action == Op::CloseNotebook || action == Op::DeleteTag) ||
+      p_parser.optionNames().count("confirm") > 1) {
+    return invalid("Specify --confirm once for notebook close or recursive tag delete only.");
+  }
+  if (directory) {
+    request.type = p_parser.isSet("type") ? p_parser.value("type") : QStringLiteral("bundled");
+    if (request.type != "bundled" && request.type != "raw") {
+      return invalid("Use --type bundled or --type raw.");
+    }
+  } else if (p_parser.isSet("type")) {
+    return invalid("Only notebook create and open take --type.");
+  }
+  if (p_parser.isSet("tag") != tag ||
+      p_parser.isSet("name") != (action == Op::CreateNotebook || action == Op::RenameFolder)) {
+    return invalid("Use --tag for tag changes and --name for notebook create or folder rename.");
+  }
+  request.name = p_parser.value(tag ? "tag" : "name");
+  if (action == Op::CreateFolder) {
+    if (p_options.path.isEmpty()) {
+      return invalid("Supply the new folder's relative path.");
+    }
+    request.name = p_options.path.takeLast();
+    p_options.nodeId = p_parser.value("parent-id");
+    if (p_parser.isSet("parent-id") && (!isCliId(p_options.nodeId) || !p_options.path.isEmpty())) {
+      return invalid("Use --parent-id with a single folder name, not a path.");
+    }
+  } else if (p_parser.isSet("parent-id")) {
+    return invalid("Use --parent-id only for folder or note creation.");
+  }
+  if (request.name.size() > 255 || request.name.trimmed() != request.name ||
+      !request.name.isValidUtf16()) {
+    return invalid("Use a name of at most 255 characters without surrounding whitespace.");
+  }
+  if (action == Op::CreateFolder || action == Op::RenameFolder) {
+    const auto &name = request.name;
+    if (name.startsWith('.') || name.endsWith('.') || name.contains('/') || name.contains('\\') ||
+        name.contains(':')) {
+      return invalid("Supply one folder name, not a path.");
+    }
+  }
+  request.expectedVersion = p_parser.value("if-match");
+  if (conditional != p_parser.isSet("if-match") ||
+      (conditional && !validPrecondition(request.expectedVersion))) {
+    return invalid("Specify --if-match with the observed metadataVersion for rename or move.");
+  }
+  if (move) {
+    request.parentId = p_parser.value("to-id");
+    request.destinationNotebookId = p_parser.value("to-notebook-id");
+    if (p_parser.isSet("to") == p_parser.isSet("to-id") ||
+        (p_parser.isSet("to-id") && !isCliId(request.parentId)) ||
+        (p_parser.isSet("to-notebook-id") && !isCliId(request.destinationNotebookId))) {
+      return invalid("Select --to <folder> or --to-id <id> and optionally --to-notebook-id <id>.");
+    }
+    const auto to = p_parser.value("to");
+    if (p_parser.isSet("to") && to != "." && !relativePath(to, p_options.destinationPath)) {
+      return invalid("Use a notebook-relative destination folder or --to . for the root.");
+    }
+  } else if (p_parser.isSet("to") || p_parser.isSet("to-id") || p_parser.isSet("to-notebook-id")) {
+    return invalid("Only a move takes a destination.");
+  }
+  return {};
+}
+
 CliResult parseWriteOptions(const QCommandLineParser &p_parser, CommandLine &p_options) {
   const bool create = p_options.action == Action::CreateNote;
   const bool rename = p_options.action == Action::RenameNote;
-  const bool conditional = p_options.mutates() && !create;
+  const bool input = p_options.action == Action::AppendNote ||
+                     p_options.action == Action::EditNote ||
+                     p_options.action == Action::ReplaceNote;
+  const bool conditional = input || rename || p_options.action == Action::TrashNote;
+  if (p_parser.isSet("type") || p_parser.isSet("tag") || p_parser.isSet("confirm") ||
+      p_parser.isSet("to") || p_parser.isSet("to-id") || p_parser.isSet("to-notebook-id")) {
+    return invalid("This command does not take management options.");
+  }
   p_options.inputFile = p_parser.value("input");
   p_options.fromStdin = p_parser.isSet("stdin");
   if (p_options.fromStdin && !p_options.inputFile.isEmpty()) {
     return invalid("Choose either --stdin or --input, not both.");
   }
-  if (!create && p_options.hasInput() != (conditional && !rename)) {
+  if (!create && p_options.hasInput() != input) {
     return invalid("Only create, append, edit and replace take input. Supply --stdin or --input.");
   }
   p_options.expectedVersion = p_parser.value("if-match");
   if (conditional != p_parser.isSet("if-match") ||
       (conditional && !validPrecondition(p_options.expectedVersion))) {
     return invalid(
-        "Use --if-match with one unquoted observed version for append, edit, replace or rename.");
+        "Use --if-match with one observed version for append, edit, replace, rename or trash.");
   }
   if (rename != p_parser.isSet("name")) {
     return invalid("Specify --name only for note rename.");
@@ -116,24 +236,35 @@ CliResult parseOptions(const QCommandLineParser &p_parser, CommandLine &p_option
       action = Action::ReplaceNote;
     } else if (args.first() == "note" && args.at(1) == "rename") {
       action = Action::RenameNote;
+    } else if (args.first() == "note" && args.at(1) == "trash") {
+      action = Action::TrashNote;
+    } else if (managementCommand(args, p_options.owner.action)) {
+      action = Action::Management;
     } else {
       return invalidCommand();
     }
-    if (args.size() == 3) {
-      p_options.path = args.last().split('/');
-      for (const auto &part : std::as_const(p_options.path)) {
-        if (part.isEmpty() || part == "." || part == ".." || part.contains('\\') ||
-            part.contains(':')) {
-          return invalid("Use a notebook-relative path with / between names.");
-        }
+    if (action == Action::Management && (p_options.owner.action == Op::CreateNotebook ||
+                                         p_options.owner.action == Op::OpenNotebook)) {
+      if (args.size() != 3 || args.last().trimmed().isEmpty() || args.last().startsWith(':') ||
+          !args.last().isValidUtf16()) {
+        return invalid("Supply an explicit notebook directory.");
       }
+      auto &root = p_options.owner.root;
+      root = QDir::cleanPath(
+          QDir::current().absoluteFilePath(QDir::fromNativeSeparators(args.last())));
+      if (!QDir::isAbsolutePath(root) || QDir(root).isRoot()) {
+        return invalid("Select a notebook directory other than the filesystem root.");
+      }
+    } else if (args.size() == 3 && !relativePath(args.last(), p_options.path)) {
+      return invalid("Use a notebook-relative path with / between names.");
     }
   } else {
     return invalidCommand();
   }
 
-  for (const auto *option : {"notebook", "notebook-id", "id", "cursor", "limit", "offset",
-                             "parent-id", "format", "input", "if-match", "name"}) {
+  for (const auto *option :
+       {"notebook", "notebook-id", "id", "cursor", "limit", "offset", "parent-id", "format",
+        "input", "if-match", "name", "type", "tag", "to", "to-id", "to-notebook-id"}) {
     if (p_parser.values(option).size() > 1 ||
         (p_parser.isSet(option) && p_parser.value(option).isEmpty())) {
       return invalid("Supply each option once with a nonempty value.");
@@ -142,11 +273,16 @@ CliResult parseOptions(const QCommandLineParser &p_parser, CommandLine &p_option
   p_options.action = action;
   const bool listing = action == Action::ListFolder || action == Action::ListNotes;
   const bool read = action == Action::ReadNote;
-  const bool note =
-      read || action == Action::NoteInfo || (p_options.mutates() && action != Action::CreateNote);
+  const auto op = p_options.owner.action;
+  const bool target = p_options.management()
+                          ? (op == Op::RenameFolder || op == Op::MoveFolder || op == Op::MoveNote ||
+                             op == Op::AddTag || op == Op::RemoveTag)
+                          : read || action == Action::NoteInfo ||
+                                (p_options.mutates() && action != Action::CreateNote);
   const bool search = action == Action::Search;
-  const bool needsBook =
-      listing || note || action == Action::NotebookInfo || action == Action::CreateNote;
+  const bool needsBook = listing || target || action == Action::NotebookInfo ||
+                         action == Action::CreateNote ||
+                         (p_options.management() && p_options.owner.root.isEmpty());
   p_options.notebookName = p_parser.value("notebook");
   p_options.notebookId = p_parser.value("notebook-id");
   p_options.nodeId = p_parser.value("id");
@@ -156,11 +292,14 @@ CliResult parseOptions(const QCommandLineParser &p_parser, CommandLine &p_option
     return invalid("Select a single notebook by name or stable ID for notebook commands.");
   }
   if (p_parser.isSet("id")) {
-    if ((!note && !listing) || !p_options.path.isEmpty() || !isCliId(p_options.nodeId)) {
+    if ((!target && !listing) || !p_options.path.isEmpty() || !isCliId(p_options.nodeId)) {
       return invalid("Use --id instead of a note or folder path.");
     }
-  } else if (note && p_options.path.isEmpty()) {
-    return invalid("Supply a note path or --id.");
+  } else if (target && p_options.path.isEmpty()) {
+    return invalid("Supply a note or folder path or --id.");
+  } else if (p_options.management() && !target && op != Op::CreateFolder &&
+             !p_options.path.isEmpty()) {
+    return invalid("This command does not take a node path.");
   }
   p_options.live = p_parser.isSet("live");
   p_options.names = p_parser.isSet("names");
@@ -190,7 +329,8 @@ CliResult parseOptions(const QCommandLineParser &p_parser, CommandLine &p_option
       }
     }
   }
-  return parseWriteOptions(p_parser, p_options);
+  return p_options.management() ? parseManagementOptions(p_parser, p_options)
+                                : parseWriteOptions(p_parser, p_options);
 }
 } // namespace
 
@@ -219,10 +359,20 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
        {"offset", "UTF-8 byte position for a note continuation.", "bytes"},
        {"stdin", "Read UTF-8 input from stdin."},
        {"input", "Read UTF-8 input from a local file instead of stdin.", "file"},
-       {"if-match", "Observed saved contentVersion, or metadataVersion for rename.", "version"},
+       {"if-match",
+        "Observed contentVersion for content edits, metadataVersion for rename/move, "
+        "or noteStateVersion for trash.",
+        "version"},
        {"parent-id", "Create inside this folder instead of using a relative path.", "id"},
        {"format", "Create markdown or text (default: text for .txt, otherwise markdown).", "type"},
-       {"name", "New filename for rename, including extension.", "filename"},
+       {"name", "Notebook name for create or new leaf name for rename (include note extension).",
+        "name"},
+       {"type", "Notebook type for create/open: bundled (default) or raw.", "type"},
+       {"to", "Move into this relative folder; use . for the notebook root.", "folder"},
+       {"to-id", "Move into this folder ID instead of --to.", "id"},
+       {"to-notebook-id", "Move to another bundled notebook by ID.", "id"},
+       {"tag", "Tag name for tag changes.", "name"},
+       {"confirm", "Required for notebook close and recursive tag delete."},
        {"json", "Write a single JSON result to stdout."},
        {{"q", "quiet"}, "Suppress normal human-readable output."},
        {"verbose", "Report request stages on stderr."}});
@@ -241,8 +391,22 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
       "note edit <path>    Replace a unique match using JSON input: oldText and newText.\n"
       "note replace <path> Replace all content with input.\n"
       "note rename <path>  Rename using --name.\n"
+      "note trash <path>   Recycle only; requires --if-match (clients: HTTP and notes:trash).\n"
       "operation get <id>  Check a write once without replaying it.\n"
-      "search <query>      Search selected or all visible notebooks.",
+      "search <query>      Search selected or all visible notebooks.\n"
+      "\nOwner only (IPC or local):\n"
+      "notebook create <directory>  Create and register with --name [--type bundled|raw].\n"
+      "notebook open <directory>    Register an existing directory [--type bundled|raw].\n"
+      "notebook close --confirm     Unregister without deleting files; raw profile IDs are lost.\n"
+      "folder create <path>         Create a folder, optionally under --parent-id.\n"
+      "folder rename <path>         Rename using --name and --if-match.\n"
+      "folder move <path>           Move using --to or --to-id and --if-match.\n"
+      "note move <path>             Same destination options and --if-match as folder move.\n"
+      "tag list                     List tags in a bundled notebook.\n"
+      "tag create --tag <name>      Create a tag.\n"
+      "tag add <path> --tag <name>  Tag a note.\n"
+      "tag remove <path> --tag <name>  Untag a note.\n"
+      "tag delete --tag <name> --confirm  Delete a tag and descendants from the notebook.",
       "<command>");
 
   // A malformed option can consume --json as its missing value. Preserve M1's
@@ -288,6 +452,13 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
   const bool hasUrl = qEnvironmentVariableIsSet("VNOTE_API_URL");
   parsed.restricted = auth == "client" || backend == "http" || hasUrl ||
                       qEnvironmentVariableIsSet("VNOTE_API_TOKEN");
+  if (parsed.restricted && parsed.management()) {
+    return {
+        {}, 4, "permission_denied", "This command requires owner access via IPC or local mode."};
+  }
+  if (parsed.restricted && backend == "local" && parsed.action == Action::TrashNote) {
+    return {{}, 4, "permission_denied", "Clients can only trash notes over HTTP with notes:trash."};
+  }
   if (parsed.restricted && (auth == "owner" || backend == "ipc")) {
     return invalid("Owner access cannot be combined with client credentials or HTTP settings.");
   }

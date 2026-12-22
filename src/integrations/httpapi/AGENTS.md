@@ -48,7 +48,7 @@ Use `ApiCredentialStore::directoryForProfile()` for the shared desktop and CLI p
 `notes:offline` is an opt-in modifier of `notes:read`, never implied by an existing grant.
 `notes:offline-write` additionally requires `notes:offline`, `notes:read` and `notes:write`.
 Never infer it from a token granting offline reads and HTTP writes. At dispatch and commitment,
-check both the stored grant and the supplied principal. Offline mutations are restricted to
+check both the stored grant and the supplied principal. Offline **client** mutations are restricted to
 create, replace, append and rename. Neither offline scope authorizes another HTTP action.
 The CLI reads only a published registry. Disarm offline access before desktop administration,
 and publish only after a successful shutdown and service drains, not on listener reconfiguration.
@@ -110,6 +110,9 @@ normal drain/reconciliation semantics and all privacy exclusions above.
 - Strict trash uses `vxcore_node_trash`, never legacy deletion: legacy bundled
   delete can permanently remove a file if recycling fails. Keep recovery-required,
   committed and saved outcomes distinct.
+- Owner IPC and the local owner can recycle through the same guarded note operation.
+  Client tokens can recycle only online with `notes:trash`. Owner management messages are
+  private to `integrations/owneripc`; never route them through `ApiServer` or token grants.
 
 Folder listing, search candidates, and per-parent raw revalidation caches use typed service
 records. Serialize JSON only at the authorized response boundary; do not reconstruct listing

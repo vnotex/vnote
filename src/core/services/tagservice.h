@@ -3,12 +3,14 @@
 
 #include <QString>
 #include <QStringList>
+#include <functional>
 
 #include <core/services/tagcoreservice.h>
 
 namespace vnotex {
 
 class HookManager;
+class NotebookIoGate;
 
 // Hook-aware wrapper around TagCoreService.
 // Manages tag lifecycle (create, delete, move) and file-tag operations
@@ -27,6 +29,12 @@ public:
   // Needed because TagService privately inherits QObject (via TagCoreService),
   // so external code cannot use connect() with TagService* directly.
   QObject *asQObject();
+
+  // The caller holds sync maintenance. Revalidate the target and collect conflicts
+  // after before-hooks under the same bounded gate as the native publication.
+  using EditGuard = std::function<VxCoreError(QStringList &p_busyPaths)>;
+  VxCoreError editTagChecked(const TagEdit &p_edit, NotebookIoGate &p_gate,
+                             const EditGuard &p_guard);
 
   // ============ Tag Lifecycle (with hooks) ============
 
@@ -65,7 +73,7 @@ public:
   bool createTagPath(const QString &p_notebookId, const QString &p_tagPath);
 
   // List all tags in a notebook. No hooks.
-  QVector<TagRecord> listTags(const QString &p_notebookId) const;
+  QVector<TagRecord> listTags(const QString &p_notebookId, VxCoreError *p_error = nullptr) const;
 
   // Direct note associations for every indexed tag. No hooks.
   QVector<TagCountRecord> countFilesByTag(const QString &p_notebookId) const;
@@ -84,6 +92,9 @@ signals:
   void tagsChanged(const QString &p_notebookId);
 
 private:
+  VxCoreError applyEdit(const TagEdit &p_edit, NotebookIoGate *p_gate = nullptr,
+                        const EditGuard &p_guard = {});
+
   HookManager *m_hookMgr = nullptr;
 };
 

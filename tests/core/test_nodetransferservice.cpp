@@ -55,6 +55,7 @@ private slots:
   void testBeforeHookCancellationPublishesNothing();
   void testMaintenanceLeaseSpansBeforeHookAndDefersQueuedSync();
   void testCopyMutationAfterPreparePublishesNothing();
+  void testMoveRejectsReplacedDestinationAfterHook();
   void testVxcoreSubscribersRunAfterIoGatesRelease();
   void testAfterHookReportsDurableDestination();
   void testFinalizeMoveRevalidatesPendingCommentsUnderGates();
@@ -364,6 +365,32 @@ void TestNodeTransferService::testCopyMutationAfterPreparePublishesNothing() {
   QCOMPARE(batch.m_items.first().m_error, VXCORE_ERR_INVALID_STATE);
   QVERIFY(!QFile::exists(pair.destinationRoot + QStringLiteral("/mutable.md")));
   QVERIFY(QFile::exists(pair.sourceRoot + QStringLiteral("/mutable.md")));
+}
+
+void TestNodeTransferService::testMoveRejectsReplacedDestinationAfterHook() {
+  const auto pair = createPair(QStringLiteral("destination_replaced"));
+  const auto path = QStringLiteral("keep.md");
+  const auto id = createSourceFile(pair, path, QByteArrayLiteral("source\n"));
+  auto request = requestFor(pair, id, path, NodeTransferOperation::Move);
+  const auto target = QStringLiteral("Target");
+  request.m_destinationFolderPath = target;
+  request.m_destinationFolderId = m_notebookService->createFolder(pair.destinationId, {}, target);
+  QVERIFY(!request.m_destinationFolderId.isEmpty());
+  QString replacement;
+  const auto action = m_hookManager->addAction<NodeTransferEvent>(
+      HookNames::NodeBeforeTransfer, [&](HookContext &, const NodeTransferEvent &) {
+        if (m_notebookService->renameFolder(pair.destinationId, target, QStringLiteral("Old")))
+          replacement = m_notebookService->createFolder(pair.destinationId, {}, target);
+      });
+  const auto batch = m_transferService->transfer(request);
+  m_hookManager->removeAction(action);
+  QVERIFY(!replacement.isEmpty() && replacement != request.m_destinationFolderId);
+  QCOMPARE(batch.m_failedCount, 1);
+  QCOMPARE(batch.m_items.first().m_error, VXCORE_ERR_INVALID_STATE);
+  QCOMPARE(m_notebookService->getNodePathById(pair.sourceId, id), path);
+  QVERIFY(QFile::exists(pair.sourceRoot + QStringLiteral("/keep.md")));
+  QVERIFY(!QFile::exists(pair.destinationRoot + QStringLiteral("/Target/keep.md")));
+  QVERIFY(!QFile::exists(pair.destinationRoot + QStringLiteral("/Old/keep.md")));
 }
 
 void TestNodeTransferService::testVxcoreSubscribersRunAfterIoGatesRelease() {

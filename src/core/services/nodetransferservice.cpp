@@ -290,7 +290,10 @@ NodeTransferBatchResult NodeTransferService::transfer(const NodeTransferRequest 
                                          ? QStringLiteral("move")
                                          : QStringLiteral("copy");
     beforeEvent.isFolder = source.m_isFolder;
-    if (m_hookManager && m_hookManager->doAction(HookNames::NodeBeforeTransfer, beforeEvent)) {
+    HookContext hookContext;
+    if (m_hookManager && (m_hookManager->doAction(HookNames::NodeBeforeTransfer,
+                                                  beforeEvent.toVariantMap(), &hookContext) ||
+                          hookContext.hasFailed())) {
       m_notebookService->freePreparedNodeTransfer(prepared);
       NodeTransferItemResult result;
       result.m_source = source;
@@ -336,10 +339,18 @@ NodeTransferBatchResult NodeTransferService::transfer(const NodeTransferRequest 
                        .isEmpty()
                  : validateBuffers(bufferCheckpoint, p_request.m_sourceNotebookId, currentPath,
                                    source.m_isFolder)) &&
-            m_commentService->isFlushCheckpointCurrent(commentCheckpoint);
+            m_commentService->isFlushCheckpointCurrent(commentCheckpoint) &&
+            (p_request.m_destinationFolderId.isEmpty() ||
+             m_notebookService
+                     ->getFolderConfig(p_request.m_destinationNotebookId,
+                                       p_request.m_destinationFolderPath)
+                     .value(QLatin1String(vxcore::kJsonKeyId))
+                     .toString() == p_request.m_destinationFolderId) &&
+            (!p_callbacks.m_commitGuard || p_callbacks.m_commitGuard());
         if (!finalCurrent) {
           coreResult.m_error = VXCORE_ERR_INVALID_STATE;
-          coreResult.m_errorMessage = tr("The source changed before transfer commit.");
+          coreResult.m_errorMessage =
+              tr("The source or destination changed before transfer commit.");
         } else {
           coreResult = m_notebookService->commitNodeTransfer(prepared);
         }

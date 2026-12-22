@@ -553,21 +553,29 @@ NotebookExplorer2::NotebookExplorer2(ServiceLocator &p_services, QWidget *p_pare
         10);
   }
 
+  // Service-initiated changes bypass filesystem-event suppression. Refresh
+  // the tree and restore surviving expansion/selection state.
+  const auto refreshTree = [this](const QString &id) {
+    if (id != m_currentNotebookId || !m_nodeExplorer)
+      return;
+    cacheCurrentExplorerState();
+    m_nodeExplorer->reloadNode({id, QString()});
+    applyCachedExplorerState(id);
+    syncWatchedPaths();
+  };
+  if (auto *notebooks = m_services.get<NotebookCoreService>()) {
+    connect(notebooks, &NotebookCoreService::ownerRegistrationChanged, this,
+            &NotebookExplorer2::loadNotebooks);
+    connect(notebooks, &NotebookCoreService::ownerTreeChanged, this, refreshTree);
+  }
+
   // Sync UI lifecycle wiring (T15). Refresh the Sync button + menu entry on
   // any sync state transition for ANY notebook (the slot filters by current).
   if (auto *syncSvc = m_services.get<SyncService>()) {
     connect(syncSvc, &SyncService::workingTreeChanged, this,
-            [this](const QString &p_notebookId, const QStringList &p_changedPaths) {
-              if (p_notebookId != m_currentNotebookId || p_changedPaths.isEmpty() ||
-                  !m_nodeExplorer) {
-                return;
-              }
-              // Explicit apply refresh must bypass filesystem-event suppression.
-              // Metadata may alter ancestry, so refresh the tree and restore surviving state.
-              cacheCurrentExplorerState();
-              m_nodeExplorer->reloadNode({p_notebookId, QString()});
-              applyCachedExplorerState(p_notebookId);
-              syncWatchedPaths();
+            [refreshTree](const QString &p_notebookId, const QStringList &p_changedPaths) {
+              if (!p_changedPaths.isEmpty())
+                refreshTree(p_notebookId);
             });
     connect(syncSvc, &SyncService::syncStarted, this, [this](const QString &p_notebookId) {
       // Maintain active-sync fs-event suppression: only suppress on

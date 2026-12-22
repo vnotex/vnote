@@ -78,13 +78,37 @@ bool TagCoreService::deleteTag(const QString &p_notebookId, const QString &p_tag
   return true;
 }
 
-QVector<TagRecord> TagCoreService::listTags(const QString &p_notebookId) const {
+VxCoreError TagCoreService::editTagChecked(const TagEdit &p_edit, const QStringList &p_busyPaths) {
+  if (!checkContext())
+    return VXCORE_ERR_NOT_INITIALIZED;
+  if (p_edit.name.contains(QChar::Null) || p_edit.notebookId.contains(QChar::Null) ||
+      p_edit.filePath.contains(QChar::Null) || p_edit.fileId.contains(QChar::Null))
+    return VXCORE_ERR_INVALID_PARAM;
+  const auto notebook = p_edit.notebookId.toUtf8();
+  const auto tag = p_edit.name.toUtf8();
+  const auto busy =
+      QJsonDocument(QJsonArray::fromStringList(p_busyPaths)).toJson(QJsonDocument::Compact);
+  using Kind = TagEdit::Kind;
+  const bool definition = p_edit.kind == Kind::Create || p_edit.kind == Kind::Delete;
+  const bool add = p_edit.kind == Kind::Create || p_edit.kind == Kind::Add;
+  return vxcore_tag_edit_checked(m_context, notebook.constData(), tag.constData(),
+                                 definition ? nullptr : p_edit.filePath.toUtf8().constData(),
+                                 definition ? nullptr : p_edit.fileId.toUtf8().constData(), add,
+                                 busy.constData());
+}
+
+QVector<TagRecord> TagCoreService::listTags(const QString &p_notebookId,
+                                            VxCoreError *p_error) const {
   if (!checkContext()) {
+    if (p_error)
+      *p_error = VXCORE_ERR_NOT_INITIALIZED;
     return {};
   }
 
   VxCoreTagList *raw = nullptr;
   const auto error = vxcore_tag_list_typed(m_context, p_notebookId.toUtf8().constData(), &raw);
+  if (p_error)
+    *p_error = error;
   const std::unique_ptr<VxCoreTagList, decltype(&vxcore_tag_list_free)> owner(raw,
                                                                               vxcore_tag_list_free);
   if (error != VXCORE_OK) {

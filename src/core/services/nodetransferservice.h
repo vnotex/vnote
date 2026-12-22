@@ -31,6 +31,8 @@ struct NodeTransferRequest {
   QString m_destinationNotebookId;
   QString m_destinationFolderPath;
   NodeTransferOperation m_operation = NodeTransferOperation::Copy;
+  // A path alone is not a capability: an owner command also pins its resolved parent.
+  QString m_destinationFolderId;
 };
 
 struct NodeTransferDestination {
@@ -73,6 +75,8 @@ struct NodeTransferCallbacks {
   std::function<void(int, int, const QString &, const QString &)> m_phaseChanged;
   std::function<void(quint64, quint64)> m_byteProgress;
   std::function<bool()> m_isCancelled;
+  // Callback-free owner preconditions only. Invoked under both IO gates, after hooks.
+  std::function<bool()> m_commitGuard;
 };
 
 class NodeTransferService : public QObject {

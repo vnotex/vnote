@@ -953,17 +953,24 @@ int main(int argc, char *argv[]) {
             [&]() {
               // Owner access is independent of the optional HTTP listener and its token registry.
               ownerBackend = std::make_unique<VNoteApiBackend>(serviceLocator);
-              ownerIpc = std::make_unique<OwnerIpcServer>(*ownerBackend, [&notebookService] {
-                QSet<QString> ids;
-                for (const auto &entry : notebookService.listNotebooks()) {
-                  const auto id =
-                      entry.toObject().value(QLatin1String(vxcore::kJsonKeyId)).toString();
-                  if (!id.isEmpty()) {
-                    ids.insert(id);
-                  }
-                }
-                return ids;
-              });
+              ownerIpc = std::make_unique<OwnerIpcServer>(
+                  *ownerBackend,
+                  [&notebookService] {
+                    QSet<QString> ids;
+                    for (const auto &entry : notebookService.listNotebooks()) {
+                      const auto id =
+                          entry.toObject().value(QLatin1String(vxcore::kJsonKeyId)).toString();
+                      if (!id.isEmpty()) {
+                        ids.insert(id);
+                      }
+                    }
+                    return ids;
+                  },
+                  [&](const owneripc::ManagementRequest &command,
+                      const ApiRequestContext &request) {
+                    return owneripc::manage({serviceLocator, *ownerBackend, request, false},
+                                            command);
+                  });
               serviceLocator.registerService(ownerIpc.get());
               if (!ownerIpc->start(owneripc::endpointName(QCoreApplication::applicationDirPath()),
                                    owneripc::currentIdentity())) {
