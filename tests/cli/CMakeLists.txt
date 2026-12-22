@@ -1,3 +1,5 @@
-add_qt_test(test_cli_http SOURCES test_cli_http.cpp GUILESS LINKS vnote_api Qt6::Network)
-add_dependencies(test_cli_http vnote-cli)
-target_compile_definitions(test_cli_http PRIVATE VNOTE_CLI_PATH="$<TARGET_FILE:vnote-cli>")
+foreach(target IN ITEMS test_cli_http test_cli_commands)
+  add_qt_test(${target} SOURCES ${target}.cpp GUILESS LINKS vnote_api Qt6::Network)
+  add_dependencies(${target} vnote-cli)
+  target_compile_definitions(${target} PRIVATE VNOTE_CLI_PATH="$<TARGET_FILE:vnote-cli>")
+endforeach()

@@ -45,8 +45,8 @@ vnote-cli [global-options] <command> [subcommand] [arguments] [options]
 
 Use `-h`/`--help` for help, `-v`/`--version` for version, `--json` for machine output,
 `-q`/`--quiet` to suppress normal human output and `--verbose` for safe diagnostics on stderr.
-M1 requires explicit `--auth client --backend http` for data commands. The remaining modes and
-selectors below are roadmap items, not silent fallbacks.
+M1 and M2 require explicit `--auth client --backend http` for data commands. Owner access and
+other backends are roadmap items, not silent fallbacks.
 
 One command produces one structured result. In JSON mode write one versioned object to stdout,
 including on failure. Identify the selected backend for executed requests. For example:
@@ -81,25 +81,45 @@ Keep credentials, notebook payloads, paths and queries out of diagnostics and au
 
 ## M2: Read-only notebook access
 
-Add `doctor`, `notebook info`, `folder list`, `note list`, `note info`, `note read` and `search`.
+Use the M1 listener and token setup with `notes:read`. `doctor` verifies API compatibility,
+authentication and notebook listing. Its `visibleNotebookCount` counts currently open notebooks
+visible to the token, not all grants. Zero visible notebooks is a successful check.
 
 ```text
-vnote-cli folder list -n Development "Programming/Qt"
-vnote-cli note read -n Development "Programming/Qt/Signals.md"
-vnote-cli search -n Development --names "Qt"
-vnote-cli --auth client --json note read --notebook-id <notebook-id> --id <note-id>
+vnote-cli --auth client --backend http doctor
+vnote-cli --auth client --backend http notebook info -n Development
+vnote-cli --auth client --backend http folder list -n Development "Programming/Qt"
+vnote-cli --auth client --backend http note list --notebook-id <notebook-id> --id <folder-id>
+vnote-cli --auth client --backend http note info -n Development "Programming/Qt/Signals.md"
+vnote-cli --auth client --backend http note read -n Development "Programming/Qt/Signals.md"
+vnote-cli --auth client --backend http --json note read --notebook-id <notebook-id> --id <note-id> --live
+vnote-cli --auth client --backend http search -n Development --names "Qt" --limit 10
 ```
 
-These examples show the eventual defaults. Until automatic routing is available, select an
-implemented backend explicitly. Prefer stable IDs in scripts. Resolve `-n`/`--notebook` and
-relative paths through authorized listings, never as OS paths. Reject ambiguous names,
-traversal, absolute paths and missing stable identities. Revalidate IDs before mutations.
+Select one notebook by exact, case-sensitive name (`-n`/`--notebook`) or `--notebook-id`.
+Prefer stable IDs in scripts. Use a slash-separated notebook-relative path or `--id` for the
+target. `folder list` shows direct children; `note list` excludes folders. Omit the target to
+list the root. Resolve paths only through authorized listings, never as OS paths. Absolute paths,
+traversal and ambiguous names fail. An entry without a stable ID can be listed but not addressed.
 
-Read saved content by default. Plain `note read` emits only content for pipes. Live reads are
-explicit, require both read scopes for clients, and report the actual view and dirty state.
-Preserve UTF-8 byte offsets and opaque cursors; never join different snapshots. Verify nested
-raw and bundled folders, duplicate names, Unicode boundaries, stale cursors, live fallback,
-protected-note exclusion, grant isolation and search truncation.
+`note read` returns saved text by default. Plain stdout is only UTF-8 note text, without an added
+newline. `--live` requires `notes:read-live` as well. If no editor is writing the note, VNote
+returns the saved snapshot. The actual view and dirty state appear on stderr for plain `--live`
+and in the content object for JSON. Reads never save an editor.
+
+Listings and reads normally follow all pages under one deadline, returning nothing partial if a
+snapshot changes. Limits are 10,000 direct children, 16 MiB of UTF-8 content and 128 MiB of total
+HTTP response bodies per command, in addition to the 1 MiB per-response limit. For one page use
+`--json --limit N` (1–200 listing entries or 1–131072 UTF-8 bytes). Continue with the same options
+and `--cursor <nextCursor>` until `nextCursor` is null. A read continuation also needs `--offset`
+equal to the preceding `offset + returnedBytes`. Choose at least four bytes to fit any character.
+`note list` filters each listing page after pagination; an empty page may have a continuation.
+On exit 6 for a changed snapshot, discard earlier pages and start over.
+
+`search` accepts one case-insensitive literal query (1–1024 UTF-16 units) and searches saved
+content, or names with `--names`. Omit the notebook selector to search across the token's grant.
+`--limit` selects 1–50 hits (default 50). Narrow the query if `truncated` is true. Protected
+notes remain unavailable, even if unlocked in an editor.
 
 ## M3: HTTP writes
 
@@ -107,6 +127,8 @@ Add `note create`, `note append`, `note edit`, `note replace`, `note rename` and
 Accept text via `--stdin` or an explicitly selected local `--input` file for personal use.
 Never expose arbitrary input files through RPC. Require `notes:write` for client mutations.
 
+- Revalidate notebook, parent and note IDs before mutation. A previously resolved name or path
+  is not proof that the same resource is still there.
 - Use the observed saved `contentVersion` for editing and `metadataVersion` for rename, not a
   page ETag. Reject stale versions, collisions and dirty editors. Append exact text. For a
   targeted edit, require exactly one nonempty literal match in a complete bounded snapshot.

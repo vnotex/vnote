@@ -13,8 +13,7 @@ int main(int argc, char *argv[]) {
 
   CommandLine options;
   auto result = parseCommandLine(app.arguments(), options);
-  if (!result.exitCode && (options.action == CommandLine::Action::Info ||
-                           options.action == CommandLine::Action::ListNotebooks)) {
+  if (!result.exitCode && options.usesHttp()) {
     result = runHttpCommand(options);
   }
   return writeResult(options, result);
