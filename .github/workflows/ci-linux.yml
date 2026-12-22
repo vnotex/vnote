@@ -338,7 +338,7 @@ jobs:
           mv VNote*.AppImage VNote-${{env.VNOTE_VER}}-linux-${{ matrix.arch }}.AppImage
         working-directory: ${{env.CI_WORKSPACE}}/build
 
-      - name: Verify packaged Typst runtime
+      - name: Verify packaged CLI and Typst runtime
         working-directory: ${{env.CI_WORKSPACE}}/build
         run: |
           # Inspect the final, repacked AppImage rather than the Cargo output or
@@ -357,6 +357,7 @@ jobs:
           appdir = Path('squashfs-root').resolve()
           library = appdir / 'usr/lib/libvtextedit_typst.so.1'
           executable = appdir / 'usr/bin/vnote'
+          cli = appdir / 'usr/bin/vnote-cli'
           # Install-owned notices retain the configured GNUInstallDirs layout.
           cache = {}
           for line in Path('${{env.CI_WORKSPACE}}/build/CMakeCache.txt').read_text().splitlines():
@@ -369,13 +370,13 @@ jobs:
               raise SystemExit('Cannot determine the configured Typst notice install path')
           data_path = Path(datadir) if Path(datadir).is_absolute() else Path(prefix) / datadir
           notices = appdir / data_path.relative_to('/') / 'licenses/vnote/typst'
-          required = [library, executable, appdir / 'usr/lib/libQt6Pdf.so.6']
+          required = [library, executable, cli, appdir / 'usr/lib/libQt6Pdf.so.6']
           required += [notices / name for name in (
               'LICENSE.typst-dependencies', 'LICENSE.vtextedit-typst',
               'qtpdf-6.10.3.spdx.json', 'qtwebengine-chromium-pdf-6.10.3.spdx.json')]
           for path in required:
               if not path.is_file() or path.stat().st_size == 0:
-                  raise SystemExit(f'Packaged Typst runtime is missing a nonempty {path}')
+                  raise SystemExit(f'Package is missing a nonempty {path}')
           if list(appdir.rglob('vtextedit-typst')):
               raise SystemExit('Obsolete Typst executable leaked into the AppImage')
 
@@ -395,7 +396,7 @@ jobs:
           editor_dynamic = subprocess.check_output(['readelf', '-d', str(editor)], text=True)
           if not re.search(r'\(NEEDED\).*\[libvtextedit_typst\.so\.1\]', editor_dynamic):
               raise SystemExit('Packaged VTextEdit does not link the native Typst ABI')
-          for binary in (executable, editor, library):
+          for binary in (executable, cli, editor, library):
               dynamic = subprocess.check_output(['readelf', '-d', str(binary)], text=True)
               for paths in re.findall(r'\((?:RPATH|RUNPATH)\).*\[([^]]*)\]', dynamic):
                   if any(not path.startswith('$ORIGIN') for path in paths.split(':') if path):
@@ -404,9 +405,14 @@ jobs:
               print(f'{binary}:\n{linked}', flush=True)
               if 'not found' in linked:
                   raise SystemExit(f'Packaged dependency cannot load: {binary}')
+              if binary == cli and re.search(r'libQt6(?:Widgets|WebEngine)', linked):
+                  raise SystemExit('Packaged CLI depends on Qt Widgets or WebEngine')
               for name, resolved in re.findall(r'(\S+) => (\S+)', linked):
                   if name.startswith(('libQt', 'libVTextEdit', 'libvtextedit_typst')) and not Path(resolved).resolve().is_relative_to(appdir):
                       raise SystemExit(f'Packaged dependency escapes AppDir: {name} => {resolved}')
+          subprocess.run([sys.executable, str(smoke.with_name('smoke_cli_package.py')),
+                          '--cli', str(cli), '--library-dir', str(appdir / 'usr/lib')],
+                         cwd=appdir, env=clean_env, check=True)
           subprocess.run([sys.executable, str(smoke), '--library', str(library)],
                          cwd=appdir, env=clean_env, check=True)
           # Exercise the packaged Qt/C++ loader closure as well as the raw C ABI.

@@ -140,7 +140,8 @@ private:
   }
 
   void invoke(const QStringList &p_args, int p_exit, QList<ApiResult> p_replies = {},
-              bool p_plain = false, const ApiIssuedToken *p_token = nullptr) {
+              bool p_plain = false, const ApiIssuedToken *p_token = nullptr,
+              const QByteArray &p_input = {}) {
     backend.requests.clear();
     backend.replies = std::move(p_replies);
     const auto expected = backend.replies.size();
@@ -153,6 +154,10 @@ private:
     cli.setProcessEnvironment(env);
     QSignalSpy finished(&cli, &QProcess::finished);
     cli.start(QStringLiteral(VNOTE_CLI_PATH), p_args);
+    if (!p_input.isEmpty()) {
+      QCOMPARE(cli.write(p_input), p_input.size());
+      cli.closeWriteChannel();
+    }
     QVERIFY(!finished.isEmpty() || finished.wait(10000));
     QCOMPARE(cli.exitStatus(), QProcess::NormalExit);
     QCOMPARE(cli.exitCode(), p_exit);
@@ -170,6 +175,15 @@ private:
     const auto result = QJsonDocument::fromJson(out).object();
     QVERIFY(result.value("version").toInt() == 1);
     QVERIFY(result.value("ok") == QJsonValue(p_exit == 0));
+    if (!p_input.isEmpty()) {
+      QVERIFY(out.size() <= 1048576 && out.endsWith("}\n"));
+      if (p_exit == 2) {
+        QVERIFY(result.value("error").toObject().value("code") == "invalid_request");
+      } else {
+        QCOMPARE(result.value("id"), QJsonValue(17));
+        QCOMPARE(result.value("backend"), QJsonValue("http"));
+      }
+    }
     if (p_exit == 0) {
       QVERIFY(result.value("backend").toString() == "http");
       QVERIFY(result.value("data").isObject() && !result.contains("error"));
@@ -180,6 +194,13 @@ private:
       QVERIFY(!error.value("code").toString().isEmpty());
       QVERIFY(!error.value("message").toString().isEmpty());
     }
+  }
+
+  void rpc(const QString &method, const QJsonObject &params, int code,
+           QList<ApiResult> replies = {}, const ApiIssuedToken *token = nullptr) {
+    const QJsonObject request{{"version", 1}, {"id", 17}, {"method", method}, {"params", params}};
+    invoke({"rpc"}, code, std::move(replies), false, token,
+           QJsonDocument(request).toJson(QJsonDocument::Compact));
   }
 
 private slots:
@@ -204,6 +225,128 @@ private slots:
   }
 
   void init() { backend.books = {book}; }
+
+  void rpcMetadataAndOnePageListings() {
+    rpc("doctor", {}, 0);
+    QCOMPARE(data.value("visibleNotebookCount"), QJsonValue(1));
+    QCOMPARE(data.value("instanceId").toString(), server.instanceId());
+    const QJsonObject scope{{"notebookId", "nb-a"}};
+    rpc("notebook.info", scope, 0);
+    QCOMPARE(data, book);
+    rpc("folder.list", scope, 0, {{listing({folder}, cursor)}});
+    QCOMPARE(data, listing({folder}, cursor));
+    QCOMPARE(backend.requests.value(0).limit, 200);
+    rpc("note.list",
+        {{"notebookId", "nb-a"}, {"parentId", "dir"}, {"limit", 1}, {"cursor", cursor}}, 0,
+        {{listing({nested}, "more")}});
+    QCOMPARE(data, listing({}, "more"));
+    const auto page = backend.requests.value(0);
+    QCOMPARE(page.parentId, "dir");
+    QCOMPARE(page.cursor, cursor);
+    QCOMPARE(page.limit, 1);
+    rpc("note.info", {{"notebookId", "nb-a"}, {"noteId", "note-1"}}, 0, {{note}});
+    QCOMPARE(data, note);
+    QCOMPARE(backend.requests.value(0).kind, ApiCommandKind::ReadNote);
+    QCOMPARE(backend.requests.value(0).nodeId, "note-1");
+  }
+
+  void rpcContentContinuationAndLiveGrants() {
+    QJsonObject params{{"notebookId", "nb-a"}, {"noteId", "note-1"}};
+    rpc("note.read", params, 0, {{start}});
+    QCOMPARE(data, start);
+    QCOMPARE(backend.requests.value(0).limit, 65536);
+    QCOMPARE(backend.requests.value(0).view, ApiContentView::Saved);
+    params.insert("view", "live");
+    rpc("note.read", params, 4);
+    const auto live = content(first, 0, 5, QJsonValue::Null, true);
+    rpc("note.read", params, 0, {{live}}, &liveReader);
+    QCOMPARE(data, live);
+    QCOMPARE(backend.requests.value(0).view, ApiContentView::Live);
+    params.insert("view", "saved");
+    params.insert("cursor", cursor);
+    params.insert("offset", 5);
+    params.insert("limit", 131072);
+    rpc("note.read", params, 0, {{end}});
+    QCOMPARE(data, end);
+    const auto continuation = backend.requests.value(0);
+    QCOMPARE(continuation.offset, 5);
+    QCOMPARE(continuation.cursor, cursor);
+    QCOMPARE(continuation.limit, 131072);
+    rpc("note.read", params, 6, {{{}, {412, "precondition_failed", "Snapshot changed"}}});
+    QVERIFY(!out.contains(last.toUtf8()));
+  }
+
+  void rpcLiteralSearchAndUtf16Limit() {
+    const QJsonObject empty{{"items", QJsonArray{}}, {"truncated", false}};
+    const QString flags = "--auth owner --backend local --input secret.txt";
+    rpc("note.search", {{"query", flags}, {"notebookId", "nb-a"}, {"names", true}, {"limit", 1}}, 0,
+        {{empty}});
+    const auto names = backend.requests.value(0);
+    QCOMPARE(names.query, flags);
+    QCOMPARE(names.notebookIds, QStringList{"nb-a"});
+    QCOMPARE(names.limit, 1);
+    QVERIFY(!names.searchContent);
+    const auto query = QString(1022, 'a') + QStringLiteral("\U0001D11E");
+    rpc("note.search", {{"query", query}, {"names", false}, {"limit", 50}}, 0, {{empty}});
+    QCOMPARE(backend.requests.value(0).query, query);
+    QVERIFY(backend.requests.value(0).searchContent);
+    rpc("note.search", {{"query", query + 'x'}}, 2);
+    invoke({"rpc"}, 0, {{empty}}, false, nullptr,
+           R"({"version":1,"id":17,"method":"note.search","params":{"query":"\ud834\udd1e"}})");
+    QCOMPARE(backend.requests.value(0).query, QStringLiteral("\U0001D11E"));
+  }
+
+  void rpcRejectsInvalidMethodsAndParameters() {
+    for (const auto *method : {"notebook.open", "folder.create", "note.move", "note.trash",
+                               "tag.list", "--auth owner", "rpc", "search"})
+      rpc(method, {}, 2);
+    rpc("notebook.info", {{"notebook", "Field notes"}}, 2);
+    rpc("note.info", {{"notebookId", "nb-a"}, {"path", "Signals.md"}}, 2);
+    rpc("note.info", {{"notebookId", "nb-a"}, {"noteId", "../Signals.md"}}, 2);
+    rpc("folder.list", {{"notebookId", "nb-a"}, {"parentId", "a/b"}}, 2);
+    rpc("folder.list", {{"notebookId", "nb-a"}, {"limit", 201}}, 2);
+    rpc("note.list", {{"notebookId", 42}}, 2);
+    rpc("note.list", {{"notebookId", "nb-a"}, {"cursor", false}}, 2);
+    rpc("note.search", {{"query", ""}}, 2);
+    rpc("note.search", {{"query", QJsonObject{{"text", "needle"}}}}, 2);
+    rpc("note.search", {{"query", "needle"}, {"names", "true"}}, 2);
+    rpc("note.search", {{"query", "needle"}, {"limit", 51}}, 2);
+    const QList<QJsonObject> invalidPages{{{"limit", "5"}},
+                                          {{"limit", 0}},
+                                          {{"limit", 131073}},
+                                          {{"view", "disk"}},
+                                          {{"cursor", cursor}},
+                                          {{"offset", 5}},
+                                          {{"cursor", cursor}, {"offset", 0}},
+                                          {{"cursor", cursor}, {"offset", 16777217}},
+                                          {{"path", "Signals.md"}}};
+    for (auto page : invalidPages) {
+      page.insert("notebookId", "nb-a");
+      page.insert("noteId", "note-1");
+      rpc("note.read", page, 2);
+    }
+  }
+
+  void rpcOutputLimitIncludesEnvelopeAndLf() {
+    rpc("notebook.list", {}, 0);
+    // Grow an ASCII name by exactly the remaining wire bytes. The HTTP body alone
+    // still fits on both sides of this boundary.
+    auto large = book;
+    auto name = book.value("name").toString() + QString(1048576 - out.size(), 'x');
+    large.insert("name", name);
+    backend.books = {large};
+    rpc("notebook.list", {}, 0);
+    QCOMPARE(out.size(), 1048576);
+    large.insert("name", name + 'x');
+    backend.books = {large};
+    rpc("notebook.list", {}, 8);
+    QVERIFY(QJsonDocument::fromJson(out).object().value("error").toObject().value("code") ==
+            "too_large");
+    QVERIFY(!out.contains("Field notes"));
+    large.insert("name", reader.secret);
+    backend.books = {large};
+    rpc("notebook.list", {}, 1);
+  }
 
   void doctorAndNotebookSelection() {
     run({"doctor"}, 0);

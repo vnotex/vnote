@@ -307,7 +307,7 @@ jobs:
           # Use the same path policy as the final signed-DMG inspection.
           allowed_paths = ('@rpath/', '@loader_path', '@executable_path', '/System/Library/', '/usr/lib/')
           library = frameworks / 'libvtextedit_typst.1.dylib'
-          for binary in (executable, editor, library):
+          for binary in (executable, app / 'MacOS/vnote-cli', editor, library):
               commands = subprocess.check_output(['/usr/bin/otool', '-arch', 'all', '-l', str(binary)], text=True)
               rpaths = set()
               for block in commands.split('\nLoad command '):
@@ -349,6 +349,10 @@ jobs:
 
           echo "Codesigning main app bundle"
           codesign --force --deep -s "$MACOS_CERTIFICATE_NAME" --entitlements ${{github.workspace}}/package/entitlements.xml --options runtime ./src/VNote.app
+          # Deep signing applies the GUI's WebEngine entitlements to nested code.
+          # Sign the CLI without them, then reseal the outer bundle only.
+          codesign --force -s "$MACOS_CERTIFICATE_NAME" --options runtime ./src/VNote.app/Contents/MacOS/vnote-cli
+          codesign --force -s "$MACOS_CERTIFICATE_NAME" --entitlements ${{github.workspace}}/package/entitlements.xml --options runtime ./src/VNote.app
           codesign -v -vvv ./src/VNote.app
 
           # Spotlight / XProtect can hold handles on freshly codesigned bundle
@@ -376,7 +380,7 @@ jobs:
 
         working-directory: ${{runner.workspace}}/build
 
-      - name: Verify packaged universal Typst runtime
+      - name: Verify packaged universal CLI and Typst runtime
         id: package_verify
         working-directory: ${{runner.workspace}}/build
         env:
@@ -422,7 +426,8 @@ jobs:
           editor = (frameworks / editor_names.pop()).resolve(strict=True)
           if not editor.is_file() or editor.parent != frameworks:
               raise SystemExit(f'VTextEdit library is not a packaged Frameworks file: {editor}')
-          binaries = [executable, editor, app / 'Frameworks/QtPdf.framework/QtPdf', library]
+          cli = app / 'MacOS/vnote-cli'
+          binaries = [executable, cli, editor, app / 'Frameworks/QtPdf.framework/QtPdf', library]
           notices = app / 'Resources/licenses/typst'
           qt = os.environ['TYPST_QT_VERSION']
           required = binaries + [notices / name for name in (
@@ -430,10 +435,11 @@ jobs:
               f'qtpdf-{qt}.spdx.json', f'qtwebengine-chromium-pdf-{qt}.spdx.json')]
           for path in required:
               if not path.is_file() or path.stat().st_size == 0:
-                  raise SystemExit(f'Packaged Typst runtime is missing a nonempty {path}')
+                  raise SystemExit(f'Package is missing a nonempty {path}')
           if list(app.rglob('vtextedit-typst')):
               raise SystemExit('Obsolete Typst executable leaked into the DMG')
-          subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--verbose=2', str(library)], check=True)
+          for binary in (cli, library):
+              subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--verbose=2', str(binary)], check=True)
           editor_linked = subprocess.check_output(['/usr/bin/otool', '-arch', 'all', '-L', str(editor)], text=True)
           if '@rpath/libvtextedit_typst.1.dylib' not in editor_linked:
               raise SystemExit('Packaged VTextEdit does not link the bundled native Typst ABI')
@@ -449,6 +455,8 @@ jobs:
               linked = subprocess.check_output(['/usr/bin/otool', '-arch', 'all', '-L', str(binary)], text=True)
               commands = subprocess.check_output(['/usr/bin/otool', '-arch', 'all', '-l', str(binary)], text=True)
               paths = re.findall(r'^\s+(.+?) \(compatibility version ', linked, re.MULTILINE)
+              if binary == cli and re.search(r'/Qt(?:Widgets|WebEngine\w*)\.framework/', linked):
+                  raise SystemExit('Packaged CLI depends on Qt Widgets or WebEngine')
               for block in commands.split('\nLoad command '):
                   if re.search(r'^\s*cmd LC_RPATH\s*$', block, re.MULTILINE):
                       paths += re.findall(r'^\s*path (.+) \(offset \d+\)$', block, re.MULTILINE)
@@ -465,14 +473,15 @@ jobs:
               install_id = subprocess.check_output(['/usr/bin/otool', '-arch', arch, '-D', str(library)], text=True)
               if install_id.splitlines()[-1].strip() != '@rpath/libvtextedit_typst.1.dylib':
                   raise SystemExit(f'Invalid Typst {arch} install ID: {install_id}')
-              commands = subprocess.check_output(['/usr/bin/otool', '-arch', arch, '-l', str(library)], text=True)
-              minimums = []
-              for block in commands.split('\nLoad command '):
-                  if re.search(r'^\s*cmd LC_BUILD_VERSION\s*$', block, re.MULTILINE):
-                      minimums += re.findall(r'^\s*minos (\d+(?:\.\d+)*)\s*$', block, re.MULTILINE)
-              if len(minimums) != 1 or version(minimums[0]) > version(minimum_os):
-                  raise SystemExit(f'Typst {arch} LC_BUILD_VERSION minOS {minimums} exceeds or cannot prove {minimum_os}')
-              print(f'Typst {arch} minOS {minimums[0]} <= {minimum_os}', flush=True)
+              for binary in (cli, library):
+                  commands = subprocess.check_output(['/usr/bin/otool', '-arch', arch, '-l', str(binary)], text=True)
+                  minimums = []
+                  for block in commands.split('\nLoad command '):
+                      if re.search(r'^\s*cmd LC_BUILD_VERSION\s*$', block, re.MULTILINE):
+                          minimums += re.findall(r'^\s*minos (\d+(?:\.\d+)*)\s*$', block, re.MULTILINE)
+                  if len(minimums) != 1 or version(minimums[0]) > version(minimum_os):
+                      raise SystemExit(f'{binary} {arch} LC_BUILD_VERSION minOS {minimums} exceeds or cannot prove {minimum_os}')
+                  print(f'{binary} {arch} minOS {minimums[0]} <= {minimum_os}', flush=True)
 
           clean_env = {key: value for key, value in os.environ.items()
                        if not key.upper().startswith(('CARGO', 'RUST', 'QT', 'QML', 'TYPST', 'VTEXTEDIT', 'LD_', 'DYLD'))
@@ -502,6 +511,8 @@ jobs:
           print(f'Library slices verified on runner macOS {platform.mac_ver()[0]}; '
                 'minimum-OS metadata does not prove launch on Monterey or another older OS.', flush=True)
           PY
+          python3 "${GITHUB_WORKSPACE}/scripts/e2e/smoke_cli_package.py" \
+            --cli "$mountpoint/VNote.app/Contents/MacOS/vnote-cli"
           python3 "${GITHUB_WORKSPACE}/scripts/e2e/smoke_macos_consumer.py" \
             --app "$mountpoint/VNote.app" --architecture arm64
           python3 "${GITHUB_WORKSPACE}/scripts/e2e/smoke_webengine_package.py" \
@@ -556,7 +567,7 @@ jobs:
           name: VNote-${{env.VNOTE_VER}}-mac-${{matrix.config.arch}}${{matrix.config.suffix}}
           path: ${{runner.workspace}}/build
 
-      - name: Verify native Intel Typst runtime and consumer
+      - name: Verify native Intel CLI, Typst runtime and consumer
         id: package_verify
         working-directory: ${{runner.workspace}}/build
         run: |
@@ -564,6 +575,8 @@ jobs:
           python3 "${GITHUB_WORKSPACE}/.github/scripts/mount-macos-package.py" \
             "VNote-${{env.VNOTE_VER}}-mac-${{matrix.config.arch}}${{matrix.config.suffix}}.dmg" "$mountpoint"
           trap 'hdiutil detach "$mountpoint"' EXIT
+          python3 "${GITHUB_WORKSPACE}/scripts/e2e/smoke_cli_package.py" \
+            --cli "$mountpoint/VNote.app/Contents/MacOS/vnote-cli"
           python3 "${GITHUB_WORKSPACE}/scripts/e2e/smoke_typst_package.py" \
             --library "$mountpoint/VNote.app/Contents/Frameworks/libvtextedit_typst.1.dylib"
           python3 "${GITHUB_WORKSPACE}/scripts/e2e/smoke_macos_consumer.py" \

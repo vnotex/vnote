@@ -1344,6 +1344,18 @@ public static class VNoteMappedImageFixture {
     Stop-FixtureChild $otherParent.Child
     Pass-Fixture 'real cross-process mutex exclusion, case folding, other-install isolation and retry'
 
+    $cliPath = Join-Path $mutexInstall 'vnote-cli.exe'
+    Copy-Item -LiteralPath (Join-Path $mutexInstall 'vnote.exe') -Destination $cliPath
+    $cli = Start-FixtureProcess $cliPath @() 'active-cli' $mutexInstall -HoldInput
+    try {
+        $null = Wait-FixtureFile (Join-Path $mutexInstall '.fixture-launched') $cli
+        $null = Expect-FixtureFailure { Assert-VNoteNoTargetProcesses -InstallDir $mutexInstall } 'active CLI'
+        Assert-VNoteNoTargetProcesses -InstallDir $otherInstall
+        Assert-Fixture (-not $cli.Process.HasExited) 'Updater terminated a running CLI'
+    }
+    finally { Stop-FixtureChild $cli }
+    Pass-Fixture 'active CLI blocks updates only for its own installation'
+
     # Policy checks do not use the loopback exception: the production function is
     # hardcoded HTTPS/443 and source-scoped even after fixture table substitution.
     foreach ($case in @(

@@ -130,7 +130,8 @@ private:
 
   void run(const QStringList &p_args, int p_exit, QList<ApiResult> p_replies = {},
            const QByteArray &p_input = {}, const ApiIssuedToken *p_token = nullptr,
-           const QString &p_url = {}, QByteArray *p_diagnostics = nullptr) {
+           const QString &p_url = {}, QByteArray *p_diagnostics = nullptr,
+           const QJsonValue &p_requestId = QJsonValue::Undefined) {
     result = {};
     errorCode.clear();
     backend.requests.clear();
@@ -170,6 +171,14 @@ private:
     const auto envelope = QJsonDocument::fromJson(out).object();
     QVERIFY(envelope.value("version").toInt() == 1);
     QVERIFY(envelope.value("ok") == QJsonValue(p_exit == 0));
+    if (!p_requestId.isUndefined()) {
+      if (p_exit == 2) {
+        QVERIFY(envelope.value("error").toObject().value("code") == "invalid_request");
+      } else {
+        QCOMPARE(envelope.value("id"), p_requestId);
+        QCOMPARE(envelope.value("backend"), QJsonValue("http"));
+      }
+    }
     if (p_exit == 0) {
       QVERIFY(envelope.value("backend") == "http");
       QVERIFY(envelope.value("data").isObject() && !envelope.contains("error"));
@@ -181,6 +190,14 @@ private:
       QVERIFY(!errorCode.isEmpty() && !error.value("message").toString().isEmpty());
       result = error.value("operation").toObject();
     }
+  }
+
+  void rpc(const QJsonValue &id, const QString &method, const QJsonObject &params, int code,
+           QList<ApiResult> replies = {}, const ApiIssuedToken *token = nullptr,
+           const QString &endpoint = {}) {
+    const QJsonObject request{{"version", 1}, {"id", id}, {"method", method}, {"params", params}};
+    run({"rpc"}, code, std::move(replies), QJsonDocument(request).toJson(QJsonDocument::Compact),
+        token, endpoint, nullptr, id);
   }
 
   void checkTerminal(const QJsonObject &p_operation, const ApiResult &p_expected) {
@@ -216,6 +233,125 @@ private slots:
     url = apiUrl(options.port);
     reserve.close();
     QVERIFY2(server.start(options, &error), qPrintable(error));
+  }
+
+  void rpcWriteAndLookupHaveSeparateIdentities() {
+    const auto text =
+        QStringLiteral("--auth owner --backend local --input private-body\r\n\U0001D11E");
+    const QJsonObject params{{"notebookId", "nb-a"},
+                             {"noteId", "note-1"},
+                             {"contentVersion", "saved-old"},
+                             {"text", text}};
+    rpc("append-1", "note.append", params, 0, {updated}, &writer);
+    checkTerminal(result, updated);
+    const auto call = backend.requests.value(0);
+    QCOMPARE(call.kind, ApiCommandKind::AppendContent);
+    QCOMPARE(call.nodeId, "note-1");
+    QCOMPARE(call.expectedVersion, "saved-old");
+    QCOMPARE(call.text, text);
+    const auto operation = result;
+    rpc(2, "operation.get", {{"operationId", operation.value("id")}}, 0, {}, &writer);
+    QCOMPARE(result, operation);
+
+    rpc("replace-3", "note.replace", params, 6, {stale});
+    checkTerminal(result, stale);
+    QCOMPARE(errorCode, "precondition_failed");
+    QCOMPARE(backend.requests.value(0).kind, ApiCommandKind::ReplaceContent);
+    QCOMPARE(backend.requests.value(0).expectedVersion, "saved-old");
+    QCOMPARE(backend.requests.value(0).text, text);
+    const auto failure = result;
+    rpc("lookup-4", "operation.get", {{"operationId", failure.value("id")}}, 6);
+    QCOMPARE(result, failure);
+    rpc(5, "note.append", params, 4, {}, &reader);
+    QVERIFY(result.isEmpty());
+  }
+
+  void rpcCreateRequiresReadBeforeAnyMutationWithText() {
+    QJsonObject params{
+        {"notebookId", "nb-a"}, {"parentId", "dir"}, {"name", "Draft.txt"}, {"format", "text"}};
+    rpc(1, "note.create", params, 0, {created}, &writer);
+    checkTerminal(result, created);
+    const auto request = backend.requests.value(0);
+    QCOMPARE(request.kind, ApiCommandKind::CreateNote);
+    QCOMPARE(request.name, "Draft.txt");
+    QCOMPARE(request.parentId, "dir");
+    QCOMPARE(request.format, "text");
+    for (const auto *text : {"", "private-body"}) {
+      params.insert("text", text);
+      rpc(2, "note.create", params, 4, {}, &writer);
+      QVERIFY(backend.requests.isEmpty() && result.isEmpty());
+    }
+
+    const auto initialized = success("new-note", "saved-initial");
+    rpc(3, "note.create", params, 0, {created, empty, initialized});
+    checkTerminal(result, initialized);
+    checkTerminal(result.value("creation").toObject(), created);
+    QCOMPARE(backend.requests.value(1).kind, ApiCommandKind::ReadContent);
+    const auto write = backend.requests.value(2);
+    QCOMPARE(write.kind, ApiCommandKind::ReplaceContent);
+    QCOMPARE(write.nodeId, "new-note");
+    QCOMPARE(write.expectedVersion, "saved-empty");
+    QCOMPARE(write.text, "private-body");
+
+    rpc(4, "note.create", params, 10, {created, empty, stale});
+    checkTerminal(result, stale);
+    const auto creation = result.value("creation").toObject();
+    checkTerminal(creation, created);
+    QVERIFY(creation.value("id") != result.value("id"));
+  }
+
+  void rpcConditionalEditAndRename() {
+    const QJsonObject params{{"notebookId", "nb-a"},
+                             {"noteId", "note-1"},
+                             {"contentVersion", "saved-old"},
+                             {"oldText", ".*[x]"},
+                             {"newText", "$1 --json"}};
+    rpc(1, "note.edit", params, 0, {saved("a.*[x]b"), updated});
+    checkTerminal(result, updated);
+    QCOMPARE(backend.requests.value(0).kind, ApiCommandKind::ReadContent);
+    const auto edit = backend.requests.value(1);
+    QCOMPARE(edit.kind, ApiCommandKind::ReplaceContent);
+    QCOMPARE(edit.expectedVersion, "saved-old");
+    QCOMPARE(edit.text, "a$1 --jsonb");
+    rpc(2, "note.edit", params, 6, {saved("a.*[x]b", "saved-changed")});
+    QCOMPARE(errorCode, "precondition_failed");
+    QVERIFY(result.isEmpty());
+
+    rpc(3, "note.rename",
+        {{"notebookId", "nb-a"},
+         {"noteId", "note-1"},
+         {"metadataVersion", "meta-old"},
+         {"name", "Revised.md"}},
+        0, {updated}, &writer);
+    checkTerminal(result, updated);
+    const auto rename = backend.requests.value(0);
+    QCOMPARE(rename.kind, ApiCommandKind::RenameNote);
+    QCOMPARE(rename.name, "Revised.md");
+    QCOMPARE(rename.expectedVersion, "meta-old");
+  }
+
+  void rpcInvalidWritesNeverMutate() {
+    rpc(1, "operation.get", {{"operationId", "note-1"}}, 2);
+    rpc(2, "note.create", {{"notebookId", "nb-a"}, {"name", "Work/Draft.md"}}, 2);
+    rpc(3, "note.create", {{"notebookId", "nb-a"}, {"name", "Draft.md"}, {"format", "html"}}, 2);
+    rpc(4, "note.create", {{"notebookId", "nb-a"}, {"name", "Draft.md"}, {"input", "file.txt"}}, 2);
+    QJsonObject params{{"notebookId", "nb-a"}, {"noteId", "note-1"}, {"text", "private-body"}};
+    rpc(5, "note.append", params, 2);
+    params.insert("contentVersion", "*");
+    rpc(6, "note.replace", params, 2);
+    params.insert("contentVersion", "saved-old");
+    params.insert("text", false);
+    rpc(7, "note.append", params, 2);
+    params.remove("text");
+    params.insert("oldText", "");
+    params.insert("newText", "private-body");
+    rpc(8, "note.edit", params, 2);
+    rpc(9, "note.rename",
+        {{"notebookId", "nb-a"},
+         {"noteId", "note-1"},
+         {"contentVersion", "saved-old"},
+         {"name", "Other.md"}},
+        2);
   }
 
   void writeOnlyDirectMutations() {
@@ -600,6 +736,17 @@ private slots:
     run(limit + replace, 10, {}, "private-body", &writer, endpoint);
     QVERIFY(writes == QList<QByteArray>{"PUT /api/v1/notebooks/nb-a/notes/note-1/content"});
     QVERIFY(result.value("id").toString().isEmpty());
+    writes.clear();
+    rpc("lost", "note.replace",
+        {{"notebookId", "nb-a"},
+         {"noteId", "note-1"},
+         {"contentVersion", "saved-old"},
+         {"text", "private-body"}},
+        10, {}, &writer, endpoint);
+    QVERIFY(writes == QList<QByteArray>{"PUT /api/v1/notebooks/nb-a/notes/note-1/content"});
+    QCOMPARE(errorCode, "outcome_unknown");
+    QVERIFY(!result.contains("id") && result.value("committed").isNull() &&
+            result.value("saved").isNull());
 
     // Losing the poll instead of the 202 must retain the identity for reconciliation.
     writes.clear();

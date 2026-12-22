@@ -1,7 +1,12 @@
 execute_process(COMMAND "optool" strip -t "@CMAKE_CURRENT_BINARY_DIR@/VNote.app"
     WORKING_DIRECTORY "@CPACK_PACKAGE_DIRECTORY@"
 )
-execute_process(COMMAND "@MACDEPLOYQT_EXECUTABLE@" "@CMAKE_CURRENT_BINARY_DIR@/VNote.app" -always-overwrite -verbose=1
+set(_vx_cli "@CMAKE_CURRENT_BINARY_DIR@/VNote.app/Contents/MacOS/vnote-cli")
+if(NOT EXISTS "${_vx_cli}")
+    message(FATAL_ERROR "Missing bundled CLI: ${_vx_cli}")
+endif()
+execute_process(COMMAND "@MACDEPLOYQT_EXECUTABLE@" "@CMAKE_CURRENT_BINARY_DIR@/VNote.app"
+    "-executable=${_vx_cli}" -always-overwrite -verbose=1
     WORKING_DIRECTORY "@CPACK_PACKAGE_DIRECTORY@"
     RESULT_VARIABLE _vx_deploy_result
 )

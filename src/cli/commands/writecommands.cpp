@@ -143,43 +143,50 @@ CliResult editNote(NotebookClient &p_client, const CommandLine &p_options, const
 }
 } // namespace
 
-CliResult vnotex::loadWriteInput(const CommandLine &p_options) {
+CliResult vnotex::readCliInput(const QString &p_filename, QByteArray &p_input) {
+  const bool fromStdin = p_filename.isEmpty();
   QFile file;
-  if (p_options.fromStdin) {
+  if (fromStdin) {
 #ifdef Q_OS_WIN
     if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
       return inputError();
     }
 #endif
   } else {
-    file.setFileName(p_options.inputFile);
+    file.setFileName(p_filename);
     if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) {
       return inputError();
     }
   }
-  QByteArray input;
   // Use the CRT's EOF/error distinction for redirected stdin. A final short
   // read from a Windows pipe can set QFile's read error despite returning data.
   char buffer[16384];
-  while (input.size() <= c_maxInputBytes) {
-    const auto limit = qMin<qsizetype>(sizeof(buffer), c_maxInputBytes + 1 - input.size());
-    const auto count = p_options.fromStdin
-                           ? static_cast<qint64>(std::fread(buffer, 1, limit, stdin))
-                           : file.read(buffer, limit);
-    if (count < 0 || (p_options.fromStdin && std::ferror(stdin))) {
+  while (p_input.size() <= c_maxInputBytes) {
+    const auto limit = qMin<qsizetype>(sizeof(buffer), c_maxInputBytes + 1 - p_input.size());
+    const auto count = fromStdin ? static_cast<qint64>(std::fread(buffer, 1, limit, stdin))
+                                 : file.read(buffer, limit);
+    if (count < 0 || (fromStdin && std::ferror(stdin))) {
       return inputError();
     }
     if (!count) {
       break;
     }
-    input.append(buffer, count);
+    p_input.append(buffer, count);
   }
-  if (input.size() > c_maxInputBytes) {
+  if (p_input.size() > c_maxInputBytes) {
     return tooLarge();
   }
-  if (!input.isValidUtf8() || input.contains('\0')) {
+  if (!p_input.isValidUtf8() || p_input.contains('\0')) {
     return inputError();
   }
+  return {};
+}
+
+CliResult vnotex::loadWriteInput(const CommandLine &p_options) {
+  QByteArray input;
+  const auto result = readCliInput(p_options.inputFile, input);
+  if (result.exitCode)
+    return result;
   if (p_options.action != Action::EditNote) {
     return {QJsonObject{{"text", QString::fromUtf8(input)}}};
   }

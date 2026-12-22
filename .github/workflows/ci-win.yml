@@ -317,10 +317,10 @@ jobs:
 
           # cmark's CLI is installed by the vendored cmark and, with the flat
           # layout, lands in the package root. VNote links cmark as a library
-          # and never runs it. Only VNote and QtWebEngineProcess belong at the
-          # root; minisign lives in updater/. Typst is a required DLL.
+          # and never runs it. Keep both VNote executables and the WebEngine
+          # helper at the root; minisign lives in updater/.
           $strayExe = @(Get-ChildItem -File -Filter '*.exe' $extracted |
-                        Where-Object { $_.Name -notin @('vnote.exe', 'QtWebEngineProcess.exe') })
+                        Where-Object { $_.Name -notin @('vnote.exe', 'vnote-cli.exe', 'QtWebEngineProcess.exe') })
           if ($strayExe) {
             Write-Error "Package ships unexpected executable(s): $($strayExe.Name -join ', ')"
             exit 1
@@ -554,7 +554,7 @@ jobs:
           }
           Write-Host "Qt6 zip composition OK"
 
-      - name: Verify packaged architecture and Typst runtime
+      - name: Verify packaged architecture, CLI and Typst runtime
         shell: pwsh
         working-directory: ${{runner.workspace}}/build
         run: |
@@ -574,7 +574,7 @@ jobs:
           $expected = [System.Reflection.PortableExecutable.Machine]::${{ matrix.config.machine }}
           $qt = Get-ChildItem -LiteralPath $pkg -File -Filter 'Qt6*.dll'
           if (-not $qt) { throw 'No Qt6 runtime DLLs at the package root' }
-          $binaries = @('vnote.exe', 'VTextEdit.dll', 'vtextedit_typst.dll', 'QtWebEngineProcess.exe',
+          $binaries = @('vnote.exe', 'vnote-cli.exe', 'VTextEdit.dll', 'vtextedit_typst.dll', 'QtWebEngineProcess.exe',
                         'platforms/qwindows.dll') + $qt.Name
           foreach ($file in $binaries) {
             $stream = [IO.File]::OpenRead((Join-Path $pkg $file))
@@ -586,6 +586,11 @@ jobs:
             }
           }
 
+          $cli = Join-Path $pkg 'vnote-cli.exe'
+          $imports = & $env:DUMPBIN_EXE /DEPENDENTS $cli
+          if ($LASTEXITCODE -ne 0 -or ($imports -join "`n") -match 'Qt6(Widgets|WebEngine)') {
+            throw "Cannot verify packaged CLI is free of Widgets/WebEngine imports: $imports"
+          }
           $imports = & $env:DUMPBIN_EXE /DEPENDENTS (Join-Path $pkg 'VTextEdit.dll')
           if ($LASTEXITCODE -ne 0 -or ($imports -join "`n") -notmatch '(?i)vtextedit_typst\.dll') {
             throw 'Packaged VTextEdit does not import the native Typst DLL'
@@ -602,6 +607,8 @@ jobs:
           } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
           $env:PATH = "$pkg;$env:SystemRoot\System32;$env:SystemRoot"
           Set-Location -LiteralPath $pkg
+          & $python "$env:GITHUB_WORKSPACE/scripts/e2e/smoke_cli_package.py" --cli $cli
+          if ($LASTEXITCODE -ne 0) { throw "Packaged CLI smoke failed (exit $LASTEXITCODE)" }
           & $python "$env:GITHUB_WORKSPACE/scripts/e2e/smoke_typst_package.py" --library (Join-Path $pkg 'vtextedit_typst.dll')
           if ($LASTEXITCODE -ne 0) { throw "Packaged Typst library smoke failed (exit $LASTEXITCODE)" }
           # Launch the actual C++ consumer too: ctypes alone cannot prove its import closure.

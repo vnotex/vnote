@@ -17,7 +17,7 @@ int main(int argc, char *argv[]) {
   auto result = parseCommandLine(app.arguments(), options);
   // Stdin can sit idle indefinitely. Never reserve a profile or choose a desktop
   // until the entire bounded input is available.
-  if (!result.exitCode && options.hasInput()) {
+  if (!result.exitCode && options.needsInput()) {
     result = loadWriteInput(options);
     if (!result.exitCode)
       options.input = std::move(result.data);

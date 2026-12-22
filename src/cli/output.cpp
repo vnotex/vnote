@@ -18,6 +18,8 @@ using namespace vnotex;
 namespace {
 QJsonObject envelope(const CommandLine &p_options, const CliResult &p_result) {
   QJsonObject object{{"version", 1}, {"ok", !p_result.exitCode}};
+  if (p_options.rpc())
+    object.insert("id", p_options.requestId);
   if (p_options.backend != CommandLine::Backend::None) {
     const auto backend = p_options.backend;
     object.insert("backend", backend == CommandLine::Backend::Local  ? "local"
@@ -170,10 +172,28 @@ void printData(QTextStream &p_out, CommandLine::Action p_action, const QJsonObje
 int vnotex::writeResult(const CommandLine &p_options, const CliResult &p_result) {
 #ifdef Q_OS_WIN
   // Preserve LF and CRLF exactly when piping note text through the Windows CRT.
+  if (p_options.rpc() && _setmode(_fileno(stdout), _O_BINARY) == -1)
+    return 1;
   if (p_options.action == CommandLine::Action::ReadNote && !p_options.json) {
     _setmode(_fileno(stdout), _O_BINARY);
   }
 #endif
+  if (p_options.rpc()) {
+    auto bytes = QJsonDocument(envelope(p_options, p_result)).toJson(QJsonDocument::Compact);
+    int code = p_result.exitCode;
+    // Reads and listings return one page; include the envelope and LF in the
+    // wire budget. Operation facts are already limited to IDs and validators.
+    if (bytes.size() >= 1024 * 1024) {
+      code = 8;
+      const CliResult large{{}, code, "too_large", "RPC response exceeds 1 MiB."};
+      bytes = QJsonDocument(envelope(p_options, large)).toJson(QJsonDocument::Compact);
+    }
+    bytes.append('\n');
+    const auto size = static_cast<size_t>(bytes.size());
+    return std::fwrite(bytes.constData(), 1, size, stdout) == size && std::fflush(stdout) == 0
+               ? code
+               : 1;
+  }
   QTextStream out(stdout);
   out.setEncoding(QStringConverter::Utf8);
   if (p_options.json) {

@@ -27,6 +27,8 @@ bool validPrecondition(const QString &p_version);
 CliResult unknownOutcome(const QString &p_id = {});
 CliResult getOperation(NotebookClient &p_client, const QString &p_id);
 CliResult executeMutation(NotebookClient &p_client, const Mutation &p_mutation);
+// Empty filename selects binary stdin. Read through EOF before choosing a backend.
+CliResult readCliInput(const QString &p_filename, QByteArray &p_input);
 CliResult loadWriteInput(const CommandLine &p_options);
 CliResult runWriteCommand(NotebookClient &p_client, const CommandLine &p_options,
                           const QJsonArray &p_notebooks, const QJsonObject &p_input);

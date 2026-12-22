@@ -10,9 +10,9 @@ See [M4](#m4-personal-access-through-owner-ipc) for personal access to the runni
 
 ## M1: HTTP discovery
 
-Build the `vnote-cli` target with the normal VNote build configuration. This is a build-tree
-executable until packaging in M8. It uses C++17, `QCoreApplication`, Qt Core and Qt Network,
-not Widgets or WebEngine. Help and version work without VNote or a credential.
+Build the `vnote-cli` target with the normal VNote build configuration, or use the
+[packaged executable](#running-the-packaged-cli). It uses `QCoreApplication` and does not
+start Widgets or WebEngine. Help and version work without VNote or a credential.
 
 ```text
 vnote-cli --help
@@ -395,10 +395,78 @@ delete notes. Raw notebooks do not support manual tag management.
 
 ## M8: RPC and distribution
 
-Start with one versioned JSON request per `rpc` invocation. Require client authentication, typed
-parameters, bounded input/output and request/operation correlation. Test that requests cannot
-select owner access, inject flags or override the endpoint. Keep the MCP server separate.
+### Running the packaged CLI
 
-Ship beside `vnote.exe` on Windows, in the standard binary directory and supported AppImage
-layout on Linux, and inside the macOS app bundle with documented invocation. Test deployed
-binaries without a display, Widgets or WebEngine initialization.
+- **Windows ZIP or MSI:** run `.\vnote-cli.exe` from the directory containing `vnote.exe`,
+  or use its full path. Keep it with the installed libraries and portable `config` directory.
+- **Linux system install:** run `vnote-cli` from the installation's `bin` directory.
+- **Linux AppImage:** the normal launcher opens the GUI. Extract the image into a fresh
+  directory and run the console executable with its packaged libraries:
+
+  ```sh
+  ./VNote-*.AppImage --appimage-extract
+  LD_LIBRARY_PATH="$PWD/squashfs-root/usr/lib" "$PWD/squashfs-root/usr/bin/vnote-cli" --help
+  ```
+
+- **macOS:** run `/Applications/VNote.app/Contents/MacOS/vnote-cli --help` (adjust the
+  application location if needed). No separate installation or GUI launch is required.
+
+### One request per process
+
+Run `vnote-cli rpc` with `VNOTE_API_TOKEN` supplied by the launcher. Write one UTF-8 JSON
+object to stdin, **close stdin**, and read one UTF-8 JSON response from stdout. This is the
+CLI protocol, not an MCP server or a persistent JSON-RPC session. No notebook lock is held
+while waiting for input. The launcher should bound the lifetime of the process, including
+its input and output pipes.
+
+```json
+{"version":1,"id":"read-42","method":"note.read","params":{"notebookId":"work-id","noteId":"note-id","limit":4096}}
+```
+
+RPC always uses restricted client access and JSON output. The launcher may pass `--auth client`,
+`--json`, `--timeout` and `--backend auto|http|local`. The default is [automatic handoff](#m6-offline-writes-and-automatic-handoff).
+`VNOTE_API_URL` pins HTTP. The same [token grants](http-api.md#offline-client-grants) apply
+as for human commands. Never pass a token, URL, profile, arguments, input file or owner options
+in a request. There is no RPC method for management, trash or running another command.
+
+All four request fields are required. `version` is the integer `1`. `id` is an opaque request
+identifier: 1–128 ASCII letters, digits, `_` or `-`, or an integer from 0 to 9007199254740991.
+`method` is case-sensitive. `params` is a flat object. Unknown and duplicate fields, arrays,
+nulls, invalid Unicode, NUL characters and non-integer number spellings are rejected. Strings
+are literal data, including leading dashes, whitespace and line breaks in note text.
+
+| Method | Required parameters | Optional parameters |
+| --- | --- | --- |
+| `info`, `doctor`, `notebook.list` | None; send `{}` | — |
+| `notebook.info` | `notebookId` | — |
+| `folder.list`, `note.list` | `notebookId` | `parentId`, `limit` (1–200, default 200), `cursor` |
+| `note.info` | `notebookId`, `noteId` | — |
+| `note.read` | `notebookId`, `noteId` | `view` (`saved` or `live`), `limit` (1–131072 bytes, default 65536), `cursor` with `offset` |
+| `note.search` | `query` | `notebookId`, `names` (boolean, default false), `limit` (1–50, default 50) |
+| `note.create` | `notebookId`, `name` | `parentId`, `format` (`markdown` or `text`), `text` |
+| `note.append`, `note.replace` | `notebookId`, `noteId`, `contentVersion`, `text` | — |
+| `note.edit` | `notebookId`, `noteId`, `contentVersion`, `oldText`, `newText` | — |
+| `note.rename` | `notebookId`, `noteId`, `metadataVersion`, `name` | — |
+| `operation.get` | `operationId` | — |
+
+Use strings except for `names` and the integer fields `limit` and `offset`. Use stable resource
+IDs, never paths. Omit `parentId` for the root. Listings and reads always return one page;
+continue with `nextCursor` and the [UTF-8 offset rules](#m2-read-only-notebook-access).
+Saved content is the default. A literal edit requires exactly one match for nonempty `oldText`.
+Use a filename with an extension for `name`. Including `text` on create requires read access
+as well as write access; omit it to create an empty note with a write-only grant.
+
+The request (including any whitespace) and response (including the final LF) are each limited
+to 1 MiB. An oversized message returns `too_large` (exit 8), not a truncated document. The
+[usual JSON envelope and exit codes](#command-and-output-contract) apply, with `id` added at
+the top level. An invalid or undecodable request may have `id: null`. For example:
+
+```json
+{"version":1,"id":"read-42","backend":"http","ok":false,"error":{"code":"not_found","message":"The requested resource was not found."}}
+```
+
+The request ID is **not** an idempotency key. The server's operation ID is `data.id` or
+`error.operation.id` for a write; `resource.id` is the note. Pass the operation ID unchanged
+to `operation.get` with a new request ID. Local writes have no polling ID. On exit 10, inspect
+`committed`, `saved`, `resource` and any `creation` record. Follow the [recovery rules](#outcomes-and-recovery);
+never retry a mutation just because the process or its output pipe was interrupted.

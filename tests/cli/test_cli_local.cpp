@@ -202,6 +202,12 @@ private:
     QVERIFY(!QFileInfo::exists(raw + "/Forbidden.md"));
   }
 
+  QByteArray rpcInput(const QString &method, const QJsonObject &params = {}) const {
+    const QJsonObject request{
+        {"version", 1}, {"id", "offline-1"}, {"method", method}, {"params", params}};
+    return QJsonDocument(request).toJson(QJsonDocument::Compact);
+  }
+
   void run(const QStringList &args, int expected = 0, const QString &token = {},
            const QByteArray &input = {}, const QString &url = {}) {
     execute(QStringList{"--backend", "local"} + args, expected, token, input, "local", url);
@@ -217,7 +223,8 @@ private:
       env.insert("VNOTE_API_URL", url);
     QProcess cli;
     cli.setProcessEnvironment(env);
-    cli.start(profile.filePath(cliBinary.fileName()), QStringList{"--json", "--verbose"} + args);
+    const auto command = args.contains("rpc") ? args : QStringList{"--json", "--verbose"} + args;
+    cli.start(profile.filePath(cliBinary.fileName()), command);
     if (!input.isEmpty())
       QCOMPARE(cli.write(input), input.size());
     finish(cli, expected, token, backend);
@@ -247,7 +254,9 @@ private:
     const auto envelope = QJsonDocument::fromJson(out).object();
     QCOMPARE(envelope.value("version").toInt(), 1);
     QCOMPARE(envelope.value("ok"), QJsonValue(expected == 0));
-    if (expected != 2 && expected != 8)
+    if (cli.arguments().contains("rpc"))
+      QCOMPARE(envelope.value("id"), QJsonValue("offline-1"));
+    if (expected != 2 && expected != 8 && !backend.isEmpty())
       QCOMPARE(envelope.value("backend").toString(), backend);
     if (expected) {
       QVERIFY(!envelope.contains("data"));
@@ -414,6 +423,9 @@ private slots:
     QVERIFY(!directory.isEmpty());
     ApiIssuedToken legacy, reader, writer, offlineWriter;
     const QStringList forbidden{"note", "create", "--notebook-id", bookId, "Forbidden.md"};
+    const auto rpcCreate =
+        rpcInput("note.create", {{"notebookId", bookId}, {"name", "Forbidden.md"}});
+    const auto rpcRead = rpcInput("note.read", {{"notebookId", bookId}, {"noteId", noteId}});
     QString error;
     {
       ApiCredentialStore store(directory);
@@ -429,9 +441,17 @@ private slots:
       QCOMPARE(auth.issue(grant, &offlineWriter, &error), ApiAuth::IssueResult::Issued);
       execute(forbidden, 3, offlineWriter.secret);
       run({"doctor"}, 3, reader.secret);
+      execute({"rpc"}, 3, offlineWriter.secret, rpcCreate);
       QVERIFY(store.publishOfflineAccess());
     }
     run({"doctor"}, 4, legacy.secret);
+    run({"rpc"}, 4, legacy.secret, rpcRead);
+    run({"rpc", "--auth", "client"}, 0, reader.secret, rpcRead);
+    QCOMPARE(data.value("text").toString().toUtf8(), publicText);
+    QCOMPARE(data.value("view").toString(), QStringLiteral("saved"));
+    execute({"rpc"}, 5, reader.secret,
+            rpcInput("note.read", {{"notebookId", rawId}, {"noteId", rawNoteId}}));
+    execute({"rpc"}, 4, writer.secret, rpcCreate);
     run({"--auth", "client", "doctor"}, 0, reader.secret);
     QCOMPARE(data.value("visibleNotebookCount").toInt(), 1);
     run({"notebook", "list"}, 0, reader.secret);
@@ -452,6 +472,7 @@ private slots:
     QVERIFY(disabled.bind(QHostAddress::LocalHost, 0, QAbstractSocket::DontShareAddress));
     const auto url = QStringLiteral("http://127.0.0.1:%1/api/v1").arg(disabled.localPort());
     execute(forbidden, 7, offlineWriter.secret, {}, "http", url);
+    execute({"rpc"}, 7, offlineWriter.secret, rpcCreate, "http", url);
     execute({"--backend", "auto", "note", "read", "--notebook-id", bookId, "--id", noteId}, 0,
             offlineWriter.secret);
     QCOMPARE(data.value("text").toString().toUtf8(), publicText);
@@ -475,6 +496,26 @@ private slots:
          "--if-match", changed, "--stdin"},
         0, offlineWriter.secret, publicText);
     saved(data, bookId, noteId);
+
+    // The request ID belongs to the envelope only. Offline mutations have no pollable ID.
+    QJsonObject params{
+        {"notebookId", bookId},
+        {"noteId", noteId},
+        {"contentVersion", data.value("resource").toObject().value("contentVersion")},
+        {"text", "--auth owner\n"}};
+    const auto rpcAppend = rpcInput("note.append", params);
+    snapshots[bundled + "/FieldLog.md"] = publicText + "--auth owner\n";
+    execute({"rpc", "--backend", "auto"}, 0, offlineWriter.secret, rpcAppend);
+    saved(data, bookId, noteId);
+    params.insert("contentVersion", data.value("resource").toObject().value("contentVersion"));
+    run({"rpc"}, 6, offlineWriter.secret, rpcAppend);
+    rejected();
+    params.insert("text", QString::fromUtf8(publicText));
+    snapshots[bundled + "/FieldLog.md"] = publicText;
+    run({"rpc"}, 0, offlineWriter.secret, rpcInput("note.replace", params));
+    saved(data, bookId, noteId);
+    run({"rpc"}, 8, offlineWriter.secret,
+        rpcInput("operation.get", {{"operationId", QString(32, 'a') + '.' + QString(32, 'b')}}));
     {
       // Another profile owns an ancestor of the ungranted root. Filtering only the
       // result, rather than admission itself, would make the client's search busy.
@@ -502,11 +543,16 @@ private slots:
     }
     run({"doctor"}, 3, reader.secret);
     execute(forbidden, 3, offlineWriter.secret);
+    execute({"rpc"}, 3, offlineWriter.secret, rpcCreate);
     run({"doctor"}, 0, writer.secret);
     QCOMPARE(data.value("visibleNotebookCount").toInt(), 1);
   }
 
   void noFallbackToOwnerOrOnlineOperations() {
+    execute({"rpc"}, 3, {}, rpcInput("doctor"), {});
+    QCOMPARE(error.value("code"), QJsonValue("invalid_token"));
+    execute({"rpc", "--backend", "local"}, 3, "invalid-client-token", rpcInput("doctor"), {});
+    QCOMPARE(error.value("code"), QJsonValue("invalid_token"));
     run({"--auth", "client", "doctor"}, 3);
     run({"doctor"}, 3, "invalid-client-token");
     run({"--auth", "owner", "doctor"}, 2, "invalid-client-token");

@@ -15,6 +15,22 @@ bool vnotex::isCliId(const QString &p_id) {
   return pattern.match(p_id).hasMatch();
 }
 
+bool vnotex::validNoteName(const QString &p_name) {
+  return p_name.size() <= 255 && !p_name.contains('/') && !p_name.contains('\\') &&
+         !p_name.contains(':') && p_name.lastIndexOf('.') > 0 && !p_name.endsWith('.') &&
+         !p_name.endsWith(' ');
+}
+
+QString vnotex::defaultNoteFormat(const QString &p_name) {
+  return p_name.endsWith(".txt", Qt::CaseInsensitive) ? QStringLiteral("text")
+                                                      : QStringLiteral("markdown");
+}
+
+bool vnotex::validClientToken(const QByteArray &p_token) {
+  static const QRegularExpression bearer(R"(\A[0-9a-f]{32}\.[A-Za-z0-9_-]{43}\z)");
+  return p_token.size() == 76 && bearer.match(QString::fromLatin1(p_token)).hasMatch();
+}
+
 namespace {
 using Action = CommandLine::Action;
 using Op = owneripc::ManagementAction;
@@ -173,9 +189,8 @@ CliResult parseWriteOptions(const QCommandLineParser &p_parser, CommandLine &p_o
     if (!p_options.nodeId.isEmpty() && (!isCliId(p_options.nodeId) || !p_options.path.isEmpty())) {
       return invalid("Use --parent-id with a filename, not a path.");
     }
-    p_options.format = p_parser.isSet("format") ? p_parser.value("format")
-                       : p_options.name.endsWith(".txt", Qt::CaseInsensitive) ? "text"
-                                                                              : "markdown";
+    p_options.format =
+        p_parser.isSet("format") ? p_parser.value("format") : defaultNoteFormat(p_options.name);
     if (p_options.format != "markdown" && p_options.format != "text") {
       return invalid("Use --format markdown or --format text.");
     }
@@ -184,12 +199,8 @@ CliResult parseWriteOptions(const QCommandLineParser &p_parser, CommandLine &p_o
   } else if (rename) {
     p_options.name = p_parser.value("name");
   }
-  if (create || rename) {
-    const auto &name = p_options.name;
-    if (name.size() > 255 || name.contains('/') || name.contains('\\') || name.contains(':') ||
-        name.lastIndexOf('.') <= 0 || name.endsWith('.') || name.endsWith(' ')) {
-      return invalid("Supply a single filename with an explicit extension.");
-    }
+  if ((create || rename) && !validNoteName(p_options.name)) {
+    return invalid("Supply a single filename with an explicit extension.");
   }
   return {};
 }
@@ -394,6 +405,7 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
       "note trash <path>   Recycle only; requires --if-match (clients: HTTP and notes:trash).\n"
       "operation get <id>  Check a write once without replaying it.\n"
       "search <query>      Search selected or all visible notebooks.\n"
+      "rpc                 Read one client-only v1 JSON request from stdin; return JSON.\n"
       "\nOwner only (IPC or local):\n"
       "notebook create <directory>  Create and register with --name [--type bundled|raw].\n"
       "notebook open <directory>    Register an existing directory [--type bundled|raw].\n"
@@ -414,12 +426,28 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
   const auto separator = p_args.indexOf("--");
   const auto json = p_args.indexOf("--json");
   p_options.json = json >= 0 && (separator < 0 || json < separator);
-  if (!parser.parse(p_args)) {
+  const bool valid = parser.parse(p_args);
+  const auto args = parser.positionalArguments();
+  const bool rpc = args.value(0) == "rpc" || p_args.value(1) == "rpc";
+  if (rpc) {
+    p_options.json = true;
+    p_options.requestId = QJsonValue::Null;
+  }
+  if (!valid) {
     // Do not echo an unrecognized argument: it may contain a credential.
     return {{}, 2, "invalid_arguments", "Invalid arguments. See vnote-cli --help."};
   }
   CommandLine parsed;
-  parsed.json = parser.isSet("json");
+  if (rpc) {
+    if (args.size() != 1)
+      return invalid("rpc takes one JSON request on stdin.");
+    for (const auto &option : parser.optionNames()) {
+      if (option != "auth" && option != "backend" && option != "timeout" && option != "json")
+        return invalid("Unsupported rpc option.");
+    }
+    parsed.requestId = QJsonValue::Null;
+  }
+  parsed.json = rpc || parser.isSet("json");
   p_options.json = parsed.json || p_options.json;
   parsed.quiet = parser.isSet("quiet");
   parsed.verbose = parser.isSet("verbose");
@@ -433,9 +461,10 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
     return {QJsonObject{{"version", QCoreApplication::applicationVersion()}}};
   }
 
-  const auto command = parseOptions(parser, parsed);
-  if (command.exitCode) {
-    return command;
+  if (!rpc) {
+    const auto command = parseOptions(parser, parsed);
+    if (command.exitCode)
+      return command;
   }
   if (parser.values("auth").size() > 1 || parser.values("backend").size() > 1 ||
       parser.values("timeout").size() > 1) {
@@ -450,7 +479,7 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
   }
   // Even an empty or invalid client setting must not silently grant owner access.
   const bool hasUrl = qEnvironmentVariableIsSet("VNOTE_API_URL");
-  parsed.restricted = auth == "client" || backend == "http" || hasUrl ||
+  parsed.restricted = rpc || auth == "client" || backend == "http" || hasUrl ||
                       qEnvironmentVariableIsSet("VNOTE_API_TOKEN");
   if (parsed.restricted && parsed.management()) {
     return {
@@ -482,5 +511,15 @@ CliResult vnotex::parseCommandLine(const QStringList &p_args, CommandLine &p_opt
     }
   }
   p_options = std::move(parsed);
+  if (rpc) {
+    const auto request = readRpcRequest(p_options);
+    if (request.exitCode)
+      return request;
+    if (!validClientToken(qgetenv("VNOTE_API_TOKEN")))
+      return {{}, 3, "invalid_token", "Set VNOTE_API_TOKEN to a valid VNote client token."};
+    if (p_options.backend == CommandLine::Backend::Local &&
+        (p_options.live || p_options.action == Action::GetOperation))
+      return {{}, 8, "unsupported_mode", "Live reads and operation lookup require the desktop."};
+  }
   return {};
 }

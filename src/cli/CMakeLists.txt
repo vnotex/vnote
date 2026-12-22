@@ -1,6 +1,7 @@
 add_executable(vnote-cli
     main.cpp
     commandline.cpp commandline.h
+    rpc.cpp
     commands/readcommands.cpp
     commands/writecommands.cpp
     commands/managementcommands.cpp

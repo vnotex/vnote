@@ -2054,10 +2054,11 @@ function Get-VNoteTargetProcesses {
     $root = [IO.Path]::GetFullPath($InstallDir).TrimEnd([char[]]'\/')
     $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     [void]$targets.Add([IO.Path]::Combine($root, 'vnote.exe'))
+    [void]$targets.Add([IO.Path]::Combine($root, 'vnote-cli.exe'))
     [void]$targets.Add([IO.Path]::Combine($root, 'QtWebEngineProcess.exe'))
     $matches = [Collections.Generic.List[Diagnostics.Process]]::new()
     try {
-        foreach ($name in @('vnote', 'QtWebEngineProcess')) {
+        foreach ($name in @('vnote', 'vnote-cli', 'QtWebEngineProcess')) {
             $candidates = [Diagnostics.Process]::GetProcessesByName($name)
             try {
                 foreach ($candidate in $candidates) {
@@ -2097,7 +2098,7 @@ function Assert-VNoteNoTargetProcesses {
     try {
         if ($processes.Count -ne 0) {
             $ids = ($processes | ForEach-Object { $_.Id }) -join ', '
-            throw "A VNote or QtWebEngine process still uses this installation: $InstallDir (PID $ids). Close it before updating; no process will be terminated."
+            throw "A VNote, vnote-cli or QtWebEngine process still uses this installation: $InstallDir (PID $ids). Close it before updating; no process will be terminated."
         }
     } finally {
         foreach ($process in $processes) { $process.Dispose() }

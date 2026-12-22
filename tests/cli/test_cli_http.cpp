@@ -91,9 +91,13 @@ private:
   const QStringList json = client + QStringList{"--json"};
   const QStringList info = json + QStringList{"info"};
   const QStringList list = json + QStringList{"notebook", "list"};
+  const QByteArray rpcInfo = R"({"version":1,"id":"req-1","method":"info","params":{}})";
+  QJsonObject envelope;
 
   void run(const QStringList &p_args, int p_exit, const QString &p_url, const QString &p_token,
-           QJsonObject *p_data = nullptr, QByteArray *p_text = nullptr) {
+           QJsonObject *p_data = nullptr, QByteArray *p_text = nullptr,
+           const QByteArray &p_input = {}) {
+    envelope = {};
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert("VNOTE_API_URL", p_url);
     if (p_token.isEmpty()) {
@@ -105,6 +109,12 @@ private:
     cli.setProcessEnvironment(env);
     QSignalSpy finished(&cli, &QProcess::finished);
     cli.start(QStringLiteral(VNOTE_CLI_PATH), p_args);
+    const bool rpc = p_args.contains("rpc");
+    if (rpc) {
+      if (!p_input.isEmpty())
+        QCOMPARE(cli.write(p_input), p_input.size());
+      cli.closeWriteChannel();
+    }
     // ApiServer dispatches to this thread. A blocking process wait would starve it.
     QVERIFY(!finished.isEmpty() || finished.wait(10000));
     QCOMPARE(cli.exitStatus(), QProcess::NormalExit);
@@ -114,7 +124,10 @@ private:
     // Never include child output or credential values in QtTest diagnostics.
     const auto secret = p_token.section('.', -1).toUtf8();
     QVERIFY(secret.isEmpty() || (!out.contains(secret) && !err.contains(secret)));
-    if (!p_args.contains("--json")) {
+    if (rpc) {
+      QVERIFY(!out.contains("injected-secret") && !err.contains("injected-secret"));
+      QVERIFY(out.size() <= 1048576 && out.endsWith("}\n") && out.count('\n') == 1);
+    } else if (!p_args.contains("--json")) {
       if (p_exit == 0) {
         QVERIFY(!out.trimmed().isEmpty());
       } else {
@@ -125,7 +138,9 @@ private:
       }
       return;
     }
-    const auto envelope = QJsonDocument::fromJson(out).object();
+    envelope = QJsonDocument::fromJson(out).object();
+    if (rpc)
+      QVERIFY(envelope.contains("id"));
     QVERIFY(envelope.value("version").toInt() == 1);
     QVERIFY(envelope.value("ok") == QJsonValue(p_exit == 0));
     if (p_exit == 0) {
@@ -140,6 +155,15 @@ private:
       QVERIFY(!error.value("code").toString().isEmpty());
       QVERIFY(!error.value("message").toString().isEmpty());
     }
+  }
+
+  void rpc(const QByteArray &input, int code, const QString &token,
+           const QStringList &args = {"rpc"}) {
+    run(args, code, url, token, nullptr, nullptr, input);
+    if (code == 2)
+      QVERIFY(envelope.value("error").toObject().value("code") == "invalid_request");
+    if (code == 3)
+      QVERIFY(envelope.value("error").toObject().value("code") == "invalid_token");
   }
 
 private slots:
@@ -168,6 +192,138 @@ private slots:
         QVERIFY(text.contains('.'));
       }
     }
+  }
+
+  void rpcDiscoveryAndAuthentication() {
+    rpc(rpcInfo, 0, reader.secret);
+    QCOMPARE(envelope.value("id"), QJsonValue("req-1"));
+    QCOMPARE(envelope.value("data").toObject().value("instanceId").toString(), server.instanceId());
+    rpc(R"({"params":{},"method":"info","\u0069d":9007199254740991,"version":1})", 0, reader.secret,
+        {"--backend", "auto", "--json", "rpc", "--auth", "client", "--timeout", "300"});
+    QCOMPARE(envelope.value("id").toInteger(-1), 9007199254740991LL);
+    rpc(R"({"version":1,"id":0,"method":"notebook.list","params":{}})", 0, reader.secret,
+        {"--auth", "client", "--timeout", "1", "rpc", "--backend", "http", "--json"});
+    QCOMPARE(envelope.value("id"), QJsonValue(0));
+    QVERIFY(envelope.value("data").toObject().value("items") ==
+            QJsonValue(QJsonArray{books.granted}));
+    rpc(rpcInfo, 3, {});
+    QCOMPARE(envelope.value("id"), QJsonValue("req-1"));
+    auto invalid = reader.secret;
+    invalid.back() = invalid.back() == 'a' ? 'b' : 'a';
+    rpc(rpcInfo, 3, invalid);
+    QCOMPARE(envelope.value("id"), QJsonValue("req-1"));
+    QCOMPARE(envelope.value("backend"), QJsonValue("http"));
+  }
+
+  void rpcRequiresOneBoundedObject() {
+    const QByteArray longestId(128, 'A');
+    auto request = QByteArray(" \r\n") + QByteArray(rpcInfo).replace("req-1", longestId);
+    request.append(QByteArray(1048576 - request.size(), ' '));
+    rpc(request, 0, reader.secret);
+    QCOMPARE(envelope.value("id").toString().toLatin1(), longestId);
+    request.append('\n');
+    rpc(request, 8, reader.secret);
+    QVERIFY(envelope.value("error").toObject().value("code") == "too_large");
+    QVERIFY(envelope.value("id").isNull());
+    for (const auto &bad : QList<QByteArray>{
+             {}, "[]", "null", rpcInfo.chopped(1), rpcInfo + "\n" + rpcInfo, rpcInfo + '\0'}) {
+      rpc(bad, 2, reader.secret);
+      QVERIFY(envelope.value("id").isNull());
+    }
+  }
+
+  void rpcUntrustedIds() {
+    const QList<QByteArray> ids{"null",
+                                "true",
+                                "-1",
+                                "-0",
+                                "1.0",
+                                "1e0",
+                                "01",
+                                "9007199254740992",
+                                R"("")",
+                                R"("a.b")",
+                                R"("\u00e9")",
+                                R"("a\n")",
+                                '"' + QByteArray(129, 'x') + '"',
+                                R"(1,"id":2)",
+                                R"(1,"i\u0064":1)"};
+    for (const auto &id : ids) {
+      rpc(QByteArray(rpcInfo).replace("\"req-1\"", id), 2, reader.secret);
+      QVERIFY(envelope.value("id").isNull());
+    }
+  }
+
+  void rpcRejectsNonstandardJsonAndAmbiguousKeys() {
+    const QByteArray search =
+        R"({"version":1,"id":1,"method":"note.search","params":{"query":"X"}})";
+    const QList<QByteArray> invalid{"a\nb",
+                                    QByteArray("a\0b", 3),
+                                    QByteArray::fromHex("c080"),
+                                    QByteArray::fromHex("eda080"),
+                                    R"(\q)",
+                                    R"(\u12z4)",
+                                    R"(\u0000)",
+                                    R"(\ud800)",
+                                    R"(\udc00)",
+                                    R"(\ud800\u0041)",
+                                    R"(a","query":"b)",
+                                    R"(a","q\u0075ery":"b)"};
+    for (const auto &value : invalid)
+      rpc(QByteArray(search).replace("X", value), 2, reader.secret);
+    for (
+        const auto *input :
+        {R"({"id":1,"method":"info","params":{}})", R"({"version":1,"method":"info","params":{}})",
+         R"({"version":1,"id":1,"params":{}})", R"({"version":1,"id":1,"method":"info"})",
+         R"({"version":2,"id":1,"method":"info","params":{}})",
+         R"({"version":"1","id":1,"method":"info","params":{}})",
+         R"({"version":1.0,"id":1,"method":"info","params":{}})",
+         R"({"version":1,"id":1,"method":false,"params":{}})",
+         R"({"version":1,"id":1,"method":"info","params":[]})",
+         R"({"version":1,"id":1,"method":"info","params":{},"pa\u0072ams":{}})",
+         R"({"version":1,"id":1,"method":"note.list","params":{"notebookId":"nb-a","limit":1e0}})"})
+      rpc(input, 2, reader.secret);
+  }
+
+  void rpcRejectsAuthorityAndEndpointOverrides() {
+    QTcpServer trap;
+    QVERIFY(trap.listen(QHostAddress::LocalHost));
+    const auto endpoint = apiUrl(trap.serverPort());
+    QSignalSpy contacts(&trap, &QTcpServer::newConnection);
+    const QList<QStringList> invalidArgs{{"--auth", "owner", "rpc"},
+                                         {"rpc", "--auth", "owner"},
+                                         {"rpc", "--backend", "ipc"},
+                                         {"rpc", "--verbose"},
+                                         {"rpc", "--help"},
+                                         {"--version", "rpc"},
+                                         {"rpc", "--quiet"},
+                                         {"rpc", "--input", "body.json"},
+                                         {"rpc", "--token", "injected-secret"},
+                                         {"rpc", "--url", endpoint},
+                                         {"rpc", "--timeout", "0"},
+                                         {"--timeout", "301", "rpc"},
+                                         {"rpc", "note", "trash"}};
+    for (const auto &args : invalidArgs)
+      run(args, 2, url, reader.secret, nullptr, nullptr, rpcInfo);
+    run({"rpc", "--backend", "local"}, 2, url, reader.secret, nullptr, nullptr, rpcInfo);
+    const QJsonObject overrides{{"auth", "owner"},
+                                {"backend", "local"},
+                                {"url", endpoint},
+                                {"endpoint", endpoint},
+                                {"token", "injected-secret"},
+                                {"argv", QJsonArray{"--auth", "owner"}},
+                                {"flags", "--auth owner"}};
+    const auto discovery = QJsonDocument::fromJson(rpcInfo).object();
+    for (auto it = overrides.begin(); it != overrides.end(); ++it) {
+      auto request = discovery;
+      request.insert(it.key(), it.value());
+      rpc(QJsonDocument(request).toJson(QJsonDocument::Compact), 2, reader.secret);
+      request = discovery;
+      request.insert("params", QJsonObject{{it.key(), it.value()}});
+      rpc(QJsonDocument(request).toJson(QJsonDocument::Compact), 2, reader.secret);
+    }
+    rpc(R"({"version":1,"id":1,"method":"info","params":{"token":"injected-secret"}})", 2, {});
+    QVERIFY(contacts.isEmpty());
   }
 
   void invalidArguments() {

@@ -289,8 +289,7 @@ CliResult vnotex::runHttpCommand(const CommandLine &p_options, const StorageOwne
             "VNOTE_API_URL must be http://127.0.0.1:PORT/api/v1 or http://[::1]:PORT/api/v1."};
   }
   const auto token = qgetenv("VNOTE_API_TOKEN");
-  static const QRegularExpression bearer(R"(\A[0-9a-f]{32}\.[A-Za-z0-9_-]{43}\z)");
-  if (!bearer.match(QString::fromLatin1(token)).hasMatch()) {
+  if (!validClientToken(token)) {
     return {{}, 3, "invalid_token", "Set VNOTE_API_TOKEN to a valid VNote client token."};
   }
 

@@ -37,6 +37,7 @@ struct CommandLine {
   bool restricted = false;
   int timeoutSeconds = 30;
   bool json = false;
+  QJsonValue requestId{QJsonValue::Undefined};
   bool quiet = false;
   bool verbose = false;
   QString notebookName, notebookId, nodeId;
@@ -53,7 +54,9 @@ struct CommandLine {
   QJsonObject input;
   QDeadlineTimer deadline;
 
-  bool hasInput() const { return fromStdin || !inputFile.isEmpty(); }
+  bool rpc() const { return !requestId.isUndefined(); }
+  bool needsInput() const { return fromStdin || !inputFile.isEmpty(); }
+  bool hasInput() const { return needsInput() || !input.isEmpty(); }
   bool management() const { return action == Action::Management; }
   bool registration() const {
     using Op = owneripc::ManagementAction;
@@ -69,6 +72,10 @@ struct CommandLine {
 };
 
 bool isCliId(const QString &p_id);
+bool validNoteName(const QString &p_name);
+QString defaultNoteFormat(const QString &p_name);
+bool validClientToken(const QByteArray &p_token);
+CliResult readRpcRequest(CommandLine &p_options);
 CliResult parseCommandLine(const QStringList &p_args, CommandLine &p_options);
 } // namespace vnotex
 

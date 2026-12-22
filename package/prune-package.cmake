@@ -29,8 +29,7 @@ set(_vx_prune_dirs
 
 # Individual files. cmark's CLI is installed by `install(TARGETS cmark_exe ...)`
 # and, now that RUNTIME lands flat, sits in the package root; VNote never
-# invokes it. The other root executables (vnote.exe, QtWebEngineProcess.exe) are
-# both required.
+# invokes it. Keep vnote.exe, vnote-cli.exe and QtWebEngineProcess.exe.
 set(_vx_prune_files
     cmark.exe
 )
@@ -69,6 +68,9 @@ if(NOT EXISTS "${_vx_stage}/vnote.exe")
   message(FATAL_ERROR
       "prune-package: '${_vx_stage}' does not look like a VNote install root "
       "(no vnote.exe at its top level); refusing to delete anything")
+endif()
+if(NOT EXISTS "${_vx_stage}/vnote-cli.exe" OR IS_DIRECTORY "${_vx_stage}/vnote-cli.exe")
+  message(FATAL_ERROR "prune-package: missing vnote-cli.exe beside vnote.exe in '${_vx_stage}'")
 endif()
 
 message(STATUS "prune-package: pruning '${_vx_stage}'")

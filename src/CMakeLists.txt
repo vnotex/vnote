@@ -110,12 +110,12 @@ elseif(APPLE)
             "$<TARGET_FILE:VTextEditTypst>" "$<TARGET_FILE_DIR:vnote>/../Frameworks"
         VERBATIM
     )
-    set_property(TARGET vnote APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
-    set_property(TARGET vnote APPEND PROPERTY INSTALL_RPATH "@executable_path/../Frameworks")
+    set_property(TARGET vnote vnote-cli APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
+    set_property(TARGET vnote vnote-cli APPEND PROPERTY INSTALL_RPATH "@executable_path/../Frameworks")
 elseif(UNIX)
     file(RELATIVE_PATH VX_RUNTIME_LIBDIR "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
-    set_property(TARGET vnote APPEND PROPERTY INSTALL_RPATH "$ORIGIN/${VX_RUNTIME_LIBDIR}")
-    set_property(TARGET vnote PROPERTY BUILD_RPATH_USE_ORIGIN TRUE)
+    set_property(TARGET vnote vnote-cli APPEND PROPERTY INSTALL_RPATH "$ORIGIN/${VX_RUNTIME_LIBDIR}")
+    set_property(TARGET vnote vnote-cli PROPERTY BUILD_RPATH_USE_ORIGIN TRUE)
 endif()
 add_dependencies(vnote vnote_typst_runtime)
 
@@ -316,7 +316,7 @@ endif()
 
 # Installation
 if (WIN32)
-    install(TARGETS vnote RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS vnote vnote-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES "${PROJECT_SOURCE_DIR}/package/qt.conf" DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES "${PROJECT_SOURCE_DIR}/scripts/windows-context-menu.ps1"
         DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -364,7 +364,7 @@ elseif(APPLE)
         MACOSX_BUNDLE_COPYRIGHT "Distributed under LGPL-3.0 license. Copyright (c) 2024 app.vnote.fun"
     )
 else()
-    install(TARGETS vnote
+    install(TARGETS vnote vnote-cli
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     )

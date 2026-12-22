@@ -65,7 +65,7 @@ function(windeployqt target)
             --no-compiler-runtime
             --translations zh_CN,ja,ko
             --dir "${CMAKE_CURRENT_BINARY_DIR}/winqt/"
-            "$<TARGET_FILE:${target}>" "$<TARGET_FILE:VTextEdit>"
+            "$<TARGET_FILE:${target}>" "$<TARGET_FILE:vnote-cli>" "$<TARGET_FILE:VTextEdit>"
         COMMAND "${CMAKE_COMMAND}" -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/winqt/generic/"
         # Keep winqt/styles/: it holds qwindows11style.dll, without which Qt 6
         # falls back to the legacy windowsvista style on Windows 11 (beveled
@@ -89,7 +89,7 @@ function(windeployqt target)
         DEPENDS vnote lrelease
     )
 
-    add_dependencies(deploy prepare_win_updater vnote_typst_runtime prepare_typst_notices)
+    add_dependencies(deploy vnote-cli prepare_win_updater vnote_typst_runtime prepare_typst_notices)
     add_dependencies(pack deploy)
 
     install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/winqt/" DESTINATION "${CMAKE_INSTALL_BINDIR}" OPTIONAL)
@@ -186,8 +186,8 @@ add_custom_target(pack
                   COMMAND ${CMAKE_CPACK_COMMAND} "--config" "${CMAKE_BINARY_DIR}/BundleConfig.cmake" "--verbose"
                   COMMENT "Running CPACK. Please wait..."
                   DEPENDS vnote)
-# CPack installs the upstream CLI before Windows package pruning removes it.
-add_dependencies(pack lrelease cmark_exe vnote_typst_runtime prepare_typst_notices)
+# CPack installs cmark's CLI before Windows package pruning removes it.
+add_dependencies(pack vnote-cli lrelease cmark_exe vnote_typst_runtime prepare_typst_notices)
 
 set(CPACK_GENERATOR)
 
@@ -230,10 +230,12 @@ function(run_checked)
 endfunction()
 set(app "$<TARGET_BUNDLE_DIR:vnote>")
 set(executable "$<TARGET_FILE:vnote>")
+set(cli "$<TARGET_FILE_DIR:vnote>/$<TARGET_FILE_NAME:vnote-cli>")
 set(frameworks "${app}/Contents/Frameworks")
 set(editor "${frameworks}/$<TARGET_SONAME_FILE_NAME:VTextEdit>")
 set(native "${frameworks}/$<TARGET_FILE_NAME:VTextEditTypst>")
 file(MAKE_DIRECTORY "${frameworks}")
+run_checked("@CMAKE_COMMAND@" -E copy_if_different "$<TARGET_FILE:vnote-cli>" "${cli}")
 run_checked("@CMAKE_COMMAND@" -E copy_if_different "$<TARGET_FILE:VTextEdit>" "${editor}")
 run_checked("@CMAKE_COMMAND@" -E copy_if_different "$<TARGET_FILE:VTextEditTypst>" "${native}")
 run_checked(/usr/bin/install_name_tool -id "@rpath/$<TARGET_SONAME_FILE_NAME:VTextEdit>" "${editor}")
@@ -255,8 +257,8 @@ foreach(binary IN ITEMS "${executable}" "${editor}")
         endif()
     endforeach()
 endforeach()
-run_checked("@MACDEPLOYQT_EXECUTABLE@" "${app}" -always-overwrite -verbose=1)
-foreach(binary IN ITEMS "${executable}" "${editor}" "${native}")
+run_checked("@MACDEPLOYQT_EXECUTABLE@" "${app}" "-executable=${cli}" -always-overwrite -verbose=1)
+foreach(binary IN ITEMS "${executable}" "${cli}" "${editor}" "${native}")
     execute_process(COMMAND /usr/bin/otool -arch all -l "${binary}"
         OUTPUT_VARIABLE commands RESULT_VARIABLE result)
     if(NOT result STREQUAL "0")
@@ -297,6 +299,7 @@ endif()
         COMMENT "Deploying resources and native libraries into ${VX_BUNDLE_CONTENTS_DIR}"
         DEPENDS vnote lrelease vnote_typst_runtime prepare_typst_notices
     )
+    add_dependencies(deploy vnote-cli)
     add_dependencies(pack deploy)
 
     message(STATUS "MACDeployQtExecutable: ${MACDEPLOYQT_EXECUTABLE}")
