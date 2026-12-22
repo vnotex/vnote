@@ -222,6 +222,10 @@ public:
   // serialization actually serialize across actors.
   void setNotebookIoGate(NotebookIoGate *p_ioGate);
 
+  // Only acknowledge the same offline generation captured before successful sync.
+  QString pendingOfflineSync(const QString &p_notebookId) const;
+  bool acknowledgeOfflineSync(const QString &p_notebookId, const QString &p_generation) const;
+
   // Notebook operations (7 methods).
   QString createNotebook(const QString &p_path, const QString &p_configJson, NotebookType p_type);
   QString openNotebook(const QString &p_path);
@@ -694,6 +698,8 @@ signals:
 
 private:
   friend class NoteOperationService;
+  VxCoreError prepareOfflineWrite(const QString &p_notebookId, const QString &p_source,
+                                  const QString &p_target);
   void notifyNotebookOpened(const QString &p_path, const QString &p_id, bool p_fromClone);
   void notifyNotebookCloned(const QString &p_path, const QString &p_id);
   // Owner-thread phases: hooks run outside NotebookIoGate. The primitive is

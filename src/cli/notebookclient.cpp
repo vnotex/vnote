@@ -8,6 +8,7 @@
 #include "commandline.h"
 #include "operations.h"
 #include "output.h"
+#include <vxcore/notebook_json_keys.h>
 
 using namespace vnotex;
 
@@ -35,6 +36,9 @@ CliResult vnotex::apiFailure(int p_status, const QString &p_code) {
     }
     if (p_code == "name_conflict") {
       return {{}, 6, p_code, "A note with that name already exists."};
+    }
+    if (p_code == "recovery_required") {
+      return {{}, 6, p_code, "Open VNote to resolve pending recovery before writing."};
     }
     return {{}, 6, "conflict", "The request conflicts with the current notebook state."};
   case 410:
@@ -108,8 +112,9 @@ bool validNotebooks(const QJsonObject &p_data) {
     const auto caps = book.value("capabilities").toObject();
     const auto notebookId = book.value("id").toString();
     if (book.size() != 4 || !isCliId(notebookId) || !book.value("name").isString() ||
-        !book.value("readOnly").isBool() || caps.size() != 3 || !caps.value("read").isBool() ||
-        !caps.value("write").isBool() || !caps.value("trash").isBool()) {
+        !book.value(QLatin1String(vxcore::kJsonKeyReadOnly)).isBool() || caps.size() != 3 ||
+        !caps.value("read").isBool() || !caps.value("write").isBool() ||
+        !caps.value("trash").isBool()) {
       return false;
     }
   }
@@ -168,19 +173,11 @@ CliResult NotebookClient::decode(int status, const QByteArray &body, bool p_muta
   return {doc.object()};
 }
 
-CliResult NotebookClient::execute(const CommandLine &p_options, qint64 p_startupMs) {
-  CliResult input;
-  if (p_options.hasInput()) {
-    input = loadWriteInput(p_options);
-    if (input.exitCode) {
-      return input;
-    }
-  }
-  const auto budget = p_options.timeoutSeconds * 1000 - p_startupMs;
-  if (budget <= 0) {
+CliResult NotebookClient::execute(const CommandLine &p_options) {
+  m_synchronousWrites = p_options.backend == CommandLine::Backend::Local;
+  m_deadline = p_options.deadline;
+  if (m_deadline.hasExpired())
     return apiFailure(503, "deadline_exceeded");
-  }
-  m_deadline = QDeadlineTimer(budget, Qt::PreciseTimer);
   if (p_options.verbose) {
     std::fputs("Checking VNote API version\n", stderr);
   }
@@ -236,7 +233,7 @@ CliResult NotebookClient::execute(const CommandLine &p_options, qint64 p_startup
     }
   }
   if (p_options.mutates()) {
-    return runWriteCommand(*this, p_options, notebooks, input.data);
+    return runWriteCommand(*this, p_options, notebooks, p_options.input);
   }
   return runReadCommand(*this, p_options, notebooks);
 }

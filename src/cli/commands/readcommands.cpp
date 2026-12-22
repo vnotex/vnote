@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QSet>
 #include <QUrl>
+#include <vxcore/notebook_json_keys.h>
 
 using namespace vnotex;
 
@@ -35,13 +36,15 @@ bool validNode(const QJsonObject &p_node, const QString &p_book) {
   const auto caps = p_node.value("capabilities").toObject();
   const auto id = p_node.value("id");
   const auto version = p_node.value("metadataVersion");
-  return p_node.size() == (version.isUndefined() ? 8 : 9) && p_node.value("notebookId") == p_book &&
+  return p_node.size() == (version.isUndefined() ? 8 : 9) &&
+         p_node.value(QLatin1String(vxcore::kJsonKeyNotebookId)) == p_book &&
          p_node.value("name").isString() && p_node.value("path").isString() &&
          p_node.value("type").isString() && p_node.value("contentReadable").isBool() &&
-         p_node.value("readOnly").isBool() && (version.isUndefined() || validVersion(version)) &&
-         caps.size() == 5 && caps.value("readContent").isBool() &&
-         caps.value("writeContent").isBool() && caps.value("rename").isBool() &&
-         caps.value("trash").isBool() && (id.isNull() || isCliId(id.toString())) &&
+         p_node.value(QLatin1String(vxcore::kJsonKeyReadOnly)).isBool() &&
+         (version.isUndefined() || validVersion(version)) && caps.size() == 5 &&
+         caps.value("readContent").isBool() && caps.value("writeContent").isBool() &&
+         caps.value("rename").isBool() && caps.value("trash").isBool() &&
+         (id.isNull() || isCliId(id.toString())) &&
          caps.value("stableId") == QJsonValue(!id.isNull());
 }
 
@@ -133,8 +136,8 @@ CliResult readNote(NotebookClient &p_client, const CommandLine &p_options, const
     const auto next = data.value("nextCursor");
     static const QStringList endings{"LF", "CRLF", "CR", "mixed"};
     if (data.size() != (saved ? 13 : 12) || data.value("id") != p_id ||
-        data.value("notebookId") != p_book || (!saved && (!p_options.live || view != "live")) ||
-        !data.value("encoding").isString() ||
+        data.value(QLatin1String(vxcore::kJsonKeyNotebookId)) != p_book ||
+        (!saved && (!p_options.live || view != "live")) || !data.value("encoding").isString() ||
         !endings.contains(data.value("lineEnding").toString()) || !data.value("dirty").isBool() ||
         !validVersion(data.value("contentVersion")) ||
         (saved && !validVersion(data.value("noteStateVersion"))) ||
@@ -199,7 +202,8 @@ CliResult search(NotebookClient &p_client, const CommandLine &p_options, const Q
   }
   for (const auto &item : items.toArray()) {
     const auto hit = item.toObject();
-    if (hit.size() != 6 || !allowed.contains(hit.value("notebookId").toString()) ||
+    if (hit.size() != 6 ||
+        !allowed.contains(hit.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString()) ||
         !isCliId(hit.value("id").toString()) || hit.value("view") != "saved" ||
         !hit.value("name").isString() || !hit.value("path").isString() ||
         !hit.value("snippet").isString()) {

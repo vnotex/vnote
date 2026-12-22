@@ -3,5 +3,6 @@ foreach(target IN ITEMS test_cli_http test_cli_commands test_cli_writes test_cli
   add_dependencies(${target} vnote-cli)
   target_compile_definitions(${target} PRIVATE VNOTE_CLI_PATH="$<TARGET_FILE:vnote-cli>")
 endforeach()
-target_link_libraries(test_cli_ipc PRIVATE vnote_owneripc_server)
+target_link_libraries(test_cli_ipc PRIVATE vnote_owneripc_server core_services)
+target_link_libraries(test_cli_writes PRIVATE core_services)
 target_link_libraries(test_cli_local PRIVATE vnote_httpapi core_services)

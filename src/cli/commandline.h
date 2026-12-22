@@ -1,6 +1,8 @@
 #ifndef VNOTEX_CLI_COMMANDLINE_H
 #define VNOTEX_CLI_COMMANDLINE_H
 
+#include <QDeadlineTimer>
+#include <QJsonObject>
 #include <QStringList>
 
 namespace vnotex {
@@ -27,7 +29,7 @@ struct CommandLine {
     GetOperation
   };
   Action action = Action::Help;
-  enum class Backend { None, Http, Ipc, Local };
+  enum class Backend { None, Auto, Http, Ipc, Local };
   Backend backend = Backend::None;
   bool restricted = false;
   int timeoutSeconds = 30;
@@ -43,6 +45,8 @@ struct CommandLine {
   bool names = false;
   QString name, format, expectedVersion, operationId, inputFile;
   bool fromStdin = false;
+  QJsonObject input;
+  QDeadlineTimer deadline;
 
   bool hasInput() const { return fromStdin || !inputFile.isEmpty(); }
   bool mutates() const {

@@ -106,6 +106,22 @@ struct SyncService::SyncOperation {
   QWaitCondition changed;
   Phase phase = Phase::Network;
   VxCoreError result = VXCORE_OK;
+  // Only offline handoffs need an owner-thread rendezvous at dispatch and
+  // completion. Never wait with the IO gate held; cancellation wakes both.
+  bool automatic = false;
+  QString offlineGeneration;
+  bool ownerReady = false;
+  void waitForOwner() {
+    QMutexLocker locker(&mutex);
+    while (!ownerReady && !cancelled.load())
+      changed.wait(&mutex);
+    ownerReady = false;
+  }
+  void resumeWorker() {
+    QMutexLocker locker(&mutex);
+    ownerReady = true;
+    changed.wakeAll();
+  }
   QString error;
   QStringList protectedPaths;
   bool deferred = false;
@@ -572,6 +588,8 @@ void SyncService::enqueueSync(const QString &p_notebookId,
   operation->notebookId = p_notebookId;
   operation->generation = ++m_nextSyncGeneration;
   operation->resolutions = p_resolutions;
+  operation->automatic = p_automatic;
+  operation->offlineGeneration = m_notebookCoreService->pendingOfflineSync(p_notebookId);
   if (!operation->token) {
     emit syncFailed(p_notebookId, VXCORE_ERR_OUT_OF_MEMORY,
                     QString::fromUtf8(vxcore_error_message(VXCORE_ERR_OUT_OF_MEMORY)));
@@ -609,13 +627,27 @@ bool SyncService::isCurrentOperation(const std::shared_ptr<SyncOperation> &p_ope
 
 void SyncService::runSyncOperation(const std::shared_ptr<SyncOperation> &p_operation) {
   const auto &id = p_operation->notebookId;
+  const bool handoff = !p_operation->offlineGeneration.isEmpty();
   QMetaObject::invokeMethod(
       this,
-      [this, p_operation]() {
-        if (isCurrentOperation(p_operation))
-          onSyncStarted(p_operation->notebookId);
+      [this, p_operation, handoff]() {
+        if (!isCurrentOperation(p_operation))
+          return;
+        const auto &id = p_operation->notebookId;
+        if (handoff) {
+          // A queued trigger may outlive the registration or a prior sync.
+          // Bind only the generation still matching at actual dispatch.
+          if (m_notebookCoreService->pendingOfflineSync(id) != p_operation->offlineGeneration)
+            p_operation->offlineGeneration.clear();
+          if (p_operation->automatic && !isAutoSyncReady(id))
+            cancelSyncOperation(p_operation, false);
+          p_operation->resumeWorker();
+        }
+        onSyncStarted(id);
       },
       Qt::QueuedConnection);
+  if (handoff)
+    p_operation->waitForOwner();
   VxCoreError result = VXCORE_OK;
   QString error;
   try {
@@ -668,12 +700,21 @@ void SyncService::runSyncOperation(const std::shared_ptr<SyncOperation> &p_opera
     error = m_notebookCoreService->syncErrorMessage(result);
   QString conflictJson;
   QJsonArray conflicts;
-  if (!p_operation->stopping.load() &&
-      m_notebookCoreService->getSyncConflicts(id, conflictJson) == VXCORE_OK) {
-    conflicts = QJsonDocument::fromJson(conflictJson.toUtf8())
-                    .object()
-                    .value(QStringLiteral("conflicts"))
-                    .toArray();
+  if (!p_operation->stopping.load()) {
+    auto checked = m_notebookCoreService->getSyncConflicts(id, conflictJson);
+    if (checked == VXCORE_OK) {
+      const auto value = QJsonDocument::fromJson(conflictJson.toUtf8())
+                             .object()
+                             .value(QStringLiteral("conflicts"));
+      if (value.isArray())
+        conflicts = value.toArray();
+      else
+        checked = VXCORE_ERR_JSON_PARSE;
+    }
+    if (result == VXCORE_OK && checked != VXCORE_OK) {
+      result = checked;
+      error = QString::fromUtf8(vxcore_error_message(result));
+    }
   }
   if (result == VXCORE_OK && !conflicts.isEmpty()) {
     result = VXCORE_ERR_SYNC_CONFLICT;
@@ -681,9 +722,25 @@ void SyncService::runSyncOperation(const std::shared_ptr<SyncOperation> &p_opera
   }
   QMetaObject::invokeMethod(
       this,
-      [this, p_operation, result, error, conflicts]() {
+      [this, p_operation, result, error, conflicts, handoff]() mutable {
         if (m_shutDown || !isCurrentOperation(p_operation))
           return;
+        if (handoff && result == VXCORE_OK) {
+          // Deferred apply already waited for GUI refresh. Git has no apply
+          // phase, so reload its installed metadata before acknowledging.
+          const auto &id = p_operation->notebookId;
+          if (!p_operation->offlineGeneration.isEmpty() && !p_operation->cancelled.load()) {
+            if (!p_operation->deferred) {
+              result = m_notebookCoreService->refreshAfterSync(id);
+              if (result != VXCORE_OK)
+                error = m_notebookCoreService->syncErrorMessage(result);
+            }
+            if (result == VXCORE_OK && !p_operation->cancelled.load() && !m_shutDown &&
+                !m_notebookCoreService->acknowledgeOfflineSync(id, p_operation->offlineGeneration))
+              qCWarning(syncCategory) << "Offline sync acknowledgement retained for" << id;
+          }
+          p_operation->resumeWorker();
+        }
         QStringList paths;
         QSet<QString> unsupported;
         for (const auto &value : conflicts) {
@@ -703,6 +760,9 @@ void SyncService::runSyncOperation(const std::shared_ptr<SyncOperation> &p_opera
                                                     : result);
       },
       Qt::QueuedConnection);
+  // Keep this FIFO item alive through the owner-thread refresh and ack.
+  if (handoff && result == VXCORE_OK)
+    p_operation->waitForOwner();
 }
 
 VxCoreError SyncService::applySyncOperation(const std::shared_ptr<SyncOperation> &p_operation) {
@@ -1344,6 +1404,13 @@ void SyncService::testFireDebounceNow(const QString &p_notebookId) {
   onDebounceTimeout(p_notebookId);
 }
 
+bool SyncService::isAutoSyncReady(const QString &p_notebookId) const {
+  const auto cfg = m_notebookCoreService->getNotebookConfig(p_notebookId);
+  return cfg.value(QLatin1String(vxcore::kJsonKeySyncEnabled)).toBool() &&
+         cfg.value(QLatin1String(vxcore::kJsonKeyAutoSyncEnabled)).toBool(true) &&
+         isSyncRegistered(p_notebookId);
+}
+
 // Post-reconcile freshness-gated auto-trigger. Called from reconcileSyncForNotebook
 // after the enable work item completes with VXCORE_OK, on the GUI thread (via
 // the QueuedConnection bounce from the SyncOps::enableSync completion lambda).
@@ -1356,39 +1423,27 @@ void SyncService::maybeTriggerPostReconcile(const QString &p_notebookId) {
   // try to trigger a sync we cannot run. Tests may opt out of this check via
   // testSetMaybeTriggerBypassReadinessCheck so the gate logic can be
   // exercised without a real vxcore sync registration.
-  if (!m_testBypassReadinessCheck &&
-      (!isSyncEnabled(p_notebookId) || !isSyncRegistered(p_notebookId))) {
+  if (!m_testBypassReadinessCheck && !isAutoSyncReady(p_notebookId)) {
     qCInfo(syncCategory) << "SyncService::maybeTriggerPostReconcile: skip (not ready) for"
                          << p_notebookId;
     return;
   }
-  // If a sync is already in flight, do nothing. The work queue's coalesceKey
-  // would collapse a duplicate enqueue anyway; skipping here just keeps the
-  // queue clean.
-  if (isSyncInProgress(p_notebookId)) {
-    qCInfo(syncCategory) << "SyncService::maybeTriggerPostReconcile: skip (sync in progress) for"
-                         << p_notebookId;
+  if (m_authFailureCount.value(p_notebookId) >= kAuthFailureCircuitThreshold)
     return;
-  }
-  // Freshness gate: covers rapid open/close cycles without thrashing. Tests
-  // may override via testForceLastSyncUtc.
-  qint64 lastSyncMs = 0;
-  const auto overrideIt = m_testLastSyncUtcOverrides.constFind(p_notebookId);
-  if (overrideIt != m_testLastSyncUtcOverrides.constEnd()) {
-    lastSyncMs = overrideIt.value();
-  } else if (m_notebookCoreService) {
-    lastSyncMs = m_notebookCoreService->getLastSyncUtc(p_notebookId);
-  }
-  const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-  if (lastSyncMs > 0 && (nowMs - lastSyncMs) < kPostReconcileFreshnessMs) {
-    qCInfo(syncCategory) << "SyncService::maybeTriggerPostReconcile: skip (fresh) for"
-                         << p_notebookId << "ageMs:" << (nowMs - lastSyncMs)
-                         << "thresholdMs:" << kPostReconcileFreshnessMs;
+  // The enable callback is posted before its queue item retires. Neither
+  // that busy flag nor a recent success covers a later headless change.
+  const auto lastSyncMs = lastSyncTimeMs(p_notebookId);
+  const auto nowMs = QDateTime::currentMSecsSinceEpoch();
+  const bool fresh = lastSyncMs > 0 && (nowMs - lastSyncMs) < kPostReconcileFreshnessMs;
+  if ((fresh || isSyncInProgress(p_notebookId)) &&
+      m_notebookCoreService->pendingOfflineSync(p_notebookId).isEmpty()) {
+    qCInfo(syncCategory) << "SyncService::maybeTriggerPostReconcile: skip (fresh or busy) for"
+                         << p_notebookId;
     return;
   }
   qCInfo(syncCategory) << "SyncService::maybeTriggerPostReconcile: enqueueing for" << p_notebookId
                        << "lastSyncMs:" << lastSyncMs << "nowMs:" << nowMs;
-  triggerSyncNow(p_notebookId);
+  enqueueAutoSync(p_notebookId);
 }
 
 // ---- Worker -> SyncService forwarders --------------------------------------
@@ -1611,8 +1666,7 @@ void SyncService::onDebounceTimeout(const QString &p_notebookId) {
     dropDebounceTimer(p_notebookId);
     return;
   }
-  if (!m_testBypassReadinessCheck &&
-      (!isSyncEnabled(p_notebookId) || !isSyncRegistered(p_notebookId))) {
+  if (!m_testBypassReadinessCheck && !isAutoSyncReady(p_notebookId)) {
     qCInfo(syncCategory) << "SyncService::onDebounceTimeout: skip (not ready) for" << p_notebookId;
     dropDebounceTimer(p_notebookId);
     return;
@@ -1664,7 +1718,7 @@ void SyncService::onSyncShouldRun(const QString &p_notebookId) {
                          << p_notebookId;
     return;
   }
-  if (!isSyncEnabled(p_notebookId) || !isSyncRegistered(p_notebookId)) {
+  if (!isAutoSyncReady(p_notebookId)) {
     qCInfo(syncCategory) << "SyncService::onSyncShouldRun: auto-sync skipped: notebook not ready"
                          << p_notebookId;
     return;

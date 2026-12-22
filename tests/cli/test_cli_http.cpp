@@ -175,7 +175,6 @@ private slots:
     run(json + QStringList{"--token", "unused", "info"}, 2, url, reader.secret);
     run({"--json", "--auth", "owner", "--backend", "local", "info"}, 2, url, reader.secret);
     run({"--json", "--auth", "client", "--backend", "local", "info"}, 2, url, reader.secret);
-    run({"--json", "--backend", "auto", "info"}, 8, url, reader.secret);
     run(json + QStringList{"--auth", "owner", "info"}, 2, url, reader.secret);
     run({"--auth", "client", "--backend", "--json", "info"}, 2, url, reader.secret);
     for (const auto *value : {"0", "301", "1.5"}) {
@@ -197,6 +196,8 @@ private slots:
   void infoAndGrantedNotebooks() {
     QJsonObject data;
     run({"--json", "info"}, 0, url, reader.secret, &data);
+    QCOMPARE(data.value("instanceId").toString(), server.instanceId());
+    run({"--json", "--backend", "auto", "info"}, 0, url, reader.secret, &data);
     QCOMPARE(data.value("instanceId").toString(), server.instanceId());
     run(info, 0, url, reader.secret, &data);
     QVERIFY(data.value("apiVersion").toString() == "1");

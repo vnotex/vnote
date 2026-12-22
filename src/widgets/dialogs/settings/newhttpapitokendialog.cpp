@@ -36,9 +36,9 @@ void NewHttpApiTokenDialog::setupUI() {
   layout->setContentsMargins(0, 0, 0, 0);
 
   auto *description = SettingsPageHelper::createDescription(
-      tr("Live reads may expose unsaved editor text. Offline reads require a normal exit from "
-         "VNote. After an interrupted session, reissue offline tokens. Write changes notes; "
-         "trash moves notes to the recycle bin."),
+      tr("Live reads may expose unsaved text. Trash moves notes to the recycle bin. Offline "
+         "writes require offline reads and write access. Exit VNote normally for offline access. "
+         "After an interrupted session, reissue offline tokens."),
       widget);
   description->setContentsMargins(16, 6, 16, 6);
   layout->addWidget(description);
@@ -97,9 +97,22 @@ void NewHttpApiTokenDialog::setupUI() {
   });
   m_write = WidgetsFactory::createCheckBox(tr("Create and edit notes (notes:write)"), widget);
   m_write->setObjectName(QStringLiteral("HttpApiWriteScope"));
+  m_offlineWrite =
+      WidgetsFactory::createCheckBox(tr("Allow offline writes (notes:offline-write)"), widget);
+  m_offlineWrite->setObjectName(QStringLiteral("HttpApiOfflineWriteScope"));
+  const auto updateOfflineWrite = [this]() {
+    const bool enabled = m_offline->isChecked() && m_write->isChecked();
+    if (!enabled) {
+      m_offlineWrite->setChecked(false);
+    }
+    m_offlineWrite->setEnabled(enabled);
+  };
+  connect(m_offline, &QCheckBox::toggled, m_offlineWrite, updateOfflineWrite);
+  connect(m_write, &QCheckBox::toggled, m_offlineWrite, updateOfflineWrite);
+  updateOfflineWrite();
   m_trash = WidgetsFactory::createCheckBox(tr("Trash notes (notes:trash)"), widget);
   m_trash->setObjectName(QStringLiteral("HttpApiTrashScope"));
-  for (auto *scope : {m_read, m_readLive, m_offline, m_write, m_trash}) {
+  for (auto *scope : {m_read, m_readLive, m_offline, m_write, m_offlineWrite, m_trash}) {
     permissions->addWidget(scope);
   }
 
@@ -146,6 +159,8 @@ void NewHttpApiTokenDialog::acceptedButtonClicked() {
     scopes.insert(QStringLiteral("notes:offline"));
   if (m_write->isChecked())
     scopes.insert(QStringLiteral("notes:write"));
+  if (m_offlineWrite->isChecked())
+    scopes.insert(QStringLiteral("notes:offline-write"));
   if (m_trash->isChecked())
     scopes.insert(QStringLiteral("notes:trash"));
   const auto label = m_tokenLabel->text().trimmed();

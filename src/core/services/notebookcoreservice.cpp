@@ -27,6 +27,7 @@
 #include <core/services/notelinkservice.h>
 #include <core/services/noteoperationservice.h>
 #include <core/services/synclog.h>
+#include <core/services/syncsettings.h>
 #include <vxcore/notebook_json_keys.h>
 
 using namespace vnotex;
@@ -114,7 +115,25 @@ PreparedRecycleBinCleanup::operator=(PreparedRecycleBinCleanup &&p_other) noexce
 void PreparedRecycleBinCleanup::cancel() { vxcore_recycle_bin_cleanup_cancel(m_handle); }
 
 NotebookCoreService::NotebookCoreService(VxCoreContextHandle p_context, QObject *p_parent)
-    : QObject(p_parent), m_context(p_context) {}
+    : QObject(p_parent), m_context(p_context) {
+  // Both the headless writer and desktop reader must use the registration
+  // policy. The callback is stateless and lives independently of this service.
+  if (m_context) {
+    const auto result = vxcore_context_set_dav_url_normalizer(
+        m_context,
+        [](const char *backend, const char *url, void (*setUrl)(const char *, void *), void *data) {
+          SyncSettings settings;
+          settings.m_backend = QString::fromUtf8(backend);
+          settings.m_remoteUrl = QString::fromUtf8(url);
+          const auto canonical = canonicalSyncRemoteUrl(settings);
+          if (!canonical.isEmpty())
+            setUrl(canonical.toUtf8().constData(), data);
+        });
+    if (result != VXCORE_OK)
+      qWarning() << "Could not install DAV destination normalization:"
+                 << vxcore_error_message(result);
+  }
+}
 
 void NotebookCoreService::setHookManager(HookManager *p_hookMgr) { m_hookMgr = p_hookMgr; }
 
@@ -1931,6 +1950,31 @@ QString NotebookCoreService::getAvailableName(const QString &p_notebookId,
   return cstrToQString(availableName);
 }
 
+VxCoreError NotebookCoreService::prepareOfflineWrite(const QString &p_notebookId,
+                                                     const QString &p_source,
+                                                     const QString &p_target) {
+  return vxcore_notebook_prepare_offline_write(m_context, p_notebookId.toUtf8().constData(),
+                                               p_source.toUtf8().constData(),
+                                               p_target.toUtf8().constData());
+}
+
+QString NotebookCoreService::pendingOfflineSync(const QString &p_notebookId) const {
+  char *generation = nullptr;
+  const auto error = vxcore_notebook_get_pending_offline_sync(
+      m_context, p_notebookId.toUtf8().constData(), &generation);
+  if (error != VXCORE_OK) {
+    qWarning() << "Could not check pending offline sync:" << vxcore_error_message(error);
+    return {};
+  }
+  return cstrToQString(generation);
+}
+
+bool NotebookCoreService::acknowledgeOfflineSync(const QString &p_notebookId,
+                                                 const QString &p_generation) const {
+  return vxcore_notebook_ack_offline_sync(m_context, p_notebookId.toUtf8().constData(),
+                                          p_generation.toUtf8().constData()) == VXCORE_OK;
+}
+
 // File operations.
 QString NotebookCoreService::createFile(const QString &p_notebookId, const QString &p_folderPath,
                                         const QString &p_fileName) {
@@ -2079,8 +2123,6 @@ NoteOperationResult NotebookCoreService::createFileWithContent(
       // A metadata-only empty create is not a saved body.
       result.saved = false;
       if (error != VXCORE_OK) {
-        result.committed = result.committed || QFileInfo::exists(path);
-        result.recoveryRequired = result.committed;
         return fail(QStringLiteral("create_failed"),
                     QString::fromUtf8(vxcore_error_message(error)));
       }
@@ -2346,16 +2388,13 @@ VxCoreError NotebookCoreService::commitFileMutation(const NoteOperationRequest &
   const bool guardedMetadata =
       bool(p_request.authorized) &&
       (p_request.kind == NoteOperationKind::Create || p_request.kind == NoteOperationKind::Rename);
-  QString destination, destinationPath;
-  bool destinationExisted = false;
+  QString destination;
   if (guardedMetadata) {
     const auto parent = p_request.kind == NoteOperationKind::Create
                             ? p_request.relativePath
                             : p_request.relativePath.left(
                                   qMax(0, p_request.relativePath.lastIndexOf(QLatin1Char('/'))));
     destination = parent.isEmpty() ? p_request.name : parent + QLatin1Char('/') + p_request.name;
-    destinationPath = buildAbsolutePath(p_request.notebookId, destination);
-    destinationExisted = QFileInfo::exists(destinationPath);
   }
   VxCoreError error = VXCORE_ERR_UNSUPPORTED;
   if (p_request.kind == NoteOperationKind::Create) {
@@ -2385,13 +2424,14 @@ VxCoreError NotebookCoreService::commitFileMutation(const NoteOperationRequest &
         error = VXCORE_ERR_INVALID_STATE;
       }
     }
-  } else if (guardedMetadata && !destinationExisted && QFileInfo(destinationPath).isFile()) {
-    // RenameFile/CreateFile can fail after publishing content but before the
-    // final folder/index update. Preserve it and require reconciliation.
-    p_result->committed = true;
+  } else if (error == VXCORE_ERR_MUTATION_RECOVERY_REQUIRED ||
+             error == VXCORE_ERR_INTENT_RECOVERY_REQUIRED) {
+    // Neither an outstanding journal nor an occupied destination proves publication.
+    p_result->committed = error == VXCORE_ERR_MUTATION_RECOVERY_REQUIRED;
     p_result->saved = false;
     p_result->recoveryRequired = true;
-    p_result->relativePath = destination;
+    if (guardedMetadata && p_result->committed)
+      p_result->relativePath = destination;
   }
   return error;
 }

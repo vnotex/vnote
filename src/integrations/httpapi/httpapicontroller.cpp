@@ -14,6 +14,7 @@
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notificationservice.h>
 #include <core/sessionconfig.h>
+#include <core/storageownership.h>
 #include <http/httptypes.h>
 #include <vxcore/notebook_json_keys.h>
 
@@ -85,6 +86,8 @@ void HttpApiController::applicationReady() {
 void HttpApiController::stopRuntime() {
   Q_ASSERT(QThread::currentThread() == thread());
   if (m_server) {
+    if (auto *storage = m_services.get<StorageOwnership>())
+      storage->withdrawEndpoint();
     // ApiServer detaches response promises before it joins HTTP workers.
     m_server->stop();
     m_server.reset();
@@ -144,6 +147,11 @@ bool HttpApiController::apply(QString *p_error) {
   options.port = static_cast<quint16>(settings.getPort());
   if (!m_server->start(options, &error)) {
     return fail(tr("Could not start HTTP API (%1)").arg(error), p_error);
+  }
+  if (auto *storage = m_services.get<StorageOwnership>();
+      storage &&
+      !storage->advertiseEndpoint(endpoint(), m_server->instanceId(), m_server->listenerKey())) {
+    qWarning() << "HTTP listener is unavailable for automatic CLI discovery";
   }
   m_status = tr("Listening on %1").arg(endpoint());
   emit stateChanged();

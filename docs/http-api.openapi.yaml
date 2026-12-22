@@ -3,7 +3,8 @@
 "info":
   "title": "VNote HTTP API"
   "version": "1.0.0"
-  "description": "Opt-in owner-token note automation. Non-browser clients only. Embedded HTTP is literal loopback-only; external HTTPS terminates at an administrator-managed same-host reverse proxy. Every request requires bearer auth, strict upstream Host, no Origin or Cookie. No CORS, remote administration, arbitrary filesystem access, protected-note export, or permanent deletion. Full deployment and conflict/partial-outcome guidance: http-api.md."
+  "description": "Opt-in owner-token note automation. Non-browser clients only. Embedded HTTP is literal loopback-only; external HTTPS terminates at an administrator-managed same-host reverse proxy. All API data and operations require bearer auth; the owner-local listener probe returns no data. Strict upstream Host, no Origin or Cookie. No CORS, remote administration, arbitrary filesystem access, protected-note export, or permanent deletion. Full deployment and conflict/partial-outcome guidance: http-api.md."
+  "x-vnote-instance-binding": "Optional X-VNote-Instance on authenticated requests: exactly one matching instance ID or 409 instance_changed before dispatch. Automatic local CLI discovery verifies the same connection first; see OPTIONS /info."
 "servers":
   -
     "url": "http://127.0.0.1:18765/api/v1"
@@ -20,6 +21,24 @@
     "name": "Operations"
 "paths":
   "/info":
+    "options":
+      "operationId": "verifyLocalListener"
+      "summary": "Confirm the CLI's owner-local listener binding without granting access"
+      "security":
+        - "listenerProbe": []
+      "responses":
+        "204":
+          "description": "Local probe accepted. No discovery data or client authorization."
+          "headers":
+            "X-VNote-Proof":
+              "required": true
+              "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        "401":
+          "$ref": "#/components/responses/401"
+        "403":
+          "$ref": "#/components/responses/403"
+        "503":
+          "$ref": "#/components/responses/503"
     "get":
       "operationId": "getInfo"
       "summary": "Read protocol identity and limits"
@@ -720,6 +739,10 @@
       "description": "Rechecks current token, notebook grant and original action scope. Other owners get404. Active operations are never evicted; at most16 global/4 per token. Retain at most256 completed for15 minutes. Old-instance, expired or evicted IDs give410. A dropped admission response is an unknown outcome, not safe permission to replay."
 "components":
   "securitySchemes":
+    "listenerProbe":
+      "type": "http"
+      "scheme": "VNote-Probe"
+      "description": "Owner-local listener binding only. Fresh 32 hex digit nonce plus 64 hex digit client MAC. See http-api.md."
     "clientToken":
       "type": "http"
       "scheme": "bearer"

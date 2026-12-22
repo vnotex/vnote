@@ -138,6 +138,47 @@ private slots:
     QVERIFY(!commit());
   }
 
+  void offlineWriteRequiresAllPrerequisites() {
+    MemoryStore store;
+    ApiAuth auth(store);
+    QString error;
+    ApiIssuedToken token;
+    auto writer = grant();
+    writer.scopes.unite({QStringLiteral("notes:offline"), QStringLiteral("notes:write"),
+                         QStringLiteral("notes:offline-write")});
+    QCOMPARE(auth.issue(writer, &token, &error), ApiAuth::IssueResult::Issued);
+    const auto principal = auth.authenticate(token.secret.toLatin1());
+    QVERIFY(principal);
+    QCOMPARE(principal->scopes, writer.scopes);
+    ApiCommand command;
+    command.notebookId = QStringLiteral("nb-a");
+    command.kind = ApiCommandKind::ReplaceContent;
+    QVERIFY(auth.isAuthorized(*principal, command));
+    auto narrowed = *principal;
+    narrowed.scopes.remove(QStringLiteral("notes:write"));
+    QVERIFY(!auth.authorizer(narrowed, command)());
+    command.kind = ApiCommandKind::TrashNote;
+    QVERIFY(!auth.isAuthorized(*principal, command));
+    command.kind = ApiCommandKind::ReadContent;
+    command.view = ApiContentView::Live;
+    QVERIFY(!auth.isAuthorized(*principal, command));
+
+    auto record = store.records.at(0).toObject();
+    for (const auto &required : {QStringLiteral("notes:read"), QStringLiteral("notes:offline"),
+                                 QStringLiteral("notes:write")}) {
+      auto invalid = writer;
+      invalid.scopes.remove(required);
+      ApiIssuedToken rejected;
+      QCOMPARE(auth.issue(invalid, &rejected, &error), ApiAuth::IssueResult::Rejected);
+      QVERIFY(rejected.secret.isEmpty());
+      record.insert(QStringLiteral("scopes"), QJsonArray::fromStringList(invalid.scopes.values()));
+      store.records = {record};
+      QVERIFY(!auth.load(&error));
+      QVERIFY(!auth.authenticate(token.secret.toLatin1()));
+    }
+    QCOMPARE(store.saves, 1);
+  }
+
   void scopesAndNotebookIsolation() {
     MemoryStore store;
     ApiAuth auth(store);

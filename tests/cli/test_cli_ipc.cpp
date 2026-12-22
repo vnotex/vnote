@@ -13,6 +13,7 @@
 #include <QtTest>
 #include <api/iapibackend.h>
 #include <array>
+#include <core/storageownership.h>
 #include <integrations/owneripc/owneripcserver.h>
 #include <integrations/owneripc/peer.h>
 #include <integrations/owneripc/protocol.h>
@@ -109,6 +110,7 @@ class TestCliIpc : public QObject {
   Q_OBJECT
 private:
   QTemporaryDir profile;
+  StorageOwnership desktop{StorageOwnership::Role::Desktop};
   QString program, name;
   QByteArray identity;
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
@@ -152,6 +154,8 @@ private slots:
     QVERIFY(profile.isValid() && other.isValid());
     QVERIFY(QDir(profile.path()).mkdir("config"));
     QVERIFY(QDir(other.path()).mkdir("config"));
+    QVERIFY(
+        desktop.acquireProfile(profile.filePath("config/app"), profile.filePath("config/local")));
     name = owneripc::endpointName(profile.path());
     QVERIFY(!name.isEmpty() && name != owneripc::endpointName(other.path()));
     const QFileInfo source(QStringLiteral(VNOTE_CLI_PATH));
@@ -325,7 +329,7 @@ private slots:
     Owner owner;
     QVERIFY(owner.server.start(name, identity));
     QProcess first, second;
-    launch(first, {"notebook", "list"}, environment);
+    launch(first, {"--backend", "auto", "notebook", "list"}, environment);
     QTRY_COMPARE(owner.backend.calls.size(), 1);
     launch(second, {"--auth", "owner", "--backend", "ipc", "notebook", "list"}, environment);
     QTRY_COMPARE(owner.backend.calls.size(), 2);

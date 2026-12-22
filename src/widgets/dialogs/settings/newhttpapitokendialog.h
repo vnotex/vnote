@@ -30,6 +30,7 @@ private:
   QCheckBox *m_readLive = nullptr;
   QCheckBox *m_offline = nullptr;
   QCheckBox *m_write = nullptr;
+  QCheckBox *m_offlineWrite = nullptr;
   QCheckBox *m_trash = nullptr;
   QComboBox *m_expiry = nullptr;
 };

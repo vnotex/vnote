@@ -303,25 +303,11 @@ private:
   // Best-effort, idempotent per process via m_reconcileAttempted.
   void reconcileSyncForNotebook(const QString &p_notebookId);
 
-  // After reconcile has registered a notebook with vxcore, optionally enqueue
-  // a `triggerSyncNow` IF the notebook is "stale" (last successful sync was
-  // more than kPostReconcileFreshnessMs ago, or never synced on this device).
-  //
-  // Closes the UX gap from the reconcile-only path: opening a notebook (or
-  // app start) was only enqueuing enableSync, so the first actual FetchOrigin
-  // had to wait for the next save or manual "Sync Now" to fire mark_dirty.
-  // For multi-device users this surfaced as stale content after sleep/wake.
-  //
-  // Skips silently when any of these is true:
-  //   * service is shutting down
-  //   * notebook is no longer sync-enabled or sync-registered (defense)
-  //   * a sync is already in flight for this notebook (queue would coalesce
-  //     anyway; this just avoids spurious queue churn)
-  //   * last successful sync was within kPostReconcileFreshnessMs
-  //
-  // Re-uses the existing triggerSyncNow path, so SyncWorkQueueManager
-  // coalescing (coalesceKey="trigger") still de-dupes against concurrent
-  // user-initiated or auto-sync triggers.
+  bool isAutoSyncReady(const QString &p_notebookId) const;
+
+  // Normally skip fresh or busy notebooks. A matching offline write must
+  // queue behind the enable worker even if it has not yet returned. Both
+  // paths respect automatic sync opt-out and coalesce with queued triggers.
   void maybeTriggerPostReconcile(const QString &p_notebookId);
 
   int debounceSeconds() const;

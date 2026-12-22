@@ -4,6 +4,7 @@
 
 #include <QtTest>
 
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
@@ -251,6 +252,7 @@ public:
   bool rejectWrites = false;
   bool deferDeletion = false;
   QString pendingDeletion;
+  SyncCredential retrieved{QStringLiteral("git"), QString(), QStringLiteral("legacy-pat")};
   void storeCredentials(const QString &p_id, const SyncCredential &) override {
     QMetaObject::invokeMethod(
         this,
@@ -264,12 +266,7 @@ public:
   }
   void retrieveCredentials(const QString &p_id) override {
     QMetaObject::invokeMethod(
-        this,
-        [this, p_id]() {
-          emit credentialsRetrieved(
-              p_id, {QStringLiteral("git"), QString(), QStringLiteral("legacy-pat")});
-        },
-        Qt::QueuedConnection);
+        this, [this, p_id]() { emit credentialsRetrieved(p_id, retrieved); }, Qt::QueuedConnection);
   }
   void deleteCredentials(const QString &p_id) override {
     if (deferDeletion)
@@ -403,6 +400,12 @@ private slots:
   void initTestCase();
   void init();
   void cleanup();
+  void freshRestartUploadsOfflineWriteAfterApply();
+  void offlineOptOutWaitsForSuccessfulManualSync();
+  void offlineSyncMatchesCanonicalDestinations_data();
+  void offlineSyncMatchesCanonicalDestinations();
+  void offlineSyncRetainsIntentWhenRoutingChanges();
+  void shutdownDuringOfflineDispatchRetainsIntent();
   void incomingChangesReloadCleanBuffersAndMetadata();
   void laterSaveAndEditorCommentDraftsProtectTheWholeCohort();
   void drainsQueuedSavesBeforeApply();
@@ -422,7 +425,10 @@ private slots:
   void disableCompletionWaitsForVaultBeforeReenable();
 
 private:
-  bool teardown();
+  bool startDesktop(bool p_restart = false);
+  bool writeOfflineAndReopen();
+  bool restartWithOfflineEdit(bool p_automatic);
+  bool teardown(bool p_keepNotebook = false);
   QString path(const QString &p_relative) const { return QDir(m_root).filePath(p_relative); }
   Buffer2 open(const QString &p_relative) { return m_buffers->openBuffer({m_id, p_relative}); }
   void startSync();
@@ -444,7 +450,7 @@ private:
   std::unique_ptr<BufferService> m_buffers;
   std::unique_ptr<CommentService> m_comments;
   std::unique_ptr<SyncWorkQueueManager> m_queue;
-  std::unique_ptr<UnusedCredentialsStore> m_credentials;
+  std::unique_ptr<SyncCredentialsStore> m_credentials;
   std::unique_ptr<SyncService> m_sync;
   std::unique_ptr<SyncBufferObserver> m_observer;
   std::unique_ptr<QSignalSpy> m_finished;
@@ -628,6 +634,82 @@ void TestWebDavSyncService::disableCompletionWaitsForVaultBeforeReenable() {
   QCOMPARE(stored.count(), 1);
 }
 
+bool TestWebDavSyncService::startDesktop(bool p_restart) {
+  if (vxcore_context_create(nullptr, &m_context) != VXCORE_OK)
+    return false;
+  m_services.reset(new ServiceLocator());
+  m_hooks.reset(new HookManager());
+  m_gate.reset(new NotebookIoGate());
+  m_notebooks.reset(new NotebookCoreService(m_context));
+  m_notebooks->setNotebookIoGate(m_gate.get());
+  m_buffers.reset(new BufferService(m_context, m_hooks.get(), m_gate.get(), AutoSavePolicy::None));
+  m_comments.reset(new CommentService(m_notebooks.get(), m_gate.get(), m_hooks.get()));
+  m_queue.reset(new SyncWorkQueueManager());
+  if (p_restart) {
+    auto credentials = std::make_unique<LifecycleCredentialsStore>(*m_services);
+    credentials->retrieved = {QStringLiteral("webdav"),
+                              QString::fromUtf8(qgetenv("VXCORE_WEBDAV_TEST_USERNAME")),
+                              QString::fromUtf8(qgetenv("VXCORE_WEBDAV_TEST_PASSWORD"))};
+    m_credentials = std::move(credentials);
+  } else {
+    m_credentials.reset(new UnusedCredentialsStore(*m_services));
+  }
+  m_services->registerService<NotebookCoreService>(m_notebooks.get());
+  m_services->registerService<BufferService>(m_buffers.get());
+  m_services->registerService<CommentService>(m_comments.get());
+  m_services->registerService<NotebookIoGate>(m_gate.get());
+  m_services->registerService<SyncWorkQueueManager>(m_queue.get());
+  m_services->registerService<SyncCredentialsStore>(m_credentials.get());
+  m_sync.reset(new SyncService(*m_services));
+  m_observer.reset(new SyncBufferObserver(*m_buffers));
+  m_finished.reset(new QSignalSpy(m_sync.get(), &SyncService::syncFinished));
+  m_changed.reset(new QSignalSpy(m_sync.get(), &SyncService::workingTreeChanged));
+  m_conflicts.reset(new QSignalSpy(m_sync.get(), &SyncService::conflictsDetected));
+  return m_finished->isValid() && m_changed->isValid() && m_conflicts->isValid();
+}
+
+bool TestWebDavSyncService::writeOfflineAndReopen() {
+  if (vxcore_prepare_shutdown(m_context) != VXCORE_OK || !teardown(true))
+    return false;
+  const auto utf8 = m_id.toUtf8();
+  const char *book = utf8.constData();
+  if (vxcore_context_begin_startup(&m_context) != VXCORE_OK ||
+      vxcore_context_set_notebook_admission(
+          m_context, [](const char *, void *) { return 1; }, nullptr) != VXCORE_OK ||
+      vxcore_context_finish_headless_startup(m_context, &book, 1) != VXCORE_OK)
+    return false;
+  {
+    NotebookCoreService writer(m_context);
+    if (vxcore_notebook_prepare_offline_write(m_context, book, "saved.md", "") != VXCORE_OK ||
+        !writeBytes(path(QStringLiteral("saved.md")), "offline DAV edit\n"))
+      return false;
+  }
+  vxcore_context_destroy(m_context);
+  m_context = nullptr;
+  return startDesktop(true) && m_notebooks->getLastSyncUtc(m_id) == m_lastSuccess &&
+         !m_notebooks->pendingOfflineSync(m_id).isEmpty();
+}
+
+bool TestWebDavSyncService::restartWithOfflineEdit(bool p_automatic) {
+  if (p_automatic) {
+    auto cfg = m_notebooks->getNotebookConfig(m_id);
+    cfg.insert(QLatin1String(vxcore::kJsonKeyAutoSyncEnabled), true);
+    if (!m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(cfg))))
+      return false;
+  }
+  if (!writeOfflineAndReopen())
+    return false;
+  // Exercise both the fresh opt-in and the otherwise stale opt-out.
+  m_sync->testForceLastSyncUtc(m_id, p_automatic ? QDateTime::currentMSecsSinceEpoch() : 0);
+  QSignalSpy reconciled(m_sync.get(), &SyncService::reconcileFinished);
+  m_sync->ensureSyncEnabled(m_id);
+  if (!waitUntil([&]() { return !reconciled.isEmpty(); }) ||
+      qvariant_cast<VxCoreError>(reconciled.first().at(1)) != VXCORE_OK)
+    return false;
+  return p_automatic ||
+         (waitUntil([&]() { return !m_sync->isSyncInProgress(m_id); }) && m_finished->isEmpty());
+}
+
 void TestWebDavSyncService::init() {
   // QtTest can skip cleanup() when init() fails. Never replace a dependency while
   // a service from the previous case still holds it, including on assertion return.
@@ -643,28 +725,7 @@ void TestWebDavSyncService::init() {
   // The runner gave this process its own TMP/TEMP before its first context.
   // Each case owns a fresh notebook, not a reopen of the previous case's registry.
   vxcore_clear_test_directory();
-  QCOMPARE(vxcore_context_create(nullptr, &m_context), VXCORE_OK);
-  m_services.reset(new ServiceLocator());
-  m_hooks.reset(new HookManager());
-  m_gate.reset(new NotebookIoGate());
-  m_notebooks.reset(new NotebookCoreService(m_context));
-  m_notebooks->setNotebookIoGate(m_gate.get());
-  m_buffers.reset(new BufferService(m_context, m_hooks.get(), m_gate.get(), AutoSavePolicy::None));
-  m_comments.reset(new CommentService(m_notebooks.get(), m_gate.get(), m_hooks.get()));
-  m_queue.reset(new SyncWorkQueueManager());
-  m_credentials.reset(new UnusedCredentialsStore(*m_services));
-  m_services->registerService<NotebookCoreService>(m_notebooks.get());
-  m_services->registerService<BufferService>(m_buffers.get());
-  m_services->registerService<CommentService>(m_comments.get());
-  m_services->registerService<NotebookIoGate>(m_gate.get());
-  m_services->registerService<SyncWorkQueueManager>(m_queue.get());
-  m_services->registerService<SyncCredentialsStore>(m_credentials.get());
-  m_sync.reset(new SyncService(*m_services));
-  m_observer.reset(new SyncBufferObserver(*m_buffers));
-  m_finished.reset(new QSignalSpy(m_sync.get(), &SyncService::syncFinished));
-  m_changed.reset(new QSignalSpy(m_sync.get(), &SyncService::workingTreeChanged));
-  m_conflicts.reset(new QSignalSpy(m_sync.get(), &SyncService::conflictsDetected));
-  QVERIFY(m_finished->isValid() && m_changed->isValid() && m_conflicts->isValid());
+  QVERIFY(startDesktop());
 
   m_root = m_temp->filePath(QStringLiteral("notebook"));
   m_id = m_notebooks->createNotebook(
@@ -730,7 +791,7 @@ void TestWebDavSyncService::init() {
 
 void TestWebDavSyncService::cleanup() { QVERIFY(teardown()); }
 
-bool TestWebDavSyncService::teardown() {
+bool TestWebDavSyncService::teardown(bool p_keepNotebook) {
   bool drained = true;
   // Fault retirement must not short-circuit ownership cleanup if the fixture died.
   if (m_context) {
@@ -765,6 +826,8 @@ bool TestWebDavSyncService::teardown() {
     vxcore_context_destroy(m_context);
     m_context = nullptr;
   }
+  if (p_keepNotebook)
+    return drained;
   m_temp.reset();
   m_root.clear();
   m_id.clear();
@@ -814,6 +877,137 @@ QStringList TestWebDavSyncService::conflictPaths() const {
     }
   }
   return paths;
+}
+
+void TestWebDavSyncService::freshRestartUploadsOfflineWriteAfterApply() {
+  putRemote(QStringLiteral("clean.md"), "incoming on restart\n");
+  auto config = m_notebooks->getNotebookConfig(m_id);
+  const auto key = QLatin1String(vxcore::kJsonKeySyncRemoteUrl);
+  auto collection = config.value(key).toString();
+  QVERIFY(collection.endsWith(QLatin1Char('/')));
+  collection.chop(1);
+  config.insert(key, collection);
+  QVERIFY(m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(config))));
+  QVERIFY(restartWithOfflineEdit(true));
+  QCOMPARE(finishSync(), VXCORE_OK);
+  QCOMPARE(remoteBytes(QStringLiteral("saved.md")), QByteArray("offline DAV edit\n"));
+  QCOMPARE(readBytes(path(QStringLiteral("clean.md"))), QByteArray("incoming on restart\n"));
+  QVERIFY(changedPaths().contains(QStringLiteral("clean.md")));
+  QVERIFY(m_notebooks->pendingOfflineSync(m_id).isEmpty());
+}
+
+void TestWebDavSyncService::offlineOptOutWaitsForSuccessfulManualSync() {
+  QVERIFY(restartWithOfflineEdit(false));
+  const auto pending = m_notebooks->pendingOfflineSync(m_id);
+  QVERIFY(!pending.isEmpty());
+  auto lease = m_queue->tryAcquireMaintenance({m_id});
+  QVERIFY(lease);
+  m_sync->testInvokeMaybeTriggerPostReconcile(m_id);
+  m_sync->notifyWorkingTreeDirty(m_id);
+  QCOMPARE(m_queue->queueDepth(m_id), 0);
+  QCOMPARE(remoteBytes(QStringLiteral("saved.md")), QByteArray("baseline saved.md\n"));
+  m_sync->triggerSyncNow(m_id);
+  QCOMPARE(m_queue->queueDepth(m_id), 1);
+  m_sync->cancelSync(m_id);
+  lease.release();
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
+
+  // Even a round that uploaded the note is not acknowledged if cancelled
+  // during the GUI's final working-tree notification.
+  putRemote(QStringLiteral("clean.md"), "incoming before cancellation\n");
+  const auto cancel = connect(m_sync.get(), &SyncService::workingTreeChanged, m_sync.get(),
+                              [this]() { m_sync->cancelSync(m_id); });
+  QCOMPARE(sync(), VXCORE_ERR_CANCELLED);
+  disconnect(cancel);
+  QCOMPARE(remoteBytes(QStringLiteral("saved.md")), QByteArray("offline DAV edit\n"));
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
+  QCOMPARE(sync(), VXCORE_OK);
+  QVERIFY(m_notebooks->pendingOfflineSync(m_id).isEmpty());
+}
+
+void TestWebDavSyncService::offlineSyncMatchesCanonicalDestinations_data() {
+  QTest::addColumn<QString>("backend");
+  QTest::addColumn<QString>("stored");
+  QTest::addColumn<QString>("canonical");
+  QTest::newRow("IDN") << QStringLiteral("webdav")
+                       << QStringLiteral("https://b\u00fccher.example:443/Team%20Files")
+                       << QStringLiteral("https://xn--bcher-kva.example/Team%20Files/");
+  QTest::newRow("IPv6") << QStringLiteral("webdav")
+                        << QStringLiteral("https://[2001:0db8:0:0:0:0:0:1]/Team///")
+                        << QStringLiteral("https://[2001:db8::1]/Team/");
+  QTest::newRow("managed") << QStringLiteral("jianguoyun")
+                           << QStringLiteral("https://DAV.JIANGUOYUN.COM:443/dav/Team")
+                           << QStringLiteral("https://dav.jianguoyun.com/dav/Team/");
+}
+
+void TestWebDavSyncService::offlineSyncMatchesCanonicalDestinations() {
+  QFETCH(QString, backend);
+  QFETCH(QString, stored);
+  QFETCH(QString, canonical);
+  const auto fixture = m_notebooks->getNotebookConfig(m_id);
+  const auto key = QLatin1String(vxcore::kJsonKeySyncRemoteUrl);
+  auto config = fixture;
+  config.insert(QLatin1String(vxcore::kJsonKeySyncBackend), backend);
+  config.insert(key, stored);
+  QVERIFY(m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(config))));
+  QVERIFY(writeOfflineAndReopen());
+  QCOMPARE(readObject(path(c_config)).value(key).toString(), stored);
+  const auto pending = m_notebooks->pendingOfflineSync(m_id);
+  QVERIFY(!pending.isEmpty());
+  config.insert(key, canonical);
+  QVERIFY(m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(config))));
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
+
+  // Register only the actual TLS fixture, then change the notebook back. Its
+  // mutable settings must not let a different backend acknowledge this marker.
+  QVERIFY(m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(fixture))));
+  QVERIFY(m_notebooks->pendingOfflineSync(m_id).isEmpty());
+  QSignalSpy reconciled(m_sync.get(), &SyncService::reconcileFinished);
+  m_sync->ensureSyncEnabled(m_id);
+  QVERIFY(waitUntil([&]() { return !reconciled.isEmpty() && !m_sync->isSyncInProgress(m_id); }));
+  QCOMPARE(qvariant_cast<VxCoreError>(reconciled.first().at(1)), VXCORE_OK);
+  QVERIFY(m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(config))));
+  QVERIFY(m_notebooks->pendingOfflineSync(m_id).isEmpty());
+  QVERIFY(!m_notebooks->acknowledgeOfflineSync(m_id, pending));
+  QCOMPARE(m_notebooks->unregisterSyncRuntime(m_id), VXCORE_OK);
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
+}
+
+void TestWebDavSyncService::offlineSyncRetainsIntentWhenRoutingChanges() {
+  QVERIFY(restartWithOfflineEdit(false));
+  const auto pending = m_notebooks->pendingOfflineSync(m_id);
+  const auto original = m_notebooks->getNotebookConfig(m_id);
+  auto changed = original;
+  const auto key = QLatin1String(vxcore::kJsonKeySyncRemoteUrl);
+  QVERIFY(!pending.isEmpty());
+  changed.insert(key, original.value(key).toString() + QStringLiteral("//"));
+  QVERIFY(m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(changed))));
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
+  changed.insert(key, original.value(key).toString() + QStringLiteral("other/"));
+  putRemote(QStringLiteral("clean.md"), "incoming during reconfiguration\n");
+  bool rerouted = false;
+  const auto change = connect(m_sync.get(), &SyncService::workingTreeChanged, m_sync.get(), [&]() {
+    rerouted = m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(changed)));
+  });
+  const auto result = sync();
+  disconnect(change);
+  QVERIFY(rerouted);
+  QCOMPARE(result, VXCORE_OK);
+  QCOMPARE(remoteBytes(QStringLiteral("saved.md")), QByteArray("offline DAV edit\n"));
+  QVERIFY(m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(original))));
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
+}
+
+void TestWebDavSyncService::shutdownDuringOfflineDispatchRetainsIntent() {
+  QVERIFY(restartWithOfflineEdit(false));
+  const auto pending = m_notebooks->pendingOfflineSync(m_id);
+  QSignalSpy started(m_sync.get(), &SyncService::syncStarted);
+  connect(m_sync.get(), &SyncService::syncStarted, m_sync.get(), &SyncService::shutdown);
+  startSync();
+  QVERIFY(waitUntil([&]() { return !started.isEmpty(); }));
+  QCoreApplication::sendPostedEvents(m_sync.get(), QEvent::MetaCall);
+  QVERIFY(m_finished->isEmpty());
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
 }
 
 void TestWebDavSyncService::incomingChangesReloadCleanBuffersAndMetadata() {
@@ -1156,6 +1350,8 @@ void TestWebDavSyncService::partialApplyFailureRefreshesInstalledPathsWithoutSuc
 }
 
 void TestWebDavSyncService::metadataRefreshFailureDoesNotStampSuccess() {
+  QVERIFY(restartWithOfflineEdit(false));
+  const auto pending = m_notebooks->pendingOfflineSync(m_id);
   auto clean = open(QStringLiteral("clean.md"));
   QVERIFY(clean.isValid());
   auto config = QJsonDocument::fromJson(remoteBytes(c_config)).object();
@@ -1182,11 +1378,14 @@ void TestWebDavSyncService::metadataRefreshFailureDoesNotStampSuccess() {
     QCOMPARE(m_notebooks->getLastSyncUtc(m_id), m_lastSuccess);
     QVERIFY(m_observer->frozen.isEmpty());
   }
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
   QVERIFY(!m_notebooks->createFile(m_id, QString(), QStringLiteral("after-refresh-error.md"))
                .isEmpty());
 }
 
 void TestWebDavSyncService::conflictSnapshotCarriesKeepBothPolicy() {
+  QVERIFY(restartWithOfflineEdit(false));
+  const auto pending = m_notebooks->pendingOfflineSync(m_id);
   auto local = m_notebooks->getNotebookConfig(m_id);
   local.insert(QStringLiteral("description"), QStringLiteral("local metadata"));
   QVERIFY(m_notebooks->updateNotebookConfig(m_id, QString::fromUtf8(jsonBytes(local))));
@@ -1196,6 +1395,7 @@ void TestWebDavSyncService::conflictSnapshotCarriesKeepBothPolicy() {
   QVERIFY(writeBytes(path(QStringLiteral("draft.md")), "local ordinary conflict\n"));
   putRemote(QStringLiteral("draft.md"), "remote ordinary conflict\n");
   QCOMPARE(sync(), VXCORE_ERR_SYNC_CONFLICT);
+  QCOMPARE(m_notebooks->pendingOfflineSync(m_id), pending);
   QVERIFY(conflictPaths().contains(c_config));
   QVERIFY(conflictPaths().contains(QStringLiteral("draft.md")));
   const auto policy = m_sync->keepBothUnsupportedPaths(m_id);

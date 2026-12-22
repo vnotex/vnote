@@ -24,6 +24,7 @@
 #include <core/services/notebookcoreservice.h>
 #include <core/services/noteoperationservice.h>
 #include <core/services/searchservice.h>
+#include <filesystem>
 #include <vxcore/notebook_json_keys.h>
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -66,15 +67,16 @@ bool authorized(const ApiRequestContext &p_context) {
          (!p_context.cancelled || !p_context.cancelled->load(std::memory_order_acquire));
 }
 bool within(const QString &p_path, const QString &p_root) {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
   constexpr auto sensitivity = Qt::CaseInsensitive;
 #else
   constexpr auto sensitivity = Qt::CaseSensitive;
 #endif
   const QString root = QDir::cleanPath(QDir::fromNativeSeparators(p_root));
   const QString path = QDir::cleanPath(QDir::fromNativeSeparators(p_path));
-  return !p_root.isEmpty() && (path.compare(root, sensitivity) == 0 ||
-                               path.startsWith(root + QLatin1Char('/'), sensitivity));
+  return !p_root.isEmpty() &&
+         (path.compare(root, sensitivity) == 0 ||
+          path.startsWith(root.endsWith('/') ? root : root + '/', sensitivity));
 }
 bool ordinaryRelativePath(const QString &p_path, bool p_root = false) {
   if (p_path.isEmpty() || p_path == QLatin1String("."))
@@ -85,7 +87,8 @@ bool ordinaryRelativePath(const QString &p_path, bool p_root = false) {
   for (const auto &part : p_path.split(QLatin1Char('/'))) {
     // Hidden notebook/control trees are not note resources, even in a raw notebook.
     if (part.isEmpty() || part.startsWith(QLatin1Char('.')) || part.endsWith(QLatin1Char('.')) ||
-        part.endsWith(QLatin1Char(' ')))
+        part.endsWith(QLatin1Char(' ')) ||
+        part.compare(QLatin1String("vx_notebook"), Qt::CaseInsensitive) == 0)
       return false;
   }
   return true;
@@ -172,7 +175,7 @@ DiskSnapshot readSaved(const QString &p_root, const QString &p_path, const QStri
     return result;
   const auto closeHandle = qScopeGuard([&] { CloseHandle(handle); });
   BY_HANDLE_FILE_INFORMATION before{}, after{};
-  if (!GetFileInformationByHandle(handle, &before) ||
+  if (!GetFileInformationByHandle(handle, &before) || before.nNumberOfLinks != 1 ||
       (before.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
     return result;
   wchar_t actual[32768];
@@ -203,8 +206,8 @@ DiskSnapshot readSaved(const QString &p_root, const QString &p_path, const QStri
       return result;
     offset += count;
   }
-  if (!GetFileInformationByHandle(handle, &after) || before.nFileSizeHigh != after.nFileSizeHigh ||
-      before.nFileSizeLow != after.nFileSizeLow ||
+  if (!GetFileInformationByHandle(handle, &after) || after.nNumberOfLinks != 1 ||
+      before.nFileSizeHigh != after.nFileSizeHigh || before.nFileSizeLow != after.nFileSizeLow ||
       CompareFileTime(&before.ftLastWriteTime, &after.ftLastWriteTime) != 0) {
     result.error = changed();
     return result;
@@ -230,7 +233,8 @@ DiskSnapshot readSaved(const QString &p_root, const QString &p_path, const QStri
     return result;
   const auto closeFile = qScopeGuard([&] { ::close(fd); });
   struct stat before{}, after{};
-  if (::fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 0)
+  if (::fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_nlink != 1 ||
+      before.st_size < 0)
     return result;
   if (before.st_size > kMaxSnapshotBytes) {
     result.error = failure(413, "note_too_large", "The note exceeds the snapshot limit.");
@@ -247,7 +251,7 @@ DiskSnapshot readSaved(const QString &p_root, const QString &p_path, const QStri
       return result;
     offset += count;
   }
-  if (::fstat(fd, &after) != 0 || before.st_size != after.st_size ||
+  if (::fstat(fd, &after) != 0 || after.st_nlink != 1 || before.st_size != after.st_size ||
       before.st_mtime != after.st_mtime || before.st_ctime != after.st_ctime ||
       !safeComponents(p_root, p_path)) {
     result.error = changed();
@@ -287,6 +291,9 @@ DiskSnapshot readSaved(const QString &p_root, const QString &p_path, const QStri
     return result;
   }
   result.encoding = QString::fromLatin1(codec->name());
+  // The BOM belongs to the encoding, not the text or its UTF-8 pagination offsets.
+  if (codec->mibEnum() == 106 && result.text.startsWith(QChar(0xfeff)))
+    result.text.remove(0, 1);
   result.ending = lineEnding(result.text);
   result.digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
   result.error = {};
@@ -346,9 +353,11 @@ struct VNoteApiBackend::Impl {
   };
   VNoteApiBackend *owner;
   ServiceLocator &services;
+  const bool offline;
   NoteOperationService operations;
   QThreadPool snapshotPool;
   QStringList excludedRoots;
+  QSet<QString> registeredRoots;
   QHash<quint64, std::shared_ptr<Pending>> pending;
   QList<quint64> searchQueue;
   quint64 nextId = 1, activeSearch = 0;
@@ -356,9 +365,9 @@ struct VNoteApiBackend::Impl {
   bool stopped = false;
   QTimer timer;
 
-  Impl(VNoteApiBackend *p_owner, ServiceLocator &p_services)
-      : owner(p_owner), services(p_services), operations(p_services), snapshotPool(p_owner),
-        timer(p_owner) {
+  Impl(VNoteApiBackend *p_owner, ServiceLocator &p_services, Mode p_mode)
+      : owner(p_owner), services(p_services), offline(p_mode == Mode::Offline),
+        operations(p_services), snapshotPool(p_owner), timer(p_owner) {
     snapshotPool.setMaxThreadCount(kMaxReadWorkers);
     if (const auto *config = services.get<ConfigCoreService>()) {
       const auto app = config->getDataPath(DataLocation::App);
@@ -390,6 +399,34 @@ struct VNoteApiBackend::Impl {
     timer.start();
   }
 
+  // Snapshot all desktop registrations, not just the caller's allowlist. In
+  // headless mode vxcore retains the boundaries of even the omitted records.
+  void refreshRoots() {
+    if (offline)
+      return;
+    registeredRoots.clear();
+    const auto collect = [this](const QJsonArray &records) {
+      for (const auto &record : records) {
+        const auto root =
+            record.toObject().value(QLatin1String(vxcore::kJsonKeyRootFolder)).toString();
+        if (!QDir::isAbsolutePath(root))
+          continue;
+        const auto canonical = QFileInfo(root).canonicalFilePath();
+        registeredRoots.insert(canonical.isEmpty() ? QDir::cleanPath(root) : canonical);
+      }
+    };
+    if (auto *config = services.get<ConfigCoreService>())
+      collect(config->getSessionConfig().value(QStringLiteral("notebooks")).toArray());
+    if (auto *core = services.get<NotebookCoreService>())
+      collect(core->listNotebooks());
+  }
+  bool nestedRoot(const QString &root) const {
+    for (const auto &other : registeredRoots) {
+      if (within(root, other) && !within(other, root))
+        return true;
+    }
+    return false;
+  }
   bool allowedPath(const QString &root, const QString &path, bool folder) const {
     if (excludedRoots.isEmpty())
       return false;
@@ -397,6 +434,21 @@ struct VNoteApiBackend::Impl {
         !ordinaryRelativePath(path, folder) || !safeComponents(root, path))
       return false;
     const auto absolute = QFileInfo(QDir(root).filePath(path)).canonicalFilePath();
+    if (!offline) {
+      const auto canonical = QFileInfo(root).canonicalFilePath();
+      if (registeredRoots.isEmpty() || canonical.isEmpty() || absolute.isEmpty())
+        return false;
+      for (const auto &other : registeredRoots) {
+        if (within(absolute, other) && !within(canonical, other))
+          return false;
+      }
+      if (!folder) {
+        std::error_code ec;
+        if (std::filesystem::hard_link_count(QFileInfo(absolute).filesystemFilePath(), ec) != 1 ||
+            ec)
+          return false;
+      }
+    }
     for (const auto &excluded : excludedRoots) {
       if (within(absolute, excluded) || within(absolute, QFileInfo(excluded).canonicalFilePath()))
         return false;
@@ -458,9 +510,11 @@ struct VNoteApiBackend::Impl {
     node.root = QFileInfo(p_root).canonicalFilePath();
     node.name = p_info.name;
     node.folder = folder;
-    node.readOnly = core->isNotebookReadOnly(p_nb);
+    node.readOnly = core->isNotebookReadOnly(p_nb) || nestedRoot(node.root);
     auto *buffers = services.get<BufferService>();
-    node.trash = buffers && !node.readOnly && !folder && !core->getRecycleBinPath(p_nb).isEmpty();
+    const bool supportsWrites = buffers || offline;
+    node.trash =
+        supportsWrites && !node.readOnly && !folder && !core->getRecycleBinPath(p_nb).isEmpty();
     if (auto *types = services.get<FileTypeCoreService>()) {
       node.type = types->getFileType(p_path).m_typeName;
       node.readable =
@@ -488,12 +542,20 @@ struct VNoteApiBackend::Impl {
         {QLatin1String(vxcore::kJsonKeyType), folder ? QStringLiteral("folder") : node.type},
         {"contentReadable", node.readable},
         {QLatin1String(vxcore::kJsonKeyReadOnly), node.readOnly},
-        {"capabilities", QJsonObject{{"stableId", true},
-                                     {"readContent", node.readable},
-                                     {"writeContent", buffers && node.readable && !node.readOnly},
-                                     {"rename", buffers && !folder && !node.readOnly},
-                                     {"trash", node.trash && !node.readOnly}}}};
+        {"capabilities",
+         QJsonObject{{"stableId", true},
+                     {"readContent", node.readable},
+                     {"writeContent", supportsWrites && node.readable && !node.readOnly},
+                     {"rename", supportsWrites && !folder && !node.readOnly},
+                     {"trash", node.trash && !node.readOnly}}}};
     node.metadata.insert("metadataVersion", version("metadata", node.metadata));
+    // Validators describe the same underlying resource across handoff. The local
+    // command surface is narrower than the notebook's desktop capabilities.
+    if (offline && node.trash) {
+      auto capabilities = node.metadata.value("capabilities").toObject();
+      capabilities.insert("trash", false);
+      node.metadata.insert("capabilities", capabilities);
+    }
     *p_out = std::move(node);
     return {};
   }
@@ -515,7 +577,10 @@ struct VNoteApiBackend::Impl {
       return;
     if (!result.committed && item->committedOutcome.committed)
       result = item->committedOutcome;
-    if (!result.committed && !authorized(item->context))
+    // Cancellation cannot undo an outstanding recovery record, even when
+    // publication never started or the note itself was rolled back.
+    if (!result.committed && !result.data.value("recoveryRequired").toBool() &&
+        !authorized(item->context))
       result = failure(503, "cancelled", "The request is no longer authorized or was cancelled.");
     auto complete = std::move(item->complete);
     if (complete)
@@ -755,6 +820,7 @@ struct VNoteApiBackend::Impl {
     }
     const auto &cmd = item->command;
     NoteOperationRequest request;
+    request.offline = offline;
     request.notebookId = cmd.notebookId;
     request.nodeId = cmd.nodeId;
     request.parentId = cmd.parentId;
@@ -1310,6 +1376,7 @@ struct VNoteApiBackend::Impl {
       complete(failure(403, "insufficient_scope", "The token does not permit this operation."));
       return;
     }
+    refreshRoots();
     if (!context.cancelled)
       context.cancelled = std::make_shared<std::atomic_bool>(false);
     const auto id = nextId++;
@@ -1332,16 +1399,19 @@ struct VNoteApiBackend::Impl {
         const auto book = notebook(nb, item->context);
         if (book.isEmpty())
           continue;
-        const bool readOnly = core->isNotebookReadOnly(nb);
-        const bool writable = !readOnly && services.get<BufferService>();
+        const bool readOnly =
+            core->isNotebookReadOnly(nb) ||
+            nestedRoot(QFileInfo(book.value(QLatin1String(vxcore::kJsonKeyRootFolder)).toString())
+                           .canonicalFilePath());
+        const bool writable = !readOnly && (offline || services.get<BufferService>());
         books.append(QJsonObject{
             {QLatin1String(vxcore::kJsonKeyId), nb},
             {QLatin1String(vxcore::kJsonKeyName), book.value(QLatin1String(vxcore::kJsonKeyName))},
             {QLatin1String(vxcore::kJsonKeyReadOnly), readOnly},
-            {"capabilities",
-             QJsonObject{{"read", true},
-                         {"write", writable},
-                         {"trash", writable && !core->getRecycleBinPath(nb).isEmpty()}}}});
+            {"capabilities", QJsonObject{{"read", true},
+                                         {"write", writable},
+                                         {"trash", !offline && writable &&
+                                                       !core->getRecycleBinPath(nb).isEmpty()}}}});
       }
       ApiResult result;
       result.data = {{"items", books}};
@@ -1377,6 +1447,10 @@ struct VNoteApiBackend::Impl {
         parentPath = parent.path;
       }
       const auto root = core->buildAbsolutePath(cmd.notebookId, QStringLiteral("."));
+      if (nestedRoot(QFileInfo(root).canonicalFilePath())) {
+        finish(id, failure(403, "read_only", "The resource is read-only."));
+        return;
+      }
       if (!allowedPath(root, parentPath, true) || !ordinaryRelativePath(cmd.name) ||
           cmd.name.contains(QLatin1Char('/'))) {
         finish(id, unavailable());
@@ -1457,8 +1531,8 @@ struct VNoteApiBackend::Impl {
   }
 };
 
-VNoteApiBackend::VNoteApiBackend(ServiceLocator &p_services, QObject *p_parent)
-    : QObject(p_parent), m_impl(std::make_unique<Impl>(this, p_services)) {}
+VNoteApiBackend::VNoteApiBackend(ServiceLocator &p_services, QObject *p_parent, Mode p_mode)
+    : QObject(p_parent), m_impl(std::make_unique<Impl>(this, p_services, p_mode)) {}
 VNoteApiBackend::~VNoteApiBackend() { stop(); }
 void VNoteApiBackend::execute(ApiCommand p_command, ApiRequestContext p_context,
                               Completion p_complete) {

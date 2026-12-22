@@ -11,6 +11,7 @@
 #endif
 
 #include "commandline.h"
+#include <vxcore/notebook_json_keys.h>
 
 using namespace vnotex;
 
@@ -19,9 +20,10 @@ QJsonObject envelope(const CommandLine &p_options, const CliResult &p_result) {
   QJsonObject object{{"version", 1}, {"ok", !p_result.exitCode}};
   if (p_options.backend != CommandLine::Backend::None) {
     const auto backend = p_options.backend;
-    object.insert("backend", backend == CommandLine::Backend::Local ? "local"
-                             : backend == CommandLine::Backend::Ipc ? "ipc"
-                                                                    : "http");
+    object.insert("backend", backend == CommandLine::Backend::Local  ? "local"
+                             : backend == CommandLine::Backend::Ipc  ? "ipc"
+                             : backend == CommandLine::Backend::Auto ? "auto"
+                                                                     : "http");
   }
   if (p_result.exitCode) {
     QJsonObject error{{"code", p_result.code}, {"message", p_result.message}};
@@ -104,9 +106,11 @@ void printData(QTextStream &p_out, CommandLine::Action p_action, const QJsonObje
   case CommandLine::Action::NotebookInfo:
   case CommandLine::Action::NoteInfo: {
     p_out << "Name: " << display(p_data.value("name")) << "\nID: " << p_data.value("id").toString()
-          << "\nRead-only: " << (p_data.value("readOnly").toBool() ? "yes" : "no") << '\n';
+          << "\nRead-only: "
+          << (p_data.value(QLatin1String(vxcore::kJsonKeyReadOnly)).toBool() ? "yes" : "no")
+          << '\n';
     if (p_action == CommandLine::Action::NoteInfo) {
-      p_out << "Notebook: " << p_data.value("notebookId").toString()
+      p_out << "Notebook: " << p_data.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString()
             << "\nPath: " << display(p_data.value("path"))
             << "\nType: " << display(p_data.value("type"))
             << "\nMetadata version: " << display(p_data.value("metadataVersion")) << '\n';
@@ -126,8 +130,9 @@ void printData(QTextStream &p_out, CommandLine::Action p_action, const QJsonObje
     p_out << "NOTEBOOK\tID\tPATH\tSNIPPET\n";
     for (const auto &item : p_data.value("items").toArray()) {
       const auto hit = item.toObject();
-      p_out << hit.value("notebookId").toString() << '\t' << hit.value("id").toString() << '\t'
-            << display(hit.value("path")) << '\t' << display(hit.value("snippet")) << '\n';
+      p_out << hit.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString() << '\t'
+            << hit.value("id").toString() << '\t' << display(hit.value("path")) << '\t'
+            << display(hit.value("snippet")) << '\n';
     }
     if (p_data.value("truncated").toBool()) {
       p_out << "Results truncated; narrow the search.\n";
@@ -142,7 +147,7 @@ void printData(QTextStream &p_out, CommandLine::Action p_action, const QJsonObje
     for (const auto &item : p_data.value("items").toArray()) {
       const auto book = item.toObject();
       p_out << book.value("id").toString() << '\t'
-            << (book.value("readOnly").toBool() ? "yes" : "no") << '\t'
+            << (book.value(QLatin1String(vxcore::kJsonKeyReadOnly)).toBool() ? "yes" : "no") << '\t'
             << display(book.value("name")) << '\n';
     }
     break;

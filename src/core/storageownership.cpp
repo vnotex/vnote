@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMutex>
+#include <QSaveFile>
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QThread>
@@ -68,7 +69,14 @@ public:
 
   Mode mode() const { return m_mode; }
 
-  bool lock(Mode p_mode, QDeadlineTimer p_deadline) {
+  static bool contended(const QString &p_path) {
+    bool busy = false;
+    FileLock probe(p_path);
+    probe.lock(Mode::Shared, QDeadlineTimer(0), &busy);
+    return busy;
+  }
+
+  bool lock(Mode p_mode, QDeadlineTimer p_deadline, bool *p_busy = nullptr) {
     if (m_mode == p_mode) {
       return true;
     }
@@ -111,6 +119,8 @@ public:
       }
       const auto remaining = p_deadline.remainingTime();
       if (!remaining) {
+        if (p_busy)
+          *p_busy = true;
         return false;
       }
       QThread::msleep(static_cast<unsigned long>(qMin<qint64>(remaining, 10)));
@@ -161,23 +171,29 @@ QString pathKey(const fs::path &p_path) {
 struct StorageOwnership::State {
   explicit State(Role p_role) : m_role(p_role), m_directory(coordinationDirectory()) {}
 
-  bool request(const QString &p_path, Requests &p_requests) const {
+  static fs::path canonicalPath(const QString &p_path) {
     if (p_path.isEmpty() || p_path.contains(QChar::Null)) {
-      return false;
+      return {};
     }
     // Resolve symlinks/junctions in the existing prefix even for a not-yet-created destination.
     std::error_code error;
     const auto absolute = fs::absolute(QFileInfo(p_path).filesystemFilePath(), error);
     if (error) {
-      return false;
+      return {};
     }
     auto path = fs::weakly_canonical(absolute, error);
     if (error || !path.is_absolute()) {
-      return false;
+      return {};
     }
     if (path.has_relative_path() && !path.has_filename()) {
       path = path.parent_path();
     }
+    return path;
+  }
+
+  bool request(const fs::path &path, Requests &p_requests) const {
+    if (path.empty())
+      return false;
 
     auto prefix = path.root_path();
     const auto relative = path.relative_path();
@@ -202,7 +218,7 @@ struct StorageOwnership::State {
     }
   }
 
-  bool acquire(const QString &p_path, const QString *p_local = nullptr) {
+  bool acquire(const fs::path &p_path, const fs::path *p_local = nullptr) {
     const QDeadlineTimer deadline(m_role == Role::Desktop ? 5000 : 0, Qt::PreciseTimer);
     if (m_role == Role::Desktop) {
       if (!m_mutex.tryLock(deadline)) {
@@ -285,6 +301,9 @@ struct StorageOwnership::State {
   Locks m_desktopGates;
   Locks m_claims;
   Locks m_failedAdmission;
+  QString m_profile;
+  std::unique_ptr<FileLock> m_desktop;
+  std::unique_ptr<FileLock> m_listener;
 };
 
 StorageOwnership::StorageOwnership(Role p_role) : m_state(std::make_unique<State>(p_role)) {}
@@ -292,7 +311,60 @@ StorageOwnership::StorageOwnership(Role p_role) : m_state(std::make_unique<State
 StorageOwnership::~StorageOwnership() = default;
 
 bool StorageOwnership::acquireProfile(const QString &p_app, const QString &p_local) {
-  return m_state->acquire(p_app, &p_local);
+  const auto app = State::canonicalPath(p_app);
+  const auto local = State::canonicalPath(p_local);
+  if (m_state->m_directory.isEmpty() || app.empty() || local.empty())
+    return false;
+  const auto key = pathKey(app).toUtf8() + '\0' + pathKey(local).toUtf8();
+  m_state->m_profile =
+      m_state->m_directory +
+      QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex());
+  if (!m_state->acquire(app, &local))
+    return false;
+  if (m_state->m_role == Role::Desktop) {
+    auto lease = std::make_unique<FileLock>(m_state->m_profile + QStringLiteral(".desktop"));
+    if (!lease->lock(Mode::Exclusive, QDeadlineTimer(5000)))
+      return false;
+    m_state->m_desktop = std::move(lease);
+  }
+  return true;
+}
+
+bool StorageOwnership::desktopOwnsProfile() const {
+  return !m_state->m_profile.isEmpty() &&
+         FileLock::contended(m_state->m_profile + QStringLiteral(".desktop"));
+}
+
+bool StorageOwnership::advertiseEndpoint(const QString &p_url, const QString &p_instance,
+                                         const QByteArray &p_listenerKey) {
+  withdrawEndpoint();
+  if (!m_state->m_desktop)
+    return false;
+  // The descriptor may outlive a crash. Publish the OS lease last and retire
+  // it before stopping the server; an unlocked descriptor never selects HTTP.
+  QSaveFile descriptor(m_state->m_profile + QStringLiteral(".endpoint"));
+  const auto bytes = p_url.toLatin1() + '\n' + p_instance.toLatin1() + '\n' + p_listenerKey.toHex();
+  if (!descriptor.open(QIODevice::WriteOnly) ||
+      !descriptor.setPermissions(QFile::ReadOwner | QFile::WriteOwner) ||
+      descriptor.write(bytes) != bytes.size() || !descriptor.commit())
+    return false;
+  auto lease = std::make_unique<FileLock>(m_state->m_profile + QStringLiteral(".listener"));
+  if (!lease->lock(Mode::Exclusive, QDeadlineTimer(5000)))
+    return false;
+  m_state->m_listener = std::move(lease);
+  return true;
+}
+
+void StorageOwnership::withdrawEndpoint() { m_state->m_listener.reset(); }
+
+QByteArray StorageOwnership::advertisedEndpoint() const {
+  if (m_state->m_profile.isEmpty() ||
+      !FileLock::contended(m_state->m_profile + QStringLiteral(".listener")))
+    return {};
+  QFile file(m_state->m_profile + QStringLiteral(".endpoint"));
+  if (!file.open(QIODevice::ReadOnly) || file.size() > 256)
+    return {};
+  return file.read(256);
 }
 
 bool StorageOwnership::attach(VxCoreContextHandle p_context) {
@@ -319,4 +391,6 @@ void StorageOwnership::startupComplete() {
   m_state->m_starting = false;
 }
 
-bool StorageOwnership::reserveRoot(const QString &p_root) { return m_state->acquire(p_root); }
+bool StorageOwnership::reserveRoot(const QString &p_root) {
+  return m_state->acquire(State::canonicalPath(p_root));
+}

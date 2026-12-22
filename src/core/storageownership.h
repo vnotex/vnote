@@ -18,6 +18,15 @@ public:
   ~StorageOwnership();
 
   bool acquireProfile(const QString &p_app, const QString &p_local);
+  // Only a conflicting desktop lease on this exact profile authorizes online
+  // selection. A local owner, overlapping tree or I/O error is not a desktop.
+  bool desktopOwnsProfile() const;
+  // Owner-private descriptor: a bound listener and its ephemeral proof key,
+  // never a client token or profile path.
+  bool advertiseEndpoint(const QString &p_url, const QString &p_instance,
+                         const QByteArray &p_listenerKey);
+  void withdrawEndpoint();
+  QByteArray advertisedEndpoint() const;
   // Install after acquiring the profile, before finishing native startup.
   bool attach(VxCoreContextHandle p_context);
   // After desktop restore, dynamic opens must not block the UI for a full CLI deadline.

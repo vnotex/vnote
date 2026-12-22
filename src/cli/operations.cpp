@@ -7,6 +7,7 @@
 #include "commandline.h"
 #include "notebookclient.h"
 #include "output.h"
+#include <vxcore/notebook_json_keys.h>
 
 using namespace vnotex;
 
@@ -51,7 +52,7 @@ CliResult pending(const QString &p_id, const QString &p_state) {
 
 // Return only operation facts. Do not copy backend titles, paths or arbitrary fields into errors.
 bool resourceFacts(const QJsonObject &p_source, QJsonObject &p_result) {
-  for (const auto *key : {"notebookId", "id"}) {
+  for (const auto *key : {vxcore::kJsonKeyNotebookId, vxcore::kJsonKeyId}) {
     if (p_source.contains(key)) {
       if (!isCliId(p_source.value(key).toString())) {
         return false;
@@ -78,24 +79,10 @@ bool resourceFacts(const QJsonObject &p_source, QJsonObject &p_result) {
   return true;
 }
 
-CliResult status(NotebookClient &p_client, const QString &p_id, const Mutation *p_mutation) {
-  auto response = p_client.request("/operations/" + p_id);
-  if (response.exitCode) {
-    if (response.code == "operation_gone") {
-      response.data = unknownOutcome(p_id).data;
-      return response;
-    }
-    // A polling failure after admission does not undo the accepted write.
-    if (!p_mutation) {
-      return response;
-    }
-    auto interrupted = unknownOutcome(p_id);
-    interrupted.code = "poll_interrupted";
-    return interrupted;
-  }
-  const auto &record = response.data;
+CliResult operationResult(const QJsonObject &record, const QString &p_id,
+                          const Mutation *p_mutation) {
   const auto state = record.value("state").toString();
-  if (record.value("id") != p_id || !record.value("committed").isBool() ||
+  if ((!p_id.isEmpty() && record.value("id") != p_id) || !record.value("committed").isBool() ||
       !record.value("saved").isBool()) {
     return unknownOutcome(p_id);
   }
@@ -111,20 +98,20 @@ CliResult status(NotebookClient &p_client, const QString &p_id, const Mutation *
   if ((state != "succeeded" && state != "failed" && state != "cancelled") ||
       !record.value("resource").isObject() ||
       !resourceFacts(record.value("resource").toObject(), resource) ||
-      (p_mutation && resource.contains("notebookId") &&
-       resource.value("notebookId") != p_mutation->notebookId) ||
+      (p_mutation && resource.contains(QLatin1String(vxcore::kJsonKeyNotebookId)) &&
+       resource.value(QLatin1String(vxcore::kJsonKeyNotebookId)) != p_mutation->notebookId) ||
       (p_mutation && !p_mutation->nodeId.isEmpty() && resource.contains("id") &&
        resource.value("id") != p_mutation->nodeId)) {
     return unknownOutcome(p_id);
   }
-  QJsonObject operation{{"id", p_id},
-                        {"state", state},
-                        {"committed", committed},
-                        {"saved", saved},
-                        {"resource", resource}};
+  QJsonObject operation{
+      {"state", state}, {"committed", committed}, {"saved", saved}, {"resource", resource}};
+  if (!p_id.isEmpty())
+    operation.insert("id", p_id);
   const bool recovery = resource.value("recoveryRequired").toBool();
   if (state == "succeeded") {
-    if (record.contains("error") || !resource.contains("id") || !resource.contains("notebookId")) {
+    if (record.contains("error") || !resource.contains("id") ||
+        !resource.contains(QLatin1String(vxcore::kJsonKeyNotebookId))) {
       return unknownOutcome(p_id);
     }
     if (!committed || !saved || recovery) {
@@ -150,6 +137,24 @@ CliResult status(NotebookClient &p_client, const QString &p_id, const Mutation *
   }
   return result;
 }
+CliResult status(NotebookClient &p_client, const QString &p_id, const Mutation *p_mutation) {
+  auto response = p_client.request("/operations/" + p_id);
+  if (response.exitCode) {
+    if (response.code == "operation_gone") {
+      response.data = unknownOutcome(p_id).data;
+      return response;
+    }
+    // A polling failure after admission does not undo the accepted write.
+    if (!p_mutation) {
+      return response;
+    }
+    auto interrupted = unknownOutcome(p_id);
+    interrupted.code = "poll_interrupted";
+    return interrupted;
+  }
+  return operationResult(response.data, p_id, p_mutation);
+}
+
 } // namespace
 
 CliResult vnotex::getOperation(NotebookClient &p_client, const QString &p_id) {
@@ -162,6 +167,8 @@ CliResult vnotex::executeMutation(NotebookClient &p_client, const Mutation &p_mu
     return admission;
   }
   const auto &accepted = admission.data;
+  if (p_client.synchronousWrites())
+    return operationResult(accepted, {}, &p_mutation);
   const auto id = accepted.value("id").toString();
   if (!validOperationId(id)) {
     return unknownOutcome();

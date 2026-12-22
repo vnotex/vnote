@@ -3,6 +3,7 @@
 #include "commandline.h"
 #include "httpclient.h"
 #include "notebookclient.h"
+#include "operations.h"
 #include "output.h"
 
 using namespace vnotex;
@@ -14,7 +15,15 @@ int main(int argc, char *argv[]) {
 
   CommandLine options;
   auto result = parseCommandLine(app.arguments(), options);
+  // Stdin can sit idle indefinitely. Never reserve a profile or choose a desktop
+  // until the entire bounded input is available.
+  if (!result.exitCode && options.hasInput()) {
+    result = loadWriteInput(options);
+    if (!result.exitCode)
+      options.input = std::move(result.data);
+  }
   if (!result.exitCode) {
+    options.deadline = QDeadlineTimer(options.timeoutSeconds * 1000, Qt::PreciseTimer);
     switch (options.backend) {
     case CommandLine::Backend::None:
       break;
@@ -24,8 +33,9 @@ int main(int argc, char *argv[]) {
     case CommandLine::Backend::Ipc:
       result = runIpcCommand(options);
       break;
+    case CommandLine::Backend::Auto:
     case CommandLine::Backend::Local:
-      result = runLocalCommand(options);
+      result = runProfileCommand(options);
       break;
     }
   }

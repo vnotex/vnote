@@ -328,7 +328,9 @@ ReplacementPreparation prepareReplacement(const QString &p_path, QByteArray p_ra
         result.error = BufferService::tr("The note has unsaved editor changes.");
         return result;
       }
-      QString addition = normalized(p_replacement);
+      // An empty note has no existing convention. Preserve the initial text's
+      // line endings rather than silently turning a new CRLF document into LF.
+      QString addition = original.isEmpty() ? p_replacement : normalized(p_replacement);
       QString withoutPairs = original;
       withoutPairs.remove(QStringLiteral("\r\n"));
       const bool crlf = original.contains(QStringLiteral("\r\n"));
@@ -365,6 +367,7 @@ struct BufferService::ContentReplacement {
   QString replacement;
   bool supported = true;
   bool external = false;
+  bool offline = false;
   bool native = false;
   QString expectedText;
   std::function<bool(const Buffer2 &, const QString &, QString *, QString *)> edit;
@@ -939,6 +942,7 @@ int BufferService::replaceContent(NoteOperationRequest p_request,
   request->nodeUuid = std::move(p_request.nodeId);
   request->replacement = std::move(p_request.text);
   request->external = true;
+  request->offline = p_request.offline;
   request->append = p_request.kind == NoteOperationKind::Append;
   request->expectedDigest = std::move(p_request.expectedFileSha256);
   request->authorized = std::move(p_request.authorized);
@@ -1396,14 +1400,22 @@ void BufferService::onReplacementFinished(const QString &p_bufferId, quint64 p_r
                                           bool p_changed, bool p_ok, const QString &p_error) {
   const auto token = m_replacementReservations.value(p_bufferId);
   const auto request = m_contentReplacements.value(token);
-  if (request && request->dispatched && request->revision == p_revision)
-    finishContentReplacement(token, p_changed, p_ok, p_error,
-                             p_error == QLatin1String("Replacement cancelled.")
-                                 ? QStringLiteral("cancelled")
-                             : p_error == QLatin1String("Replacement authorization expired.")
-                                 ? QStringLiteral("forbidden")
-                             : p_changed ? QStringLiteral("save_failed")
-                                         : QStringLiteral("precondition_failed"));
+  if (!request || !request->dispatched || request->revision != p_revision)
+    return;
+  // A rejected offline publication leaves no editor holding the proposed
+  // content. Discard the private buffer and report the actual disk conflict.
+  if (request->offline && p_changed && !p_ok &&
+      BufferCoreService::getState(p_bufferId) == BufferState::FileChanged) {
+    finishContentReplacement(token, false, false, tr("The saved note has changed."),
+                             QStringLiteral("precondition_failed"));
+    return;
+  }
+  finishContentReplacement(
+      token, p_changed, p_ok, p_error,
+      p_error == QLatin1String("Replacement cancelled.")               ? QStringLiteral("cancelled")
+      : p_error == QLatin1String("Replacement authorization expired.") ? QStringLiteral("forbidden")
+      : p_changed ? QStringLiteral("save_failed")
+                  : QStringLiteral("precondition_failed"));
 }
 
 void BufferService::finishContentReplacement(int p_token, bool p_changed, bool p_saved,

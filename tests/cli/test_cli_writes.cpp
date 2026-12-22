@@ -1,13 +1,17 @@
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QtTest>
 #include <api/apiauth.h>
 #include <api/apiserver.h>
 #include <api/iapibackend.h>
+#include <core/storageownership.h>
 #include <utility>
 
 using namespace vnotex;
@@ -436,6 +440,95 @@ private slots:
       run({"operation", "get", id}, 10);
       QVERIFY(result.value("id") == id);
     }
+  }
+
+  void automaticClientStaysOnOneDesktopThroughShutdown() {
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    QVERIFY(QDir(profile.path()).mkpath("config/app"));
+    QVERIFY(QDir(profile.path()).mkpath("config/local"));
+    const QFileInfo original(QStringLiteral(VNOTE_CLI_PATH));
+    const auto program = profile.filePath(original.fileName());
+    QVERIFY(QFile::copy(original.filePath(), program));
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.remove("VNOTE_API_URL");
+    env.insert("VNOTE_API_TOKEN", editor.secret);
+#ifdef Q_OS_WIN
+    env.insert("PATH", original.absolutePath() + QDir::listSeparator() + env.value("PATH"));
+#endif
+    auto desktop = std::make_unique<StorageOwnership>(StorageOwnership::Role::Desktop);
+    QVERIFY(
+        desktop->acquireProfile(profile.filePath("config/app"), profile.filePath("config/local")));
+    QProcess cli;
+    cli.setProcessEnvironment(env);
+    const auto check = [&](int code) {
+      QTRY_COMPARE_WITH_TIMEOUT(cli.state(), QProcess::NotRunning, 10000);
+      QCOMPARE(cli.exitCode(), code);
+      const auto output = cli.readAllStandardOutput();
+      QVERIFY(!output.contains(editor.secret.toLatin1()));
+      const auto envelope = QJsonDocument::fromJson(output).object();
+      QCOMPARE(envelope.value("backend").toString(), QStringLiteral("http"));
+      if (code == 10) {
+        const auto op = envelope.value("error").toObject().value("operation").toObject();
+        QCOMPARE(op.value("state").toString(), QStringLiteral("unknown"));
+        QVERIFY(op.value("committed").isNull() && op.value("saved").isNull());
+      }
+    };
+    // Disabled listeners and stale descriptors must not send credentials elsewhere.
+    cli.start(program, {"--json", "info"});
+    check(7);
+    WriteBackend active;
+    ApiServer listener(active, auth);
+    QTcpServer reserve;
+    QVERIFY(reserve.listen(QHostAddress::LocalHost));
+    HttpServerOptions settings;
+    settings.port = reserve.serverPort();
+    reserve.close();
+    QString error;
+    QVERIFY2(listener.start(settings, &error), qPrintable(error));
+    const auto base = apiUrl(settings.port);
+    QVERIFY(desktop->advertiseEndpoint(base, listener.instanceId(), listener.listenerKey()));
+    cli.start(program, {"--backend", "auto", "--json", "info"});
+    check(0);
+    QVERIFY(desktop->advertiseEndpoint(base, QString(32, '0'), listener.listenerKey()));
+    cli.start(program, QStringList{"--json"} + create);
+    check(7);
+    QVERIFY(active.requests.isEmpty());
+    // Simulate the advertised address being taken over before the connection.
+    // A replacement that accepts HTTP must never see the token or a mutation.
+    QTcpServer replacement;
+    QVERIFY(replacement.listen(QHostAddress::LocalHost));
+    QByteArray received;
+    connect(&replacement, &QTcpServer::newConnection, &replacement, [&] {
+      auto *socket = replacement.nextPendingConnection();
+      connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+        received += socket->readAll();
+        if (received.contains("\r\n\r\n")) {
+          socket->write("HTTP/1.1 204 No Content\r\nX-VNote-Proof: wrong\r\n\r\n");
+          socket->disconnectFromHost();
+        }
+      });
+    });
+    QVERIFY(desktop->advertiseEndpoint(apiUrl(replacement.serverPort()), listener.instanceId(),
+                                       listener.listenerKey()));
+    cli.start(program, QStringList{"--json"} + create);
+    check(7);
+    QVERIFY(received.startsWith("OPTIONS /api/v1/info "));
+    QVERIFY(!received.contains("Bearer") && !received.contains(editor.secret.toLatin1()));
+    QVERIFY(!received.contains("POST"));
+    QVERIFY(desktop->advertiseEndpoint(base, listener.instanceId(), listener.listenerKey()));
+    active.deferNext = true;
+    cli.start(program, QStringList{"--json"} + append);
+    cli.write("private-body");
+    cli.closeWriteChannel();
+    QTRY_VERIFY_WITH_TIMEOUT(bool(active.pending), 5000);
+    desktop->withdrawEndpoint();
+    listener.stop();
+    desktop.reset();
+    check(10);
+    QCOMPARE(active.requests.size(), 1);
+    QCOMPARE(active.requests.first().kind, ApiCommandKind::AppendContent);
+    std::exchange(active.pending, {})(updated);
   }
 
   void droppedResponsesNeverReplayMutations() {

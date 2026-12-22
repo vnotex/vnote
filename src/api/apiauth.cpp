@@ -13,14 +13,18 @@
 using namespace vnotex;
 
 namespace {
-const QSet<QString> c_scopes = {QStringLiteral("notes:read"), QStringLiteral("notes:read-live"),
-                                QStringLiteral("notes:write"), QStringLiteral("notes:trash"),
-                                QStringLiteral("notes:offline")};
+const QSet<QString> c_scopes = {
+    QStringLiteral("notes:read"),    QStringLiteral("notes:read-live"),
+    QStringLiteral("notes:write"),   QStringLiteral("notes:trash"),
+    QStringLiteral("notes:offline"), QStringLiteral("notes:offline-write")};
 
 bool validScopes(const QSet<QString> &p_scopes) {
   return !p_scopes.isEmpty() && c_scopes.contains(p_scopes) &&
          (!p_scopes.contains(QStringLiteral("notes:offline")) ||
-          p_scopes.contains(QStringLiteral("notes:read")));
+          p_scopes.contains(QStringLiteral("notes:read"))) &&
+         (!p_scopes.contains(QStringLiteral("notes:offline-write")) ||
+          (p_scopes.contains(QStringLiteral("notes:offline")) &&
+           p_scopes.contains(QStringLiteral("notes:write"))));
 }
 
 struct Record {
@@ -106,41 +110,45 @@ bool permits(const Record &p_record, const ApiPrincipal &p_principal, const ApiC
       return false;
     }
   }
-  // Empty search means the entire captured grant, not newly added notebooks.
-  if (p_command.kind == ApiCommandKind::Search && p_command.notebookIds.isEmpty()) {
+  // Listings and an unfiltered search use the entire captured notebook grant.
+  if (p_command.kind == ApiCommandKind::ListNotebooks ||
+      (p_command.kind == ApiCommandKind::Search && p_command.notebookIds.isEmpty())) {
     for (const auto &id : p_principal.notebookIds) {
       if (!hasNotebook(id)) {
         return false;
       }
     }
   }
-  QString scope;
+  auto hasScope = [&](const QString &scope) {
+    return p_record.principal.scopes.contains(scope) && p_principal.scopes.contains(scope);
+  };
+  if (p_offline &&
+      (p_command.view != ApiContentView::Saved || !hasScope(QStringLiteral("notes:offline")) ||
+       !hasScope(QStringLiteral("notes:read")))) {
+    return false;
+  }
   switch (p_command.kind) {
   case ApiCommandKind::CreateNote:
   case ApiCommandKind::ReplaceContent:
   case ApiCommandKind::AppendContent:
   case ApiCommandKind::RenameNote:
-    scope = QStringLiteral("notes:write");
-    break;
+    return hasScope(QStringLiteral("notes:write")) &&
+           (!p_offline ||
+            (!p_command.notebookId.isEmpty() && hasScope(QStringLiteral("notes:offline-write"))));
   case ApiCommandKind::TrashNote:
-    scope = QStringLiteral("notes:trash");
-    break;
-  default:
-    scope = QStringLiteral("notes:read");
-    break;
+    return !p_offline && hasScope(QStringLiteral("notes:trash"));
+  case ApiCommandKind::ReadContent:
+    if (p_command.view == ApiContentView::Live && !hasScope(QStringLiteral("notes:read-live"))) {
+      return false;
+    }
+    [[fallthrough]];
+  case ApiCommandKind::ListNotebooks:
+  case ApiCommandKind::ListNodes:
+  case ApiCommandKind::ReadNote:
+  case ApiCommandKind::Search:
+    return p_offline || hasScope(QStringLiteral("notes:read"));
   }
-  if (p_offline &&
-      (scope != QStringLiteral("notes:read") || p_command.view != ApiContentView::Saved ||
-       !p_record.principal.scopes.contains(QStringLiteral("notes:offline")) ||
-       !p_principal.scopes.contains(QStringLiteral("notes:offline")))) {
-    return false;
-  }
-  if (!p_record.principal.scopes.contains(scope) || !p_principal.scopes.contains(scope)) {
-    return false;
-  }
-  return p_command.kind != ApiCommandKind::ReadContent || p_command.view != ApiContentView::Live ||
-         (p_record.principal.scopes.contains(QStringLiteral("notes:read-live")) &&
-          p_principal.scopes.contains(QStringLiteral("notes:read-live")));
+  return false;
 }
 
 bool constantEqual(const QByteArray &p_left, const QByteArray &p_right) {

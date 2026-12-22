@@ -53,8 +53,8 @@ The bearer combines a random ID and an OS-random secret. Its verifier is an unke
 of the complete `id.secret` value; no separate signing, encryption or HMAC key is used. Validation
 compares digests in constant time and separately enforces expiry, enabled state and grants.
 
-The HTTP API checks the action scopes below. The additional offline permission applies only
-to the local CLI; it does not grant another HTTP operation.
+The HTTP API checks the action scopes below. The two offline permissions apply only
+to the local CLI; neither grants another HTTP operation.
 
 | Scope | Permission |
 | --- | --- |
@@ -63,6 +63,7 @@ to the local CLI; it does not grant another HTTP operation.
 | `notes:write` | Empty create, replace, exact append and rename |
 | `notes:trash` | Strict reversible trash of supported ordinary notes |
 | `notes:offline` | Allow the CLI to read saved notes while VNote is closed; also requires `notes:read` |
+| `notes:offline-write` | Allow the CLI to create, replace, append and rename while VNote is closed; requires `notes:offline`, `notes:read` and `notes:write` |
 
 `GET /info` and caller-owned operation polling require a valid token; polling additionally
 rechecks the operation's notebook/action grant. An absent/expired/revoked/malformed token gives
@@ -73,12 +74,33 @@ editor. Direct authorized access fails with `protected_note_unavailable` (422). 
 notes may have metadata with `contentReadable=false`; content access gives
 `unsupported_note_type` (422). Capability flags, not a filename extension, determine support.
 
+For automatic local discovery, `vnote-cli` verifies each connection before sending a token.
+A bodyless `OPTIONS /info` uses `Authorization: VNote-Probe ` followed by a fresh nonce (32
+ASCII hex digits) and the hex HMAC-SHA256 of `client` + nonce + instance ID. The desktop replies
+204 with `X-VNote-Proof` computed the same way using `server` instead of `client`. The random
+per-listener key comes from the owner-private local descriptor and grants no API access.
+The CLI sends the bearer-authenticated request on that same socket with `X-VNote-Instance`.
+If supplied, this header must occur once and match the current instance; otherwise the server
+rejects admission with 409 `instance_changed`.
+Explicitly configured endpoints do not use automatic discovery; only configure trusted URLs.
+
 ### Offline client grants
 
-Select **Allow offline saved reads when VNote is closed** when issuing a token. It is unchecked
-by default. Existing tokens do not gain offline access. The owner must exit VNote normally before
-a newly issued offline token can be used with `vnote-cli --auth client --backend local`.
-The HTTP listener can stay disabled. See [offline CLI usage](vnote-cli-plan.md#m5-headless-ownership-and-offline-reads).
+When issuing a token, keep **Read saved notes and search** selected and check **Allow offline
+saved reads when VNote is closed**. To allow changes, also select **Create and edit notes**
+and then **Allow offline writes**. The first of these write permissions also allows HTTP writes
+when the listener is enabled. Both offline permissions start unchecked. Clearing a prerequisite
+clears the dependent permission; selecting it again does not restore consent.
+
+Existing tokens retain their grants. Even a token with both `notes:offline` and `notes:write`
+can only read offline unless explicitly issued with `notes:offline-write`. Issue a new token
+and revoke the old one to change permissions. Offline access is limited to the selected notebooks
+and never includes live editor text, trash or operation polling.
+
+Exit VNote normally before using a newly issued offline token with
+`vnote-cli --auth client --backend local`. The HTTP listener can stay disabled.
+See [offline reads](vnote-cli-plan.md#m5-headless-ownership-and-offline-reads) and
+[offline writes and automatic handoff](vnote-cli-plan.md#m6-offline-writes-and-automatic-handoff).
 
 While offline grants exist the registry uses a versioned format that older VNote releases reject.
 Revoke offline grants before downgrading. Opening the registry for desktop administration blocks

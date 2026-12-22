@@ -46,6 +46,10 @@ is a cache and must not own these credentials. The selected directory is the sol
 This does not change token generation or add machine-bound cryptography.
 Use `ApiCredentialStore::directoryForProfile()` for the shared desktop and CLI policy.
 `notes:offline` is an opt-in modifier of `notes:read`, never implied by an existing grant.
+`notes:offline-write` additionally requires `notes:offline`, `notes:read` and `notes:write`.
+Never infer it from a token granting offline reads and HTTP writes. At dispatch and commitment,
+check both the stored grant and the supplied principal. Offline mutations are restricted to
+create, replace, append and rename. Neither offline scope authorizes another HTTP action.
 The CLI reads only a published registry. Disarm offline access before desktop administration,
 and publish only after a successful shutdown and service drains, not on listener reconfiguration.
 Uncertain offline grants require explicit replacement. Do not silently upgrade legacy tokens.
@@ -145,8 +149,10 @@ and safe error propagation; never include bearer secrets or notebook paths in th
 
 New opens `NewHttpApiTokenDialog`, using the standard `ScrollDialog` form and button box.
 Load current notebook choices per opening, with no checked notebooks and only read permission
-selected. Put the full-width notebook list below its label/help, and Permissions above all five
-scope checkboxes. Expiry is a noneditable combo below its label: 1/7/30/60/90/180 days or Never,
+selected. Put the full-width notebook list below its label/help, and Permissions above all six
+scope checkboxes. Clear and disable offline reads without saved reads, and offline writes without
+both offline reads and write access. Never auto-select either offline permission.
+Expiry is a noneditable combo below its label: 1/7/30/60/90/180 days or Never,
 with 90 days selected initially. Validate the selection before mapping Never to explicit nullopt;
 a missing selection is not Never. Compute finite expiry at submission as local now plus calendar
 days, then convert to UTC. The token table shows locale date-only or Never, never a detailed time;

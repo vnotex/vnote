@@ -3,7 +3,8 @@
 `vnote-cli` is VNote's console application for people, scripts and the future
 [MCP adapter](vnote-mcp-plan.md). It belongs to the VNote repository, not to the existing
 `vxcli` library utility. Personal commands use the running desktop over local IPC; restricted
-clients use the opt-in HTTP API. With VNote closed, explicitly select [offline saved reads](#m5-headless-ownership-and-offline-reads).
+clients use the opt-in HTTP API. With VNote closed, [automatic handoff](#m6-offline-writes-and-automatic-handoff)
+uses exclusive local access for saved reads and note changes.
 See [M4](#m4-personal-access-through-owner-ipc) for personal access to the running desktop.
 
 ## M1: HTTP discovery
@@ -46,9 +47,9 @@ vnote-cli [global-options] <command> [subcommand] [arguments] [options]
 
 Use `-h`/`--help` for help, `-v`/`--version` for version, `--json` for machine output,
 `-q`/`--quiet` to suppress normal human output and `--verbose` for safe diagnostics on stderr.
-With no connection options or HTTP environment settings, commands use `--auth owner --backend ipc`.
-The M1–M3 examples explicitly select `--auth client --backend http` for automation. M5 adds
-`--backend local` for saved reads only. No command falls back to another backend.
+With no connection options or HTTP environment settings, commands use `--auth owner --backend auto`.
+The M1–M3 examples explicitly select `--auth client --backend http` for automation. Use
+`--backend local` to require that VNote is closed. No command falls back to another backend.
 
 One command produces one structured result. In JSON mode write one versioned object to stdout,
 including on failure. Identify the selected backend for executed requests. For example:
@@ -76,7 +77,8 @@ including on failure. Identify the selected backend for executed requests. For e
 | 10 | Partial or uncertain mutation outcome |
 
 Notebook commands share validation and result formats. `backend` is `http`, `ipc` or `local`.
-The operation registry belongs to the online backend instance that accepted the write.
+An error before automatic selection completes can report `auto`. The operation registry belongs
+to the online backend instance that accepted the write; local operations have no polling ID.
 Keep credentials, notebook payloads, paths and queries out of diagnostics and audits.
 
 ## M2: Read-only notebook access
@@ -203,8 +205,8 @@ writes in M3. Read-only notebooks, unsaved editor conflicts, protected-note excl
 checks still apply. No delete, arbitrary file access, token administration, shell or GUI commands
 are available through this endpoint.
 
-For online automation use `--auth client --backend http`. Unless `--backend local` is explicit,
-either HTTP flag or the presence of `VNOTE_API_TOKEN` or `VNOTE_API_URL` selects restricted HTTP,
+For online-only automation use `--auth client --backend http`. Either `--auth client`,
+`--backend http` or the presence of `VNOTE_API_TOKEN` or `VNOTE_API_URL` selects restricted access,
 even if the variable is empty. Combining these with `--auth owner` or `--backend ipc` is an error. Unset both variables for a
 personal shell. A denied or unavailable request never changes backend. **An OS account is the
 owner boundary:** another process with the same user privileges can also request personal access.
@@ -237,7 +239,7 @@ as the OS owner. If `VNOTE_API_TOKEN` is set, the CLI requires **both** `notes:r
 in **Settings → HTTP API**. Existing grants are unchanged. Invalid, expired, revoked or
 unpublished credentials never select owner mode. See [grant recovery](http-api.md#offline-client-grants).
 
-Use the M2 selectors and pagination controls. Offline access does not support `--live`, writes,
+Use the M2 selectors and pagination controls. Offline access does not support `--live`,
 operation lookups or synchronization. It does not restore tabs, save the desktop session or run
 desktop notebook repairs. Normal discovery can update the profile's local metadata index. A raw
 notebook needs its existing compatible identity database. Open unavailable notebooks in the
@@ -254,11 +256,9 @@ participate; close older releases before using offline mode.
 
 ## M6: Offline writes and automatic handoff
 
-Reuse domain operations including `NoteOperationService`, buffer reservations, save queues and
-`NotebookIoGate`. Preserve encoding, metadata, comments, hooks and recovery semantics. Before
-allowing writes to synced notebooks, record pending changes durably and reconcile with Git and
-WebDAV on desktop restart. Process-local dirty events are not durable. Do not start automatic
-network synchronization in the CLI.
+Use the same note commands whether VNote is open or closed. With the default `--backend auto`,
+the CLI chooses one backend for the entire command **after** reading stdin or `--input`.
+It checks ownership of the profile, not whether a network connection succeeds.
 
 | Identity | Running desktop | Desktop stopped |
 | --- | --- | --- |
@@ -266,15 +266,49 @@ network synchronization in the CLI.
 | Restricted client | Authenticated HTTP | Exclusive local access with offline grant |
 
 `--auth owner|client` selects authority; `--backend auto|http|ipc|local` selects transport.
-Default personal commands to owner unless a client credential is supplied. Reject contradictory
-settings. A client never selects owner IPC. A remote endpoint, if supported later, stays HTTP-only.
-Choose one eligible backend before execution. An unreachable listener, denial or timeout does not
-prove the desktop stopped. Refuse ambiguous ownership; never broaden permissions or replay a write.
-OS peer checks identify the account, not whether a human typed the command. Isolate untrusted
-agents from owner privileges using an OS boundary when needed.
+Set only `VNOTE_API_TOKEN` for automatic client access. A running desktop advertises its
+active loopback listener, including a custom port. Setting `VNOTE_API_URL` pins HTTP even with
+`auto`; unset it to permit offline access. If HTTP is disabled while VNote is running, client
+commands fail. They never use owner IPC. If another CLI has the profile, retry after it exits.
+An unavailable listener, denial, restart, timeout or lost response never switches backends.
 
-Verify desktop launch during reads and writes, competing CLI processes, desktop shutdown during
-HTTP writes, crashes, disabled HTTP, stale grants, sync reconciliation and stable IDs across handoff.
+```text
+vnote-cli --json note read -n Work "Meetings/Today.md"
+vnote-cli note append -n Work "Meetings/Today.md" --if-match <contentVersion> --stdin
+vnote-cli --backend local note create -n Work "Meetings/Plan.md" --input draft.md
+vnote-cli --auth client --json note info --notebook-id <book> --id <note>
+vnote-cli --auth client note rename --notebook-id <book> --id <note> --name Final.md --if-match <metadataVersion>
+```
+
+Offline `create`, `append`, `edit`, `replace` and `rename` use the [M3 preconditions](#m3-http-writes).
+For automation, issue a token granting `notes:read`, `notes:offline`, `notes:write` and
+**`notes:offline-write`** for the selected notebooks. Earlier tokens do not gain offline writes.
+Exit VNote normally to publish [offline grants](http-api.md#offline-client-grants).
+
+Local writes return a terminal result without an operation ID. Check `committed`, `saved`,
+`resource.recoveryRequired` and, for initialized notes, `creation`. A deadline cancels pending
+work, not a change already installed. Cleanup can outlast the deadline. After an interrupted or
+partial write, read the actual note before deciding what to do; never automatically repeat it.
+Resolve unsaved recovery files and notebook repairs in VNote. Resolve conflicting raw comment
+sidecars before renaming. Protected notes and read-only notebooks cannot be changed.
+
+After an interrupted create or rename, open the notebook in VNote before retrying. The desktop
+checks the files, IDs and any raw comment sidecar before finishing recovery. A conflicting file
+is never replaced to force recovery. `recoveryRequired: true` can accompany `committed: false`
+if only a recovery record remains. Open VNote to reconcile it even when the note did not change.
+
+Use a notebook's own registration, not a raw ancestor, to access nested notebooks. Keep
+writable roots separate. An unresolved alias can block offline discovery; repair the registration
+in VNote. Do not register the same files through multiple mounts or network share names.
+Ownership coordinates VNote processes, not unrelated filesystem tools. Avoid editing a note
+in another program during a write: the final content check and replacement are separate steps.
+
+**Saved is not synchronized.** The CLI does not access sync credentials or run a network sync.
+Before a change to a synced notebook, it records pending work for that notebook and destination.
+If recording fails, the write is refused. On desktop restart, Git or WebDAV synchronization can
+run even if the last sync was recent. With automatic sync off, use **Sync Now**. Failures and
+conflicts leave work pending. A crash before the change can cause an extra synchronization check,
+never a replay of the command.
 
 ## M7: Notebook management
 

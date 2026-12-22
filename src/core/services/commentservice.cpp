@@ -15,6 +15,7 @@
 #include <QThreadPool>
 
 #include <exception>
+#include <filesystem>
 #include <utility>
 
 #include <vxcore/notebook_json_keys.h>
@@ -340,8 +341,9 @@ void CommentService::enqueue(const QString &p_key, Job p_job) {
 
     auto &state = m_jobStates[p_key];
     state.m_nodeId = p_job.m_nodeId;
-    if (p_job.m_kind == Job::Kind::Save) {
+    if (p_job.m_kind != Job::Kind::Remove)
       p_job.m_sequence = m_nextJobSequence++;
+    if (p_job.m_kind == Job::Kind::Save) {
       state.m_latestScheduledSequence = p_job.m_sequence;
     }
     auto &queue = m_queues[p_key];
@@ -448,6 +450,7 @@ void CommentService::runWorker(const QString &p_key) {
     }
 
     QString error;
+    bool moved = false;
     if (job.m_kind == Job::Kind::Save) {
       QMutexLocker locker(&m_mutex);
       auto &state = m_jobStates[p_key];
@@ -474,7 +477,13 @@ void CommentService::runWorker(const QString &p_key) {
         break;
 
       case Job::Kind::Move:
-        error = moveStore(job.m_location.m_storePath, job.m_destPath);
+        if (const auto source = siblingStoreState(job.m_location.m_storePath);
+            source == SiblingStore::File) {
+          error = moveStore(job.m_location.m_storePath, job.m_destPath);
+          moved = error.isEmpty();
+        } else if (source == SiblingStore::Unsafe) {
+          error = QStringLiteral("unsafe comment store %1").arg(job.m_location.m_storePath);
+        }
         break;
 
       case Job::Kind::Remove:
@@ -495,10 +504,14 @@ void CommentService::runWorker(const QString &p_key) {
       qCWarning(commentServiceLog) << "comment store job failed:" << error;
     }
 
-    // Only a Save reports back: Move/Remove are internal bookkeeping with no
-    // caller waiting on them, and reporting them would look like a save result.
+    // Lifecycle jobs must not emit saveFinished or overwrite a save outcome.
     if (job.m_kind != Job::Kind::Save) {
       QMutexLocker locker(&m_mutex);
+      if (job.m_kind == Job::Kind::Move) {
+        auto &state = m_jobStates[p_key];
+        state.m_lastMoveSequence = job.m_sequence;
+        state.m_movedTo = moved ? job.m_destPath : QString();
+      }
       m_stateChanged.wakeAll();
       continue;
     }
@@ -560,17 +573,20 @@ QString CommentService::writeStore(const Location &p_location, const QByteArray 
   return QString();
 }
 
-QString CommentService::moveStore(const QString &p_from, const QString &p_to) {
-  if (p_from == p_to || !QFile::exists(p_from)) {
-    return QString();
-  }
+CommentService::SiblingStore CommentService::siblingStoreState(const QString &p_storePath) {
+  // exists() follows links, including a dangling link that must not be adopted
+  // or replaced. An inspection failure is not evidence of a free name either.
+  namespace fs = std::filesystem;
+  std::error_code error;
+  const auto status = fs::symlink_status(QFileInfo(p_storePath).filesystemFilePath(), error);
+  if (status.type() == fs::file_type::not_found)
+    return SiblingStore::Missing;
+  return fs::is_regular_file(status) ? SiblingStore::File : SiblingStore::Unsafe;
+}
 
-  // Destination already present: the mover wins the file name, and the orphan is
-  // LEFT IN PLACE rather than silently destroying someone's comments.
-  if (QFile::exists(p_to)) {
-    qCWarning(commentServiceLog) << "comment store already exists at" << p_to << "- leaving"
-                                 << p_from << "in place";
-    return QString();
+QString CommentService::moveStore(const QString &p_from, const QString &p_to) {
+  if (siblingStoreState(p_to) != SiblingStore::Missing) {
+    return QStringLiteral("cannot move %1 -> %2").arg(p_from, p_to);
   }
 
   const QFileInfo info(p_to);
@@ -760,6 +776,7 @@ CommentService::flushAndWaitForIdle(const QString &p_notebookId, const QString &
         result.m_checkpoint.m_relativePath = p_relativePath;
         result.m_checkpoint.m_isFolder = p_isFolder;
         result.m_checkpoint.m_participantGenerations = currentParticipants;
+        result.m_checkpoint.m_nextSequence = m_nextJobSequence;
         result.m_checkpoint.m_jobGenerations = jobGenerations;
         return result;
       }
@@ -807,6 +824,16 @@ bool CommentService::isFlushCheckpointCurrent(const FlushCheckpoint &p_checkpoin
     }
   }
   return true;
+}
+
+bool CommentService::movedStoreSince(const FlushCheckpoint &p_before,
+                                     const QString &p_destination) const {
+  if (!p_before.isValid() || p_before.m_isFolder || p_destination.isEmpty())
+    return false;
+  QMutexLocker locker(&m_mutex);
+  const auto it = m_jobStates.constFind(jobKey(p_before.m_notebookId, p_before.m_relativePath));
+  return it != m_jobStates.constEnd() && it->m_lastMoveSequence >= p_before.m_nextSequence &&
+         it->m_movedTo == p_destination;
 }
 
 bool CommentService::shutdown(int p_timeoutMs) {

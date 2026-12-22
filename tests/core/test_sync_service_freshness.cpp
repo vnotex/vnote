@@ -1,44 +1,30 @@
-// test_sync_service_freshness.cpp - Tests for SyncService::maybeTriggerPostReconcile
-//
-// Follow-up to vxcore-metadata-events: closes the multi-device staleness window
-// where opening a notebook (or app start) only enqueued enableSync; the first
-// FetchOrigin had to wait for the next save/manual sync. After reconcile
-// registers a notebook with vxcore, SyncService now ALSO enqueues an async
-// triggerSync IF the notebook is "stale" (last successful sync > 2 min ago).
-//
-// Behavior matrix verified by the four test cases below:
-//
-//   Scenario                                            | lastSyncMs    | inProgress | ready |
-//   Expected
-//   ----------------------------------------------------+---------------+------------+-------+----------
-//   stale (>2 min ago)                                  | now - 10 min  | false      | true  |
-//   trigger fresh (<2 min ago, e.g., rapid close/reopen)        | now - 1 min   | false      | true
-//   | NO trigger sync already in flight                              | now - 10 min  | true       |
-//   true  | NO trigger notebook not ready (simulates post-enable-failure)  | any           | any |
-//   false | NO trigger
-//
-// The four cases exercise the four early-return guards in
-// SyncService::maybeTriggerPostReconcile, in order of evaluation.
-//
-// Test seams:
-//   - testForceLastSyncUtc(id, ms) overrides the metadata.db read
-//   - testSetMaybeTriggerBypassReadinessCheck(bool) lets us skip the
-//     isSyncEnabled/isSyncRegistered defense for tests 1-3 (which want
-//     to exercise the gate logic) while leaving test 4 to validate the
-//     defense itself
-//   - testInvokeMaybeTriggerPostReconcile(id) is the public entry point
-//     so tests can drive the helper without staging a real reconcile
+// Reconcile-on-open freshness and durable handoff. The first four cases
+// exercise the ordinary gate; the Git case restarts the real notebook and
+// holds its FIFO busy while delivering the enable completion.
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QString>
+#include <QTemporaryDir>
+#include <QUrl>
 #include <QtTest>
 
+#include <core/hooknames.h>
 #include <core/servicelocator.h>
+#include <core/services/eventbridge.h>
+#include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
+#include <core/services/notebookiogate.h>
 #include <core/services/synccredentialsstore.h>
 #include <core/services/syncservice.h>
+#include <core/services/syncworkqueuemanager.h>
 
 #include <vxcore/vxcore.h>
 #include <vxcore/vxcore_types.h>
@@ -48,6 +34,21 @@
 using namespace vnotex;
 
 namespace tests {
+namespace {
+
+class GitCredentials final : public SyncCredentialsStore {
+public:
+  using SyncCredentialsStore::SyncCredentialsStore;
+  bool available = false;
+  void retrieveCredentials(const QString &p_id) override {
+    if (available)
+      emit credentialsRetrieved(p_id, {QStringLiteral("git"), {}, QStringLiteral("local-only")});
+    else
+      emit credentialsError(p_id, QStringLiteral("not found"));
+  }
+};
+
+} // namespace
 
 class TestSyncServiceFreshness : public QObject {
   Q_OBJECT
@@ -60,12 +61,21 @@ private slots:
   void test_post_reconcile_skips_when_fresh();
   void test_post_reconcile_skips_when_in_progress();
   void test_post_reconcile_skips_on_enable_failure();
+  void offlineGitRestartQueuesBehindEnable();
 
 private:
+  QTemporaryDir m_profile;
+  QMap<QByteArray, QByteArray> m_oldTemp;
   VxCoreContextHandle m_context = nullptr;
 };
 
 void TestSyncServiceFreshness::initTestCase() {
+  QVERIFY(m_profile.isValid());
+  for (const auto &key : {QByteArray("TMP"), QByteArray("TEMP"), QByteArray("TMPDIR")}) {
+    m_oldTemp.insert(key, qgetenv(key.constData()));
+    QVERIFY(qputenv(key.constData(), QFile::encodeName(m_profile.path())));
+  }
+  qRegisterMetaType<VxCoreError>("VxCoreError");
   // CRITICAL: enable test mode BEFORE creating vxcore context (per tests/AGENTS.md)
   vxcore_set_test_mode(1);
   VxCoreError err = vxcore_context_create(nullptr, &m_context);
@@ -77,6 +87,12 @@ void TestSyncServiceFreshness::cleanupTestCase() {
   if (m_context) {
     vxcore_context_destroy(m_context);
     m_context = nullptr;
+  }
+  for (auto it = m_oldTemp.cbegin(); it != m_oldTemp.cend(); ++it) {
+    if (it.value().isNull())
+      qunsetenv(it.key().constData());
+    else
+      qputenv(it.key().constData(), it.value());
   }
 }
 
@@ -229,6 +245,111 @@ void TestSyncServiceFreshness::test_post_reconcile_skips_on_enable_failure() {
   QCOMPARE(startedSpy.count(), 0);
 
   guard.cleanup();
+}
+
+void TestSyncServiceFreshness::offlineGitRestartQueuesBehindEnable() {
+  const auto remote = m_profile.filePath(QStringLiteral("remote.git"));
+  QCOMPARE(
+      QProcess::execute(QStringLiteral("git"), {"init", "--bare", "--initial-branch=main", remote}),
+      0);
+  const auto url = QUrl::fromLocalFile(remote).toString(QUrl::FullyEncoded);
+  const auto root = m_profile.filePath(QStringLiteral("notebook"));
+  QString id;
+  const auto lastSuccess = QDateTime::currentMSecsSinceEpoch();
+  {
+    NotebookCoreService desktop(m_context);
+    id = desktop.createNotebook(root, QStringLiteral(R"({"name":"Offline Git"})"),
+                                NotebookType::Bundled);
+    QVERIFY(!id.isEmpty());
+    QVERIFY(!desktop.createFile(id, {}, QStringLiteral("note.md")).isEmpty());
+    auto config = desktop.getNotebookConfig(id);
+    config[QStringLiteral("syncEnabled")] = true;
+    config[QStringLiteral("syncBackend")] = QStringLiteral("git");
+    config[QStringLiteral("syncRemoteUrl")] = url;
+    config[QStringLiteral("autoSyncEnabled")] = true;
+    QVERIFY(desktop.updateNotebookConfig(id, QString::fromUtf8(QJsonDocument(config).toJson())));
+    const QJsonObject runtime{{"backend", "git"}, {"remoteUrl", url}};
+    QCOMPARE(desktop.enableSync(id, QString::fromUtf8(QJsonDocument(runtime).toJson()),
+                                QStringLiteral(R"({"pat":"local-only"})")),
+             VXCORE_OK);
+    desktop.setLastSyncUtc(id, lastSuccess);
+    QCOMPARE(vxcore_prepare_shutdown(m_context), VXCORE_OK);
+  }
+  vxcore_context_destroy(m_context);
+  m_context = nullptr;
+
+  const auto utf8 = id.toUtf8();
+  const char *book = utf8.constData();
+  QCOMPARE(vxcore_context_begin_startup(&m_context), VXCORE_OK);
+  QCOMPARE(vxcore_context_set_notebook_admission(
+               m_context, [](const char *, void *) { return 1; }, nullptr),
+           VXCORE_OK);
+  QCOMPARE(vxcore_context_finish_headless_startup(m_context, &book, 1), VXCORE_OK);
+  QCOMPARE(vxcore_notebook_prepare_offline_write(m_context, book, "note.md", ""), VXCORE_OK);
+  const QByteArray offline("saved while the desktop was stopped\n");
+  QFile note(QDir(root).filePath(QStringLiteral("note.md")));
+  QVERIFY(note.open(QIODevice::WriteOnly));
+  QCOMPARE(note.write(offline), qint64(offline.size()));
+  note.close();
+  vxcore_context_destroy(m_context);
+  m_context = nullptr;
+
+  QCOMPARE(vxcore_context_create(nullptr, &m_context), VXCORE_OK);
+  ServiceLocator services;
+  NotebookIoGate gate;
+  NotebookCoreService desktop(m_context);
+  desktop.setNotebookIoGate(&gate);
+  HookManager hooks;
+  EventBridge events(m_context);
+  GitCredentials credentials(services);
+  services.registerService(&desktop);
+  services.registerService(&gate);
+  services.registerService(&hooks);
+  services.registerService(&events);
+  services.registerService<SyncCredentialsStore>(&credentials);
+  QSemaphore running, release;
+  SyncService sync(services);
+  QSignalSpy reconciled(&sync, &SyncService::reconcileFinished);
+  QSignalSpy finished(&sync, &SyncService::syncFinished);
+  QCOMPARE(desktop.getLastSyncUtc(id), lastSuccess);
+  const auto pending = desktop.pendingOfflineSync(id);
+  QVERIFY(!pending.isEmpty());
+  hooks.doAction(HookNames::MainWindowAfterStart);
+  QCOMPARE(reconciled.count(), 1);
+  QCOMPARE(qvariant_cast<VxCoreError>(reconciled.takeFirst().at(1)), VXCORE_ERR_SYNC_AUTH_FAILED);
+  QCOMPARE(desktop.pendingOfflineSync(id), pending);
+
+  credentials.available = true;
+  hooks.doAction(HookNames::MainWindowAfterStart);
+  // Deliver the posted enable callback only after the same runner has
+  // entered the next item. Its running flag cannot clear under the gate.
+  auto *queue = sync.workQueueManager();
+  const auto unblock = qScopeGuard([&]() { release.release(); });
+  QCOMPARE(queue->enqueue(id,
+                          [&]() {
+                            running.release();
+                            release.acquire();
+                          }),
+           SyncWorkQueueManager::EnqueueResult::Accepted);
+  QVERIFY(running.tryAcquire(1, 10000));
+  QCoreApplication::sendPostedEvents(&sync, QEvent::MetaCall);
+  QCOMPARE(reconciled.count(), 1);
+  QCOMPARE(qvariant_cast<VxCoreError>(reconciled.first().at(1)), VXCORE_OK);
+  QCOMPARE(queue->queueDepth(id), 1);
+  QVERIFY(finished.isEmpty());
+  emit events.syncFinished(id, VXCORE_OK);
+  QCOMPARE(finished.count(), 1);
+  QCOMPARE(desktop.pendingOfflineSync(id), pending);
+  finished.clear();
+  release.release();
+  QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 15000);
+  QCOMPARE(qvariant_cast<VxCoreError>(finished.first().at(1)), VXCORE_OK);
+  QVERIFY(desktop.pendingOfflineSync(id).isEmpty());
+  QProcess git;
+  git.start(QStringLiteral("git"), {"--git-dir=" + remote, "show", "main:note.md"});
+  QVERIFY(git.waitForFinished(10000));
+  QCOMPARE(git.exitCode(), 0);
+  QCOMPARE(git.readAllStandardOutput(), offline);
 }
 
 } // namespace tests

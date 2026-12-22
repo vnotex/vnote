@@ -21,6 +21,7 @@
 #include <core/hooknames.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
+#include <core/services/commentservice.h>
 #include <core/services/configcoreservice.h>
 #include <core/services/filetypecoreservice.h>
 #include <core/services/hookmanager.h>
@@ -30,11 +31,13 @@
 #include <core/services/searchservice.h>
 #include <core/services/syncworkqueuemanager.h>
 #include <core/storageownership.h>
+#include <filesystem>
 #include <integrations/httpapi/vnoteapibackend.h>
 #include <integrations/owneripc/owneripcserver.h>
 #include <integrations/owneripc/peer.h>
 #include <stdexcept>
 #include <vxcore/vxcore.h>
+#include <vxcore/vxcore_log.h>
 
 using namespace vnotex;
 
@@ -61,6 +64,7 @@ struct Fixture {
   std::unique_ptr<NotebookCoreService> notebooks;
   std::unique_ptr<FileTypeCoreService> types;
   std::unique_ptr<BufferService> buffers;
+  std::unique_ptr<CommentService> comments;
   std::unique_ptr<SearchCoreService> searchCore;
   std::unique_ptr<SearchService> search;
   std::unique_ptr<VNoteApiBackend> backend;
@@ -90,19 +94,27 @@ struct Fixture {
         notebooks->createNotebook(root, QStringLiteral("{\"name\":\"API fixture\"}"), p_type);
     return !notebookId.isEmpty();
   }
-  bool initServices() {
+  bool initServices(VNoteApiBackend::Mode mode = VNoteApiBackend::Mode::Desktop) {
     vxcore_set_test_mode(1);
-    if (vxcore_context_create(nullptr, &context) != VXCORE_OK)
+    const bool offline = mode == VNoteApiBackend::Mode::Offline;
+    if (offline) {
+      if (vxcore_context_begin_startup(&context) != VXCORE_OK ||
+          vxcore_context_set_notebook_admission(
+              context, [](const char *, void *) { return 1; }, nullptr) != VXCORE_OK ||
+          vxcore_context_finish_headless_startup(context, nullptr, 0) != VXCORE_OK)
+        return false;
+    } else if (vxcore_context_create(nullptr, &context) != VXCORE_OK)
       return false;
     configCore = std::make_unique<ConfigCoreService>(context);
     config = std::make_unique<ConfigMgr2>(configCore.get());
-    config->init();
+    config->init(offline);
     notebooks = std::make_unique<NotebookCoreService>(context);
     notebooks->setHookManager(&hooks);
     notebooks->setNotebookIoGate(&gate);
     types = std::make_unique<FileTypeCoreService>(context, QStringLiteral("en_US"));
     buffers = std::make_unique<BufferService>(context, &hooks, &gate, AutoSavePolicy::None);
     buffers->setSyncWorkQueueManager(&queues);
+    comments = std::make_unique<CommentService>(notebooks.get(), &gate, offline ? nullptr : &hooks);
     searchCore = std::make_unique<SearchCoreService>(context);
     search = std::make_unique<SearchService>(searchCore.get());
     services.registerService(&hooks);
@@ -113,9 +125,10 @@ struct Fixture {
     services.registerService(notebooks.get());
     services.registerService(types.get());
     services.registerService(buffers.get());
+    services.registerService(comments.get());
     services.registerService(searchCore.get());
     services.registerService(search.get());
-    backend = std::make_unique<VNoteApiBackend>(services);
+    backend = std::make_unique<VNoteApiBackend>(services, nullptr, mode);
     return true;
   }
   bool restart() {
@@ -126,6 +139,7 @@ struct Fixture {
     backend.reset();
     search.reset();
     searchCore.reset();
+    comments.reset();
     buffers.reset();
     types.reset();
     notebooks.reset();
@@ -268,6 +282,42 @@ void notebookTypes() {
 class TestVNoteApiBackend : public QObject {
   Q_OBJECT
 private slots:
+  void rawParentCannotExposeOtherRegistrations() {
+    Fixture fixture;
+    QVERIFY(fixture.init(NotebookType::Raw));
+    const auto root = fixture.directory.filePath("notes");
+    const auto nested = root + "/nested";
+    const auto child =
+        fixture.notebooks->createNotebook(nested, R"({"name":"Private"})", NotebookType::Bundled);
+    QVERIFY(!child.isEmpty());
+    const auto id = fixture.notebooks->createFile(child, {}, "inside.md");
+    QVERIFY(!id.isEmpty());
+    QVERIFY(writeFile(nested + "/inside.md", "private"));
+    QVERIFY(QDir(root).mkpath("Mixed/Vx_NoTeBoOk"));
+    QVERIFY(writeFile(root + "/Mixed/Vx_NoTeBoOk/control.md", "private"));
+    std::filesystem::create_hard_link(QFileInfo(nested + "/inside.md").filesystemFilePath(),
+                                      QFileInfo(root + "/alias.md").filesystemFilePath());
+    const auto list = fixture.execute(fixture.command(ApiCommandKind::ListNodes));
+    QCOMPARE(list.error.status, 0);
+    const auto items = list.data.value("items").toArray();
+    QCOMPARE(items.size(), 1);
+    QCOMPARE(items.first().toObject().value("name").toString(), QStringLiteral("Mixed"));
+    auto sub = fixture.command(ApiCommandKind::ListNodes);
+    sub.parentId = items.first().toObject().value("id").toString();
+    QVERIFY(!sub.parentId.isEmpty());
+    const auto inside = fixture.execute(sub);
+    QCOMPARE(inside.error.status, 0);
+    QVERIFY(inside.data.value("items").toArray().isEmpty());
+    auto create = fixture.command(ApiCommandKind::CreateNote);
+    create.name = "blocked.md";
+    create.format = "markdown";
+    create.notebookId = child;
+    auto grant = fixture.principal();
+    grant.principal.notebookIds.insert(child);
+    QCOMPARE(fixture.execute(create, grant).error.status, 403);
+    QVERIFY(!QFileInfo::exists(nested + "/blocked.md"));
+  }
+
   void ownerCliWithoutHttp_data() { notebookTypes(); }
   void ownerCliWithoutHttp() {
     QFETCH(int, notebookType);
@@ -276,6 +326,8 @@ private slots:
     const QDir appDir(fixture.directory.filePath("portable"));
     OwnerCli cli;
     QVERIFY(cli.install(appDir));
+    StorageOwnership desktop(StorageOwnership::Role::Desktop);
+    QVERIFY(desktop.acquireProfile(appDir.filePath("config/app"), appDir.filePath("config/local")));
     const auto endpoint = owneripc::endpointName(appDir.absolutePath());
     QVERIFY(!endpoint.isEmpty());
     QVERIFY(endpoint != owneripc::endpointName(fixture.directory.path()));
@@ -675,6 +727,180 @@ private slots:
     QCOMPARE(trashed.error.status, 0);
     QVERIFY(trashed.committed);
     QCOMPARE(fixture.execute(fixture.command(ApiCommandKind::ReadNote, id)).error.status, 404);
+  }
+
+  void offlineJournalFailureReportsPublication_data() {
+    QTest::addColumn<bool>("published");
+    QTest::addColumn<bool>("expire");
+    QTest::newRow("intent-only") << false << false;
+    QTest::newRow("intent-only-expired") << false << true;
+    QTest::newRow("metadata-committed") << true << false;
+    QTest::newRow("metadata-committed-expired") << true << true;
+  }
+
+  void offlineJournalFailureReportsPublication() {
+    QFETCH(bool, published);
+    QFETCH(bool, expire);
+    Fixture fixture;
+    QVERIFY(fixture.init());
+    QCOMPARE(vxcore_prepare_shutdown(fixture.context), VXCORE_OK);
+    fixture.releaseServices();
+    QVERIFY(fixture.initServices(VNoteApiBackend::Mode::Offline));
+    // Displace the actual journal during installation or just before cleanup.
+    // The same recovery error must not imply the same publication outcome.
+    auto context = fixture.principal();
+    struct Cut {
+      QDir stores;
+      const char *point;
+      std::shared_ptr<std::atomic_bool> cancel;
+      bool displaced = false;
+    } cut{QDir(fixture.configCore->getDataPath(DataLocation::Local) + "/notebooks"),
+          published ? "Offline change: metadata committed" : "Offline change: intent published",
+          expire ? context.cancelled : nullptr};
+    const auto displace = [](VxCoreLogLevel, const char *, int, const char *message, void *data) {
+      auto &cut = *static_cast<Cut *>(data);
+      if (qstrcmp(message, cut.point) != 0)
+        return;
+      const auto names = cut.stores.entryList({"*.txn"}, QDir::Files | QDir::Hidden);
+      if (names.size() == 1)
+        cut.displaced = cut.stores.rename(names.first(), "held");
+      if (cut.cancel)
+        cut.cancel->store(true);
+    };
+    const auto resetLog = qScopeGuard([] {
+      vxcore_log_set_handler(nullptr, nullptr);
+      vxcore_log_set_level(VXCORE_LOG_LEVEL_INFO);
+    });
+    QCOMPARE(vxcore_log_set_level(VXCORE_LOG_LEVEL_DEBUG), VXCORE_OK);
+    QCOMPARE(vxcore_log_set_handler(displace, &cut), VXCORE_OK);
+    auto create = fixture.command(ApiCommandKind::CreateNote);
+    create.name = QStringLiteral("new.md");
+    create.format = QStringLiteral("markdown");
+    context.authorized = [cancel = context.cancelled] { return !cancel->load(); };
+    const auto result = fixture.execute(create, context);
+    QCOMPARE(context.cancelled->load(), expire);
+    QVERIFY(cut.displaced);
+    QCOMPARE(result.error.code, QStringLiteral("recovery_required"));
+    QCOMPARE(result.data.value("recoveryRequired"), QJsonValue(true));
+    QCOMPARE(result.committed, published);
+    QVERIFY(!result.saved);
+    QCOMPARE(QFileInfo::exists(fixture.directory.filePath("notes/new.md")), published);
+  }
+
+  void rawNoteCannotAdoptAnOrphanSidecar_data() {
+    QTest::addColumn<bool>("create");
+    QTest::addColumn<bool>("dangling");
+    QTest::newRow("create") << true << false;
+    QTest::newRow("rename") << false << false;
+    QTest::newRow("create-dangling") << true << true;
+    QTest::newRow("rename-dangling") << false << true;
+  }
+
+  void rawNoteCannotAdoptAnOrphanSidecar() {
+    QFETCH(bool, create);
+    QFETCH(bool, dangling);
+    Fixture fixture;
+    QVERIFY(fixture.init(NotebookType::Raw));
+    const auto target = fixture.directory.filePath("notes/new.md");
+    const auto orphan = target + CommentService::siblingSuffix();
+    if (dangling) {
+      std::error_code error;
+      std::filesystem::create_symlink("missing", QFileInfo(orphan).filesystemFilePath(), error);
+#ifdef Q_OS_WIN
+      if (error.value() == 1314) // ERROR_PRIVILEGE_NOT_HELD
+        QSKIP("Creating symlinks requires Developer Mode or elevation");
+#endif
+      QVERIFY2(!error, error.message().c_str());
+    } else {
+      QVERIFY(writeFile(orphan, "orphan"));
+    }
+    const auto source = fixture.directory.filePath("notes/old.md");
+    auto command =
+        fixture.command(create ? ApiCommandKind::CreateNote : ApiCommandKind::RenameNote);
+    command.name = QStringLiteral("new.md");
+    if (create) {
+      command.format = QStringLiteral("markdown");
+    } else {
+      command.nodeId = fixture.add(QStringLiteral("old.md"), "body");
+      QVERIFY(!command.nodeId.isEmpty());
+      QVERIFY(writeFile(source + CommentService::siblingSuffix(), "original"));
+      const auto metadata =
+          fixture.execute(fixture.command(ApiCommandKind::ReadNote, command.nodeId));
+      QCOMPARE(metadata.error.status, 0);
+      command.expectedVersion = metadata.data.value("metadataVersion").toString();
+    }
+    const auto result = fixture.execute(command);
+    QCOMPARE(result.error.code, QStringLiteral("name_conflict"));
+    QVERIFY(!result.committed && !result.saved && !result.data.value("recoveryRequired").toBool());
+    QVERIFY(!QFileInfo::exists(target));
+    if (dangling) {
+      QVERIFY(QFileInfo(orphan).isSymbolicLink());
+      QVERIFY(!QFileInfo::exists(fixture.directory.filePath("notes/missing")));
+    } else {
+      QCOMPARE(readFile(orphan), QByteArrayLiteral("orphan"));
+    }
+    if (!create) {
+      QCOMPARE(readFile(source), QByteArrayLiteral("body"));
+      QCOMPARE(readFile(source + CommentService::siblingSuffix()), QByteArrayLiteral("original"));
+    }
+  }
+
+  void rawRenameWaitsForSidecarMigration_data() {
+    QTest::addColumn<bool>("collide");
+    QTest::addColumn<bool>("displace");
+    QTest::newRow("migrated") << false << false;
+    QTest::newRow("late-collision") << true << false;
+    QTest::newRow("unrelated-replacement") << true << true;
+  }
+
+  void rawRenameWaitsForSidecarMigration() {
+    QFETCH(bool, collide);
+    QFETCH(bool, displace);
+    Fixture fixture;
+    QVERIFY(fixture.init(NotebookType::Raw));
+    const auto id = fixture.add(QStringLiteral("old.md"), "body");
+    QVERIFY(!id.isEmpty());
+    const auto oldPath = fixture.directory.filePath("notes/old.md");
+    const auto newPath = fixture.directory.filePath("notes/new.md");
+    const auto source = oldPath + CommentService::siblingSuffix();
+    const auto destination = newPath + CommentService::siblingSuffix();
+    const auto backup = fixture.directory.filePath("displaced.json");
+    const auto original = QByteArrayLiteral("{\"version\":1,\"comments\":[],\"marker\":\"keep\"}");
+    QVERIFY(writeFile(source, original));
+    const auto metadata = fixture.execute(fixture.command(ApiCommandKind::ReadNote, id));
+    QCOMPARE(metadata.error.status, 0);
+    auto rename = fixture.command(ApiCommandKind::RenameNote, id);
+    rename.expectedVersion = metadata.data.value("metadataVersion").toString();
+    rename.name = QStringLiteral("new.md");
+
+    // Run after the native commit but before CommentService enqueues the move.
+    const auto hook = fixture.hooks.addAction<NodeRenameEvent>(
+        HookNames::NodeAfterRename,
+        [&](HookContext &, const NodeRenameEvent &) {
+          if (displace)
+            QVERIFY(QFile::rename(source, backup));
+          if (collide)
+            QVERIFY(writeFile(destination, "unrelated"));
+        },
+        1);
+    const auto removeHook = qScopeGuard([&] { fixture.hooks.removeAction(hook); });
+    const auto result = fixture.execute(rename);
+    QVERIFY(result.committed);
+    QCOMPARE(result.saved, !collide);
+    QCOMPARE(result.data.value("recoveryRequired"), QJsonValue(collide));
+    QCOMPARE(result.data.value("id").toString(), id);
+    QCOMPARE(fixture.notebooks->getNodePathById(fixture.notebookId, id), QStringLiteral("new.md"));
+    QVERIFY(!QFileInfo::exists(oldPath));
+    QCOMPARE(readFile(newPath), QByteArrayLiteral("body"));
+    if (collide) {
+      QCOMPARE(result.error.code, QStringLiteral("recovery_required"));
+      QCOMPARE(readFile(displace ? backup : source), original);
+      QCOMPARE(readFile(destination), QByteArrayLiteral("unrelated"));
+    } else {
+      QCOMPARE(result.error.status, 0);
+      QVERIFY(!QFileInfo::exists(source));
+      QCOMPARE(readFile(destination), original);
+    }
   }
 
   void dirtyDraftAndExternalChangesRefuseWrites_data() { notebookTypes(); }

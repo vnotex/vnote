@@ -98,6 +98,13 @@ ApiTokenGrant offlineGrant() {
   return value;
 }
 
+ApiTokenGrant offlineWriteGrant() {
+  auto value = offlineGrant();
+  value.scopes.insert(QStringLiteral("notes:write"));
+  value.scopes.insert(QStringLiteral("notes:offline-write"));
+  return value;
+}
+
 QByteArray registryBytes(const QString &p_path) {
   QFile file(p_path);
   return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
@@ -192,7 +199,7 @@ void TestHttpApiLifecycle::offlineUpgradeReadOnlyAndDowngrade() {
   const auto directory = temporary.filePath(QStringLiteral("http-api"));
   const auto path = QDir(directory).filePath(QStringLiteral("tokens.json"));
   QString error;
-  ApiIssuedToken online, client;
+  ApiIssuedToken online, client, writer;
   ApiCredentialStore reader(directory, ApiCredentialStore::Mode::Offline);
   ApiAuth offline(reader);
   {
@@ -244,6 +251,9 @@ void TestHttpApiLifecycle::offlineUpgradeReadOnlyAndDowngrade() {
   command.view = ApiContentView::Saved;
   command.kind = ApiCommandKind::ReplaceContent;
   QVERIFY(!offline.isAuthorized(*clientPrincipal, command));
+  auto widened = *clientPrincipal;
+  widened.scopes.insert(QStringLiteral("notes:offline-write"));
+  QVERIFY(!offline.authorizer(widened, command)());
   QVERIFY(!offline.revoke(client.id, &error));
   QVERIFY(!reader.save({}, &error));
   QVERIFY(!reader.publishOfflineAccess());
@@ -256,10 +266,65 @@ void TestHttpApiLifecycle::offlineUpgradeReadOnlyAndDowngrade() {
     QVERIFY(!offline.load(&error));
     QVERIFY(!commit());
     QVERIFY(desktop.authenticate(client.secret.toLatin1()));
+    // Add a writer to an existing read-only offline registry without upgrading its grants.
+    auto full = offlineWriteGrant();
+    full.scopes.insert(QStringLiteral("notes:trash"));
+    full.scopes.insert(QStringLiteral("notes:read-live"));
+    QCOMPARE(desktop.issue(full, &writer, &error), ApiAuth::IssueResult::Issued);
     QVERIFY(store.publishOfflineAccess());
   }
   QVERIFY2(offline.load(&error), qPrintable(error));
   QVERIFY(offline.isAuthorized(*clientPrincipal, {}));
+  const auto original = offline.authenticate(client.secret.toLatin1());
+  QVERIFY(original);
+  QCOMPARE(original->scopes, clientPrincipal->scopes);
+  QVERIFY(!offline.authorizer(*original, command)());
+  const auto writerPrincipal = offline.authenticate(writer.secret.toLatin1());
+  QVERIFY(writerPrincipal);
+  const auto write = offline.authorizer(*writerPrincipal, command);
+  for (const auto kind : {ApiCommandKind::CreateNote, ApiCommandKind::ReplaceContent,
+                          ApiCommandKind::AppendContent, ApiCommandKind::RenameNote}) {
+    command.kind = kind;
+    QVERIFY(offline.isAuthorized(*writerPrincipal, command));
+    QVERIFY(offline.authorizer(*writerPrincipal, command)());
+    QVERIFY(!offline.isAuthorized(*original, command));
+  }
+  for (const auto &scope : {QStringLiteral("notes:read"), QStringLiteral("notes:offline"),
+                            QStringLiteral("notes:write"), QStringLiteral("notes:offline-write")}) {
+    auto limited = *writerPrincipal;
+    limited.scopes.remove(scope);
+    QVERIFY(!offline.isAuthorized(limited, command));
+    QVERIFY(!offline.authorizer(limited, command)());
+  }
+  command.notebookId = QStringLiteral("ungranted");
+  auto forged = *writerPrincipal;
+  forged.notebookIds.insert(command.notebookId);
+  QVERIFY(!offline.authorizer(forged, command)());
+  QVERIFY(!offline.isAuthorized(forged, {}));
+  command.notebookId = QStringLiteral("fixture-notebook");
+  forged.notebookIds.remove(command.notebookId);
+  QVERIFY(!offline.authorizer(forged, command)());
+  command.kind = ApiCommandKind::TrashNote;
+  QVERIFY(!offline.authorizer(*writerPrincipal, command)());
+  command.kind = ApiCommandKind::ReadContent;
+  command.view = ApiContentView::Live;
+  QVERIFY(!offline.authorizer(*writerPrincipal, command)());
+  QVERIFY(write());
+  {
+    ApiCredentialStore store(directory);
+    ApiAuth desktop(store);
+    QVERIFY2(desktop.load(&error), qPrintable(error));
+    QVERIFY2(desktop.revoke(writer.id, &error), qPrintable(error));
+    QVERIFY(store.publishOfflineAccess());
+  }
+  QVERIFY2(offline.load(&error), qPrintable(error));
+  QVERIFY(!write());
+  QVERIFY(!offline.authenticate(writer.secret.toLatin1()));
+  QVERIFY(offline.isAuthorized(*original, {}));
+  command.kind = ApiCommandKind::ReplaceContent;
+  command.view = ApiContentView::Saved;
+  QVERIFY(!offline.isAuthorized(*writerPrincipal, command));
+  QVERIFY(!offline.isAuthorized(*original, command));
   {
     ApiCredentialStore store(directory);
     ApiAuth desktop(store);
@@ -453,7 +518,7 @@ void TestHttpApiLifecycle::expiredOfflineGrantIsRejected() {
   {
     ApiCredentialStore store(directory);
     ApiAuth auth(store);
-    QCOMPARE(auth.issue(offlineGrant(), &client, &error), ApiAuth::IssueResult::Issued);
+    QCOMPARE(auth.issue(offlineWriteGrant(), &client, &error), ApiAuth::IssueResult::Issued);
     QVERIFY(store.publishOfflineAccess());
   }
   ApiCredentialStore store(directory, ApiCredentialStore::Mode::Offline);
@@ -463,6 +528,11 @@ void TestHttpApiLifecycle::expiredOfflineGrantIsRejected() {
   QVERIFY(principal);
   const auto commit = auth.authorizer(*principal, {});
   QVERIFY(commit());
+  ApiCommand append;
+  append.kind = ApiCommandKind::AppendContent;
+  append.notebookId = QStringLiteral("fixture-notebook");
+  const auto write = auth.authorizer(*principal, append);
+  QVERIFY(write());
   auto registry = QJsonDocument::fromJson(registryBytes(path)).object();
   auto record = registry.value(QStringLiteral("records")).toArray().at(0).toObject();
   const auto now = QDateTime::currentDateTimeUtc();
@@ -476,6 +546,8 @@ void TestHttpApiLifecycle::expiredOfflineGrantIsRejected() {
   QVERIFY(!auth.isAuthorized(*principal, {}));
   QVERIFY(!auth.authorizer(*principal, {})());
   QVERIFY(!commit());
+  QVERIFY(!auth.isAuthorized(*principal, append));
+  QVERIFY(!write());
   QVERIFY(registryBytes(path) == expired);
 }
 
@@ -692,7 +764,7 @@ void TestHttpApiLifecycle::controllerOwnsStartupDisableAndRevocation() {
     QVERIFY2(controller.revokeToken(tokenId, &error), qPrintable(error));
     QCOMPARE(request(controller.endpoint(), token).status, 401);
     QVERIFY2(controller.issueToken(QStringLiteral("Offline agent"), {notebook},
-                                   offlineGrant().scopes, std::nullopt, &offlineToken, &error),
+                                   offlineWriteGrant().scopes, std::nullopt, &offlineToken, &error),
              qPrintable(error));
     QVERIFY(!controller.takeOfflineStore());
     QVERIFY(!offline.load(&error));
@@ -705,7 +777,9 @@ void TestHttpApiLifecycle::controllerOwnsStartupDisableAndRevocation() {
   QVERIFY(!offline.load(&error));
   QVERIFY(publication->publishOfflineAccess());
   QVERIFY2(offline.load(&error), qPrintable(error));
-  QVERIFY(offline.authenticate(offlineToken.toLatin1()));
+  const auto issued = offline.authenticate(offlineToken.toLatin1());
+  QVERIFY(issued);
+  QCOMPARE(issued->scopes, offlineWriteGrant().scopes);
   {
     HttpApiController controller(services);
     controller.applicationReady();

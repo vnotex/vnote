@@ -109,6 +109,8 @@ struct NoteOperationService::Operation {
   QString parentPath;
   QString parentUuid;
   QString targetPath;
+  QString siblingTarget;
+  bool hadSibling = false;
   CommentService::FlushCheckpoint comments;
   SyncWorkQueueManager::MaintenanceLease maintenance;
   QElapsedTimer timer;
@@ -308,6 +310,37 @@ bool NoteOperationService::validate(Operation &p_operation, NoteOperationResult 
     fail(p_result, QStringLiteral("not_found"));
     return false;
   }
+  if ((create || request.kind == NoteOperationKind::Rename) &&
+      notebook.value(QLatin1String(vxcore::kJsonKeyType)).toString() != QLatin1String("bundled")) {
+    const auto target = notebooks->buildAbsolutePath(request.notebookId, p_operation.targetPath);
+    if (target.isEmpty()) {
+      fail(p_result, QStringLiteral("unavailable"));
+      return false;
+    }
+    using Store = CommentService::SiblingStore;
+    p_operation.siblingTarget = target + CommentService::siblingSuffix();
+    if (CommentService::siblingStoreState(p_operation.siblingTarget) != Store::Missing) {
+      fail(p_result, QStringLiteral("name_conflict"));
+      return false;
+    }
+    auto *comments = m_services.get<CommentService>();
+    if (comments && comments->isBusy({request.notebookId, p_operation.targetPath})) {
+      fail(p_result, QStringLiteral("resource_busy"));
+      return false;
+    }
+    if (!create) {
+      const auto source = CommentService::siblingStoreState(path + CommentService::siblingSuffix());
+      if (source == Store::Unsafe || (p_operation.hadSibling && source == Store::Missing)) {
+        fail(p_result, QStringLiteral("comments_not_saved"));
+        return false;
+      }
+      p_operation.hadSibling = source == Store::File;
+      if (p_operation.hadSibling && !comments) {
+        fail(p_result, QStringLiteral("unavailable"));
+        return false;
+      }
+    }
+  }
   p_operation.physicalPath = path;
   p_operation.canonicalPath = canonical;
   return true;
@@ -353,6 +386,36 @@ void NoteOperationService::start(quint64 p_token) {
     if (!validate(*operation, &operation->result)) {
       complete(p_token, operation->result);
       return;
+    }
+    if (request.offline) {
+      const auto source =
+          request.kind == NoteOperationKind::Create ? QString() : request.relativePath;
+      const auto error =
+          notebooks->prepareOfflineWrite(request.notebookId, source, operation->targetPath);
+      if (error != VXCORE_OK) {
+        // Preparation refused the operation before any note mutation. Unlike an
+        // incomplete publication this is a definite, uncommitted conflict.
+        const bool recovery = error == VXCORE_ERR_BUSY || error == VXCORE_ERR_INVALID_STATE ||
+                              error == VXCORE_ERR_SYNC_CONFLICT ||
+                              error == VXCORE_ERR_SYNC_IN_PROGRESS ||
+                              error == VXCORE_ERR_NOTE_LINK_RECOVERY_REQUIRED ||
+                              error == VXCORE_ERR_ENCRYPTION_RECOVERY_REQUIRED;
+        fail(&operation->result,
+             recovery                             ? QStringLiteral("recovery_required")
+             : error == VXCORE_ERR_ALREADY_EXISTS ? QStringLiteral("name_conflict")
+             : error == VXCORE_ERR_READ_ONLY || error == VXCORE_ERR_PERMISSION_DENIED
+                 ? QStringLiteral("read_only")
+                 : QStringLiteral("unavailable"));
+        complete(p_token, operation->result);
+        return;
+      }
+      const bool cancelled = m_stopping || request.cancelled->load();
+      if (cancelled || !request.authorized()) {
+        fail(&operation->result,
+             cancelled ? QStringLiteral("cancelled") : QStringLiteral("forbidden"));
+        complete(p_token, operation->result);
+        return;
+      }
     }
     if (request.kind == NoteOperationKind::Replace || request.kind == NoteOperationKind::Append) {
       auto *buffers = m_services.get<BufferService>();
@@ -536,13 +599,22 @@ void NoteOperationService::runNodeOperation(quint64 p_token) {
                     notebooks->commitFileMutation(operation->request, &commit->result);
                 if (error != VXCORE_OK) {
                   fail(&commit->result,
-                       commit->result.recoveryRequired   ? QStringLiteral("recovery_required")
+                       commit->result.recoveryRequired      ? QStringLiteral("recovery_required")
+                       : error == VXCORE_ERR_ALREADY_EXISTS ? QStringLiteral("name_conflict")
                        : error == VXCORE_ERR_UNSUPPORTED ? QStringLiteral("unsupported_operation")
                        : error == VXCORE_ERR_READ_ONLY   ? QStringLiteral("read_only")
                                                          : QStringLiteral("operation_failed"));
                 } else if (operation->request.kind == NoteOperationKind::Create ||
                            operation->request.kind == NoteOperationKind::Rename) {
                   commit->result.relativePath = operation->targetPath;
+                  if (operation->request.kind == NoteOperationKind::Create &&
+                      !operation->siblingTarget.isEmpty() &&
+                      CommentService::siblingStoreState(operation->siblingTarget) !=
+                          CommentService::SiblingStore::Missing) {
+                    commit->result.saved = false;
+                    commit->result.recoveryRequired = true;
+                    fail(&commit->result, QStringLiteral("recovery_required"));
+                  }
                 }
               }
             } catch (...) {
@@ -594,7 +666,8 @@ void NoteOperationService::finishNodeOperation(quint64 p_token) {
   }
   if (operation->result.committed && !operation->result.recoveryRequired &&
       operation->request.kind != NoteOperationKind::Create) {
-    if (auto *comments = m_services.get<CommentService>()) {
+    auto *comments = m_services.get<CommentService>();
+    if (comments) {
       auto flushed = comments->flushAndWaitForIdle(operation->request.notebookId,
                                                    operation->request.relativePath, false, 1);
       if (!owner)
@@ -613,6 +686,27 @@ void NoteOperationService::finishNodeOperation(quint64 p_token) {
         }
         operation->result.saved = false;
         fail(&operation->result, QStringLiteral("comments_not_saved"));
+      }
+    }
+    if (!operation->siblingTarget.isEmpty()) {
+      // The note has committed. A successful save flush alone does not show
+      // that the rename hook actually migrated this file's sidecar.
+      using Store = CommentService::SiblingStore;
+      const auto source = CommentService::siblingStoreState(operation->physicalPath +
+                                                            CommentService::siblingSuffix());
+      const auto target = CommentService::siblingStoreState(operation->siblingTarget);
+      // Headless renames have already installed the sidecar under the native
+      // journal. Only desktop moves are performed by a queued comment hook.
+      const bool migrated = target == Store::File &&
+                            (operation->request.offline
+                                 ? operation->hadSibling
+                                 : comments && comments->movedStoreSince(operation->comments,
+                                                                         operation->siblingTarget));
+      if (!operation->result.saved || source != Store::Missing ||
+          (!migrated && (operation->hadSibling || target != Store::Missing))) {
+        operation->result.saved = false;
+        operation->result.recoveryRequired = true;
+        fail(&operation->result, QStringLiteral("recovery_required"));
       }
     }
   }

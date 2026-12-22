@@ -1048,17 +1048,21 @@ void TestCommentService::renamingARawFileMovesItsSidecar() {
   QVERIFY(store.open(QIODevice::WriteOnly));
   store.write("{\"version\":1,\"comments\":[]}");
   store.close();
+  const auto before =
+      m_service->flushAndWaitForIdle(notebookId, QStringLiteral("paper.pdf"), false, 5000);
+  QCOMPARE(before.m_status, CommentService::FlushResult::Status::Succeeded);
 
   QVERIFY(m_notebooks->renameFile(notebookId, QStringLiteral("paper.pdf"),
                                   QStringLiteral("renamed.pdf")));
 
-  NodeIdentifier oldId;
-  oldId.notebookId = notebookId;
-  oldId.relativePath = QStringLiteral("paper.pdf");
-  waitForIdle(oldId);
+  const auto after =
+      m_service->flushAndWaitForIdle(notebookId, QStringLiteral("paper.pdf"), false, 5000);
+  QCOMPARE(after.m_status, CommentService::FlushResult::Status::Succeeded);
 
   const QString newStore =
       QDir(root).filePath(QStringLiteral("renamed.pdf")) + CommentService::siblingSuffix();
+  QVERIFY(m_service->movedStoreSince(before.m_checkpoint, newStore));
+  QVERIFY(!m_service->movedStoreSince(after.m_checkpoint, newStore));
   QVERIFY2(QFile::exists(newStore), "the sidecar did not follow the rename");
   QVERIFY2(!QFile::exists(oldStore), "the old sidecar was orphaned");
 }
@@ -1107,12 +1111,14 @@ void TestCommentService::movingOntoAnExistingSidecarLeavesBothInPlace() {
   destStore.write("{\"version\":1,\"comments\":[],\"marker\":\"destination\"}");
   destStore.close();
 
-  m_notebooks->renameFile(notebookId, QStringLiteral("a.pdf"), QStringLiteral("b.pdf"));
-
-  NodeIdentifier sourceId;
-  sourceId.notebookId = notebookId;
-  sourceId.relativePath = QStringLiteral("a.pdf");
-  waitForIdle(sourceId);
+  const auto before =
+      m_service->flushAndWaitForIdle(notebookId, QStringLiteral("a.pdf"), false, 5000);
+  QCOMPARE(before.m_status, CommentService::FlushResult::Status::Succeeded);
+  QVERIFY(m_notebooks->renameFile(notebookId, QStringLiteral("a.pdf"), QStringLiteral("b.pdf")));
+  waitForIdle({notebookId, QStringLiteral("a.pdf")});
+  QVERIFY(!m_service->movedStoreSince(before.m_checkpoint, destStorePath));
+  QVERIFY(sourceStore.open(QIODevice::ReadOnly));
+  QVERIFY(sourceStore.readAll().contains("source"));
 
   QVERIFY2(QFile::exists(destStorePath), "the destination sidecar was destroyed");
   QFile check(destStorePath);

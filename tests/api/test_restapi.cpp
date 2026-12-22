@@ -460,6 +460,17 @@ private slots:
     auth.reset();
   }
 
+  void instancePreconditionPrecedesMutation() {
+    const QByteArray path = "/api/v1/notebooks/nb-a/notes";
+    const QByteArray body = R"({"name":"instance.md","format":"markdown"})";
+    const QByteArray bound = "X-VNote-Instance: " + server->instanceId().toLatin1() + "\r\n";
+    const auto stale = request("POST", path, body, "X-VNote-Instance: retired\r\n");
+    QCOMPARE(stale.status, 409);
+    QCOMPARE(stale.object().value("code").toString(), QStringLiteral("instance_changed"));
+    QCOMPARE(request("POST", path, body, bound + bound).status, 409);
+    QCOMPARE(request("POST", path, body, bound).status, 202);
+  }
+
   void accessAuditCorrelatesAndRedacts() {
     AuditCapture audit;
     const auto stop = qScopeGuard([&] { server->stop(); });
