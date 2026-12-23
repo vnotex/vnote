@@ -40,6 +40,7 @@ private:
   void onAddThemeClicked();
 
   void onUpdateThemesClicked();
+  void onDeleteThemeClicked();
 
   QString currentTheme() const;
 
@@ -54,6 +55,7 @@ private:
   QPushButton *m_addBtn = nullptr;
   QPushButton *m_updateBtn = nullptr;
   QPushButton *m_refreshBtn = nullptr;
+  QPushButton *m_deleteBtn = nullptr;
 
   QProgressDialog *m_progressDialog = nullptr;
 

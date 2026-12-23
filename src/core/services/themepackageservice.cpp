@@ -936,6 +936,140 @@ ThemePackageService::commitStagedBatch(const QSharedPointer<StagingBatch> &p_bat
   return res;
 }
 
+ThemePackageService::RemoveResult
+ThemePackageService::removeThemes(const QStringList &p_themeNames, const QString &p_themesRoot,
+                                  const QSet<QString> &p_bundledThemes,
+                                  bool p_bundledThemesKnown) const {
+  RemoveResult res;
+  if (!p_bundledThemesKnown) {
+    res.m_error = tr("Cannot delete theme: bundled theme protection list is unavailable.");
+    return res;
+  }
+  if (p_themeNames.isEmpty()) {
+    res.m_error = tr("No theme specified for deletion.");
+    return res;
+  }
+  if (p_themesRoot.isEmpty() || !QDir(p_themesRoot).exists()) {
+    res.m_error = tr("Themes directory does not exist.");
+    return res;
+  }
+
+  struct Target {
+    QString name;
+    QString fullPath;
+  };
+  QVector<Target> targets;
+  QSet<QString> seenPaths;
+
+  // Preflight every requested theme name before mutating anything.
+  for (const QString &rawName : p_themeNames) {
+    if (!isValidThemeName(rawName)) {
+      res.m_error = tr("Invalid theme name: %1").arg(rawName);
+      return res;
+    }
+    if (containsCaseInsensitive(p_bundledThemes, rawName)) {
+      res.m_error = tr("Cannot delete built-in theme \"%1\".").arg(rawName);
+      return res;
+    }
+    QString existingName;
+    if (!resolveExistingThemeName(p_themesRoot, rawName, &existingName, &res.m_error)) {
+      return res;
+    }
+    if (existingName.isEmpty()) {
+      continue;
+    }
+    // On case-sensitive filesystems require exact match so we never delete a
+    // different folder than the one confirmed.
+    if (FileUtils2::isPlatformNameCaseSensitive() && existingName != rawName) {
+      res.m_error = tr("Theme folder name mismatch: expected \"%1\", found \"%2\".")
+                        .arg(rawName, existingName);
+      return res;
+    }
+    if (containsCaseInsensitive(p_bundledThemes, existingName)) {
+      res.m_error = tr("Cannot delete built-in theme \"%1\".").arg(existingName);
+      return res;
+    }
+    const QString fullPath = PathUtils::concatenateFilePath(p_themesRoot, existingName);
+    if (FolderMetadataValidator::isLinkOrReparsePoint(fullPath)) {
+      res.m_error = tr("Refusing to delete symbolic link or reparse point: %1").arg(existingName);
+      return res;
+    }
+    if (!isValidThemeFolderStrict(fullPath)) {
+      res.m_error = tr("Refusing to delete \"%1\": not a valid theme folder.").arg(existingName);
+      return res;
+    }
+    if (seenPaths.contains(fullPath)) {
+      continue;
+    }
+    seenPaths.insert(fullPath);
+    targets.append(Target{existingName, fullPath});
+  }
+
+  if (targets.isEmpty()) {
+    res.m_ok = true;
+    return res;
+  }
+
+  // Stage all removals by same-filesystem rename into a temporary trash folder
+  // so a mid-batch failure rolls back cleanly without partial deletion.
+  QTemporaryDir trashDir(
+      PathUtils::concatenateFilePath(p_themesRoot, QStringLiteral(".vx_theme_trash_XXXXXX")));
+  if (!trashDir.isValid()) {
+    res.m_error = tr("Failed to create temporary trash directory in themes folder.");
+    return res;
+  }
+
+  struct MovedTarget {
+    QString name;
+    QString originalPath;
+    QString trashedPath;
+  };
+  QVector<MovedTarget> moved;
+  moved.reserve(targets.size());
+
+  auto rollback = [&]() {
+    QStringList retained;
+    for (int i = moved.size() - 1; i >= 0; --i) {
+      if (!QDir().rename(moved[i].trashedPath, moved[i].originalPath)) {
+        trashDir.setAutoRemove(false);
+        retained.append(moved[i].trashedPath);
+      }
+    }
+    if (!retained.isEmpty()) {
+      res.m_error +=
+          QLatin1Char('\n') + tr("Could not restore all themes after failure; retained at: %1")
+                                  .arg(retained.join(QStringLiteral(", ")));
+    }
+  };
+
+  for (const auto &t : targets) {
+    const QString trashedPath = PathUtils::concatenateFilePath(
+        trashDir.path(),
+        QStringLiteral("%1_%2").arg(t.name, QUuid::createUuid().toString(QUuid::Id128).left(8)));
+    if (!QDir().rename(t.fullPath, trashedPath)) {
+      res.m_error = tr("Failed to remove theme \"%1\".").arg(t.name);
+      rollback();
+      return res;
+    }
+    moved.append(MovedTarget{t.name, t.fullPath, trashedPath});
+  }
+
+  // Logical commit point reached: all themes are out of p_themesRoot.
+  for (const auto &m : moved) {
+    res.m_removedThemes.append(m.name);
+  }
+
+  // Best-effort purge of trashDir (auto-removed on scope exit too).
+  QString purgeErr;
+  if (!FileUtils2::removeStagingDir(trashDir.path(), &purgeErr)) {
+    qWarning() << "ThemePackageService: failed to purge trash dir" << trashDir.path() << ":"
+               << purgeErr;
+  }
+
+  res.m_ok = true;
+  return res;
+}
+
 bool ThemePackageService::isHostAllowed(RemoteSource p_source, const QUrl &p_url) const {
   if (!p_url.isValid()) {
     return false;

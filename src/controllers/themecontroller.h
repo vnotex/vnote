@@ -49,6 +49,23 @@ public:
     QStringList m_errors;
     bool m_cancelled = false;
   };
+  struct DeletePlan {
+    bool m_ok = false;
+    QString m_error;
+    // Exact theme folder names to remove from disk.
+    QStringList m_themesToDelete;
+    // When non-empty, this remote repo entry will also be removed from CoreConfig.
+    bool m_hasRemoteRepo = false;
+    ThemePackageService::RemoteSource m_remoteSource = ThemePackageService::RemoteSource::Gitee;
+    QString m_remoteRepo;
+  };
+
+  struct DeleteResult {
+    bool m_ok = false;
+    QString m_error;
+    QStringList m_deletedThemes;
+    bool m_switchedToDefault = false;
+  };
 
   explicit ThemeController(ServiceLocator &p_services, QObject *p_parent = nullptr);
   ~ThemeController() override;
@@ -89,11 +106,32 @@ public:
 
   LocalAddResult confirmLocalOverwrite(quint64 p_token, bool p_overwrite);
 
+  // --- Theme deletion ---
+
+  bool canDeleteTheme(const QString &p_themeName) const;
+
+  // Computes the deletion plan (expanding to locally owned members of the same
+  // remote repo if applicable). Preserves unrelated or locally replaced folders.
+  DeletePlan planDeleteTheme(const QString &p_themeName) const;
+
+  // Executes a previously confirmed DeletePlan after revalidating it against
+  // current disk/config state. Rejects if ownership changed since planning.
+  DeleteResult deleteTheme(const DeletePlan &p_confirmedPlan);
+
   // --- Remote theme installation & batch update ---
 
   bool isBusy() const;
 
   bool hasRemoteThemes() const;
+  bool hasMissingRemoteThemes() const;
+
+  bool isRemoteTheme(const QString &p_themeName) const;
+
+  bool canUpdateTheme(const QString &p_themeName) const;
+
+  // Updates the remote repository owning @p_themeName if selected; if
+  // @p_themeName is not a remote theme, syncs any missing remote repositories.
+  bool startUpdateTheme(const QString &p_themeName);
 
   // Starts an async remote download+stage for one repo. Returns false if busy
   // or inputs are invalid (emitting addRemoteThemeFailed immediately on invalid

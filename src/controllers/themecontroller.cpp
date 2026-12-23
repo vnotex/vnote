@@ -395,11 +395,307 @@ ThemeController::LocalAddResult ThemeController::confirmLocalOverwrite(quint64 p
   return out;
 }
 
+bool ThemeController::canDeleteTheme(const QString &p_themeName) const {
+  if (m_busy || p_themeName.isEmpty() || !ThemePackageService::isValidThemeName(p_themeName)) {
+    return false;
+  }
+  QSet<QString> bundled;
+  if (!bundledThemesProtection(&bundled)) {
+    return false;
+  }
+  return !setContainsCI(bundled, p_themeName);
+}
+
+ThemeController::DeletePlan ThemeController::planDeleteTheme(const QString &p_themeName) const {
+  DeletePlan plan;
+  if (p_themeName.isEmpty()) {
+    plan.m_error = tr("No theme selected.");
+    return plan;
+  }
+  if (!ThemePackageService::isValidThemeName(p_themeName)) {
+    plan.m_error = tr("Invalid theme name: %1").arg(p_themeName);
+    return plan;
+  }
+  QSet<QString> bundled;
+  if (!bundledThemesProtection(&bundled)) {
+    plan.m_error = tr("Cannot delete theme: bundled theme protection list is unavailable.");
+    return plan;
+  }
+  if (setContainsCI(bundled, p_themeName)) {
+    plan.m_error = tr("Built-in theme \"%1\" cannot be deleted.").arg(p_themeName);
+    return plan;
+  }
+
+  // Check if p_themeName is locally owned by a configured remote repository.
+  // Only expand deletion to siblings that ALSO have verified local provenance
+  // from the same repo (never delete unrelated or locally replaced folders).
+  auto *configMgr = m_services.get<ConfigMgr2>();
+  if (configMgr) {
+    for (const auto &entry : configMgr->getCoreConfig().getRemoteThemes()) {
+      const auto src = ThemePackageService::sourceFromString(entry.m_source);
+      const QSet<QString> localOwned = locallyOwnedThemesForRepo(src, entry.m_repo);
+      if (setContainsCI(localOwned, p_themeName)) {
+        plan.m_hasRemoteRepo = true;
+        plan.m_remoteSource = src;
+        plan.m_remoteRepo = entry.m_repo;
+        for (const QString &ownedName : localOwned) {
+          if (!setContainsCI(bundled, ownedName) &&
+              !plan.m_themesToDelete.contains(ownedName, Qt::CaseInsensitive)) {
+            plan.m_themesToDelete.append(ownedName);
+          }
+        }
+        plan.m_themesToDelete.sort(Qt::CaseInsensitive);
+        break;
+      }
+    }
+  }
+
+  if (plan.m_themesToDelete.isEmpty()) {
+    plan.m_themesToDelete.append(p_themeName);
+  }
+  plan.m_ok = true;
+  return plan;
+}
+
+ThemeController::DeleteResult ThemeController::deleteTheme(const DeletePlan &p_confirmedPlan) {
+  DeleteResult res;
+  if (m_busy) {
+    res.m_error = tr("Another theme operation is currently in progress.");
+    return res;
+  }
+  if (!p_confirmedPlan.m_ok || p_confirmedPlan.m_themesToDelete.isEmpty()) {
+    res.m_error =
+        p_confirmedPlan.m_error.isEmpty() ? tr("Invalid delete plan.") : p_confirmedPlan.m_error;
+    return res;
+  }
+
+  auto *pkgService = m_services.get<ThemePackageService>();
+  auto *configMgr = m_services.get<ConfigMgr2>();
+  auto *themeService = m_services.get<ThemeService>();
+  if (!pkgService) {
+    res.m_error = tr("Theme package service is not available.");
+    return res;
+  }
+
+  QSet<QString> bundled;
+  const bool bundledKnown = bundledThemesProtection(&bundled);
+  if (!bundledKnown) {
+    res.m_error = tr("Cannot delete theme: bundled theme protection list is unavailable.");
+    return res;
+  }
+
+  auto matchesConfirmedPlan = [&](const DeletePlan &p_fresh) {
+    return p_fresh.m_ok && p_fresh.m_hasRemoteRepo == p_confirmedPlan.m_hasRemoteRepo &&
+           p_fresh.m_remoteSource == p_confirmedPlan.m_remoteSource &&
+           p_fresh.m_remoteRepo.compare(p_confirmedPlan.m_remoteRepo, Qt::CaseInsensitive) == 0 &&
+           p_fresh.m_themesToDelete == p_confirmedPlan.m_themesToDelete;
+  };
+
+  // Revalidate that the current plan matches what the user confirmed.
+  if (!matchesConfirmedPlan(planDeleteTheme(p_confirmedPlan.m_themesToDelete.first()))) {
+    res.m_error = tr("Theme state changed before deletion. Please try again.");
+    return res;
+  }
+
+  setBusy(true);
+  auto busyGuard = qScopeGuard([this]() { setBusy(false); });
+
+  // If the active theme is being deleted, validate "pure" on disk BEFORE
+  // switching, switch to "pure", and verify it loaded cleanly.
+  const QString activeName = currentThemeName();
+  const bool deletingActive = !activeName.isEmpty() && p_confirmedPlan.m_themesToDelete.contains(
+                                                           activeName, Qt::CaseInsensitive);
+  if (deletingActive && themeService) {
+    const QString fallbackTheme = QStringLiteral("pure");
+    const auto *fallbackInfo = themeService->findTheme(fallbackTheme);
+    const QString fallbackFolder = fallbackInfo ? fallbackInfo->m_folderPath : QString();
+    bool fallbackValid = ThemePackageService::isValidThemeFolderStrict(fallbackFolder);
+    if (fallbackValid) {
+      QFile paletteFile(QDir(fallbackFolder).filePath(QStringLiteral("palette.json")));
+      QJsonParseError parseErr;
+      fallbackValid = paletteFile.open(QIODevice::ReadOnly) &&
+                      QJsonDocument::fromJson(paletteFile.readAll(), &parseErr).isObject() &&
+                      parseErr.error == QJsonParseError::NoError;
+    }
+    if (!fallbackValid) {
+      res.m_error = tr("Cannot delete the active theme because the default theme \"%1\" is missing "
+                       "or invalid.")
+                        .arg(fallbackTheme);
+      return res;
+    }
+    try {
+      themeService->switchTheme(fallbackTheme);
+    } catch (...) {
+      res.m_error = tr("Failed to switch to default theme \"%1\" before deleting active theme.")
+                        .arg(fallbackTheme);
+      return res;
+    }
+    if (themeService->getCurrentTheme().name().compare(fallbackTheme, Qt::CaseInsensitive) != 0) {
+      res.m_error = tr("Failed to switch to default theme \"%1\" before deleting active theme.")
+                        .arg(fallbackTheme);
+      return res;
+    }
+    if (configMgr) {
+      configMgr->getCoreConfig().setTheme(fallbackTheme);
+    }
+    res.m_switchedToDefault = true;
+
+    // switchTheme() processes application events; revalidate the confirmed plan
+    // immediately before deleting anything from disk.
+    if (!matchesConfirmedPlan(planDeleteTheme(p_confirmedPlan.m_themesToDelete.first()))) {
+      res.m_error = tr("Theme state changed before deletion. Please try again.");
+      return res;
+    }
+  }
+
+  const auto rmRes = pkgService->removeThemes(p_confirmedPlan.m_themesToDelete, themesRootPath(),
+                                              bundled, bundledKnown);
+  if (!rmRes.m_ok) {
+    res.m_error = rmRes.m_error;
+    return res;
+  }
+
+  if (p_confirmedPlan.m_hasRemoteRepo && configMgr) {
+    QVector<CoreConfig::RemoteTheme> remaining;
+    const QString srcStr = ThemePackageService::sourceToString(p_confirmedPlan.m_remoteSource);
+    for (const auto &entry : configMgr->getCoreConfig().getRemoteThemes()) {
+      if (entry.m_source.compare(srcStr, Qt::CaseInsensitive) == 0 &&
+          entry.m_repo.compare(p_confirmedPlan.m_remoteRepo, Qt::CaseInsensitive) == 0) {
+        continue;
+      }
+      remaining.append(entry);
+    }
+    configMgr->getCoreConfig().setRemoteThemes(remaining);
+  }
+
+  refreshThemes();
+  res.m_ok = true;
+  res.m_deletedThemes = rmRes.m_removedThemes;
+  return res;
+}
+
 bool ThemeController::isBusy() const { return m_busy; }
 
 bool ThemeController::hasRemoteThemes() const {
   auto *configMgr = m_services.get<ConfigMgr2>();
   return configMgr && !configMgr->getCoreConfig().getRemoteThemes().isEmpty();
+}
+
+bool ThemeController::hasMissingRemoteThemes() const {
+  auto *configMgr = m_services.get<ConfigMgr2>();
+  if (!configMgr) {
+    return false;
+  }
+  const QString root = themesRootPath();
+  for (const auto &entry : configMgr->getCoreConfig().getRemoteThemes()) {
+    if (entry.m_themes.isEmpty()) {
+      return true;
+    }
+    for (const QString &themeName : entry.m_themes) {
+      if (!ThemePackageService::isValidThemeFolderStrict(QDir(root).filePath(themeName))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool ThemeController::isRemoteTheme(const QString &p_themeName) const {
+  auto *configMgr = m_services.get<ConfigMgr2>();
+  if (!configMgr || p_themeName.isEmpty()) {
+    return false;
+  }
+  for (const auto &entry : configMgr->getCoreConfig().getRemoteThemes()) {
+    const auto src = ThemePackageService::sourceFromString(entry.m_source);
+    const QSet<QString> owned = locallyOwnedThemesForRepo(src, entry.m_repo);
+    if (setContainsCI(owned, p_themeName)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ThemeController::canUpdateTheme(const QString &p_themeName) const {
+  if (m_busy) {
+    return false;
+  }
+  return isRemoteTheme(p_themeName) || hasMissingRemoteThemes();
+}
+
+bool ThemeController::startUpdateTheme(const QString &p_themeName) {
+  if (m_busy) {
+    return false;
+  }
+  auto *configMgr = m_services.get<ConfigMgr2>();
+  auto *pkgService = m_services.get<ThemePackageService>();
+  if (!configMgr || !pkgService) {
+    return false;
+  }
+
+  QVector<ThemePackageService::RemoteRepoSpec> specs;
+  if (!p_themeName.isEmpty()) {
+    for (const auto &entry : configMgr->getCoreConfig().getRemoteThemes()) {
+      const auto src = ThemePackageService::sourceFromString(entry.m_source);
+      const QSet<QString> owned = locallyOwnedThemesForRepo(src, entry.m_repo);
+      if (setContainsCI(owned, p_themeName)) {
+        specs.append(ThemePackageService::RemoteRepoSpec{src, entry.m_repo});
+        break;
+      }
+    }
+  }
+
+  // If selected theme is not remote, fall back to syncing only missing remote repos.
+  if (specs.isEmpty()) {
+    const QString root = themesRootPath();
+    for (const auto &entry : configMgr->getCoreConfig().getRemoteThemes()) {
+      bool missing = entry.m_themes.isEmpty();
+      for (const QString &t : entry.m_themes) {
+        if (!ThemePackageService::isValidThemeFolderStrict(QDir(root).filePath(t))) {
+          missing = true;
+          break;
+        }
+      }
+      if (missing) {
+        specs.append(ThemePackageService::RemoteRepoSpec{
+            ThemePackageService::sourceFromString(entry.m_source), entry.m_repo});
+      }
+    }
+  }
+
+  if (specs.isEmpty()) {
+    UpdateSummary summary;
+    emit updateRemoteThemesFinished(summary);
+    return true;
+  }
+
+  QSet<QString> bundled;
+  const bool bundledKnown = bundledThemesProtection(&bundled);
+  if (!bundledKnown) {
+    UpdateSummary summary;
+    summary.m_totalRepos = specs.size();
+    summary.m_errors.append(
+        tr("Cannot update themes: bundled theme protection list is unavailable."));
+    emit updateRemoteThemesFinished(summary);
+    return false;
+  }
+
+  const quint64 opId =
+      pkgService->startStageRemoteBatch(specs, themesRootPath(), bundled, bundledKnown);
+  if (opId == 0) {
+    UpdateSummary summary;
+    summary.m_totalRepos = specs.size();
+    summary.m_errors.append(
+        tr("A previous theme download is still cancelling. Please try again in a moment."));
+    emit updateRemoteThemesFinished(summary);
+    return false;
+  }
+
+  m_activeUpdate = QSharedPointer<ActiveUpdateBatch>::create();
+  m_activeUpdate->m_opId = opId;
+  m_activeUpdate->m_summary.m_totalRepos = specs.size();
+  m_waitingForUpdateConfirmation = false;
+  setBusy(true);
+  return true;
 }
 
 void ThemeController::setBusy(bool p_busy) {

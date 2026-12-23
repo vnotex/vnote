@@ -168,6 +168,9 @@ void ThemePage::setupUI() {
     m_updateBtn->setToolTip(tr("Update configured remote themes and download missing ones"));
     buttonLayout->addWidget(m_updateBtn);
     connect(m_updateBtn, &QPushButton::clicked, this, &ThemePage::onUpdateThemesClicked);
+    m_deleteBtn = new QPushButton(tr("Delete"), this);
+    buttonLayout->addWidget(m_deleteBtn);
+    connect(m_deleteBtn, &QPushButton::clicked, this, &ThemePage::onDeleteThemeClicked);
 
     m_refreshBtn = new QPushButton(tr("Refresh"), this);
     buttonLayout->addWidget(m_refreshBtn);
@@ -209,6 +212,7 @@ void ThemePage::setupUI() {
               if (!name.isEmpty()) {
                 applyThemePreview(name);
               }
+              updateButtonsState();
               pageIsChanged();
             });
 
@@ -282,6 +286,7 @@ void ThemePage::loadThemes(const QString &p_selectTheme) {
   if (!found && m_themeListWidget->count() > 0) {
     m_themeListWidget->setCurrentRow(0);
   }
+  updateButtonsState();
 }
 
 void ThemePage::updateButtonsState() {
@@ -291,7 +296,10 @@ void ThemePage::updateButtonsState() {
     m_addBtn->setEnabled(hasController && !busy);
   }
   if (m_updateBtn) {
-    m_updateBtn->setEnabled(hasController && !busy);
+    m_updateBtn->setEnabled(hasController && !busy && m_controller->canUpdateTheme(currentTheme()));
+  }
+  if (m_deleteBtn) {
+    m_deleteBtn->setEnabled(hasController && !busy && m_controller->canDeleteTheme(currentTheme()));
   }
   if (m_refreshBtn) {
     m_refreshBtn->setEnabled(hasController && !busy);
@@ -379,9 +387,48 @@ void ThemePage::onUpdateThemesClicked() {
   if (!m_controller || m_controller->isBusy()) {
     return;
   }
-  if (m_controller->startUpdateRemoteThemes() && m_controller->isBusy()) {
+  const QString selected = currentTheme();
+  if (m_controller->startUpdateTheme(selected) && m_controller->isBusy()) {
     showProgressDialog(tr("Update Themes"), tr("Updating remote themes..."));
   }
+}
+
+void ThemePage::onDeleteThemeClicked() {
+  if (!m_controller || m_controller->isBusy()) {
+    return;
+  }
+  const QString selected = currentTheme();
+  const auto plan = m_controller->planDeleteTheme(selected);
+  if (!plan.m_ok) {
+    MessageBoxHelper::notify(MessageBoxHelper::Warning, tr("Cannot delete theme."), plan.m_error,
+                             QString(), this);
+    return;
+  }
+
+  QString info;
+  if (plan.m_hasRemoteRepo) {
+    info = tr("This will remove the remote repository \"%1\" from your configuration and delete "
+              "the following theme(s):\n%2")
+               .arg(plan.m_remoteRepo, plan.m_themesToDelete.join(QStringLiteral(", ")));
+  } else {
+    info = tr("This will permanently delete the theme folder \"%1\".").arg(selected);
+  }
+
+  const int ret = MessageBoxHelper::questionYesNo(
+      MessageBoxHelper::Warning, tr("Delete theme \"%1\"?").arg(selected), info, QString(), this);
+  if (ret != QMessageBox::Yes) {
+    return;
+  }
+
+  const auto result = m_controller->deleteTheme(plan);
+  if (!result.m_ok) {
+    MessageBoxHelper::notify(MessageBoxHelper::Warning, tr("Failed to delete theme."),
+                             result.m_error, QString(), this);
+    return;
+  }
+
+  revertThemePreview();
+  loadThemes(m_controller->currentThemeName());
 }
 
 QString ThemePage::currentTheme() const {

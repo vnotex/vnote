@@ -207,6 +207,10 @@ private slots:
     QDir(themesDir + QStringLiteral("/local-custom")).removeRecursively();
     QDir(themesDir + QStringLiteral("/remote-one")).removeRecursively();
     QDir(themesDir + QStringLiteral("/pack")).removeRecursively();
+    QDir(themesDir + QStringLiteral("/duo-a")).removeRecursively();
+    QDir(themesDir + QStringLiteral("/duo-b")).removeRecursively();
+    QDir(themesDir + QStringLiteral("/repo-one")).removeRecursively();
+    QDir(themesDir + QStringLiteral("/repo-two")).removeRecursively();
 
     QVERIFY(configMgr.isBundledThemeNamesKnown());
     QVERIFY(configMgr.getBundledThemeNames().contains(QStringLiteral("pure")));
@@ -406,6 +410,150 @@ private slots:
       QVERIFY(loaded);
       QVERIFY(qss.isEmpty());
     }
+
+    // 8. Delete & Update scoping:
+    // - Built-in "pure" cannot be deleted and Update is disabled when no remote themes are missing.
+    // - Installing a 2-theme remote pack ("carol/duo" -> duo-a, duo-b), replacing duo-b locally,
+    //   switching active theme to duo-a, and deleting duo-a:
+    //     * canUpdateTheme("duo-a") is true; canUpdateTheme("local-custom") is false when none
+    //     missing.
+    //     * planDeleteTheme("duo-a") only includes duo-a (preserves locally replaced duo-b) and
+    //       marks carol/duo for CoreConfig removal.
+    //     * deleteTheme(plan) switches active theme back to "pure", removes duo-a and carol/duo
+    //       from CoreConfig, and leaves duo-b intact.
+    //     * Stale plan whose membership changed is rejected.
+    QVERIFY(!controller.canDeleteTheme(QStringLiteral("pure")));
+    QVERIFY(controller.canDeleteTheme(QStringLiteral("local-custom")));
+
+    // Clear alice/remote-one so hasMissingRemoteThemes() is deterministic.
+    configMgr.getCoreConfig().setRemoteThemes({});
+    QVERIFY(!controller.canUpdateTheme(QStringLiteral("pure")));
+    QVERIFY(!controller.canUpdateTheme(QStringLiteral("local-custom")));
+
+    server.routes.insert(QStringLiteral("/carol/duo/archive/HEAD.zip"),
+                         buildStoredZip({
+                             {QStringLiteral("duo-main/duo-a/palette.json"), paletteJson("Duo A")},
+                             {QStringLiteral("duo-main/duo-b/palette.json"), paletteJson("Duo B")},
+                         }));
+    {
+      QSignalSpy doneSpy(&controller, &ThemeController::addRemoteThemeFinished);
+      QVERIFY(controller.startAddRemoteTheme(ThemePackageService::RemoteSource::GitHub,
+                                             QStringLiteral("carol/duo")));
+      QVERIFY(doneSpy.wait(5000));
+    }
+    QVERIFY(controller.isRemoteTheme(QStringLiteral("duo-a")));
+    QVERIFY(controller.canUpdateTheme(QStringLiteral("duo-a")));
+    QVERIFY(!controller.canUpdateTheme(QStringLiteral("pure")));
+    QVERIFY(!controller.canUpdateTheme(QStringLiteral("local-custom")));
+
+    // Capture plan while both duo-a and duo-b are owned by carol/duo.
+    const auto stalePlan = controller.planDeleteTheme(QStringLiteral("duo-a"));
+    QVERIFY(stalePlan.m_ok);
+    QCOMPARE(stalePlan.m_themesToDelete,
+             (QStringList{QStringLiteral("duo-a"), QStringLiteral("duo-b")}));
+
+    // Locally replace duo-b -> revokes remote ownership of duo-b.
+    writeFile(localSrc.filePath("duo-b/palette.json"), paletteJson("Duo B Local"));
+    {
+      auto res = controller.addLocalTheme(localSrc.filePath("duo-b"));
+      QCOMPARE(res.m_status, ThemeController::LocalAddResult::Status::NeedsOverwriteConfirmation);
+      auto ok = controller.confirmLocalOverwrite(res.m_confirmationToken, true);
+      QCOMPARE(ok.m_status, ThemeController::LocalAddResult::Status::Success);
+    }
+
+    // Executing stalePlan must be rejected because membership changed.
+    QVERIFY(!controller.deleteTheme(stalePlan).m_ok);
+
+    // Fresh plan for duo-a includes only duo-a (preserving locally replaced duo-b).
+    controller.applyTheme(QStringLiteral("duo-a"));
+    QCOMPARE(controller.currentThemeName(), QStringLiteral("duo-a"));
+    const auto freshPlan = controller.planDeleteTheme(QStringLiteral("duo-a"));
+    QVERIFY(freshPlan.m_ok);
+    QVERIFY(freshPlan.m_hasRemoteRepo);
+    QCOMPARE(freshPlan.m_themesToDelete, QStringList{QStringLiteral("duo-a")});
+
+    const auto delRes = controller.deleteTheme(freshPlan);
+    QVERIFY2(delRes.m_ok, qPrintable(delRes.m_error));
+    QVERIFY(delRes.m_switchedToDefault);
+    QCOMPARE(controller.currentThemeName(), QStringLiteral("pure"));
+    QVERIFY(!QDir(themesDir + QStringLiteral("/duo-a")).exists());
+    QVERIFY(QDir(themesDir + QStringLiteral("/duo-b")).exists());
+    QVERIFY(configMgr.getCoreConfig().getRemoteThemes().isEmpty());
+
+    // 9. Scoped Update via startUpdateTheme():
+    // Configure two repos (repo-one installed, repo-two missing).
+    // Selecting repo-one updates ONLY repo-one; selecting "pure" syncs ONLY missing repo-two.
+    server.routes.insert(QStringLiteral("/u1/repo-one/archive/HEAD.zip"),
+                         buildStoredZip({{QStringLiteral("repo-one-main/palette.json"),
+                                          paletteJson("Repo One v1")}}));
+    server.routes.insert(QStringLiteral("/u2/repo-two/archive/HEAD.zip"),
+                         buildStoredZip({{QStringLiteral("repo-two-main/palette.json"),
+                                          paletteJson("Repo Two v1")}}));
+    {
+      QSignalSpy doneSpy(&controller, &ThemeController::addRemoteThemeFinished);
+      QVERIFY(controller.startAddRemoteTheme(ThemePackageService::RemoteSource::GitHub,
+                                             QStringLiteral("u1/repo-one")));
+      QVERIFY(doneSpy.wait(5000));
+    }
+    // Add repo-two to CoreConfig without installing it on disk (simulating synced missing theme).
+    {
+      CoreConfig::RemoteTheme missingEntry;
+      missingEntry.m_source = QStringLiteral("github");
+      missingEntry.m_repo = QStringLiteral("u2/repo-two");
+      missingEntry.m_themes = {QStringLiteral("repo-two")};
+      configMgr.getCoreConfig().upsertRemoteTheme(missingEntry);
+    }
+    QVERIFY(controller.hasMissingRemoteThemes());
+    QVERIFY(controller.canUpdateTheme(QStringLiteral("pure")));
+    QVERIFY(controller.canUpdateTheme(QStringLiteral("repo-one")));
+
+    // Selecting repo-one updates only repo-one (repo-two remains missing).
+    server.routes.insert(QStringLiteral("/u1/repo-one/archive/HEAD.zip"),
+                         buildStoredZip({{QStringLiteral("repo-one-main/palette.json"),
+                                          paletteJson("Repo One v2")}}));
+    {
+      QSignalSpy updSpy(&controller, &ThemeController::updateRemoteThemesFinished);
+      QVERIFY(controller.startUpdateTheme(QStringLiteral("repo-one")));
+      QVERIFY(updSpy.wait(5000));
+      const auto summary = updSpy.first().at(0).value<ThemeController::UpdateSummary>();
+      QCOMPARE(summary.m_totalRepos, 1);
+      QCOMPARE(summary.m_updatedRepos, 1);
+      QVERIFY(!QDir(themesDir + QStringLiteral("/repo-two")).exists());
+    }
+
+    // Selecting "pure" syncs only missing repo-two.
+    {
+      QSignalSpy updSpy(&controller, &ThemeController::updateRemoteThemesFinished);
+      QVERIFY(controller.startUpdateTheme(QStringLiteral("pure")));
+      QVERIFY(updSpy.wait(5000));
+      const auto summary = updSpy.first().at(0).value<ThemeController::UpdateSummary>();
+      QCOMPARE(summary.m_totalRepos, 1);
+      QCOMPARE(summary.m_updatedRepos, 1);
+      QVERIFY(QFile::exists(themesDir + QStringLiteral("/repo-two/palette.json")));
+      QVERIFY(!controller.hasMissingRemoteThemes());
+    }
+
+    QVERIFY(!controller.isRemoteTheme(QStringLiteral(" repo-one")));
+    QVERIFY(!controller.canUpdateTheme(QStringLiteral(" repo-one")));
+    // 10. Deleting active theme when pure/palette.json is malformed must fail
+    // without deleting the active custom theme.
+    controller.applyTheme(QStringLiteral("repo-one"));
+    const QString purePalettePath = themesDir + QStringLiteral("/pure/palette.json");
+    QFile origPure(purePalettePath);
+    QVERIFY(origPure.open(QIODevice::ReadOnly));
+    const QByteArray savedPureBytes = origPure.readAll();
+    origPure.close();
+    writeFile(purePalettePath, QByteArray("{not valid json"));
+    {
+      const auto plan = controller.planDeleteTheme(QStringLiteral("repo-one"));
+      QVERIFY(plan.m_ok);
+      const auto failDel = controller.deleteTheme(plan);
+      QVERIFY(!failDel.m_ok);
+      QVERIFY(QDir(themesDir + QStringLiteral("/repo-one")).exists());
+      QCOMPARE(controller.currentThemeName(), QStringLiteral("repo-one"));
+    }
+    writeFile(purePalettePath, savedPureBytes);
+    controller.applyTheme(QStringLiteral("pure"));
   }
 };
 

@@ -493,6 +493,45 @@ private slots:
     QVERIFY(ThemePackageService::allowedHosts(ThemePackageService::RemoteSource::Gitee)
                 .contains(QStringLiteral("raw.giteeusercontent.com")));
   }
+
+  void testRemoveThemesProtectionAndRollback() {
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString themesRoot = tmp.filePath("themes");
+    writeFile(themesRoot + "/pure/palette.json", minimalPaletteJson("Pure"));
+    writeFile(themesRoot + "/custom-a/palette.json", minimalPaletteJson("Custom A"));
+    writeFile(themesRoot + "/custom-b/palette.json", minimalPaletteJson("Custom B"));
+
+    const QSet<QString> bundled{QStringLiteral("pure")};
+    ThemePackageService svc;
+
+    // Fail-closed when bundled list unknown.
+    QVERIFY(!svc.removeThemes({QStringLiteral("custom-a")}, themesRoot, bundled, false).m_ok);
+    QVERIFY(QDir(themesRoot + "/custom-a").exists());
+
+    // Bundled theme rejected (case-insensitive) and leaves other batch targets intact.
+    QVERIFY(!svc.removeThemes({QStringLiteral("custom-a"), QStringLiteral("PURE")}, themesRoot,
+                              bundled, true)
+                 .m_ok);
+    QVERIFY(QDir(themesRoot + "/custom-a").exists());
+    QVERIFY(QDir(themesRoot + "/pure").exists());
+
+    // Valid multi-theme removal + already-missing target skipped cleanly.
+    const auto rm = svc.removeThemes(
+        {QStringLiteral("custom-a"), QStringLiteral("custom-b"), QStringLiteral("nonexistent")},
+        themesRoot, bundled, true);
+    QVERIFY2(rm.m_ok, qPrintable(rm.m_error));
+    QCOMPARE(rm.m_removedThemes,
+             (QStringList{QStringLiteral("custom-a"), QStringLiteral("custom-b")}));
+    QVERIFY(!QDir(themesRoot + "/custom-a").exists());
+    QVERIFY(!QDir(themesRoot + "/custom-b").exists());
+    QVERIFY(QDir(themesRoot + "/pure").exists());
+
+    // Non-theme directory (missing palette.json) is refused.
+    QDir().mkpath(themesRoot + "/not-a-theme");
+    QVERIFY(!svc.removeThemes({QStringLiteral("not-a-theme")}, themesRoot, bundled, true).m_ok);
+    QVERIFY(QDir(themesRoot + "/not-a-theme").exists());
+  }
 };
 
 QTEST_MAIN(TestThemePackageService)

@@ -67,6 +67,11 @@ public:
     QString m_error;
     QStringList m_installedThemes;
   };
+  struct RemoveResult {
+    bool m_ok = false;
+    QString m_error;
+    QStringList m_removedThemes;
+  };
 
   struct RemoteRepoSpec {
     RemoteSource m_source = RemoteSource::Gitee;
@@ -113,6 +118,13 @@ public:
                                  const QSet<QString> &p_bundledThemes, bool p_bundledThemesKnown,
                                  bool p_overwriteAllCustom,
                                  const QSet<QString> &p_allowedOverwriteNames = {}) const;
+
+  // Synchronously removes existing custom theme folders in p_themeNames from
+  // p_themesRoot. Rejects bundled themes (fail-closed), invalid names,
+  // ambiguous case-variants, and symlinks/reparse points. Stages all targets
+  // via same-filesystem rename first and rolls back on failure.
+  RemoveResult removeThemes(const QStringList &p_themeNames, const QString &p_themesRoot,
+                            const QSet<QString> &p_bundledThemes, bool p_bundledThemesKnown) const;
 
   // Asynchronously downloads and stages one remote repository.
   // Returns operation ID (> 0) if accepted, or 0 if another operation is busy.
