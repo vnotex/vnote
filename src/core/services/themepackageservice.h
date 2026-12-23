@@ -134,6 +134,10 @@ public:
   void testSetEndpointOverride(const QUrl &p_baseUrl);
 
 signals:
+  // Emitted during remote download/extraction with human-readable status and
+  // optional step progress (p_total == 0 means indeterminate).
+  void remoteProgress(quint64 p_opId, const QString &p_message, int p_done, int p_total);
+
   void remoteThemeStaged(quint64 p_opId, const vnotex::ThemePackageService::StageResult &p_result);
 
   void remoteRepoStaged(quint64 p_opId, int p_index, int p_total,
@@ -142,8 +146,8 @@ signals:
   void remoteBatchFinished(quint64 p_opId, bool p_cancelled);
 
 private:
-  StageResult downloadAndStageRemoteSync(RemoteSource p_source, const QString &p_repo,
-                                         const QString &p_themesRoot,
+  StageResult downloadAndStageRemoteSync(quint64 p_opId, RemoteSource p_source,
+                                         const QString &p_repo, const QString &p_themesRoot,
                                          const QSet<QString> &p_bundledThemes,
                                          bool p_bundledThemesKnown) const;
 
@@ -154,9 +158,12 @@ private:
 
   bool resolveGiteeDefaultBranch(QNetworkAccessManager &p_nam, const QString &p_owner,
                                  const QString &p_repo, QString *p_branch, QString *p_error) const;
-  bool downloadGiteeTreeFallback(QNetworkAccessManager &p_nam, const QString &p_owner,
-                                 const QString &p_repo, const QString &p_branch,
-                                 const QString &p_destDir, QString *p_error) const;
+  bool downloadGiteeTreeFallback(quint64 p_opId, QNetworkAccessManager &p_nam,
+                                 const QString &p_owner, const QString &p_repo,
+                                 const QString &p_branch, const QString &p_destDir,
+                                 QString *p_error) const;
+
+  void emitProgress(quint64 p_opId, const QString &p_message, int p_done, int p_total) const;
 
   QUrl buildGitHubArchiveUrl(const QString &p_owner, const QString &p_repo) const;
   QUrl buildGiteeApiUrl(const QString &p_owner, const QString &p_repo) const;

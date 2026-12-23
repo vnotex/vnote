@@ -36,6 +36,13 @@ ThemeController::ThemeController(ServiceLocator &p_services, QObject *p_parent)
   qRegisterMetaType<ThemeController::UpdateSummary>("vnotex::ThemeController::UpdateSummary");
 
   if (auto *pkgService = m_services.get<ThemePackageService>()) {
+    connect(pkgService, &ThemePackageService::remoteProgress, this,
+            [this](quint64 p_opId, const QString &p_message, int p_done, int p_total) {
+              if (p_opId == m_activeAddOpId ||
+                  (m_activeUpdate && p_opId == m_activeUpdate->m_opId)) {
+                emit operationProgress(p_message, p_done, p_total);
+              }
+            });
     connect(pkgService, &ThemePackageService::remoteThemeStaged, this,
             &ThemeController::onRemoteThemeStaged);
     connect(pkgService, &ThemePackageService::remoteRepoStaged, this,
@@ -432,6 +439,8 @@ bool ThemeController::startAddRemoteTheme(ThemePackageService::RemoteSource p_so
   const quint64 opId =
       pkgService->startStageRemoteTheme(p_source, p_repo, themesRootPath(), bundled, bundledKnown);
   if (opId == 0) {
+    emit addRemoteThemeFailed(
+        tr("A previous theme download is still cancelling. Please try again in a moment."));
     return false;
   }
 
@@ -666,6 +675,11 @@ bool ThemeController::startUpdateRemoteThemes() {
   const quint64 opId =
       pkgService->startStageRemoteBatch(specs, themesRootPath(), bundled, bundledKnown);
   if (opId == 0) {
+    UpdateSummary summary;
+    summary.m_totalRepos = specs.size();
+    summary.m_errors.append(
+        tr("A previous theme download is still cancelling. Please try again in a moment."));
+    emit updateRemoteThemesFinished(summary);
     return false;
   }
 
@@ -794,7 +808,15 @@ void ThemeController::cancelActiveOperation() {
     pkgService->cancel();
   }
   if (m_activeUpdate) {
+    UpdateSummary summary = m_activeUpdate->m_summary;
+    summary.m_cancelled = true;
     m_activeUpdate.reset();
+    if (summary.m_updatedRepos > 0) {
+      refreshThemes();
+    }
+    setBusy(false);
+    emit updateRemoteThemesFinished(summary);
+    return;
   }
   setBusy(false);
 }

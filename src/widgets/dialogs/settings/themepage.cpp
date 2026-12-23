@@ -3,6 +3,7 @@
 #include <QHBoxLayout>
 #include <QListWidgetItem>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QUrl>
@@ -29,6 +30,19 @@ ThemePage::ThemePage(ServiceLocator &p_services, QWidget *p_parent)
 
   if (m_controller) {
     connect(m_controller, &ThemeController::busyChanged, this, &ThemePage::updateButtonsState);
+    connect(m_controller, &ThemeController::operationProgress, this,
+            [this](const QString &p_message, int p_done, int p_total) {
+              if (!m_progressDialog) {
+                return;
+              }
+              m_progressDialog->setLabelText(p_message);
+              if (p_total > 0) {
+                m_progressDialog->setRange(0, p_total);
+                m_progressDialog->setValue(qBound(0, p_done, p_total));
+              } else {
+                m_progressDialog->setRange(0, 0);
+              }
+            });
     connect(m_controller, &ThemeController::themesListChanged, this, [this]() {
       loadThemes(currentTheme());
       if (m_previewActive) {
@@ -42,6 +56,7 @@ ThemePage::ThemePage(ServiceLocator &p_services, QWidget *p_parent)
     });
     connect(m_controller, &ThemeController::overwriteConfirmationRequested, this,
             [this](quint64 p_token, const QString &p_repo, const QStringList &p_collidingThemes) {
+              closeProgressDialog();
               const int ret = MessageBoxHelper::questionYesNo(
                   MessageBoxHelper::Warning,
                   tr("Overwrite existing theme(s) from \"%1\"?").arg(p_repo),
@@ -49,9 +64,17 @@ ThemePage::ThemePage(ServiceLocator &p_services, QWidget *p_parent)
                       .arg(p_collidingThemes.join(QStringLiteral(", "))),
                   QString(), this);
               m_controller->confirmRemoteOverwrite(p_token, ret == QMessageBox::Yes);
+              // If a batch Update is still running after this confirmation (and
+              // not immediately waiting on another confirmation), restore the
+              // progress dialog so remaining repos show progress & Cancel.
+              if (m_controller && m_controller->isBusy() &&
+                  !m_controller->hasPendingRemoteConfirmation() && !m_progressDialog) {
+                showProgressDialog(tr("Update Themes"), tr("Updating remote themes..."));
+              }
             });
     connect(m_controller, &ThemeController::addRemoteThemeFinished, this,
             [this](const QStringList &p_installedThemes) {
+              closeProgressDialog();
               const QString selectName =
                   p_installedThemes.isEmpty() ? currentTheme() : p_installedThemes.first();
               loadThemes(selectName);
@@ -60,17 +83,19 @@ ThemePage::ThemePage(ServiceLocator &p_services, QWidget *p_parent)
                 pageIsChanged();
               }
               MessageBoxHelper::notify(
-                  MessageBoxHelper::Information,
+                  MessageBoxHelper::Information, tr("Theme installed successfully."),
                   tr("Installed theme(s): %1").arg(p_installedThemes.join(QStringLiteral(", "))),
-                  this);
+                  QString(), this);
             });
     connect(m_controller, &ThemeController::addRemoteThemeFailed, this,
             [this](const QString &p_error) {
+              closeProgressDialog();
               MessageBoxHelper::notify(MessageBoxHelper::Warning, tr("Failed to add theme."),
                                        p_error, QString(), this);
             });
     connect(m_controller, &ThemeController::updateRemoteThemesFinished, this,
             [this](const ThemeController::UpdateSummary &p_summary) {
+              closeProgressDialog();
               if (p_summary.m_totalRepos == 0) {
                 MessageBoxHelper::notify(MessageBoxHelper::Information,
                                          tr("No remote themes are configured."), this);
@@ -117,7 +142,10 @@ ThemePage::ThemePage(ServiceLocator &p_services, QWidget *p_parent)
   }
 }
 
-ThemePage::~ThemePage() { revertThemePreview(); }
+ThemePage::~ThemePage() {
+  closeProgressDialog();
+  revertThemePreview();
+}
 
 void ThemePage::setupUI() {
   auto *mainLayout = new QVBoxLayout(this);
@@ -270,6 +298,33 @@ void ThemePage::updateButtonsState() {
   }
 }
 
+void ThemePage::showProgressDialog(const QString &p_title, const QString &p_label) {
+  closeProgressDialog();
+  m_progressDialog = new QProgressDialog(p_label, tr("Cancel"), 0, 0, this);
+  m_progressDialog->setWindowTitle(p_title);
+  m_progressDialog->setWindowModality(Qt::WindowModal);
+  m_progressDialog->setAutoClose(false);
+  m_progressDialog->setAutoReset(false);
+  m_progressDialog->setMinimumDuration(0);
+  connect(m_progressDialog, &QProgressDialog::canceled, this, [this]() {
+    if (m_controller) {
+      m_controller->cancelActiveOperation();
+    }
+    closeProgressDialog();
+  });
+  m_progressDialog->show();
+}
+
+void ThemePage::closeProgressDialog() {
+  if (!m_progressDialog) {
+    return;
+  }
+  m_progressDialog->disconnect(this);
+  m_progressDialog->hide();
+  m_progressDialog->deleteLater();
+  m_progressDialog = nullptr;
+}
+
 void ThemePage::onAddThemeClicked() {
   if (!m_controller || m_controller->isBusy()) {
     return;
@@ -281,7 +336,10 @@ void ThemePage::onAddThemeClicked() {
   }
 
   if (dialog.isRemote()) {
-    m_controller->startAddRemoteTheme(dialog.remoteSource(), dialog.locationOrRepo());
+    const QString repo = dialog.locationOrRepo();
+    if (m_controller->startAddRemoteTheme(dialog.remoteSource(), repo)) {
+      showProgressDialog(tr("Add Theme"), tr("Downloading theme \"%1\"...").arg(repo));
+    }
     return;
   }
 
@@ -321,7 +379,9 @@ void ThemePage::onUpdateThemesClicked() {
   if (!m_controller || m_controller->isBusy()) {
     return;
   }
-  m_controller->startUpdateRemoteThemes();
+  if (m_controller->startUpdateRemoteThemes() && m_controller->isBusy()) {
+    showProgressDialog(tr("Update Themes"), tr("Updating remote themes..."));
+  }
 }
 
 QString ThemePage::currentTheme() const {

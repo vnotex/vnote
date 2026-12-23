@@ -5,6 +5,7 @@
 
 class QListWidget;
 class QPushButton;
+class QProgressDialog;
 
 namespace vnotex {
 class ThemeController;
@@ -32,6 +33,10 @@ private:
 
   void updateButtonsState();
 
+  void showProgressDialog(const QString &p_title, const QString &p_label);
+
+  void closeProgressDialog();
+
   void onAddThemeClicked();
 
   void onUpdateThemesClicked();
@@ -49,6 +54,8 @@ private:
   QPushButton *m_addBtn = nullptr;
   QPushButton *m_updateBtn = nullptr;
   QPushButton *m_refreshBtn = nullptr;
+
+  QProgressDialog *m_progressDialog = nullptr;
 
   QListWidget *m_themeListWidget = nullptr;
 

@@ -123,6 +123,9 @@ signals:
   void busyChanged(bool p_busy);
 
   void themesListChanged();
+  // Progress updates for in-flight remote Add or Update operations.
+  // p_total == 0 indicates indeterminate progress.
+  void operationProgress(const QString &p_message, int p_done, int p_total);
 
   // Emitted when a remote Add or Update encounters custom theme folders on disk
   // that are NOT already owned by this repository. The view should prompt the
