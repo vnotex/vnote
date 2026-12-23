@@ -252,7 +252,7 @@ QStringList useEditorMenu(vte::VTextEdit *p_edit, const QPoint &p_point,
   QStringList items;
   QTimer driver;
   QObject::connect(&driver, &QTimer::timeout, &driver, [&] {
-    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
     if (!menu) {
       return;
     }
@@ -269,9 +269,9 @@ QStringList useEditorMenu(vte::VTextEdit *p_edit, const QPoint &p_point,
       }
     }
     if (choice) {
-      QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
-                        menu->actionGeometry(choice).center());
-    } else {
+      choice->trigger();
+    }
+    if (menu) {
       menu->close();
     }
   });
@@ -1907,6 +1907,7 @@ void TestAsciiDocViewWindow::highlightsInEditorAndReader() {
     QVERIFY(highlightAct->isEnabled());
 
     // Without selection in editor, Highlight is not in the context menu.
+    QTRY_VERIFY(window.editor()->currentDocument());
     auto *edit = window.editor()->getTextEdit();
     const auto noSelItems = useEditorMenu(edit, edit->cursorRect().center());
     QVERIFY(!noSelItems.contains(QStringLiteral("Highlight")));

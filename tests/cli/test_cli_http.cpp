@@ -473,11 +473,14 @@ private slots:
   }
 
   void unreachable() {
-    QTcpServer reserve;
-    QVERIFY(reserve.listen(QHostAddress::LocalHost));
-    const auto closed = apiUrl(reserve.serverPort());
-    reserve.close();
-    run(info, 7, closed, reader.secret);
+    // Closed ports can silently drop SYNs. Fail the transport before any HTTP response.
+    QTcpServer peer;
+    QVERIFY(peer.listen(QHostAddress::LocalHost));
+    QSignalSpy contacts(&peer, &QTcpServer::newConnection);
+    connect(&peer, &QTcpServer::newConnection, &peer,
+            [&] { peer.nextPendingConnection()->abort(); });
+    run(info, 7, apiUrl(peer.serverPort()), reader.secret);
+    QVERIFY(!contacts.isEmpty());
   }
 
   void untrustedResponses() {

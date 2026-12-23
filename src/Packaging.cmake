@@ -276,7 +276,8 @@ foreach(binary IN ITEMS "${executable}" "${cli}" "${editor}" "${native}")
 endforeach()
 execute_process(COMMAND /usr/bin/otool -arch all -L "${editor}"
     OUTPUT_VARIABLE linked RESULT_VARIABLE result)
-if(NOT result STREQUAL "0" OR NOT linked MATCHES "@rpath/libvtextedit_typst\\.1\\.dylib")
+# macdeployqt may rewrite the editor's sibling dependency to @loader_path.
+if(NOT result STREQUAL "0" OR NOT linked MATCHES "[ \t]@(rpath|loader_path)/libvtextedit_typst\\.1\\.dylib[ \t]+\\(")
     message(FATAL_ERROR "Packaged VTextEdit does not link the bundled Typst ABI: ${linked}")
 endif()
 ]=])

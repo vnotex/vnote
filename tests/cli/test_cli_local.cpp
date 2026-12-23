@@ -6,6 +6,7 @@
 #include <QLibraryInfo>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -233,8 +234,10 @@ private:
   void finish(QProcess &cli, int expected, const QString &token, const QString &backend) {
     data = {};
     error = {};
+    // Keep the loopback peer responsive while the child performs HTTP discovery.
+    QSignalSpy finished(&cli, &QProcess::finished);
     cli.closeWriteChannel();
-    QVERIFY(cli.waitForFinished(10000));
+    QVERIFY(cli.state() == QProcess::NotRunning || finished.wait(10000));
     unchanged();
     QCOMPARE(cli.exitStatus(), QProcess::NormalExit);
     QCOMPARE(cli.exitCode(), expected);
@@ -466,13 +469,19 @@ private slots:
     for (const auto &token : {legacy.secret, reader.secret, writer.secret})
       run(forbidden, 4, token);
     execute({"note", "create", "--notebook-id", rawId, "Forbidden.md"}, 5, offlineWriter.secret);
-    // Pin HTTP to a bound, non-listening port. The published token would be allowed
-    // to create this note locally if a failed connection incorrectly triggered replay.
-    QTcpSocket disabled;
-    QVERIFY(disabled.bind(QHostAddress::LocalHost, 0, QAbstractSocket::DontShareAddress));
-    const auto url = QStringLiteral("http://127.0.0.1:%1/api/v1").arg(disabled.localPort());
+    // Drop HTTP discovery without a response. The published token would allow
+    // local creation if a transport failure incorrectly triggered replay.
+    QTcpServer peer;
+    QVERIFY(peer.listen(QHostAddress::LocalHost));
+    QSignalSpy contacts(&peer, &QTcpServer::newConnection);
+    connect(&peer, &QTcpServer::newConnection, &peer,
+            [&] { peer.nextPendingConnection()->abort(); });
+    const auto url = QStringLiteral("http://127.0.0.1:%1/api/v1").arg(peer.serverPort());
     execute(forbidden, 7, offlineWriter.secret, {}, "http", url);
+    QVERIFY(!contacts.isEmpty());
+    contacts.clear();
     execute({"rpc"}, 7, offlineWriter.secret, rpcCreate, "http", url);
+    QVERIFY(!contacts.isEmpty());
     execute({"--backend", "auto", "note", "read", "--notebook-id", bookId, "--id", noteId}, 0,
             offlineWriter.secret);
     QCOMPARE(data.value("text").toString().toUtf8(), publicText);

@@ -440,9 +440,6 @@ jobs:
               raise SystemExit('Obsolete Typst executable leaked into the DMG')
           for binary in (cli, library):
               subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--verbose=2', str(binary)], check=True)
-          editor_linked = subprocess.check_output(['/usr/bin/otool', '-arch', 'all', '-L', str(editor)], text=True)
-          if '@rpath/libvtextedit_typst.1.dylib' not in editor_linked:
-              raise SystemExit('Packaged VTextEdit does not link the bundled native Typst ABI')
 
           # No absolute SDK/build-tree dependencies or rpaths may escape into
           # the application, editor, PDF framework or native compiler library.
@@ -470,6 +467,9 @@ jobs:
 
           minimum_os = os.environ['TYPST_MIN_OS']
           for arch in ('x86_64', 'arm64'):
+              editor_linked = subprocess.check_output(['/usr/bin/otool', '-arch', arch, '-L', str(editor)], text=True)
+              if not re.search(r'^\s+@(?:rpath|loader_path)/libvtextedit_typst\.1\.dylib \(', editor_linked, re.MULTILINE):
+                  raise SystemExit(f'Packaged VTextEdit does not link the bundled Typst ABI for {arch}: {editor_linked}')
               install_id = subprocess.check_output(['/usr/bin/otool', '-arch', arch, '-D', str(library)], text=True)
               if install_id.splitlines()[-1].strip() != '@rpath/libvtextedit_typst.1.dylib':
                   raise SystemExit(f'Invalid Typst {arch} install ID: {install_id}')
