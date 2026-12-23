@@ -79,6 +79,23 @@ target_compile_definitions(test_theme_core PRIVATE
   VNOTE_SRC_DIR="${CMAKE_SOURCE_DIR}/src"
 )
 
+add_qt_test(test_themepackageservice
+  SOURCES
+    test_themepackageservice.cpp
+  LINKS
+    core_services
+    Qt6::Network
+  GUILESS
+)
+if(TARGET zlib)
+  target_include_directories(test_themepackageservice PRIVATE
+    ${CMAKE_SOURCE_DIR}/libs/vxcore/third_party/libgit2/deps/zlib
+  )
+else()
+  find_package(ZLIB REQUIRED)
+  target_link_libraries(test_themepackageservice PRIVATE ZLIB::ZLIB)
+endif()
+
 add_qt_test(test_searchservice
   SOURCES
     test_searchservice.cpp

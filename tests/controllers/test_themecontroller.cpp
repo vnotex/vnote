@@ -1,0 +1,413 @@
+#include <QtTest>
+
+#include <QDir>
+#include <QFile>
+#include <QHostAddress>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+
+#include <zlib.h>
+
+#include <controllers/themecontroller.h>
+#include <core/configmgr2.h>
+#include <core/coreconfig.h>
+#include <core/servicelocator.h>
+#include <core/services/configcoreservice.h>
+#include <core/services/themepackageservice.h>
+#include <gui/services/themeservice.h>
+
+#include <vxcore/vxcore.h>
+
+using namespace vnotex;
+
+namespace {
+
+void appendU16(QByteArray &p_buf, quint16 p_v) {
+  p_buf.append(static_cast<char>(p_v & 0xFFu));
+  p_buf.append(static_cast<char>((p_v >> 8) & 0xFFu));
+}
+
+void appendU32(QByteArray &p_buf, quint32 p_v) {
+  p_buf.append(static_cast<char>(p_v & 0xFFu));
+  p_buf.append(static_cast<char>((p_v >> 8) & 0xFFu));
+  p_buf.append(static_cast<char>((p_v >> 16) & 0xFFu));
+  p_buf.append(static_cast<char>((p_v >> 24) & 0xFFu));
+}
+
+QByteArray buildStoredZip(const QVector<QPair<QString, QByteArray>> &p_entries) {
+  QByteArray zip;
+  QByteArray centralDir;
+  for (const auto &entry : p_entries) {
+    const QByteArray nameUtf8 = entry.first.toUtf8();
+    const QByteArray &data = entry.second;
+    uLong crc = crc32(0L, Z_NULL, 0);
+    crc = crc32(crc, reinterpret_cast<const Bytef *>(data.constData()),
+                static_cast<uInt>(data.size()));
+    const quint32 localOffset = static_cast<quint32>(zip.size());
+
+    appendU32(zip, 0x04034b50u);
+    appendU16(zip, 20);
+    appendU16(zip, 0);
+    appendU16(zip, 0);
+    appendU16(zip, 0);
+    appendU16(zip, 0);
+    appendU32(zip, static_cast<quint32>(crc));
+    appendU32(zip, static_cast<quint32>(data.size()));
+    appendU32(zip, static_cast<quint32>(data.size()));
+    appendU16(zip, static_cast<quint16>(nameUtf8.size()));
+    appendU16(zip, 0);
+    zip.append(nameUtf8);
+    zip.append(data);
+
+    appendU32(centralDir, 0x02014b50u);
+    appendU16(centralDir, 0x031Eu);
+    appendU16(centralDir, 20);
+    appendU16(centralDir, 0);
+    appendU16(centralDir, 0);
+    appendU16(centralDir, 0);
+    appendU16(centralDir, 0);
+    appendU32(centralDir, static_cast<quint32>(crc));
+    appendU32(centralDir, static_cast<quint32>(data.size()));
+    appendU32(centralDir, static_cast<quint32>(data.size()));
+    appendU16(centralDir, static_cast<quint16>(nameUtf8.size()));
+    appendU16(centralDir, 0);
+    appendU16(centralDir, 0);
+    appendU16(centralDir, 0);
+    appendU16(centralDir, 0);
+    appendU32(centralDir, 0);
+    appendU32(centralDir, localOffset);
+    centralDir.append(nameUtf8);
+  }
+  const quint32 cdOffset = static_cast<quint32>(zip.size());
+  zip.append(centralDir);
+  appendU32(zip, 0x06054b50u);
+  appendU16(zip, 0);
+  appendU16(zip, 0);
+  appendU16(zip, static_cast<quint16>(p_entries.size()));
+  appendU16(zip, static_cast<quint16>(p_entries.size()));
+  appendU32(zip, static_cast<quint32>(centralDir.size()));
+  appendU32(zip, cdOffset);
+  appendU16(zip, 0);
+  return zip;
+}
+
+void writeFile(const QString &p_path, const QByteArray &p_data) {
+  QDir().mkpath(QFileInfo(p_path).absolutePath());
+  QFile f(p_path);
+  QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  QCOMPARE(f.write(p_data), p_data.size());
+  f.close();
+}
+
+QByteArray paletteJson(const QString &p_displayName) {
+  return QStringLiteral(
+             R"({"metadata":{"display_name":"%1"},"palette":{},"base":{"normal":{"bg":"#ffffff","fg":"#000000","border":"#cccccc"},"disabled":{"fg":"#888888"},"hover":{"bg":"#eeeeee"},"icon":{"fg":"#000000","disabled":{"fg":"#888888"}}},"widgets":{}})")
+      .arg(p_displayName)
+      .toUtf8();
+}
+
+class LocalThemeServer : public QObject {
+  Q_OBJECT
+public:
+  QHash<QString, QByteArray> routes;
+
+  bool start() {
+    connect(&m_server, &QTcpServer::newConnection, this, [this]() {
+      while (QTcpSocket *sock = m_server.nextPendingConnection()) {
+        connect(sock, &QTcpSocket::readyRead, sock, [this, sock]() {
+          const QByteArray req = sock->readAll();
+          const int lineEnd = req.indexOf("\r\n");
+          const QList<QByteArray> parts = (lineEnd >= 0 ? req.left(lineEnd) : req).split(' ');
+          const QString path = parts.size() >= 2 ? QString::fromUtf8(parts[1]) : QString();
+          const bool found = routes.contains(path);
+          const QByteArray body = found ? routes.value(path) : QByteArray("not found");
+          QByteArray raw = found ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 404 Not Found\r\n";
+          raw += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+          raw += "Connection: close\r\n\r\n";
+          raw += body;
+          sock->write(raw);
+          sock->flush();
+          sock->disconnectFromHost();
+          sock->deleteLater();
+        });
+      }
+    });
+    return m_server.listen(QHostAddress::LocalHost, 0);
+  }
+
+  QUrl baseUrl() const {
+    return QUrl(QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()));
+  }
+
+private:
+  QTcpServer m_server;
+};
+
+} // namespace
+
+class TestThemeController : public QObject {
+  Q_OBJECT
+
+private slots:
+  void initTestCase() { vxcore_set_test_mode(1); }
+
+  void testCoreConfigRemoteThemesRoundTrip() {
+    CoreConfig cfg(nullptr, nullptr);
+    CoreConfig::RemoteTheme a;
+    a.m_source = QStringLiteral("GitHub");
+    a.m_repo = QStringLiteral("alice/theme-a");
+    a.m_themes = {QStringLiteral("theme-a")};
+    cfg.upsertRemoteTheme(a);
+
+    CoreConfig::RemoteTheme aUpdated;
+    aUpdated.m_source = QStringLiteral("github");
+    aUpdated.m_repo = QStringLiteral("ALICE/theme-a");
+    aUpdated.m_themes = {QStringLiteral("theme-a"), QStringLiteral("theme-a2")};
+    cfg.upsertRemoteTheme(aUpdated);
+
+    QCOMPARE(cfg.getRemoteThemes().size(), 1);
+    QCOMPARE(cfg.getRemoteThemes().first().m_source, QStringLiteral("github"));
+    QCOMPARE(cfg.getRemoteThemes().first().m_themes.size(), 2);
+
+    const QJsonObject json = cfg.toJson();
+    CoreConfig restored(nullptr, nullptr);
+    restored.fromJson(json);
+    QCOMPARE(restored.getRemoteThemes().size(), 1);
+    QCOMPARE(restored.getRemoteThemes().first().m_source, QStringLiteral("github"));
+    QCOMPARE(restored.getRemoteThemes().first().m_repo, QStringLiteral("ALICE/theme-a"));
+    QCOMPARE(restored.getRemoteThemes().first().m_themes,
+             (QStringList{QStringLiteral("theme-a"), QStringLiteral("theme-a2")}));
+  }
+
+  void testEndToEndLocalRemoteUpdateAndOwnership() {
+    VxCoreContextHandle ctx = nullptr;
+    QCOMPARE(vxcore_context_create("{}", &ctx), VXCORE_OK);
+    auto cleanupCtx = qScopeGuard([&ctx]() { vxcore_context_destroy(ctx); });
+
+    QTemporaryDir fixtureExtra;
+    QVERIFY(fixtureExtra.isValid());
+    writeFile(fixtureExtra.filePath("themes/pure/palette.json"), paletteJson("Pure"));
+    QDir().mkpath(fixtureExtra.filePath("tasks"));
+    QDir().mkpath(fixtureExtra.filePath("web"));
+    QDir().mkpath(fixtureExtra.filePath("dicts"));
+    QDir().mkpath(fixtureExtra.filePath("templates"));
+    QDir().mkpath(fixtureExtra.filePath("docs"));
+
+    ConfigCoreService configCore(ctx);
+    ConfigMgr2 configMgr(&configCore);
+    configMgr.setExtraDataSourceRootOverrideForTesting(fixtureExtra.path());
+    configMgr.init();
+    configMgr.initAfterQtAppStarted();
+    configMgr.getCoreConfig().setRemoteThemes({});
+    const QString themesDir = configCore.getDataPath(DataLocation::App) + QStringLiteral("/themes");
+    QDir(themesDir + QStringLiteral("/local-custom")).removeRecursively();
+    QDir(themesDir + QStringLiteral("/remote-one")).removeRecursively();
+    QDir(themesDir + QStringLiteral("/pack")).removeRecursively();
+
+    QVERIFY(configMgr.isBundledThemeNamesKnown());
+    QVERIFY(configMgr.getBundledThemeNames().contains(QStringLiteral("pure")));
+
+    ThemeService themeService(
+        {QStringLiteral("pure"), QString(), configCore.getDataPath(DataLocation::App)});
+    ThemePackageService pkgService;
+
+    LocalThemeServer server;
+    QVERIFY(server.start());
+    pkgService.testSetEndpointOverride(server.baseUrl());
+
+    ServiceLocator services;
+    services.registerService<ConfigMgr2>(&configMgr);
+    services.registerService<ThemeService>(&themeService);
+    services.registerService<ThemePackageService>(&pkgService);
+
+    ThemeController controller(services);
+
+    // 1. Add a local custom theme "local-custom".
+    QTemporaryDir localSrc;
+    QVERIFY(localSrc.isValid());
+    writeFile(localSrc.filePath("local-custom/palette.json"), paletteJson("Local Custom v1"));
+    {
+      auto res = controller.addLocalTheme(localSrc.filePath("local-custom"));
+      QCOMPARE(res.m_status, ThemeController::LocalAddResult::Status::Success);
+      QCOMPARE(res.m_installedThemes, QStringList{QStringLiteral("local-custom")});
+    }
+
+    // Re-adding local-custom requires overwrite confirmation.
+    writeFile(localSrc.filePath("local-custom/palette.json"), paletteJson("Local Custom v2"));
+    {
+      auto res = controller.addLocalTheme(localSrc.filePath("local-custom"));
+      QCOMPARE(res.m_status, ThemeController::LocalAddResult::Status::NeedsOverwriteConfirmation);
+      QCOMPARE(res.m_collidingThemes, QStringList{QStringLiteral("local-custom")});
+      auto confirmed = controller.confirmLocalOverwrite(res.m_confirmationToken, true);
+      QCOMPARE(confirmed.m_status, ThemeController::LocalAddResult::Status::Success);
+    }
+
+    // 2. Add a remote theme from GitHub ("alice/remote-one") and persist in CoreConfig.
+    server.routes.insert(QStringLiteral("/alice/remote-one/archive/HEAD.zip"),
+                         buildStoredZip({{QStringLiteral("remote-one-main/palette.json"),
+                                          paletteJson("Remote 1")}}));
+    {
+      QSignalSpy spy(&controller, &ThemeController::addRemoteThemeFinished);
+      QVERIFY(controller.startAddRemoteTheme(ThemePackageService::RemoteSource::GitHub,
+                                             QStringLiteral("alice/remote-one")));
+      QVERIFY(spy.wait(5000));
+      QCOMPARE(configMgr.getCoreConfig().getRemoteThemes().size(), 1);
+      QCOMPARE(configMgr.getCoreConfig().getRemoteThemes().first().m_repo,
+               QStringLiteral("alice/remote-one"));
+    }
+
+    // 3. Another repo claiming "remote-one" is rejected on Add.
+    server.routes.insert(QStringLiteral("/bob/pack/archive/HEAD.zip"),
+                         buildStoredZip({{QStringLiteral("pack-main/remote-one/palette.json"),
+                                          paletteJson("Hijack")}}));
+    {
+      QSignalSpy failSpy(&controller, &ThemeController::addRemoteThemeFailed);
+      QVERIFY(controller.startAddRemoteTheme(ThemePackageService::RemoteSource::GitHub,
+                                             QStringLiteral("bob/pack")));
+      QVERIFY(failSpy.wait(5000));
+      QVERIFY(failSpy.first().first().toString().contains(QStringLiteral("alice/remote-one")));
+    }
+
+    // 4. Delete "remote-one" locally to simulate synced config with missing theme,
+    // then run Update — it should re-download and restore it without prompting.
+    const QString remoteOneDir =
+        configMgr.getConfigDataFolder(ConfigMgr2::Themes) + QStringLiteral("/remote-one");
+    QVERIFY(QDir(remoteOneDir).removeRecursively());
+    QVERIFY(!QDir(remoteOneDir).exists());
+    {
+      QSignalSpy updSpy(&controller, &ThemeController::updateRemoteThemesFinished);
+      QSignalSpy promptSpy(&controller, &ThemeController::overwriteConfirmationRequested);
+      QVERIFY(controller.startUpdateRemoteThemes());
+      QVERIFY(updSpy.wait(5000));
+      QCOMPARE(promptSpy.count(), 0);
+      QVERIFY(QFile::exists(remoteOneDir + QStringLiteral("/palette.json")));
+    }
+
+    // 5. Now "alice/remote-one" turns into a pack that introduces "local-custom"
+    // (an unrelated existing custom theme). Update MUST prompt before overwriting.
+    server.routes.insert(
+        QStringLiteral("/alice/remote-one/archive/HEAD.zip"),
+        buildStoredZip({
+            {QStringLiteral("remote-one-main/remote-one/palette.json"), paletteJson("Remote 1 v2")},
+            {QStringLiteral("remote-one-main/local-custom/palette.json"),
+             paletteJson("Overwritten By Pack")},
+        }));
+    {
+      QSignalSpy updSpy(&controller, &ThemeController::updateRemoteThemesFinished);
+      QSignalSpy promptSpy(&controller, &ThemeController::overwriteConfirmationRequested);
+      QVERIFY(controller.startUpdateRemoteThemes());
+      QVERIFY(promptSpy.wait(5000));
+      QCOMPARE(promptSpy.count(), 1);
+      const quint64 token = promptSpy.first().at(0).toULongLong();
+      const QStringList colliding = promptSpy.first().at(2).toStringList();
+      // Decline overwrite -> repo skipped, local-custom untouched.
+      // confirmRemoteOverwrite finishes synchronously once staging is done.
+      controller.confirmRemoteOverwrite(token, false);
+      if (updSpy.isEmpty()) {
+        QVERIFY(updSpy.wait(5000));
+      }
+      const auto summary = updSpy.first().at(0).value<ThemeController::UpdateSummary>();
+      QCOMPARE(summary.m_skippedRepos, 1);
+      QFile f(configMgr.getConfigDataFolder(ConfigMgr2::Themes) +
+              QStringLiteral("/local-custom/palette.json"));
+      QVERIFY(f.open(QIODevice::ReadOnly));
+      QVERIFY(f.readAll().contains("Local Custom v2"));
+    }
+
+    // 6. Local Add overwriting "remote-one" revokes remote ownership:
+    // a subsequent Update MUST prompt rather than silently overwriting the local version.
+    server.routes.insert(QStringLiteral("/alice/remote-one/archive/HEAD.zip"),
+                         buildStoredZip({{QStringLiteral("remote-one-main/palette.json"),
+                                          paletteJson("Remote 1 v3")}}));
+    writeFile(localSrc.filePath("remote-one/palette.json"), paletteJson("Local Replacement"));
+    {
+      auto res = controller.addLocalTheme(localSrc.filePath("remote-one"));
+      QCOMPARE(res.m_status, ThemeController::LocalAddResult::Status::NeedsOverwriteConfirmation);
+      auto confirmed = controller.confirmLocalOverwrite(res.m_confirmationToken, true);
+      QCOMPARE(confirmed.m_status, ThemeController::LocalAddResult::Status::Success);
+    }
+    {
+      QSignalSpy updSpy(&controller, &ThemeController::updateRemoteThemesFinished);
+      QSignalSpy promptSpy(&controller, &ThemeController::overwriteConfirmationRequested);
+      QVERIFY(controller.startUpdateRemoteThemes());
+      QVERIFY(promptSpy.wait(5000));
+      QCOMPARE(promptSpy.count(), 1);
+      // Verify pending confirmation state is exposed for Settings close/reopen replay.
+      QVERIFY(controller.hasPendingRemoteConfirmation());
+      const auto info = controller.pendingRemoteConfirmation();
+      QCOMPARE(info.m_repo, QStringLiteral("alice/remote-one"));
+      QCOMPARE(info.m_collidingThemes, QStringList{QStringLiteral("remote-one")});
+      controller.declinePendingRemoteConfirmations();
+      if (updSpy.isEmpty()) {
+        QVERIFY(updSpy.wait(5000));
+      }
+      QVERIFY(!controller.isBusy());
+      QVERIFY(!controller.hasPendingRemoteConfirmation());
+      QFile f(remoteOneDir + QStringLiteral("/palette.json"));
+      QVERIFY(f.open(QIODevice::ReadOnly));
+      QVERIFY(f.readAll().contains("Local Replacement"));
+    }
+
+    // 6b. Re-install remote-one so it is locally owned again, then run Update
+    // with a second colliding theme ("local-custom"). While confirmation for
+    // "local-custom" is pending, remove remote-one's provenance marker; accepting
+    // the prompt MUST refuse to overwrite remote-one because its ownership was lost.
+    server.routes.insert(QStringLiteral("/alice/remote-one/archive/HEAD.zip"),
+                         buildStoredZip({{QStringLiteral("remote-one-main/palette.json"),
+                                          paletteJson("Remote 1 v4")}}));
+    {
+      QSignalSpy promptSpy(&controller, &ThemeController::overwriteConfirmationRequested);
+      QSignalSpy doneSpy(&controller, &ThemeController::addRemoteThemeFinished);
+      QVERIFY(controller.startAddRemoteTheme(ThemePackageService::RemoteSource::GitHub,
+                                             QStringLiteral("alice/remote-one")));
+      QVERIFY(promptSpy.wait(5000));
+      controller.confirmRemoteOverwrite(promptSpy.first().at(0).toULongLong(), true);
+      if (doneSpy.isEmpty()) {
+        QVERIFY(doneSpy.wait(5000));
+      }
+    }
+    server.routes.insert(QStringLiteral("/alice/remote-one/archive/HEAD.zip"),
+                         buildStoredZip({
+                             {QStringLiteral("remote-one-main/remote-one/palette.json"),
+                              paletteJson("Remote 1 Stale")},
+                             {QStringLiteral("remote-one-main/local-custom/palette.json"),
+                              paletteJson("Local Custom Stale")},
+                         }));
+    {
+      QSignalSpy updSpy(&controller, &ThemeController::updateRemoteThemesFinished);
+      QSignalSpy promptSpy(&controller, &ThemeController::overwriteConfirmationRequested);
+      QVERIFY(controller.startUpdateRemoteThemes());
+      QVERIFY(promptSpy.wait(5000));
+      // Only local-custom was prompted; now delete remote-one's local origin marker.
+      QCOMPARE(promptSpy.first().at(2).toStringList(), QStringList{QStringLiteral("local-custom")});
+      QVERIFY(QFile::remove(remoteOneDir + QStringLiteral("/.vx_theme_origin.json")));
+      controller.confirmRemoteOverwrite(promptSpy.first().at(0).toULongLong(), true);
+      if (updSpy.isEmpty()) {
+        QVERIFY(updSpy.wait(5000));
+      }
+      const auto summary = updSpy.first().at(0).value<ThemeController::UpdateSummary>();
+      QCOMPARE(summary.m_updatedRepos, 0);
+      QVERIFY(!summary.m_errors.isEmpty());
+      // remote-one must remain intact (v4), not overwritten by "Remote 1 Stale".
+      QFile f(remoteOneDir + QStringLiteral("/palette.json"));
+      QVERIFY(f.open(QIODevice::ReadOnly));
+      QVERIFY(f.readAll().contains("Remote 1 v4"));
+    }
+
+    // 7. Previewing a valid theme with no interface.qss returns empty string with loaded == true.
+    {
+      bool loaded = false;
+      const QString qss =
+          controller.buildPreviewStyleSheet(QStringLiteral("local-custom"), &loaded);
+      QVERIFY(loaded);
+      QVERIFY(qss.isEmpty());
+    }
+  }
+};
+
+QTEST_MAIN(TestThemeController)
+#include "test_themecontroller.moc"

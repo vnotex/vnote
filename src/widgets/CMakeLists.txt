@@ -56,6 +56,7 @@ target_sources(vnote PRIVATE
     dialogs/settings/shortcutspage.cpp dialogs/settings/shortcutspage.h
     dialogs/settings/syncpage.cpp dialogs/settings/syncpage.h
     dialogs/settings/texteditorpage.cpp dialogs/settings/texteditorpage.h
+    dialogs/settings/addthemedialog.cpp dialogs/settings/addthemedialog.h
     dialogs/settings/themepage.cpp dialogs/settings/themepage.h
     dialogs/settings/unitedentrypage.cpp dialogs/settings/unitedentrypage.h
     dialogs/settings/inputmodepage.cpp dialogs/settings/inputmodepage.h

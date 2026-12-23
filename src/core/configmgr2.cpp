@@ -536,6 +536,8 @@ void ConfigMgr2::setExtraDataSourceRootOverrideForTesting(const QString &p_root)
 }
 
 void ConfigMgr2::ensureExtraData(bool p_force) {
+  m_bundledThemeNamesKnown = false;
+  m_bundledThemeNames.clear();
   // DEVELOPER NOTE (this has already cost one wasted measurement run):
   // web assets are COPIED OUT of vnote_extra.rcc into <appData>/web/ and the app
   // loads them from there, gated by the per-folder version stamp below. Editing
@@ -609,6 +611,20 @@ void ConfigMgr2::ensureExtraData(bool p_force) {
     extraDataRoot = QStringLiteral(":/vnotex/data/extra");
   }
 
+  {
+    const QDir bundledThemesDir(extraDataRoot + QStringLiteral("/themes"));
+    if (bundledThemesDir.exists()) {
+      const QStringList entries = bundledThemesDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+      for (const QString &entry : entries) {
+        m_bundledThemeNames.insert(entry);
+      }
+      m_bundledThemeNamesKnown = true;
+    } else {
+      qWarning() << "ConfigMgr2: bundled themes directory missing in extra data root:"
+                 << bundledThemesDir.path();
+    }
+  }
+
   const QString version = c_version.toString();
   constexpr int kMaxLoggedFailedPaths = 20;
 
@@ -636,6 +652,10 @@ void ConfigMgr2::ensureExtraData(bool p_force) {
                << "failed path(s), showing" << loggedPaths.size() << ":" << loggedPaths;
   }
 }
+
+bool ConfigMgr2::isBundledThemeNamesKnown() const { return m_bundledThemeNamesKnown; }
+
+const QSet<QString> &ConfigMgr2::getBundledThemeNames() const { return m_bundledThemeNames; }
 
 void ConfigMgr2::initAppPrefixPath() {
   // Support QFile("app:abc.txt").

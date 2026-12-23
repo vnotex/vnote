@@ -33,6 +33,43 @@ CoreConfig::CoreConfig(IConfigMgr *p_mgr, IConfig *p_topConfig) : IConfig(p_mgr,
 const QString &CoreConfig::getTheme() const { return m_theme; }
 
 void CoreConfig::setTheme(const QString &p_name) { updateConfig(m_theme, p_name, this); }
+const QVector<CoreConfig::RemoteTheme> &CoreConfig::getRemoteThemes() const {
+  return m_remoteThemes;
+}
+
+void CoreConfig::setRemoteThemes(const QVector<RemoteTheme> &p_themes) {
+  updateConfig(m_remoteThemes, p_themes, this);
+}
+
+void CoreConfig::upsertRemoteTheme(const RemoteTheme &p_theme) {
+  RemoteTheme normalized;
+  normalized.m_source = normalizeUpdateSource(p_theme.m_source);
+  normalized.m_repo = p_theme.m_repo.trimmed();
+  if (normalized.m_repo.isEmpty()) {
+    return;
+  }
+  for (const auto &theme : p_theme.m_themes) {
+    const QString trimmed = theme.trimmed();
+    if (!trimmed.isEmpty() && !normalized.m_themes.contains(trimmed, Qt::CaseInsensitive)) {
+      normalized.m_themes.append(trimmed);
+    }
+  }
+
+  QVector<RemoteTheme> updated = m_remoteThemes;
+  bool replaced = false;
+  for (auto &existing : updated) {
+    if (existing.m_source.compare(normalized.m_source, Qt::CaseInsensitive) == 0 &&
+        existing.m_repo.compare(normalized.m_repo, Qt::CaseInsensitive) == 0) {
+      existing = normalized;
+      replaced = true;
+      break;
+    }
+  }
+  if (!replaced) {
+    updated.append(normalized);
+  }
+  updateConfig(m_remoteThemes, updated, this);
+}
 
 const QString &CoreConfig::getAppName() const { return m_appName; }
 
@@ -115,11 +152,13 @@ void CoreConfig::fromJson(const QJsonObject &p_jobj) {
       p_jobj.value(QStringLiteral("alwaysOpenNotesInNewTabs")).toBool(true);
 
   loadUnitedEntry(p_jobj);
+  loadRemoteThemes(p_jobj);
 }
 
 QJsonObject CoreConfig::toJson() const {
   QJsonObject obj;
   obj[QStringLiteral("theme")] = m_theme;
+  obj[QStringLiteral("remoteThemes")] = saveRemoteThemes();
   obj[QStringLiteral("appName")] = m_appName;
   obj[QStringLiteral("locale")] = m_locale;
   obj[QStringLiteral("allowCtrlAltShortcuts")] = m_allowCtrlAltShortcuts;
@@ -418,6 +457,60 @@ QJsonObject CoreConfig::saveUnitedEntry() const {
   QJsonObject unitedObj;
   unitedObj[QStringLiteral("alias")] = m_unitedEntryAlias;
   return unitedObj;
+}
+
+void CoreConfig::loadRemoteThemes(const QJsonObject &p_jobj) {
+  m_remoteThemes.clear();
+  const auto arr = p_jobj.value(QStringLiteral("remoteThemes")).toArray();
+  for (const auto &val : arr) {
+    if (!val.isObject()) {
+      continue;
+    }
+    const auto obj = val.toObject();
+    const QString repo = obj.value(QStringLiteral("repo")).toString().trimmed();
+    if (repo.isEmpty()) {
+      continue;
+    }
+    RemoteTheme entry;
+    entry.m_source = normalizeUpdateSource(obj.value(QStringLiteral("source")).toString());
+    entry.m_repo = repo;
+    const auto themesArr = obj.value(QStringLiteral("themes")).toArray();
+    for (const auto &themeVal : themesArr) {
+      const QString themeName = themeVal.toString().trimmed();
+      if (!themeName.isEmpty() && !entry.m_themes.contains(themeName, Qt::CaseInsensitive)) {
+        entry.m_themes.append(themeName);
+      }
+    }
+
+    bool duplicate = false;
+    for (auto &existing : m_remoteThemes) {
+      if (existing.m_source.compare(entry.m_source, Qt::CaseInsensitive) == 0 &&
+          existing.m_repo.compare(entry.m_repo, Qt::CaseInsensitive) == 0) {
+        existing = entry;
+        duplicate = true;
+        break;
+      }
+    }
+    if (!duplicate) {
+      m_remoteThemes.append(entry);
+    }
+  }
+}
+
+QJsonArray CoreConfig::saveRemoteThemes() const {
+  QJsonArray arr;
+  for (const auto &entry : m_remoteThemes) {
+    QJsonObject obj;
+    obj[QStringLiteral("source")] = normalizeUpdateSource(entry.m_source);
+    obj[QStringLiteral("repo")] = entry.m_repo;
+    QJsonArray themesArr;
+    for (const auto &themeName : entry.m_themes) {
+      themesArr.append(themeName);
+    }
+    obj[QStringLiteral("themes")] = themesArr;
+    arr.append(obj);
+  }
+  return arr;
 }
 
 const QJsonArray &CoreConfig::getUnitedEntryAlias() const { return m_unitedEntryAlias; }

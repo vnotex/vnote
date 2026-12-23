@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QScopedPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -123,6 +124,12 @@ public:
   // folder that failed because the bundle itself was unavailable keeps whatever
   // was already installed (there was nothing to install from).
   const QVector<ExtraDataFailure> &extraDataCopyFailures() const;
+  // Bundled theme folder names discovered from the extra-data resource during
+  // ensureExtraData(). When isBundledThemeNamesKnown() is false (e.g. the
+  // resource failed to register), callers MUST fail closed rather than treat
+  // an empty set as permission to overwrite bundled themes.
+  bool isBundledThemeNamesKnown() const;
+  const QSet<QString> &getBundledThemeNames() const;
 
   // Override the root directory the bundled extra data is copied FROM. For
   // testing only, so scenarios run against an on-disk fixture instead of
@@ -216,6 +223,8 @@ private:
 
   // Folders whose extra-data install failed during the last ensureExtraData().
   QVector<ExtraDataFailure> m_extraDataFailures;
+  bool m_bundledThemeNamesKnown = false;
+  QSet<QString> m_bundledThemeNames;
 
   // Test-only override for the bundled extra-data source root.
   QString m_extraDataSourceRootOverride;

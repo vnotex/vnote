@@ -2,28 +2,119 @@
 
 #include <QHBoxLayout>
 #include <QListWidgetItem>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <controllers/themecontroller.h>
 #include <core/configmgr2.h>
-#include <core/coreconfig.h>
 #include <core/servicelocator.h>
-#include <core/theme.h>
-#include <gui/services/themeservice.h>
-#include <gui/utils/themeutils.h>
 #include <utils/widgetutils.h>
 #include <widgets/listwidget.h>
+#include <widgets/messageboxhelper.h>
 #include <widgets/propertydefs.h>
 #include <widgets/settingswidget.h>
 
+#include "addthemedialog.h"
 #include "settingspagehelper.h"
 
 using namespace vnotex;
 
 ThemePage::ThemePage(ServiceLocator &p_services, QWidget *p_parent)
     : SettingsPage(p_services, p_parent) {
+  m_controller = m_services.get<ThemeController>();
   setupUI();
+
+  if (m_controller) {
+    connect(m_controller, &ThemeController::busyChanged, this, &ThemePage::updateButtonsState);
+    connect(m_controller, &ThemeController::themesListChanged, this, [this]() {
+      loadThemes(currentTheme());
+      if (m_previewActive) {
+        const QString selected = currentTheme();
+        if (selected.isEmpty() || selected == m_controller->currentThemeName()) {
+          revertThemePreview();
+        } else {
+          applyThemePreview(selected);
+        }
+      }
+    });
+    connect(m_controller, &ThemeController::overwriteConfirmationRequested, this,
+            [this](quint64 p_token, const QString &p_repo, const QStringList &p_collidingThemes) {
+              const int ret = MessageBoxHelper::questionYesNo(
+                  MessageBoxHelper::Warning,
+                  tr("Overwrite existing theme(s) from \"%1\"?").arg(p_repo),
+                  tr("The following custom theme(s) already exist and will be replaced:\n%1")
+                      .arg(p_collidingThemes.join(QStringLiteral(", "))),
+                  QString(), this);
+              m_controller->confirmRemoteOverwrite(p_token, ret == QMessageBox::Yes);
+            });
+    connect(m_controller, &ThemeController::addRemoteThemeFinished, this,
+            [this](const QStringList &p_installedThemes) {
+              const QString selectName =
+                  p_installedThemes.isEmpty() ? currentTheme() : p_installedThemes.first();
+              loadThemes(selectName);
+              if (!p_installedThemes.isEmpty()) {
+                applyThemePreview(selectName);
+                pageIsChanged();
+              }
+              MessageBoxHelper::notify(
+                  MessageBoxHelper::Information,
+                  tr("Installed theme(s): %1").arg(p_installedThemes.join(QStringLiteral(", "))),
+                  this);
+            });
+    connect(m_controller, &ThemeController::addRemoteThemeFailed, this,
+            [this](const QString &p_error) {
+              MessageBoxHelper::notify(MessageBoxHelper::Warning, tr("Failed to add theme."),
+                                       p_error, QString(), this);
+            });
+    connect(m_controller, &ThemeController::updateRemoteThemesFinished, this,
+            [this](const ThemeController::UpdateSummary &p_summary) {
+              if (p_summary.m_totalRepos == 0) {
+                MessageBoxHelper::notify(MessageBoxHelper::Information,
+                                         tr("No remote themes are configured."), this);
+                return;
+              }
+              loadThemes(currentTheme());
+              if (p_summary.m_cancelled) {
+                return;
+              }
+              const QString title = tr("Updated %1 of %2 remote theme repository(ies).")
+                                        .arg(p_summary.m_updatedRepos)
+                                        .arg(p_summary.m_totalRepos);
+              QString info;
+              if (!p_summary.m_installedThemes.isEmpty()) {
+                info = tr("Installed/updated themes: %1")
+                           .arg(p_summary.m_installedThemes.join(QStringLiteral(", ")));
+              }
+              const QString details = p_summary.m_errors.join(QLatin1Char('\n'));
+              MessageBoxHelper::notify(p_summary.m_errors.isEmpty() ? MessageBoxHelper::Information
+                                                                    : MessageBoxHelper::Warning,
+                                       title, info, details, this);
+            });
+
+    // If Settings was closed while a remote confirmation was pending and is now
+    // reopened, replay the confirmation prompt so the operation never wedges.
+    if (m_controller->hasPendingRemoteConfirmation()) {
+      const auto pending = m_controller->pendingRemoteConfirmation();
+      QMetaObject::invokeMethod(
+          this,
+          [this, pending]() {
+            if (!m_controller || !m_controller->hasPendingRemoteConfirmation()) {
+              return;
+            }
+            const int ret = MessageBoxHelper::questionYesNo(
+                MessageBoxHelper::Warning,
+                tr("Overwrite existing theme(s) from \"%1\"?").arg(pending.m_repo),
+                tr("The following custom theme(s) already exist and will be replaced:\n%1")
+                    .arg(pending.m_collidingThemes.join(QStringLiteral(", "))),
+                QString(), this);
+            m_controller->confirmRemoteOverwrite(pending.m_token, ret == QMessageBox::Yes);
+          },
+          Qt::QueuedConnection);
+    }
+  }
 }
 
 ThemePage::~ThemePage() { revertThemePreview(); }
@@ -33,7 +124,7 @@ void ThemePage::setupUI() {
 
   auto *cardLayout = SettingsPageHelper::addSection(mainLayout, tr("Theme"), QString(), this);
 
-  // Buttons row: Refresh + Open Location.
+  // Buttons row: Add + Update + Refresh + Open Location.
   {
     auto *buttonWidget = new QWidget(this);
     buttonWidget->setProperty(PropertyDefs::c_settingsContainer, true);
@@ -41,24 +132,30 @@ void ThemePage::setupUI() {
     buttonLayout->setContentsMargins(16, 6, 16, 6);
     buttonLayout->addStretch();
 
-    auto *refreshBtn = new QPushButton(tr("Refresh"), this);
-    buttonLayout->addWidget(refreshBtn);
-    connect(refreshBtn, &QPushButton::clicked, this, [this]() {
-      auto *themeService = m_services.get<ThemeService>();
-      if (themeService) {
-        themeService->refresh();
-        loadThemes();
+    m_addBtn = new QPushButton(tr("Add"), this);
+    buttonLayout->addWidget(m_addBtn);
+    connect(m_addBtn, &QPushButton::clicked, this, &ThemePage::onAddThemeClicked);
+
+    m_updateBtn = new QPushButton(tr("Update"), this);
+    m_updateBtn->setToolTip(tr("Update configured remote themes and download missing ones"));
+    buttonLayout->addWidget(m_updateBtn);
+    connect(m_updateBtn, &QPushButton::clicked, this, &ThemePage::onUpdateThemesClicked);
+
+    m_refreshBtn = new QPushButton(tr("Refresh"), this);
+    buttonLayout->addWidget(m_refreshBtn);
+    connect(m_refreshBtn, &QPushButton::clicked, this, [this]() {
+      if (m_controller) {
+        m_controller->refreshThemes();
       }
     });
 
     auto *openLocationBtn = new QPushButton(tr("Open Location"), this);
     buttonLayout->addWidget(openLocationBtn);
     connect(openLocationBtn, &QPushButton::clicked, this, [this]() {
-      auto *themeService = m_services.get<ThemeService>();
-      if (themeService) {
-        auto theme = themeService->findTheme(currentTheme());
-        if (theme) {
-          WidgetUtils::openUrlByDesktop(QUrl::fromLocalFile(theme->m_folderPath),
+      if (m_controller) {
+        const QString folderPath = m_controller->themeFolderPath(currentTheme());
+        if (!folderPath.isEmpty()) {
+          WidgetUtils::openUrlByDesktop(QUrl::fromLocalFile(folderPath),
                                         m_services.get<ConfigMgr2>(), this);
         }
       }
@@ -92,24 +189,21 @@ void ThemePage::setupUI() {
   }
 
   mainLayout->addStretch();
+  updateButtonsState();
 }
 
 void ThemePage::loadInternal() {
   revertThemePreview();
   loadThemes();
+  updateButtonsState();
 }
 
 bool ThemePage::saveInternal() {
   revertThemePreview();
 
-  auto theme = currentTheme();
-  if (!theme.isEmpty()) {
-    m_services.get<ConfigMgr2>()->getCoreConfig().setTheme(theme);
-
-    auto *themeService = m_services.get<ThemeService>();
-    if (themeService) {
-      themeService->switchTheme(theme);
-    }
+  const auto theme = currentTheme();
+  if (!theme.isEmpty() && m_controller) {
+    m_controller->applyTheme(theme);
   }
 
   return true;
@@ -119,29 +213,41 @@ QString ThemePage::title() const { return tr("Theme"); }
 
 QString ThemePage::slug() const { return QStringLiteral("theme"); }
 
-void ThemePage::loadThemes() {
-  auto *themeService = m_services.get<ThemeService>();
-  if (!themeService) {
+void ThemePage::loadThemes(const QString &p_selectTheme) {
+  if (!m_controller) {
     return;
   }
 
-  const auto &themes = themeService->getAllThemes();
+  const QSignalBlocker blocker(m_themeListWidget);
+  const auto themes = m_controller->getAllThemes();
 
   m_themeListWidget->clear();
   for (const auto &info : themes) {
-    auto item = new QListWidgetItem(info.m_displayName, m_themeListWidget);
+    auto *item = new QListWidgetItem(info.m_displayName, m_themeListWidget);
     item->setData(Qt::UserRole, info.m_name);
     item->setToolTip(info.m_folderPath);
   }
 
-  // Set current theme.
+  // Preserve requested selection if present; otherwise select the active theme.
+  const QString targetName =
+      p_selectTheme.isEmpty() ? m_controller->currentThemeName() : p_selectTheme;
   bool found = false;
-  const auto curThemeName = themeService->getCurrentTheme().name();
   for (int i = 0; i < m_themeListWidget->count(); ++i) {
-    if (m_themeListWidget->item(i)->data(Qt::UserRole).toString() == curThemeName) {
+    if (m_themeListWidget->item(i)->data(Qt::UserRole).toString() == targetName) {
       m_themeListWidget->setCurrentRow(i);
       found = true;
       break;
+    }
+  }
+
+  if (!found && !p_selectTheme.isEmpty()) {
+    const QString activeName = m_controller->currentThemeName();
+    for (int i = 0; i < m_themeListWidget->count(); ++i) {
+      if (m_themeListWidget->item(i)->data(Qt::UserRole).toString() == activeName) {
+        m_themeListWidget->setCurrentRow(i);
+        found = true;
+        break;
+      }
     }
   }
 
@@ -150,8 +256,76 @@ void ThemePage::loadThemes() {
   }
 }
 
+void ThemePage::updateButtonsState() {
+  const bool hasController = m_controller != nullptr;
+  const bool busy = hasController && m_controller->isBusy();
+  if (m_addBtn) {
+    m_addBtn->setEnabled(hasController && !busy);
+  }
+  if (m_updateBtn) {
+    m_updateBtn->setEnabled(hasController && !busy);
+  }
+  if (m_refreshBtn) {
+    m_refreshBtn->setEnabled(hasController && !busy);
+  }
+}
+
+void ThemePage::onAddThemeClicked() {
+  if (!m_controller || m_controller->isBusy()) {
+    return;
+  }
+
+  AddThemeDialog dialog(m_controller, this);
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+
+  if (dialog.isRemote()) {
+    m_controller->startAddRemoteTheme(dialog.remoteSource(), dialog.locationOrRepo());
+    return;
+  }
+
+  auto result = m_controller->addLocalTheme(dialog.locationOrRepo());
+  if (result.m_status == ThemeController::LocalAddResult::Status::NeedsOverwriteConfirmation) {
+    const int ret = MessageBoxHelper::questionYesNo(
+        MessageBoxHelper::Warning, tr("Overwrite existing theme(s)?"),
+        tr("The following custom theme(s) already exist and will be replaced:\n%1")
+            .arg(result.m_collidingThemes.join(QStringLiteral(", "))),
+        QString(), this);
+    result =
+        m_controller->confirmLocalOverwrite(result.m_confirmationToken, ret == QMessageBox::Yes);
+    if (ret != QMessageBox::Yes) {
+      return;
+    }
+  }
+
+  if (result.m_status == ThemeController::LocalAddResult::Status::Success) {
+    const QString selectName =
+        result.m_installedThemes.isEmpty() ? currentTheme() : result.m_installedThemes.first();
+    loadThemes(selectName);
+    if (!result.m_installedThemes.isEmpty()) {
+      applyThemePreview(selectName);
+      pageIsChanged();
+    }
+    MessageBoxHelper::notify(
+        MessageBoxHelper::Information,
+        tr("Installed theme(s): %1").arg(result.m_installedThemes.join(QStringLiteral(", "))),
+        this);
+  } else {
+    MessageBoxHelper::notify(MessageBoxHelper::Warning, tr("Failed to add theme."), result.m_error,
+                             QString(), this);
+  }
+}
+
+void ThemePage::onUpdateThemesClicked() {
+  if (!m_controller || m_controller->isBusy()) {
+    return;
+  }
+  m_controller->startUpdateRemoteThemes();
+}
+
 QString ThemePage::currentTheme() const {
-  auto item = m_themeListWidget->currentItem();
+  auto *item = m_themeListWidget->currentItem();
   if (item) {
     return item->data(Qt::UserRole).toString();
   }
@@ -159,13 +333,12 @@ QString ThemePage::currentTheme() const {
 }
 
 void ThemePage::applyThemePreview(const QString &p_themeName) {
-  auto *themeService = m_services.get<ThemeService>();
-  if (!themeService) {
+  if (!m_controller) {
     return;
   }
 
   // Same-theme optimization: revert if selecting current theme.
-  if (p_themeName == themeService->getCurrentTheme().name()) {
+  if (p_themeName == m_controller->currentThemeName()) {
     revertThemePreview();
     return;
   }
@@ -184,19 +357,11 @@ void ThemePage::applyThemePreview(const QString &p_themeName) {
     m_previewActive = true;
   }
 
-  // Load theme temporarily for its stylesheet.
-  auto info = themeService->findTheme(p_themeName);
-  if (!info) {
-    return;
+  bool loaded = false;
+  const QString qss = m_controller->buildPreviewStyleSheet(p_themeName, &loaded);
+  if (loaded) {
+    m_settingsWidget->setStyleSheet(qss);
   }
-
-  QScopedPointer<Theme> theme(
-      Theme::fromFolder(info->m_folderPath, ThemeUtils::backfillSystemPalette));
-  if (!theme) {
-    return;
-  }
-
-  m_settingsWidget->setStyleSheet(theme->fetchQtStyleSheet());
 }
 
 void ThemePage::revertThemePreview() {

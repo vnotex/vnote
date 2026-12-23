@@ -19,6 +19,7 @@
 
 #include "notelinkextractors.h"
 #include <controllers/imagehostcontroller.h>
+#include <controllers/themecontroller.h>
 #include <core/configmgr2.h>
 #include <core/constants.h>
 #include <core/coreconfig.h>
@@ -55,6 +56,7 @@
 #include <core/services/tagservice.h>
 #include <core/services/taskservice.h>
 #include <core/services/templateservice.h>
+#include <core/services/themepackageservice.h>
 #include <core/services/updateservice.h>
 #include <core/services/vnote3migrationservice.h>
 #include <core/services/workspacecoreservice.h>
@@ -803,6 +805,11 @@ int main(int argc, char *argv[]) {
     app.setThemeService(&themeService);
     themeService.setHookManager(&hookManager);
     qInfo() << "ThemeService registered";
+
+    ThemePackageService themePackageService;
+    serviceLocator.registerService<ThemePackageService>(&themePackageService);
+    ThemeController themeController(serviceLocator);
+    serviceLocator.registerService<ThemeController>(&themeController);
     startup.checkpoint("theme");
 
     // Outlives every editor and accepted-close image scan; native calls drain on teardown.

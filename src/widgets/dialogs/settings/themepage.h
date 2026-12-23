@@ -4,8 +4,11 @@
 #include "settingspage.h"
 
 class QListWidget;
+class QPushButton;
 
 namespace vnotex {
+class ThemeController;
+
 class ThemePage : public SettingsPage {
   Q_OBJECT
 public:
@@ -25,7 +28,13 @@ protected:
 private:
   void setupUI();
 
-  void loadThemes();
+  void loadThemes(const QString &p_selectTheme = QString());
+
+  void updateButtonsState();
+
+  void onAddThemeClicked();
+
+  void onUpdateThemesClicked();
 
   QString currentTheme() const;
 
@@ -34,6 +43,12 @@ private:
   void revertThemePreview();
 
   QWidget *findSettingsWidget();
+
+  ThemeController *m_controller = nullptr;
+
+  QPushButton *m_addBtn = nullptr;
+  QPushButton *m_updateBtn = nullptr;
+  QPushButton *m_refreshBtn = nullptr;
 
   QListWidget *m_themeListWidget = nullptr;
 
