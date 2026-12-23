@@ -402,6 +402,96 @@ private slots:
       QVERIFY(QFile::exists(themesRoot + "/theme-a/palette.json"));
       QVERIFY(QFile::exists(themesRoot + "/theme-b/palette.json"));
     }
+
+    // Gitee login-HTML archive response falls back to git/trees API + raw files
+    server.routes.insert(QStringLiteral("/api/v5/repos/kwonder/vnote-theme-cerulean-glaze"),
+                         {200, QByteArray(R"({"default_branch":"main"})"), "application/json"});
+    server.routes.insert(
+        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/repository/archive/main.zip"),
+        {200, QByteArray("<!DOCTYPE html><html><body>Please login</body></html>"), "text/html"});
+    server.routes.insert(
+        QStringLiteral(
+            "/api/v5/repos/kwonder/vnote-theme-cerulean-glaze/git/trees/main?recursive=1"),
+        {200,
+         QByteArray(R"({"tree":[)"
+                    R"({"path":"README.md","type":"blob"},)"
+                    R"({"path":"cerulean-glaze","type":"tree"},)"
+                    R"({"path":"cerulean-glaze/palette.json","type":"blob"},)"
+                    R"({"path":"cerulean-glaze/web.css","type":"blob"},)"
+                    R"({"path":"screenshots/preview.png","type":"blob"}]})"),
+         "application/json"});
+    server.routes.insert(
+        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/raw/main/cerulean-glaze/palette.json"),
+        {302, {}, "text/html", "/raw-cdn/palette.json"});
+    server.routes.insert(QStringLiteral("/raw-cdn/palette.json"),
+                         {200, minimalPaletteJson("Cerulean Glaze"), "application/json"});
+    server.routes.insert(
+        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/raw/main/cerulean-glaze/web.css"),
+        {200, QByteArray("body { color: #0077aa; }"), "text/css"});
+    {
+      QSignalSpy spy(&svc, &ThemePackageService::remoteThemeStaged);
+      const quint64 opId = svc.startStageRemoteTheme(
+          ThemePackageService::RemoteSource::Gitee,
+          QStringLiteral("kwonder/vnote-theme-cerulean-glaze"), themesRoot, bundled, true);
+      QVERIFY(opId > 0);
+      QVERIFY(spy.wait(5000));
+      const auto res = spy.first().at(1).value<ThemePackageService::StageResult>();
+      QVERIFY2(res.m_ok, qPrintable(res.m_error));
+      QCOMPARE(res.m_batch->themeNames(), QStringList{QStringLiteral("cerulean-glaze")});
+      auto commit = svc.commitStagedBatch(res.m_batch, bundled, true, false);
+      QVERIFY2(commit.m_ok, qPrintable(commit.m_error));
+      QVERIFY(QFile::exists(themesRoot + "/cerulean-glaze/palette.json"));
+      QVERIFY(QFile::exists(themesRoot + "/cerulean-glaze/web.css"));
+      // Unrelated screenshots must not be downloaded into the theme folder.
+      QVERIFY(!QFile::exists(themesRoot + "/screenshots/preview.png"));
+    }
+
+    // Gitee HTTP error on archive must NOT trigger tree fallback.
+    server.routes.insert(QStringLiteral("/api/v5/repos/err/repo"),
+                         {200, QByteArray(R"({"default_branch":"main"})"), "application/json"});
+    server.routes.insert(QStringLiteral("/err/repo/repository/archive/main.zip"),
+                         {500, QByteArray("server error"), "text/plain"});
+    server.routes.insert(QStringLiteral("/api/v5/repos/err/repo/git/trees/main?recursive=1"),
+                         {200, QByteArray(R"({"tree":[{"path":"palette.json","type":"blob"}]})"),
+                          "application/json"});
+    server.routes.insert(QStringLiteral("/err/repo/raw/main/palette.json"),
+                         {200, minimalPaletteJson("Should Not Fallback"), "application/json"});
+    {
+      QSignalSpy spy(&svc, &ThemePackageService::remoteThemeStaged);
+      const quint64 opId =
+          svc.startStageRemoteTheme(ThemePackageService::RemoteSource::Gitee,
+                                    QStringLiteral("err/repo"), themesRoot, bundled, true);
+      QVERIFY(opId > 0);
+      QVERIFY(spy.wait(5000));
+      const auto res = spy.first().at(1).value<ThemePackageService::StageResult>();
+      QVERIFY(!res.m_ok);
+    }
+
+    // Gitee raw endpoint returning HTML for palette.json must be rejected.
+    server.routes.insert(QStringLiteral("/api/v5/repos/html/repo"),
+                         {200, QByteArray(R"({"default_branch":"main"})"), "application/json"});
+    server.routes.insert(QStringLiteral("/html/repo/repository/archive/main.zip"),
+                         {200, QByteArray("<html>login</html>"), "text/html"});
+    server.routes.insert(QStringLiteral("/api/v5/repos/html/repo/git/trees/main?recursive=1"),
+                         {200, QByteArray(R"({"tree":[{"path":"palette.json","type":"blob"}]})"),
+                          "application/json"});
+    server.routes.insert(QStringLiteral("/html/repo/raw/main/palette.json"),
+                         {200, QByteArray("<html>error page</html>"), "text/html"});
+    {
+      QSignalSpy spy(&svc, &ThemePackageService::remoteThemeStaged);
+      const quint64 opId =
+          svc.startStageRemoteTheme(ThemePackageService::RemoteSource::Gitee,
+                                    QStringLiteral("html/repo"), themesRoot, bundled, true);
+      QVERIFY(opId > 0);
+      QVERIFY(spy.wait(5000));
+      const auto res = spy.first().at(1).value<ThemePackageService::StageResult>();
+      QVERIFY(!res.m_ok);
+      QVERIFY(res.m_error.contains(QStringLiteral("JSON")));
+    }
+
+    // Production Gitee allowlist includes raw.giteeusercontent.com CDN.
+    QVERIFY(ThemePackageService::allowedHosts(ThemePackageService::RemoteSource::Gitee)
+                .contains(QStringLiteral("raw.giteeusercontent.com")));
   }
 };
 

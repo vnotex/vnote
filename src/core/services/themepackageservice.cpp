@@ -4,6 +4,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaType>
@@ -670,7 +671,8 @@ bool ThemePackageService::extractZipArchive(const QByteArray &p_zipData, const Q
 }
 
 const QStringList &ThemePackageService::allowedHosts(RemoteSource p_source) {
-  static const QStringList giteeHosts{QStringLiteral("gitee.com")};
+  static const QStringList giteeHosts{QStringLiteral("gitee.com"),
+                                      QStringLiteral("raw.giteeusercontent.com")};
   static const QStringList githubHosts{QStringLiteral("github.com"),
                                        QStringLiteral("codeload.github.com")};
   return p_source == RemoteSource::GitHub ? githubHosts : giteeHosts;
@@ -988,6 +990,43 @@ QUrl ThemePackageService::buildGiteeArchiveUrl(const QString &p_owner, const QSt
                   .arg(p_owner, p_repo, encodedBranch));
 }
 
+QUrl ThemePackageService::buildGiteeTreeApiUrl(const QString &p_owner, const QString &p_repo,
+                                               const QString &p_branch) const {
+  const QString encodedBranch = QString::fromUtf8(QUrl::toPercentEncoding(p_branch));
+  if (m_endpointOverride.isValid() && !m_endpointOverride.isEmpty()) {
+    QUrl url = m_endpointOverride;
+    url.setPath(
+        QStringLiteral("/api/v5/repos/%1/%2/git/trees/%3").arg(p_owner, p_repo, encodedBranch));
+    url.setQuery(QStringLiteral("recursive=1"));
+    return url;
+  }
+  QUrl url(QStringLiteral("https://gitee.com/api/v5/repos/%1/%2/git/trees/%3")
+               .arg(p_owner, p_repo, encodedBranch));
+  url.setQuery(QStringLiteral("recursive=1"));
+  return url;
+}
+
+QUrl ThemePackageService::buildGiteeRawFileUrl(const QString &p_owner, const QString &p_repo,
+                                               const QString &p_branch,
+                                               const QString &p_relPath) const {
+  const QString encodedBranch = QString::fromUtf8(QUrl::toPercentEncoding(p_branch));
+  QStringList encodedParts;
+  const QStringList parts = p_relPath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+  encodedParts.reserve(parts.size());
+  for (const QString &part : parts) {
+    encodedParts.append(QString::fromUtf8(QUrl::toPercentEncoding(part)));
+  }
+  const QString encodedPath = encodedParts.join(QLatin1Char('/'));
+  if (m_endpointOverride.isValid() && !m_endpointOverride.isEmpty()) {
+    QUrl url = m_endpointOverride;
+    url.setPath(
+        QStringLiteral("/%1/%2/raw/%3/%4").arg(p_owner, p_repo, encodedBranch, encodedPath));
+    return url;
+  }
+  return QUrl(QStringLiteral("https://gitee.com/%1/%2/raw/%3/%4")
+                  .arg(p_owner, p_repo, encodedBranch, encodedPath));
+}
+
 bool ThemePackageService::downloadBytes(QNetworkAccessManager &p_nam, RemoteSource p_source,
                                         const QUrl &p_url, qint64 p_maxBytes, QByteArray *p_outData,
                                         QString *p_error) const {
@@ -1103,6 +1142,150 @@ bool ThemePackageService::resolveGiteeDefaultBranch(QNetworkAccessManager &p_nam
   return true;
 }
 
+bool ThemePackageService::downloadGiteeTreeFallback(QNetworkAccessManager &p_nam,
+                                                    const QString &p_owner, const QString &p_repo,
+                                                    const QString &p_branch,
+                                                    const QString &p_destDir,
+                                                    QString *p_error) const {
+  QByteArray treeBody;
+  if (!downloadBytes(p_nam, RemoteSource::Gitee, buildGiteeTreeApiUrl(p_owner, p_repo, p_branch),
+                     c_maxApiBytes, &treeBody, p_error)) {
+    return false;
+  }
+
+  const QJsonDocument doc = QJsonDocument::fromJson(treeBody);
+  if (!doc.isObject()) {
+    *p_error = tr("Invalid repository tree response from Gitee.");
+    return false;
+  }
+  const QJsonArray tree = doc.object().value(QStringLiteral("tree")).toArray();
+  if (tree.isEmpty()) {
+    *p_error = tr("Gitee repository tree is empty.");
+    return false;
+  }
+
+  // Collect all safe blob paths first so we can filter to only the theme root
+  // (or valid 1-level theme subdirectories) and avoid downloading unrelated
+  // screenshots/docs.
+  QStringList allBlobPaths;
+  bool rootHasPalette = false;
+  QSet<QString> themeSubdirs;
+  for (const QJsonValue &val : tree) {
+    if (!val.isObject()) {
+      continue;
+    }
+    const QJsonObject item = val.toObject();
+    if (item.value(QStringLiteral("type")).toString() != QLatin1String("blob")) {
+      continue;
+    }
+    const QString rawPath = item.value(QStringLiteral("path")).toString();
+    QString cleanRel;
+    if (!isSafeRelativeZipPath(rawPath, &cleanRel)) {
+      *p_error = tr("Unsafe path in Gitee repository tree: %1").arg(rawPath);
+      return false;
+    }
+    const QStringList segments = cleanRel.split(QLatin1Char('/'));
+    bool skipMeta = false;
+    for (const QString &seg : segments) {
+      if (isSkippedMetadataDir(seg)) {
+        skipMeta = true;
+        break;
+      }
+    }
+    if (skipMeta) {
+      continue;
+    }
+    allBlobPaths.append(cleanRel);
+    if (segments.size() == 1 && segments.first() == c_paletteFileName) {
+      rootHasPalette = true;
+    } else if (segments.size() == 2 && segments[1] == c_paletteFileName) {
+      themeSubdirs.insert(segments[0]);
+    }
+  }
+
+  if (!rootHasPalette && themeSubdirs.isEmpty()) {
+    *p_error = tr("Not a valid theme folder or theme pack: missing palette.json.");
+    return false;
+  }
+
+  QStringList filesToDownload;
+  for (const QString &rel : allBlobPaths) {
+    if (rootHasPalette) {
+      filesToDownload.append(rel);
+    } else {
+      const int slash = rel.indexOf(QLatin1Char('/'));
+      if (slash > 0 && themeSubdirs.contains(rel.left(slash))) {
+        filesToDownload.append(rel);
+      }
+    }
+  }
+
+  if (filesToDownload.size() > c_maxArchiveEntries) {
+    *p_error = tr("Theme repository contains too many files.");
+    return false;
+  }
+
+  if (!QDir().mkpath(p_destDir)) {
+    *p_error = tr("Failed to create staging directory.");
+    return false;
+  }
+
+  QSet<QString> seenPathsLower;
+  qint64 totalBytes = 0;
+  for (const QString &rel : filesToDownload) {
+    if (isCancelled()) {
+      *p_error = tr("Cancelled.");
+      return false;
+    }
+    const QString lowered = rel.toLower();
+    if (seenPathsLower.contains(lowered)) {
+      *p_error = tr("Duplicate file path in theme repository: %1").arg(rel);
+      return false;
+    }
+    seenPathsLower.insert(lowered);
+
+    const qint64 remaining = c_maxExtractedBytes - totalBytes;
+    if (remaining <= 0) {
+      *p_error = tr("Theme repository exceeds the maximum allowed size.");
+      return false;
+    }
+
+    QByteArray fileData;
+    if (!downloadBytes(p_nam, RemoteSource::Gitee,
+                       buildGiteeRawFileUrl(p_owner, p_repo, p_branch, rel),
+                       qMin(c_maxSingleFileBytes, remaining), &fileData, p_error)) {
+      return false;
+    }
+    if (QFileInfo(rel).fileName() == c_paletteFileName) {
+      QJsonParseError parseErr;
+      const QJsonDocument paletteDoc = QJsonDocument::fromJson(fileData, &parseErr);
+      if (parseErr.error != QJsonParseError::NoError || !paletteDoc.isObject()) {
+        *p_error = tr("Downloaded palette.json is not valid JSON (%1).").arg(rel);
+        return false;
+      }
+    }
+    totalBytes += fileData.size();
+
+    const QString outFilePath = PathUtils::concatenateFilePath(p_destDir, rel);
+    if (!QDir().mkpath(QFileInfo(outFilePath).absolutePath())) {
+      *p_error = tr("Failed to create parent directory for %1").arg(rel);
+      return false;
+    }
+    QFile outFile(outFilePath);
+    if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      *p_error = tr("Failed to write downloaded file: %1").arg(rel);
+      return false;
+    }
+    if (outFile.write(fileData) != fileData.size() || !outFile.flush()) {
+      *p_error = tr("Failed to write full downloaded file: %1").arg(rel);
+      return false;
+    }
+    outFile.close();
+  }
+
+  return true;
+}
+
 ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync(
     RemoteSource p_source, const QString &p_repo, const QString &p_themesRoot,
     const QSet<QString> &p_bundledThemes, bool p_bundledThemesKnown) const {
@@ -1126,16 +1309,16 @@ ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync
   }
 
   QNetworkAccessManager nam;
+  QString giteeBranch;
   QUrl archiveUrl;
   if (p_source == RemoteSource::GitHub) {
     archiveUrl = buildGitHubArchiveUrl(owner, repoName);
   } else {
-    QString branch;
-    if (!resolveGiteeDefaultBranch(nam, owner, repoName, &branch, &res.m_error)) {
+    if (!resolveGiteeDefaultBranch(nam, owner, repoName, &giteeBranch, &res.m_error)) {
       res.m_cancelled = isCancelled();
       return res;
     }
-    archiveUrl = buildGiteeArchiveUrl(owner, repoName, branch);
+    archiveUrl = buildGiteeArchiveUrl(owner, repoName, giteeBranch);
   }
 
   QByteArray zipData;
@@ -1143,10 +1326,20 @@ ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync
     res.m_cancelled = isCancelled();
     return res;
   }
-
   if (isCancelled()) {
     res.m_cancelled = true;
     res.m_error = tr("Cancelled.");
+    return res;
+  }
+
+  // Gitee requires login for /repository/archive/<branch>.zip and returns an
+  // HTML login page (HTTP 200) instead of a ZIP. Only fall back when the
+  // archive request succeeded with a non-ZIP body; transport/HTTP errors fail
+  // immediately above.
+  const bool looksLikeZip = zipData.size() >= 4 && zipData[0] == 'P' && zipData[1] == 'K' &&
+                            (zipData[2] == 3 || zipData[2] == 5);
+  if (!looksLikeZip && p_source == RemoteSource::GitHub) {
+    res.m_error = tr("Downloaded file is not a valid ZIP archive.");
     return res;
   }
 
@@ -1159,20 +1352,25 @@ ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync
 
   const QString extractRoot =
       PathUtils::concatenateFilePath(tempDir->path(), QStringLiteral("raw"));
-  if (!extractZipArchive(zipData, extractRoot, &res.m_error)) {
-    return res;
-  }
-
-  // GitHub and Gitee wrap archive contents in a single top-level directory
-  // (e.g. "<repo>-<branch>/"). Unwrap it if there is exactly one top-level dir
-  // and no top-level files.
   QString contentRoot = extractRoot;
-  {
+  if (looksLikeZip) {
+    if (!extractZipArchive(zipData, extractRoot, &res.m_error)) {
+      return res;
+    }
+    // GitHub and Gitee wrap archive contents in a single top-level directory
+    // (e.g. "<repo>-<branch>/"). Unwrap it if there is exactly one top-level dir
+    // and no top-level files.
     QDir rawDir(extractRoot);
     const QFileInfoList topEntries =
         rawDir.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
     if (topEntries.size() == 1 && topEntries.first().isDir()) {
       contentRoot = topEntries.first().absoluteFilePath();
+    }
+  } else {
+    res.m_error.clear();
+    if (!downloadGiteeTreeFallback(nam, owner, repoName, giteeBranch, extractRoot, &res.m_error)) {
+      res.m_cancelled = isCancelled();
+      return res;
     }
   }
 

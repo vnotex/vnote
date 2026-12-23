@@ -154,11 +154,18 @@ private:
 
   bool resolveGiteeDefaultBranch(QNetworkAccessManager &p_nam, const QString &p_owner,
                                  const QString &p_repo, QString *p_branch, QString *p_error) const;
+  bool downloadGiteeTreeFallback(QNetworkAccessManager &p_nam, const QString &p_owner,
+                                 const QString &p_repo, const QString &p_branch,
+                                 const QString &p_destDir, QString *p_error) const;
 
   QUrl buildGitHubArchiveUrl(const QString &p_owner, const QString &p_repo) const;
   QUrl buildGiteeApiUrl(const QString &p_owner, const QString &p_repo) const;
   QUrl buildGiteeArchiveUrl(const QString &p_owner, const QString &p_repo,
                             const QString &p_branch) const;
+  QUrl buildGiteeTreeApiUrl(const QString &p_owner, const QString &p_repo,
+                            const QString &p_branch) const;
+  QUrl buildGiteeRawFileUrl(const QString &p_owner, const QString &p_repo, const QString &p_branch,
+                            const QString &p_relPath) const;
 
   void trackWorker(const QFuture<void> &p_worker);
   void waitForWorkers();
