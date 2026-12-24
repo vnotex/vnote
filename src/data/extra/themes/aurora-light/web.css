@@ -1,0 +1,399 @@
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+html {
+    scroll-padding-top: 16px;
+}
+
+body {
+    --vx-plantuml-preview-background: transparent;
+    --vx-code-block-bg: @palette#bg_code_block;
+    margin: 0 auto;
+    font-family: "Plus Jakarta Sans", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans", "Helvetica Neue", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+    color: @base#normal#fg;
+    line-height: 1.6;
+    padding: 20px 24px;
+    background-color: @base#content#bg;
+    font-size: 16px;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    color: @base#normal#fg;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    margin-top: 24px;
+    margin-bottom: 12px;
+    padding: 0;
+}
+
+p, blockquote, ul, ol, dl, table {
+    margin: 0.6em 0;
+}
+
+p {
+    padding: 0;
+}
+
+h1 {
+    font-size: 2rem;
+    padding-bottom: 0.25em;
+    border-bottom: 2px solid @palette#bg2_7;
+}
+
+h2 {
+    font-size: 1.65rem;
+    padding-bottom: 0.2em;
+    border-bottom: 1px solid @palette#fg3_10;
+}
+
+h3 {
+    font-size: 1.35rem;
+}
+
+h4 {
+    font-size: 1.15rem;
+}
+
+h5 {
+    font-size: 1rem;
+}
+
+h6 {
+    font-size: 0.95rem;
+    color: @base#muted#fg;
+}
+
+a {
+    color: @palette#fg_link;
+    margin: 0;
+    padding: 0;
+    vertical-align: baseline;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    word-break: break-word;
+}
+
+a:focus-visible {
+    outline: 2px solid @palette#bg11;
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
+a:hover {
+    text-decoration: underline;
+}
+
+a:visited {
+    color: @palette#fg_inline_code;
+}
+
+ul, ol {
+    padding: 0;
+    padding-left: 24px;
+}
+
+li {
+    line-height: inherit;
+}
+
+li ul, li ol {
+    margin: 0;
+}
+
+/* Relative line height reads better for CJK text and follows zoom. */
+p, ul, ol {
+    font-size: 16px;
+    line-height: 1.7;
+}
+
+mark {
+    color: @base#normal#fg;
+    background-color: @palette#bg_mark;
+    padding: 0.05em 0.25em;
+    border-radius: 4px;
+}
+
+pre {
+    display: block;
+    overflow-y: hidden;
+    overflow-x: auto;
+    -moz-tab-size: 4;
+    -o-tab-size: 4;
+    tab-size: 4;
+}
+
+code {
+    font-family: "JetBrains Mono", "Cascadia Code", "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, Monospace;
+    font-size: 0.9em;
+    color: @palette#fg_inline_code;
+    background-color: @palette#bg2_7;
+    padding: 0.15em 0.4em;
+    border-radius: 6px;
+    word-break: break-word;
+}
+
+pre code {
+    display: block;
+    padding: 1em 1.15em;
+    border-radius: 10px;
+    border: 1px solid @palette#border_table;
+    color: @base#normal#fg;
+    background-color: @palette#bg_code_block;
+    box-shadow: 0 2px 8px rgba(30, 36, 51, 0.04);
+    line-height: 1.55;
+    font-family: "JetBrains Mono", "Cascadia Code", "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, Monospace;
+    white-space: pre;
+    -moz-tab-size: 4;
+    -o-tab-size: 4;
+    tab-size: 4;
+}
+
+aside {
+    display: block;
+    float: right;
+    width: 390px;
+}
+
+blockquote {
+    color: @palette#fg_blockquote;
+    background-color: @palette#bg3_5;
+    border-left: 4px solid @base#master#bg;
+    border-radius: 0 8px 8px 0;
+    padding: 0.6em 1.1em;
+}
+
+blockquote p {
+    color: @palette#fg_blockquote;
+}
+
+hr {
+    display: block;
+    text-align: left;
+    margin: 1.25em 0;
+    border: none;
+    height: 1px;
+    background-color: @palette#bg_hr;
+}
+
+table {
+    padding: 0;
+    margin: 1rem 0;
+    border-collapse: collapse;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(30, 36, 51, 0.05);
+}
+
+table tr {
+    border-top: 1px solid @palette#border_table;
+    background-color: @base#content#bg;
+    margin: 0;
+    padding: 0;
+}
+
+table tr:hover {
+    background-color: @palette#bg3_5;
+}
+
+table tr th {
+    font-weight: 600;
+    background-color: @palette#bg2_7;
+    border: 1px solid @palette#border_table;
+    margin: 0;
+    padding: 8px 14px;
+}
+
+table tr td {
+    border: 1px solid @palette#border_table;
+    margin: 0;
+    padding: 8px 14px;
+}
+
+table tr th :first-child, table tr td :first-child {
+    margin-top: 0;
+}
+
+table tr th :last-child, table tr td :last-child {
+    margin-bottom: 0;
+}
+
+div.vx-mermaid-graph {
+    margin: 16px 0px 16px 0px;
+    overflow-y: hidden;
+}
+
+div.vx-flowchartjs-graph {
+    padding: 0px 5px 0px 5px;
+    margin: 16px 0px 16px 0px;
+    width: fit-content;
+    overflow: hidden;
+}
+
+div.vx-wavedrom-graph {
+    padding: 0px 5px 0px 5px;
+    margin: 16px 0px 16px 0px;
+    width: fit-content;
+    overflow: hidden;
+}
+
+div.vx-plantuml-graph {
+    padding: 5px 5px 0px 5px;
+    margin: 16px 0px 16px 0px;
+    width: fit-content;
+    overflow: hidden;
+}
+
+/* Light themes share the page background, including PlantUML's inline SVG canvas. */
+div.vx-mermaid-graph > svg,
+div.vx-flowchartjs-graph > svg,
+div.vx-wavedrom-graph > svg,
+div.vx-plantuml-graph svg,
+div.vx-graphviz-graph > svg {
+    background-color: transparent !important;
+}
+
+/* Graphviz paints its canvas as a polygon; node and cluster fills stay intact. */
+div.vx-graphviz-graph > svg > g.graph > polygon:first-of-type {
+    fill: none;
+    stroke: none;
+}
+
+::selection {
+    background-color: @base#content#selection#bg;
+    color: @base#content#selection#fg;
+}
+
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    background: transparent;
+}
+
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+    margin: 2px;
+}
+
+::-webkit-scrollbar-thumb {
+    background-color: @widgets#qscrollbar#handle#bg;
+    background-clip: padding-box;
+    border: 2px solid transparent;
+    border-radius: 4px;
+    min-height: 40px;
+    min-width: 40px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background-color: @widgets#qscrollbar#handle#hover#bg;
+}
+
+::-webkit-scrollbar-thumb:active {
+    background-color: @widgets#qscrollbar#handle#pressed#bg;
+}
+
+::-webkit-scrollbar-button {
+    width: 0;
+    height: 0;
+    display: none;
+}
+
+#vx-content span.vx-search-match {
+    color: @base#normal#fg;
+    background-color: @palette#bg_search;
+}
+
+#vx-content span.vx-current-search-match {
+    color: @base#normal#fg;
+    background-color: @palette#bg_search_current;
+}
+
+.vx-alert {
+    background-color: @palette#bg2_7 !important;
+    padding: 12px 24px 12px 30px !important;
+    border-radius: 8px !important;
+    border: none !important;
+    border-left: 4px solid @base#info#fg !important;
+    color: @base#normal#fg !important;
+    box-shadow: 0 2px 6px rgba(30, 36, 51, 0.04);
+}
+
+.vx-alert::before {
+    background-color: @base#info#fg;
+    border-radius: 100%;
+    color: #ffffff;
+    content: '!';
+    font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    left: -12px;
+    line-height: 20px;
+    position: absolute;
+    height: 20px;
+    width: 20px;
+    text-align: center;
+    top: 14px;
+}
+
+.alert-success, .alert-s {
+    border-color: @base#success#fg !important;
+    background-color: @palette#chip_spelling !important;
+}
+
+.alert-success::before, .alert-s::before {
+    background-color: @base#success#fg;
+}
+
+.alert-warning, .alert-w {
+    border-color: @base#warning#fg !important;
+    background-color: @palette#chip_mode !important;
+}
+
+.alert-warning::before, .alert-w::before {
+    background-color: @base#warning#fg;
+}
+
+.alert-info, .alert-i {
+    border-color: @palette#bg11 !important;
+    background-color: @palette#chip_syntax !important;
+}
+
+.alert-info::before, .alert-i::before {
+    background-color: @palette#bg11;
+}
+
+.alert-danger, .alert-d {
+    border-color: @base#error#fg !important;
+    background-color: #ffe4e6 !important;
+}
+
+.alert-danger::before, .alert-d::before {
+    background-color: @base#error#fg;
+}
+
+.alert-light {
+    border-color: @palette#bg_hr !important;
+    background-color: @palette#bg3_5 !important;
+}
+
+.alert-light::before {
+    background-color: @base#muted#fg;
+}
+
+.alert-dark {
+    border-color: @base#normal#fg !important;
+    background-color: @palette#bg3_43 !important;
+}
+
+.alert-dark::before {
+    background-color: @base#normal#fg;
+}

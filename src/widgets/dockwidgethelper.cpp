@@ -524,11 +524,14 @@ const QIcon &DockWidgetHelper::getDockIcon(DockType p_dockType, bool p_isSideBar
   if ((m_dockIcons[p_dockType].m_rotationAngle != newAngle ||
        m_dockIcons[p_dockType].m_isSideBar != p_isSideBar) &&
       area != Qt::NoDockWidgetArea) {
+    const QString &normalColor = p_isSideBar ? sideBarFg : fg;
+    const QString &selectedColor = p_isSideBar ? sideBarSelectedFg : selectedFg;
     QVector<IconUtils::OverriddenColor> colors;
-    colors.push_back(IconUtils::OverriddenColor(p_isSideBar ? sideBarFg : fg, QIcon::Normal));
-    // FIXME: the Selected Mode is not used by the selected tab of a QTabBar.
-    colors.push_back(
-        IconUtils::OverriddenColor(p_isSideBar ? sideBarSelectedFg : selectedFg, QIcon::Selected));
+    colors.push_back(IconUtils::OverriddenColor(normalColor, QIcon::Normal, QIcon::Off));
+    // QCommonStyle requests QIcon::Normal + QIcon::On for enabled selected QTabBar tabs.
+    colors.push_back(IconUtils::OverriddenColor(selectedColor, QIcon::Normal, QIcon::On));
+    colors.push_back(IconUtils::OverriddenColor(selectedColor, QIcon::Selected, QIcon::Off));
+    colors.push_back(IconUtils::OverriddenColor(selectedColor, QIcon::Selected, QIcon::On));
 
     auto iconFile = themeService->getIconFile(iconFileName(p_dockType));
     m_dockIcons[p_dockType].m_icon = IconUtils::fetchIcon(iconFile, colors, newAngle);

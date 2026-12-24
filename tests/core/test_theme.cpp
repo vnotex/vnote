@@ -531,8 +531,8 @@ void TestTheme::testEditorWebConceptParity_latexDark() {
 
 void TestTheme::testThemeFullyResolved_additionalThemes_data() {
   QTest::addColumn<QString>("themeName");
-  for (const auto &name :
-       {"solarized-dark", "solarized-light", "vscode-dark", "vue-dark", "vue-light", "vx-idea"}) {
+  for (const auto &name : {"aurora-dark", "aurora-light", "solarized-dark", "solarized-light",
+                           "vscode-dark", "vue-dark", "vue-light", "vx-idea"}) {
     QTest::newRow(name) << QString::fromLatin1(name);
   }
 }
@@ -549,8 +549,8 @@ void TestTheme::testEditorWebConceptParity_additionalThemes_data() {
   QTest::addColumn<QString>("editorSection");
   QTest::addColumn<QString>("editorStyle");
   QTest::addColumn<QString>("editorProperty");
-  for (const auto &name :
-       {"solarized-dark", "solarized-light", "vscode-dark", "vue-dark", "vue-light", "vx-idea"}) {
+  for (const auto &name : {"aurora-dark", "aurora-light", "solarized-dark", "solarized-light",
+                           "vscode-dark", "vue-dark", "vue-light", "vx-idea"}) {
     const QString theme = QString::fromLatin1(name);
     const auto add = [&](const QString &concept, const QString &selector, const QString &cssProp,
                          const QString &section, const QString &style, const QString &editorProp) {
@@ -607,8 +607,9 @@ void TestTheme::testEnabledContrast_data() {
   QTest::addColumn<QString>("backgroundRole");
   QTest::addColumn<QString>("editorLayer");
   const QStringList themes = {
-      "everforest-dark", "latex-dark",  "latex-light", "moonlight", "pure",   "solarized-dark",
-      "solarized-light", "vscode-dark", "vue-dark",    "vue-light", "vx-idea"};
+      "aurora-dark", "aurora-light", "everforest-dark", "latex-dark",      "latex-light",
+      "moonlight",   "pure",         "solarized-dark",  "solarized-light", "vscode-dark",
+      "vue-dark",    "vue-light",    "vx-idea"};
   for (const auto &theme : themes) {
     const auto add = [&](const QString &fg, const QString &bg, const QString &layer = QString()) {
       const QByteArray label = (theme + "/" + (layer.isEmpty() ? fg + "/" + bg : layer)).toUtf8();

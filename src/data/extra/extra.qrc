@@ -969,6 +969,71 @@
         <file>themes/vx-idea/up.svg</file>
         <file>themes/vx-idea/up_disabled.svg</file>
         <file>themes/vx-idea/web.css</file>
+        <file>themes/aurora-light/arrow_dropdown.svg</file>
+        <file>themes/aurora-light/arrow_dropdown_disabled.svg</file>
+        <file>themes/aurora-light/branch_closed.svg</file>
+        <file>themes/aurora-light/branch_end.svg</file>
+        <file>themes/aurora-light/branch_line.svg</file>
+        <file>themes/aurora-light/branch_more.svg</file>
+        <file>themes/aurora-light/branch_open.svg</file>
+        <file>themes/aurora-light/checkbox_checked.svg</file>
+        <file>themes/aurora-light/checkbox_checked_disabled.svg</file>
+        <file>themes/aurora-light/checkbox_unchecked.svg</file>
+        <file>themes/aurora-light/checkbox_unchecked_disabled.svg</file>
+        <file>themes/aurora-light/close.svg</file>
+        <file>themes/aurora-light/close_grey.svg</file>
+        <file>themes/aurora-light/down.svg</file>
+        <file>themes/aurora-light/down_disabled.svg</file>
+        <file>themes/aurora-light/expand_toolbar.svg</file>
+        <file>themes/aurora-light/float.svg</file>
+        <file>themes/aurora-light/interface.qss</file>
+        <file>themes/aurora-light/left.svg</file>
+        <file>themes/aurora-light/left_disabled.svg</file>
+        <file>themes/aurora-light/menu_checkbox.svg</file>
+        <file>themes/aurora-light/menu_radiobutton.svg</file>
+        <file>themes/aurora-light/palette.json</file>
+        <file>themes/aurora-light/radiobutton_checked.svg</file>
+        <file>themes/aurora-light/radiobutton_checked_disabled.svg</file>
+        <file>themes/aurora-light/radiobutton_unchecked.svg</file>
+        <file>themes/aurora-light/radiobutton_unchecked_disabled.svg</file>
+        <file>themes/aurora-light/right.svg</file>
+        <file>themes/aurora-light/right_disabled.svg</file>
+        <file>themes/aurora-light/sizegrip.svg</file>
+        <file>themes/aurora-light/text-editor.theme</file>
+        <file>themes/aurora-light/up.svg</file>
+        <file>themes/aurora-light/up_disabled.svg</file>
+        <file>themes/aurora-light/web.css</file>
+        <file>themes/aurora-dark/arrow_dropdown.svg</file>
+        <file>themes/aurora-dark/arrow_dropdown_disabled.svg</file>
+        <file>themes/aurora-dark/branch_closed.svg</file>
+        <file>themes/aurora-dark/branch_open.svg</file>
+        <file>themes/aurora-dark/checkbox_checked.svg</file>
+        <file>themes/aurora-dark/checkbox_checked_disabled.svg</file>
+        <file>themes/aurora-dark/checkbox_unchecked.svg</file>
+        <file>themes/aurora-dark/checkbox_unchecked_disabled.svg</file>
+        <file>themes/aurora-dark/close.svg</file>
+        <file>themes/aurora-dark/close_grey.svg</file>
+        <file>themes/aurora-dark/down.svg</file>
+        <file>themes/aurora-dark/down_disabled.svg</file>
+        <file>themes/aurora-dark/expand_toolbar.svg</file>
+        <file>themes/aurora-dark/float.svg</file>
+        <file>themes/aurora-dark/interface.qss</file>
+        <file>themes/aurora-dark/left.svg</file>
+        <file>themes/aurora-dark/left_disabled.svg</file>
+        <file>themes/aurora-dark/menu_checkbox.svg</file>
+        <file>themes/aurora-dark/menu_radiobutton.svg</file>
+        <file>themes/aurora-dark/palette.json</file>
+        <file>themes/aurora-dark/radiobutton_checked.svg</file>
+        <file>themes/aurora-dark/radiobutton_checked_disabled.svg</file>
+        <file>themes/aurora-dark/radiobutton_unchecked.svg</file>
+        <file>themes/aurora-dark/radiobutton_unchecked_disabled.svg</file>
+        <file>themes/aurora-dark/right.svg</file>
+        <file>themes/aurora-dark/right_disabled.svg</file>
+        <file>themes/aurora-dark/sizegrip.svg</file>
+        <file>themes/aurora-dark/text-editor.theme</file>
+        <file>themes/aurora-dark/up.svg</file>
+        <file>themes/aurora-dark/up_disabled.svg</file>
+        <file>themes/aurora-dark/web.css</file>
 
         <file>default-notebook/Welcome.md</file>
         <file>default-notebook/Welcome_zh_CN.md</file>

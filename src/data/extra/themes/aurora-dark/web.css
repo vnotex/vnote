@@ -1,0 +1,430 @@
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+html {
+    scroll-padding-top: 16px;
+}
+
+body {
+    --vx-code-block-bg: @palette#bg_code_block;
+    margin: 0 auto;
+    font-family: "Plus Jakarta Sans", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans", "Helvetica Neue", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+    color: @base#content#fg;
+    line-height: 1.6;
+    padding: 20px 24px;
+    background-color: @base#content#bg;
+    font-size: 16px;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    color: @palette#fg_heading;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    margin-top: 24px;
+    margin-bottom: 12px;
+    padding: 0;
+}
+
+p, blockquote, ul, ol, dl, table {
+    margin: 0.6em 0;
+}
+
+p {
+    padding: 0;
+}
+
+h1 {
+    font-size: 2rem;
+    padding-bottom: 0.25em;
+    border-bottom: 2px solid @palette#bg1_8;
+}
+
+h2 {
+    font-size: 1.65rem;
+    padding-bottom: 0.2em;
+    border-bottom: 1px solid @palette#border_table;
+}
+
+h3 {
+    font-size: 1.35rem;
+}
+
+h4 {
+    font-size: 1.15rem;
+}
+
+h5 {
+    font-size: 1rem;
+}
+
+h6 {
+    font-size: 0.95rem;
+    color: @base#muted#fg;
+}
+
+a {
+    color: @palette#fg_link;
+    margin: 0;
+    padding: 0;
+    vertical-align: baseline;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    word-break: break-word;
+}
+
+a:focus-visible {
+    outline: 2px solid @palette#bg11;
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
+a:hover {
+    text-decoration: underline;
+}
+
+a:visited {
+    color: @palette#fg_link_visited;
+}
+
+ul, ol {
+    padding: 0;
+    padding-left: 24px;
+}
+
+li {
+    line-height: inherit;
+}
+
+li ul, li ol {
+    margin: 0;
+}
+
+/* Relative line height reads better for CJK text and follows zoom. */
+p, ul, ol {
+    font-size: 16px;
+    line-height: 1.7;
+}
+
+mark {
+    color: @palette#fg_mark_reader;
+    background-color: @palette#bg_mark_reader;
+    padding: 0.05em 0.25em;
+    border-radius: 4px;
+}
+
+pre {
+    display: block;
+    overflow-y: hidden;
+    overflow-x: auto;
+    -moz-tab-size: 4;
+    -o-tab-size: 4;
+    tab-size: 4;
+}
+
+code {
+    font-family: "JetBrains Mono", "Cascadia Code", "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, Monospace;
+    font-size: 0.9em;
+    color: @palette#fg_inline_code;
+    background-color: @palette#bg_code_block;
+    padding: 0.15em 0.4em;
+    border-radius: 6px;
+    word-break: break-word;
+}
+
+pre code {
+    display: block;
+    padding: 1em 1.15em;
+    border-radius: 10px;
+    border: 1px solid @palette#border_table;
+    color: @palette#fg_inline_code;
+    background-color: @palette#bg_code_block;
+    box-shadow: 0 4px 12px rgba(7, 10, 20, 0.35);
+    line-height: 1.55;
+    font-family: "JetBrains Mono", "Cascadia Code", "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, Monospace;
+    white-space: pre;
+    -moz-tab-size: 4;
+    -o-tab-size: 4;
+    tab-size: 4;
+}
+
+aside {
+    display: block;
+    float: right;
+    width: 390px;
+}
+
+blockquote {
+    color: @palette#fg_blockquote;
+    background-color: @palette#bg1_5;
+    border-left: 4px solid @palette#bg2_7;
+    border-radius: 0 8px 8px 0;
+    padding: 0.6em 1.1em;
+    margin-left: 0;
+}
+
+blockquote p {
+    color: @palette#fg_blockquote;
+}
+
+hr {
+    display: block;
+    text-align: left;
+    margin: 1.25em 0;
+    border: none;
+    height: 1px;
+    background-color: @palette#bg_hr;
+}
+
+table {
+    padding: 0;
+    margin: 1rem 0;
+    border-collapse: collapse;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(7, 10, 20, 0.3);
+}
+
+table tr {
+    border-top: 1px solid @palette#border_table;
+    background-color: @palette#bg1_51;
+    margin: 0;
+    padding: 0;
+}
+
+table tr:hover {
+    background-color: @palette#bg1_6;
+}
+
+table tr th {
+    font-weight: 600;
+    background-color: @palette#bg1_6;
+    border: 1px solid @palette#border_table;
+    margin: 0;
+    padding: 8px 14px;
+}
+
+table tr td {
+    border: 1px solid @palette#border_table;
+    margin: 0;
+    padding: 8px 14px;
+}
+
+table tr th :first-child, table tr td :first-child {
+    margin-top: 0;
+}
+
+table tr th :last-child, table tr td :last-child {
+    margin-bottom: 0;
+}
+
+div.vx-mermaid-graph {
+    margin: 16px 0px 16px 0px;
+    overflow-y: hidden;
+    background: @palette#bg_graph_canvas;
+    color: @palette#fg_graph_caption;
+    border-radius: 8px;
+}
+
+div.vx-flowchartjs-graph {
+    padding: 0px 5px 0px 5px;
+    margin: 16px 0px 16px 0px;
+    width: fit-content;
+    overflow: hidden;
+    background: @palette#bg_graph_canvas;
+    color: @palette#fg_graph_caption;
+    border-radius: 8px;
+}
+
+div.vx-wavedrom-graph {
+    padding: 0px 5px 0px 5px;
+    margin: 16px 0px 16px 0px;
+    width: fit-content;
+    overflow: hidden;
+    background: @palette#bg_graph_canvas;
+    color: @palette#fg_graph_caption;
+    border-radius: 8px;
+}
+
+div.vx-plantuml-graph {
+    padding: 5px 5px 0px 5px;
+    margin: 16px 0px 16px 0px;
+    width: fit-content;
+    overflow: hidden;
+    background: @palette#bg_graph_canvas;
+    color: @palette#fg_graph_caption;
+    border-radius: 8px;
+}
+
+::selection {
+    background-color: @base#content#selection#bg;
+    color: @base#content#selection#fg;
+}
+
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+    background: transparent;
+}
+
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+    margin: 2px;
+}
+
+::-webkit-scrollbar-thumb {
+    background-color: @widgets#qscrollbar#handle#bg;
+    background-clip: padding-box;
+    border: 2px solid transparent;
+    border-radius: 4px;
+    min-height: 40px;
+    min-width: 40px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background-color: @widgets#qscrollbar#handle#hover#bg;
+}
+
+::-webkit-scrollbar-thumb:active {
+    background-color: @widgets#qscrollbar#handle#pressed#bg;
+}
+
+::-webkit-scrollbar-button {
+    width: 0;
+    height: 0;
+    display: none;
+}
+
+#vx-content span.vx-search-match {
+    color: @palette#fg_search;
+    background-color: @palette#bg_search;
+}
+
+#vx-content span.vx-current-search-match {
+    color: @palette#fg_search;
+    background-color: @palette#bg_search_current;
+}
+
+.vx-alert, div.vx-alert {
+    background-color: @palette#bg1_5;
+    padding: 12px 24px 12px 30px !important;
+    border-radius: 8px !important;
+    border: none;
+    border-left: 4px solid @base#info#fg;
+    color: @base#normal#fg;
+    box-shadow: 0 2px 8px rgba(7, 10, 20, 0.25);
+}
+
+.vx-alert::before {
+    background-color: @base#info#fg;
+    border-radius: 100%;
+    color: @palette#fg_alert_info_icon;
+    content: '!';
+    font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    left: -12px;
+    line-height: 20px;
+    position: absolute;
+    height: 20px;
+    width: 20px;
+    text-align: center;
+    top: 14px;
+}
+
+.vx-alert.alert-primary {
+    color: @base#normal#fg;
+    background-color: @palette#bg1_5;
+    border-left-color: @base#info#fg;
+}
+
+.vx-alert.alert-primary::before {
+    background-color: @base#info#fg;
+    color: @palette#fg_alert_info_icon;
+}
+
+.vx-alert.alert-secondary {
+    color: @base#normal#fg;
+    background-color: @palette#bg1_5;
+    border-left-color: @base#muted#fg;
+}
+
+.vx-alert.alert-secondary::before {
+    background-color: @base#muted#fg;
+    color: @palette#fg_alert_muted_icon;
+}
+
+.vx-alert.alert-success, .vx-alert.alert-s {
+    color: @base#normal#fg;
+    background-color: @palette#bg1_5;
+    border-left-color: @base#success#fg;
+}
+
+.vx-alert.alert-success::before, .vx-alert.alert-s::before {
+    background-color: @base#success#fg;
+    color: @palette#fg_alert_success_icon;
+}
+
+.vx-alert.alert-warning, .vx-alert.alert-w {
+    color: @base#normal#fg;
+    background-color: @palette#bg1_5;
+    border-left-color: @base#warning#fg;
+}
+
+.vx-alert.alert-warning::before, .vx-alert.alert-w::before {
+    background-color: @base#warning#fg;
+    color: @palette#fg_alert_warning_icon;
+}
+
+.vx-alert.alert-info, .vx-alert.alert-i {
+    color: @base#normal#fg;
+    background-color: @palette#bg1_5;
+    border-left-color: @palette#bg11;
+}
+
+.vx-alert.alert-info::before, .vx-alert.alert-i::before {
+    background-color: @palette#bg11;
+    color: @palette#fg_alert_info_icon;
+}
+
+.vx-alert.alert-danger, .vx-alert.alert-d {
+    color: @base#normal#fg;
+    background-color: @palette#bg1_5;
+    border-left-color: @base#error#fg;
+}
+
+.vx-alert.alert-danger::before, .vx-alert.alert-d::before {
+    background-color: @base#error#fg;
+    color: @palette#fg_alert_error_icon;
+}
+
+.vx-alert.alert-light {
+    color: @base#normal#fg;
+    background-color: @palette#bg1_5;
+    border-left-color: @base#muted#fg;
+}
+
+.vx-alert.alert-light::before {
+    background-color: @base#muted#fg;
+    color: @palette#fg_alert_muted_icon;
+}
+
+.vx-alert.alert-dark {
+    color: @base#normal#fg;
+    background-color: @palette#bg1_5;
+    border-left-color: @base#muted#fg;
+}
+
+.vx-alert.alert-dark::before {
+    background-color: @base#muted#fg;
+    color: @palette#fg_alert_muted_icon;
+}

@@ -1,0 +1,306 @@
+{
+    "metadata" : {
+        "revision" : 0,
+        "name" : "Aurora Dark",
+        "type" : "vtextedit"
+    },
+    "editor-styles" : {
+        "Text" : {
+            "//comment" : "Support a list of fonts separated by ,",
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New",
+            "font-size" : 12,
+            "text-color" : "@base#content#fg",
+            "background-color" : "@base#content#bg",
+            "selected-text-color" : "@base#content#selection#fg",
+            "selected-background-color" : "@base#content#selection#bg"
+        },
+        "CursorLine" : {
+            "background-color" : "@palette#bg10_7"
+        },
+        "TrailingSpace" : {
+            "background-color" : "@palette#fg1_3"
+        },
+        "Tab" : {
+            "background-color" : "@palette#fg1_4"
+        },
+        "SelectedText" : {
+            "//comment" : "Selected text highlight",
+            "text-color" : "@palette#fg_search",
+            "background-color" : "@palette#bg_search_occurrence"
+        },
+        "IndicatorsBorder" : {
+            "text-color" : "@palette#fg_line_number",
+            "background-color" : "@palette#bg10_6"
+        },
+        "CurrentLineNumber" : {
+            "text-color" : "@base#content#fg"
+        },
+        "Folding" : {
+            "text-color" : "@palette#fg_folding"
+        },
+        "FoldedFolding" : {
+            "text-color" : "@palette#fg_folding"
+        },
+        "FoldingHighlight" : {
+            "text-color" : "@palette#bg1_7"
+        },
+        "FoldedFoldingRangeLine" : {
+            "background-color" : "@palette#bg_folded_range"
+        },
+        "IncrementalSearch" : {
+            "//comment" : "Incremental search highlight",
+            "text-color" : "@palette#fg_search",
+            "background-color" : "@palette#bg_search_incremental"
+        },
+        "Search" : {
+            "//comment" : "Search highlight",
+            "text-color" : "@palette#fg_search",
+            "background-color" : "@palette#bg_search"
+        },
+        "SearchUnderCursor" : {
+            "//comment" : "Search highlight under cursor",
+            "text-color" : "@palette#fg_search",
+            "background-color" : "@palette#bg_search_current"
+        },
+        "TableHeader" : {
+            "background-color" : "@palette#bg1_6",
+            "bold" : true
+        }
+    },
+    "//comment" : "Override the Text style in editor-styles",
+    "markdown-editor-styles" : {
+        "ListItemGuide" : {"text-color" : "@palette#fg_list_guide"},
+        "ActiveListItem" : {"background-color" : "@palette#bg_active_list_item"},
+        "ConcealedText" : {"text-color" : "@palette#fg_link", "background-color" : "@palette#bg_active_list_item"},
+        "Text" : {
+            "//comment" : "Support a list of fonts separated by ,",
+            "font-family" : "YaHei Consolas Hybrid, PingFang SC, 冬青黑体, Microsoft YaHei, 微软雅黑, Microsoft YaHei UI, WenQuanYi Micro Hei, 文泉驿雅黑, Dengxian, 等线体, STXihei, 华文细黑, Liberation Sans, Droid Sans, NSimSun, 新宋体, SimSun, 宋体, Verdana, Helvetica, Tahoma, Arial, Geneva, Georgia, Times New Roman",
+            "font-size" : 12,
+            "text-color" : "@base#content#fg",
+            "background-color" : "@base#content#bg",
+            "selected-text-color" : "@base#content#selection#fg",
+            "selected-background-color" : "@base#content#selection#bg"
+        },
+        "Preview" : {
+            "background-color" : "@palette#bg_graph_canvas"
+        }
+    },
+    "typst-editor-styles" : {
+        "Text" : {
+            "font-family" : "YaHei Consolas Hybrid, PingFang SC, 冬青黑体, Microsoft YaHei, 微软雅黑, Microsoft YaHei UI, WenQuanYi Micro Hei, 文泉驿雅黑, Dengxian, 等线体, STXihei, 华文细黑, Liberation Sans, Droid Sans, NSimSun, 新宋体, SimSun, 宋体, Verdana, Helvetica, Tahoma, Arial, Geneva, Georgia, Times New Roman",
+            "font-size" : 12
+        }
+    },
+    "typst-syntax-styles" : {
+        "comment" : "@markdown-syntax-styles:COMMENT",
+        "punctuation" : {},
+        "escape" : "@markdown-syntax-styles:HTML_ENTITY",
+        "strong" : "@markdown-syntax-styles:STRONG",
+        "emph" : "@markdown-syntax-styles:EMPH",
+        "link" : "@markdown-syntax-styles:LINK",
+        "raw" : "@markdown-syntax-styles:CODE",
+        "label" : "@markdown-syntax-styles:REFERENCE",
+        "ref" : "@markdown-syntax-styles:REFERENCE",
+        "heading" : "@markdown-syntax-styles:H1",
+        "listmarker" : "@markdown-syntax-styles:LIST_BULLET",
+        "listterm" : "@markdown-syntax-styles:LIST_BULLET",
+        "mathdelimiter" : "@markdown-syntax-styles:INLINEEQUATION",
+        "mathoperator" : "@markdown-syntax-styles:INLINEEQUATION",
+        "mathgroupingparens" : "@markdown-syntax-styles:INLINEEQUATION",
+        "keyword" : "@markdown-syntax-styles:HTML",
+        "operator" : {},
+        "number" : "@markdown-syntax-styles:CODE",
+        "string" : "@markdown-syntax-styles:CODE",
+        "function" : "@markdown-syntax-styles:NOTE",
+        "interpolated" : "@markdown-syntax-styles:HTML",
+        "error" : "@markdown-syntax-styles:HTML_ENTITY"
+    },
+    "asciidoc-editor-styles" : {
+        "Text" : {
+            "font-family" : "YaHei Consolas Hybrid, PingFang SC, 冬青黑体, Microsoft YaHei, 微软雅黑, Microsoft YaHei UI, WenQuanYi Micro Hei, 文泉驿雅黑, Dengxian, 等线体, STXihei, 华文细黑, Liberation Sans, Droid Sans, NSimSun, 新宋体, SimSun, 宋体, Verdana, Helvetica, Tahoma, Arial, Geneva, Georgia, Times New Roman",
+            "font-size" : 12
+        }
+    },
+    "asciidoc-syntax-styles" : {
+        "h1" : "@markdown-syntax-styles:H1",
+        "h2" : "@markdown-syntax-styles:H2",
+        "h3" : "@markdown-syntax-styles:H3",
+        "h4" : "@markdown-syntax-styles:H4",
+        "h5" : "@markdown-syntax-styles:H5",
+        "h6" : "@markdown-syntax-styles:H6",
+        "strong" : "@markdown-syntax-styles:STRONG",
+        "emph" : "@markdown-syntax-styles:EMPH",
+        "mark" : "@markdown-syntax-styles:MARK",
+        "code" : "@markdown-syntax-styles:CODE",
+        "superscript" : "@markdown-syntax-styles:REFERENCE",
+        "subscript" : "@markdown-syntax-styles:REFERENCE",
+        "link" : "@markdown-syntax-styles:LINK",
+        "xref" : "@markdown-syntax-styles:LINK",
+        "anchor" : "@markdown-syntax-styles:REFERENCE",
+        "attribute" : "@markdown-syntax-styles:REFERENCE",
+        "image" : "@markdown-syntax-styles:IMAGE",
+        "stem" : "@markdown-syntax-styles:INLINEEQUATION",
+        "listmarker" : "@markdown-syntax-styles:LIST_BULLET",
+        "listnumber" : "@markdown-syntax-styles:LIST_ENUMERATOR",
+        "comment" : "@markdown-syntax-styles:COMMENT",
+        "blocktitle" : "@markdown-syntax-styles:NOTE",
+        "blockattribute" : "@markdown-syntax-styles:FRONTMATTER",
+        "delimiter" : "@markdown-syntax-styles:HTML_ENTITY",
+        "source" : "@markdown-syntax-styles:FENCEDCODEBLOCK",
+        "literal" : "@markdown-syntax-styles:VERBATIM",
+        "passthrough" : "@markdown-syntax-styles:HTMLBLOCK",
+        "formula" : "@markdown-syntax-styles:DISPLAYFORMULA",
+        "quote" : "@markdown-syntax-styles:BLOCKQUOTE",
+        "admonition" : "@markdown-syntax-styles:NOTE",
+        "table" : "@markdown-syntax-styles:TABLE",
+        "break" : "@markdown-syntax-styles:HRULE"
+    },
+    "markdown-syntax-styles" : {
+        "H1" : {
+            "text-color" : "@palette#fg_heading",
+            "bold" : true,
+            "font-size" : 17
+        },
+        "H2" : {
+            "text-color" : "@palette#fg_heading",
+            "bold" : true,
+            "font-size" : 16
+        },
+        "H3" : {
+            "text-color" : "@palette#fg_heading",
+            "bold" : true,
+            "font-size" : 15
+        },
+        "H4" : {
+            "text-color" : "@palette#fg_heading",
+            "bold" : true,
+            "font-size" : 14
+        },
+        "H5" : {
+            "text-color" : "@palette#fg_heading",
+            "bold" : true,
+            "font-size" : 13
+        },
+        "H6" : {
+            "text-color" : "@palette#fg_heading",
+            "bold" : true,
+            "font-size" : 12
+        },
+        "HRULE" : {
+            "text-color" : "@palette#fg_hr_source",
+            "background-color" : "@palette#bg_hr_source"
+        },
+        "LIST_BULLET" : {
+            "text-color" : "@palette#fg_heading",
+            "bold" : true
+        },
+        "LIST_ENUMERATOR" : {
+            "text-color" : "@palette#fg_heading"
+        },
+        "LINK" : {
+            "text-color" : "@palette#fg_link"
+        },
+        "AUTO_LINK_URL" : {
+            "text-color" : "@palette#fg_link"
+        },
+        "AUTO_LINK_EMAIL" : {
+            "text-color" : "@palette#fg_link"
+        },
+        "IMAGE" : {
+            "text-color" : "@palette#fg_image"
+        },
+        "REFERENCE" : {
+            "text-color" : "@palette#fg_reference"
+        },
+        "CODE" : {
+            "text-color" : "@palette#fg_inline_code",
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+        },
+        "EMPH" : {
+            "italic" : true
+        },
+        "STRONG" : {
+            "bold" : true
+        },
+        "HTML_ENTITY" : {
+            "text-color" : "@palette#fg_html"
+        },
+        "HTML" : {
+            "text-color" : "@palette#fg_html"
+        },
+        "HTMLBLOCK" : {
+            "text-color" : "@palette#fg_html"
+        },
+        "COMMENT" : {
+            "text-color" : "@palette#fg_source_comment"
+        },
+        "VERBATIM" : {
+            "text-color" : "@palette#fg_inline_code",
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+        },
+        "//comment" : "Please modify the syntax highlight theme as well if you change this",
+        "FENCEDCODEBLOCK" : {
+            "text-color" : "@palette#fg_inline_code",
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+        },
+        "BLOCKQUOTE" : {
+            "text-color" : "@palette#fg_blockquote"
+        },
+        "NOTE" : {
+            "text-color" : "@palette#fg_note"
+        },
+        "STRIKE" : {
+            "text-color" : "@palette#fg_strike",
+            "strike-through" : true
+        },
+        "FRONTMATTER" : {
+            "text-color" : "@palette#fg_front_matter"
+        },
+        "INLINEEQUATION" : {
+            "text-color" : "@palette#fg_math",
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+        },
+        "DISPLAYFORMULA" : {
+            "text-color" : "@palette#fg_math",
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+        },
+        "MARK" : {
+            "text-color" : "@palette#fg1_9",
+            "background-color" : "@palette#bg_mark"
+        },
+        "TABLE" : {
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New"
+        },
+        "TABLEBORDER" : {
+            "text-color" : "@palette#fg_table_border_source",
+            "background-color" : "@palette#bg10_7"
+        }
+   },
+    "richtext-styles" : {
+        "CodeBlock" : {
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New",
+            "background-color" : "@palette#bg_code_block",
+            "margin-top" : 8,
+            "margin-bottom" : 8,
+            "margin-left" : 8,
+            "margin-right" : 8,
+            "padding-top" : 8,
+            "padding-bottom" : 8,
+            "padding-left" : 12,
+            "padding-right" : 12
+        },
+        "InlineCode" : {
+            "font-family" : "YaHei Consolas Hybrid, Menlo, Consolas, Monaco, Andale Mono, Monospace, Courier New",
+            "background-color" : "@palette#bg_code_block"
+        },
+        "Blockquote" : {
+            "margin-left" : 24,
+            "margin-right" : 24,
+            "border-left" : "4px solid @palette#fg_blockquote"
+        },
+        "Link" : {
+            "text-color" : "@palette#fg_link",
+            "underline" : true
+        }
+    }
+}
