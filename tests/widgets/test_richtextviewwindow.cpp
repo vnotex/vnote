@@ -87,6 +87,7 @@ private slots:
   void testViewDestructionDuringModalLinkAndImageDialogs();
   void testWideImagePreviewParityLinkThemeOwnershipAndHookInvalidation();
   void testPasteAsPlainText();
+  void testToolBarCodeBlockDisablesCustomStyling();
 };
 
 struct TestEnv {
@@ -2344,6 +2345,126 @@ void TestRichTextViewWindow::testPasteAsPlainText() {
     QCoreApplication::processEvents();
     QCOMPARE(editor->document()->toPlainText(), before);
   }
+}
+
+void TestRichTextViewWindow::testToolBarCodeBlockDisablesCustomStyling() {
+  TestEnv env;
+  QVERIFY(env.init());
+  const QString path = QStringLiteral("code_style.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.setContentRaw(QByteArray("<p>normal</p><pre class=\"language-cpp\">code</pre>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(1200, 480);
+  win.show();
+  win.activateWindow();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *editor = win.findChild<RichTextEditor *>();
+  auto *toolbar = win.findChild<QToolBar *>();
+  QVERIFY(editor && toolbar);
+  auto *edit = editor->getTextEdit();
+
+  auto findActionByIcon = [toolbar](const QString &p_iconName) -> QAction * {
+    for (QAction *act : toolbar->actions()) {
+      if (act->property("iconName").toString() == p_iconName) {
+        return act;
+      }
+    }
+    return nullptr;
+  };
+
+  QAction *fontsAct = findActionByIcon(QStringLiteral("textbox_editor.svg"));
+  QAction *boldAct = findActionByIcon(QStringLiteral("type_bold_editor.svg"));
+  QAction *italicAct = findActionByIcon(QStringLiteral("type_italic_editor.svg"));
+  QAction *underlineAct = findActionByIcon(QStringLiteral("type_underline_editor.svg"));
+  QAction *strikeAct = findActionByIcon(QStringLiteral("type_strikethrough_editor.svg"));
+  QAction *markAct = findActionByIcon(QStringLiteral("type_mark_format_editor.svg"));
+  QAction *textColorAct = findActionByIcon(QStringLiteral("text_color_editor.svg"));
+  QAction *bgColorAct = findActionByIcon(QStringLiteral("fill_color_editor.svg"));
+  QAction *inlineCodeAct = findActionByIcon(QStringLiteral("type_code_editor.svg"));
+  QAction *headingAct = findActionByIcon(QStringLiteral("type_heading_editor.svg"));
+  QAction *codeBlockAct = findActionByIcon(QStringLiteral("type_code_block_editor.svg"));
+  QAction *clearAct = findActionByIcon(QStringLiteral("type_clear_formatting_editor.svg"));
+  QVERIFY(fontsAct && boldAct && italicAct && underlineAct && strikeAct && markAct &&
+          textColorAct && bgColorAct && inlineCodeAct && headingAct && codeBlockAct && clearAct);
+
+  // Caret in normal paragraph: inline styling actions are enabled.
+  edit->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(0)));
+  QCoreApplication::processEvents();
+  QVERIFY(fontsAct->isEnabled());
+  QVERIFY(boldAct->isEnabled());
+  QVERIFY(italicAct->isEnabled());
+  QVERIFY(underlineAct->isEnabled());
+  QVERIFY(strikeAct->isEnabled());
+  QVERIFY(markAct->isEnabled());
+  QVERIFY(textColorAct->isEnabled());
+  QVERIFY(bgColorAct->isEnabled());
+  QVERIFY(inlineCodeAct->isEnabled());
+  QVERIFY(headingAct->isEnabled());
+  QVERIFY(codeBlockAct->isEnabled());
+  QVERIFY(clearAct->isEnabled());
+
+  // Caret moves into code block: inline styling & heading actions are disabled;
+  // Code Block and Clear Format remain enabled.
+  edit->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(1)));
+  QCoreApplication::processEvents();
+  QVERIFY(!fontsAct->isEnabled());
+  QVERIFY(!boldAct->isEnabled());
+  QVERIFY(!italicAct->isEnabled());
+  QVERIFY(!underlineAct->isEnabled());
+  QVERIFY(!strikeAct->isEnabled());
+  QVERIFY(!markAct->isEnabled());
+  QVERIFY(!textColorAct->isEnabled());
+  QVERIFY(!bgColorAct->isEnabled());
+  QVERIFY(!inlineCodeAct->isEnabled());
+  QVERIFY(!headingAct->isEnabled());
+  QVERIFY(codeBlockAct->isEnabled());
+  QVERIFY(codeBlockAct->isChecked());
+  QVERIFY(clearAct->isEnabled());
+
+  // Accepting an already-open Fonts dialog after cursor moves into a code block is a no-op.
+  edit->setTextCursor(QTextCursor(editor->document()->findBlockByNumber(0)));
+  QCoreApplication::processEvents();
+  auto *fontsBtn = qobject_cast<QToolButton *>(toolbar->widgetForAction(fontsAct));
+  QVERIFY(fontsBtn);
+  QTest::mouseClick(fontsBtn, Qt::LeftButton);
+  auto *dialog = qobject_cast<QFontDialog *>(QApplication::activeModalWidget());
+  QVERIFY(dialog && dialog->isVisible());
+  QTextCursor codeSel(editor->document()->findBlockByNumber(1));
+  codeSel.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+  edit->setTextCursor(codeSel);
+  QFont chosenFont = dialog->currentFont();
+  chosenFont.setUnderline(true);
+  chosenFont.setPointSize(24);
+  dialog->setCurrentFont(chosenFont);
+  dialog->accept();
+  QCoreApplication::processEvents();
+  QTextCursor probe(editor->document());
+  probe.setPosition(editor->document()->findBlockByNumber(1).position() + 2);
+  QVERIFY(!probe.charFormat().fontUnderline());
+
+  // Mixed selection (normal + code) via Fonts dialog styles only the normal paragraph.
+  QTextCursor mixed(editor->document());
+  mixed.setPosition(editor->document()->findBlockByNumber(1).position() + 4);
+  mixed.setPosition(0, QTextCursor::KeepAnchor);
+  edit->setTextCursor(mixed);
+  QCoreApplication::processEvents();
+  QVERIFY(fontsAct->isEnabled());
+  QTest::mouseClick(fontsBtn, Qt::LeftButton);
+  dialog = qobject_cast<QFontDialog *>(QApplication::activeModalWidget());
+  QVERIFY(dialog && dialog->isVisible());
+  chosenFont = dialog->currentFont();
+  chosenFont.setUnderline(true);
+  dialog->setCurrentFont(chosenFont);
+  dialog->accept();
+  QCoreApplication::processEvents();
+  probe.setPosition(2);
+  QVERIFY(probe.charFormat().fontUnderline());
+  probe.setPosition(editor->document()->findBlockByNumber(1).position() + 2);
+  QVERIFY(!probe.charFormat().fontUnderline());
 }
 
 } // namespace tests

@@ -314,7 +314,7 @@ void RichTextViewWindow::setupToolBar() {
                           [this]() { m_editor->toggleStrikethrough(); });
   m_markAction = addFmt(ViewWindowToolBarHelper2::TypeMark, true, [this]() {
     const auto st = m_editor->formatState();
-    if (st.m_inlineCode) {
+    if (st.m_inlineCode || st.m_inCodeBlock) {
       return;
     }
     m_editor->setBackgroundColor(st.m_backgroundColor.isValid() ? QColor() : QColor(255, 243, 160));
@@ -334,8 +334,9 @@ void RichTextViewWindow::setupToolBar() {
           return brush.style() == Qt::NoBrush ? QColor() : brush.color();
         },
         [this, p_background](const QColor &p_color) {
-          if (m_colorMenuEpoch != m_operationEpoch || !canFormatText() ||
-              (p_background && m_editor->formatState().m_inlineCode)) {
+          const auto st = m_editor ? m_editor->formatState() : vte::RichTextFormatState();
+          if (m_colorMenuEpoch != m_operationEpoch || !canFormatText() || st.m_inCodeBlock ||
+              (p_background && st.m_inlineCode)) {
             return;
           }
           const QPointer<RichTextEditor> editor(m_editor);
@@ -632,58 +633,62 @@ void RichTextViewWindow::syncToolBarState() {
   const bool editable = canFormatText();
   const auto st = m_editor->formatState();
 
-  auto setAction = [editable](QAction *p_act, bool p_checked = false) {
+  const bool canInlineStyle = editable && !st.m_inCodeBlock;
+  auto setAction = [](QAction *p_act, bool p_enabled, bool p_checked = false) {
     if (!p_act) {
       return;
     }
     const QSignalBlocker blocker(p_act);
-    p_act->setEnabled(editable);
+    p_act->setEnabled(p_enabled);
     if (p_act->isCheckable()) {
-      p_act->setChecked(editable && p_checked);
+      p_act->setChecked(p_enabled && p_checked);
     }
   };
 
-  setAction(m_headingAction);
+  setAction(m_headingAction, canInlineStyle);
   for (QAction *sub : m_headingLevelActions) {
     const QSignalBlocker blocker(sub);
-    sub->setEnabled(editable);
-    sub->setChecked(editable && sub->data().toInt() == st.m_headingLevel);
+    sub->setEnabled(canInlineStyle);
+    sub->setChecked(canInlineStyle && sub->data().toInt() == st.m_headingLevel);
   }
 
-  m_fontsAction->setEnabled(editable);
-  setAction(m_boldAction, st.m_bold);
-  setAction(m_italicAction, st.m_italic);
-  setAction(m_underlineAction, st.m_underline);
-  setAction(m_strikeAction, st.m_strikethrough);
+  m_fontsAction->setEnabled(canInlineStyle);
+  setAction(m_boldAction, canInlineStyle, st.m_bold);
+  setAction(m_italicAction, canInlineStyle, st.m_italic);
+  setAction(m_underlineAction, canInlineStyle, st.m_underline);
+  setAction(m_strikeAction, canInlineStyle, st.m_strikethrough);
   if (m_markAction) {
     const QSignalBlocker blocker(m_markAction);
-    const bool markEnabled = editable && !st.m_inlineCode;
+    const bool markEnabled = canInlineStyle && !st.m_inlineCode;
     m_markAction->setEnabled(markEnabled);
     m_markAction->setChecked(markEnabled && st.m_backgroundColor.isValid());
   }
   if (m_textColorAction) {
-    m_textColorAction->setEnabled(editable);
+    m_textColorAction->setEnabled(canInlineStyle);
   }
   if (m_backgroundColorAction) {
-    m_backgroundColorAction->setEnabled(editable && !st.m_inlineCode);
+    m_backgroundColorAction->setEnabled(canInlineStyle && !st.m_inlineCode);
   }
   m_clearFormattingAction->setEnabled(editable);
   const bool isTask = st.m_taskList || st.m_checkedTaskList;
-  setAction(m_unorderedListAction, !isTask && st.m_listStyle == QTextListFormat::ListDisc);
-  setAction(m_orderedListAction, !isTask && st.m_listStyle == QTextListFormat::ListDecimal);
-  setAction(m_taskListAction, st.m_taskList);
-  setAction(m_checkedTaskListAction, st.m_checkedTaskList);
-  setAction(m_quoteAction, st.m_inBlockquote);
-  setAction(m_codeAction, st.m_inlineCode);
-  setAction(m_codeBlockAction, st.m_inCodeBlock);
-  setAction(m_linkAction, !st.m_linkHref.isEmpty());
-  setAction(m_imageAction);
-  setAction(m_tableAction);
-  setAction(m_horizontalRuleAction);
+  setAction(m_unorderedListAction, editable,
+            !isTask && st.m_listStyle == QTextListFormat::ListDisc);
+  setAction(m_orderedListAction, editable,
+            !isTask && st.m_listStyle == QTextListFormat::ListDecimal);
+  setAction(m_taskListAction, editable, st.m_taskList);
+  setAction(m_checkedTaskListAction, editable, st.m_checkedTaskList);
+  setAction(m_quoteAction, editable, st.m_inBlockquote);
+  setAction(m_codeAction, canInlineStyle, st.m_inlineCode);
+  setAction(m_codeBlockAction, editable, st.m_inCodeBlock);
+  setAction(m_linkAction, editable, !st.m_linkHref.isEmpty());
+  setAction(m_imageAction, editable);
+  setAction(m_tableAction, editable);
+  setAction(m_horizontalRuleAction, editable);
 }
 
 void RichTextViewWindow::handleFonts() {
-  if (!canFormatText() || QApplication::activeModalWidget()) {
+  if (!canFormatText() || m_editor->formatState().m_inCodeBlock ||
+      QApplication::activeModalWidget()) {
     return;
   }
 
@@ -698,7 +703,8 @@ void RichTextViewWindow::handleFonts() {
   const auto initial = dialog->currentFont();
   connect(dialog, &QFontDialog::fontSelected, this,
           [this, edit, initial, epoch = m_operationEpoch](const QFont &p_font) {
-            if (epoch != m_operationEpoch || !canFormatText()) {
+            if (epoch != m_operationEpoch || !canFormatText() ||
+                m_editor->formatState().m_inCodeBlock) {
               return;
             }
 
@@ -721,20 +727,11 @@ void RichTextViewWindow::handleFonts() {
             }
 
             const bool resize = p_font.pointSize() > 0 && p_font.pointSize() != initial.pointSize();
-            auto cursor = edit->textCursor();
-            const bool group = cursor.hasSelection() && resize && format.propertyCount() > 0;
-            if (group) {
-              cursor.beginEditBlock();
+            if (resize) {
+              format.setFontPointSize(p_font.pointSize());
             }
             if (format.propertyCount() > 0) {
-              edit->mergeCurrentCharFormat(format);
-            }
-            if (resize) {
-              // Use the editor's explicit-size marker so the size survives zoom and save.
-              m_editor->setFontPointSize(p_font.pointSize());
-            }
-            if (group) {
-              cursor.endEditBlock();
+              m_editor->mergeCharFormat(format);
             }
           });
   dialog->open();
