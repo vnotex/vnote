@@ -321,6 +321,8 @@ private:
   // Apply a task list checkbox toggle requested from the preview.
   // @p_lineNumber: 0-based source line of the task list item.
   void onTaskListItemToggleRequested(const QString &p_generation, int p_lineNumber, bool p_checked);
+  void setHtmlToMarkdownPending(bool p_pending, TimeStamp p_timeStamp = 0);
+  void clearHtmlToMarkdownPending();
 
   // Controllers (owned via QObject parent).
   MarkdownComments *m_comments = nullptr;
@@ -354,6 +356,9 @@ private:
   // Column-based status bar glue (built eagerly in setupUI, attached to the
   // editor once it exists). Managed by QObject (this).
   EditorStatusBarBinder *m_statusBinder = nullptr;
+  int m_htmlToMarkdownStatusColumn = -1;
+  bool m_htmlToMarkdownPending = false;
+  TimeStamp m_htmlToMarkdownTimeStamp = 0;
 
   // State.
   bool m_propagateEditorToBuffer = false;

@@ -103,6 +103,9 @@ public:
   // A mounted editor prompt needs the interactive columns page. This does
   // not change the host's visibility or take focus on the editor's behalf.
   void setInputModePromptActive(bool p_active);
+  // Keep the columns page visible while an in-progress indicator column is active,
+  // suppressing transient messages until cleared (interactive prompts still take priority).
+  void setPersistentIndicatorActive(bool p_active);
 
   // Whether the transient message page is currently shown (as opposed to the
   // columns page).
@@ -147,6 +150,7 @@ private:
   QTimer *m_messageTimer = nullptr;
   bool m_linkHoverActive = false;
   bool m_inputModePromptActive = false;
+  bool m_persistentIndicatorActive = false;
 
   // Stored column defs, in registration order.
   QVector<StatusBarColumn> m_columns;

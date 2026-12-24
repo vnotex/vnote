@@ -188,9 +188,20 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
     }
     refreshEditorWebJobs();
   });
+  connect(m_webJobs, &MarkdownWebJobController::operationCancelled, this,
+          [this](const QString &p_operation, quint64, quint64 p_timeStamp) {
+            if (p_operation == QStringLiteral("markdown.htmlToMarkdown") &&
+                m_htmlToMarkdownPending && m_htmlToMarkdownTimeStamp == p_timeStamp) {
+              clearHtmlToMarkdownPending();
+            }
+          });
   connect(m_webJobs, &MarkdownWebJobController::operationFailed, this,
-          [this](const QString &p_operation, quint64, quint64, const QString &) {
+          [this](const QString &p_operation, quint64, quint64 p_timeStamp, const QString &) {
             if (p_operation == QStringLiteral("markdown.htmlToMarkdown")) {
+              if (!m_htmlToMarkdownPending || m_htmlToMarkdownTimeStamp != p_timeStamp) {
+                return;
+              }
+              clearHtmlToMarkdownPending();
               showMessage(tr("Unable to convert HTML to Markdown"));
             }
           });
@@ -491,10 +502,10 @@ MarkdownViewWindow2::~MarkdownViewWindow2() {
   }
   delete m_debugViewer;
   m_debugViewer = nullptr;
+  clearHtmlToMarkdownPending();
   m_webJobs->revoke();
   m_webJobHost->releaseProtectedSession();
   releaseProtectedView();
-  // Disconnect controller signals to prevent delivery to a destroyed widget.
   if (m_imageHostController) {
     disconnect(m_imageHostController, nullptr, this, nullptr);
   }
@@ -542,6 +553,7 @@ void MarkdownViewWindow2::releaseProtectedView() {
   m_inactiveReaderTimer->stop();
   m_inactiveReaderFileOpenSettings.reset();
   m_restoreReaderStatePending = false;
+  clearHtmlToMarkdownPending();
   m_webJobs->revoke();
   invalidateNativeRender(true);
   m_nativeRender->revoke();
@@ -560,6 +572,7 @@ void MarkdownViewWindow2::releaseProtectedView() {
   }
   delete m_previewHelper;
   m_previewHelper = nullptr;
+  m_htmlToMarkdownStatusColumn = -1;
   setStatusBarDef(StatusBarDef());
   delete m_statusBinder;
   m_statusBinder = nullptr;
@@ -593,6 +606,7 @@ void MarkdownViewWindow2::retireReader() {
 
 void MarkdownViewWindow2::releaseBufferResources() {
   m_rebindingBuffer = true;
+  clearHtmlToMarkdownPending();
   m_comments->unbind();
   m_pendingPersistentLine = -1;
   m_pendingSourcePosition = {};
@@ -723,6 +737,15 @@ void MarkdownViewWindow2::setupUI() {
     m_statusBinder = new EditorStatusBarBinder(this);
     auto def = m_statusBinder->buildDef(); // no editor yet
 
+    {
+      StatusBarColumn converting;
+      converting.type = StatusBarColumnType::Label;
+      converting.visible = false;
+      converting.text = tr("Converting HTML to Markdown...");
+      m_htmlToMarkdownStatusColumn = def.size();
+      def << converting;
+    }
+
     int encodingIndex = -1;
     if (isEncodingSupported() && getBuffer().isFileBacked()) {
       StatusBarColumn encoding;
@@ -735,7 +758,6 @@ void MarkdownViewWindow2::setupUI() {
     if (encodingIndex >= 0 && statusBar()) {
       statusBar()->setColumnWidget(encodingIndex, ensureEncodingButton());
     }
-
     // Read-mode auto-hide: only show the floating bar for transient messages.
     if (statusBar()) {
       connect(statusBar(), &StatusBar::messageVisibilityChanged, this, [this](bool p_visible) {
@@ -1273,6 +1295,7 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
   m_restoreReaderStatePending = false;
   invalidateNativeRender(true);
   m_nativeRender->revoke();
+  clearHtmlToMarkdownPending();
   m_webJobs->revoke();
   m_webJobHost->releaseProtectedSession();
   if (getBuffer().isEncrypted()) {
@@ -1390,11 +1413,29 @@ void MarkdownViewWindow2::setupTextEditor() {
             }
           });
 
-  connect(m_editor, &MarkdownEditor::htmlToMarkdownRequested, m_webJobs,
-          &MarkdownWebJobController::htmlToMarkdown);
-  connect(m_webJobs, &MarkdownWebJobController::htmlToMarkdownReady, m_editor,
-          &MarkdownEditor::handleHtmlToMarkdownData);
-  // Switch to read mode when editor requests it.
+  connect(m_editor, &MarkdownEditor::htmlToMarkdownRequested, this,
+          [this](quint64 p_id, TimeStamp p_timeStamp, const QString &p_html) {
+            if (m_mode != ViewWindowMode::Edit || m_rebindingBuffer || !m_sourceAvailable ||
+                m_readerLifecycleClosing || m_nativeLocking) {
+              return;
+            }
+            setHtmlToMarkdownPending(true, p_timeStamp);
+            m_webJobs->htmlToMarkdown(p_id, p_timeStamp, p_html);
+          });
+  connect(m_webJobs, &MarkdownWebJobController::htmlToMarkdownReady, this,
+          [this](quint64 p_id, TimeStamp p_timeStamp, const QString &p_text) {
+            if (!m_htmlToMarkdownPending || m_htmlToMarkdownTimeStamp != p_timeStamp) {
+              return;
+            }
+            const QPointer<MarkdownViewWindow2> guard(this);
+            if (m_editor && m_mode == ViewWindowMode::Edit && !m_rebindingBuffer &&
+                m_sourceAvailable && !m_readerLifecycleClosing && !m_nativeLocking) {
+              m_editor->handleHtmlToMarkdownData(p_id, p_timeStamp, p_text);
+            }
+            if (guard && m_htmlToMarkdownPending && m_htmlToMarkdownTimeStamp == p_timeStamp) {
+              clearHtmlToMarkdownPending();
+            }
+          });
   // Save first to avoid losing unsaved changes (legacy: read(true) calls save).
   connect(m_editor, &MarkdownEditor::readRequested, this, [this]() {
     const QPointer<MarkdownViewWindow2> guard(this);
@@ -1993,7 +2034,19 @@ bool MarkdownViewWindow2::resumeInactiveReader() {
   return true;
 }
 
+void MarkdownViewWindow2::setHtmlToMarkdownPending(bool p_pending, TimeStamp p_timeStamp) {
+  m_htmlToMarkdownPending = p_pending;
+  m_htmlToMarkdownTimeStamp = p_pending ? p_timeStamp : 0;
+  if (statusBar() && m_htmlToMarkdownStatusColumn >= 0) {
+    statusBar()->setColumnVisible(m_htmlToMarkdownStatusColumn, p_pending);
+    statusBar()->setPersistentIndicatorActive(p_pending);
+  }
+}
+
+void MarkdownViewWindow2::clearHtmlToMarkdownPending() { setHtmlToMarkdownPending(false, 0); }
+
 void MarkdownViewWindow2::invalidateWebJobs(bool p_suspend) {
+  clearHtmlToMarkdownPending();
   invalidateNativeRender(p_suspend);
   if (m_printPending) {
     m_printPending = false;
@@ -3233,6 +3286,7 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
     if (m_legacyImageBar) {
       m_legacyImageBar->hide();
     }
+    clearHtmlToMarkdownPending();
     // Release the editor status row; Read only overlays transient messages.
     showMessage(QString());
     if (statusBar()) {
@@ -3638,6 +3692,7 @@ void MarkdownViewWindow2::onNativeProtectedLockingChanged(bool p_locking) {
   }
   m_nativeLocking = p_locking;
   if (p_locking) {
+    clearHtmlToMarkdownPending();
     invalidateOutlineSourceHistory();
     m_pendingSourcePosition = {};
   }

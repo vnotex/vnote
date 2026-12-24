@@ -357,6 +357,7 @@ private slots:
   void noteLinkOpeningReview_data();
   void noteLinkOpeningReview();
   void assistanceBeforeReader();
+  void parseToMarkdownIndicatorLifecycle();
   void sourceOnlySyntaxWithoutWebRuntime_data();
   void sourceOnlySyntaxWithoutWebRuntime();
   void mathNoteWithReadyRuntime_data();
@@ -2021,6 +2022,104 @@ void TestMarkdownViewWindowLazy::assistanceBeforeReader() {
   QTRY_VERIFY_WITH_TIMEOUT(editor->getText().contains(QStringLiteral("**converted draft**")),
                            30000);
   QVERIFY(!firstWindow.findChild<MarkdownViewer *>());
+}
+
+void TestMarkdownViewWindowLazy::parseToMarkdownIndicatorLifecycle() {
+  const auto buffer = openNote(QStringLiteral("paste-indicator.md"), "initial\n");
+  QVERIFY(buffer.isValid());
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  auto *bar = window.statusBar();
+  QVERIFY(bar);
+
+  const auto findIndicator = [bar]() -> QLabel * {
+    for (auto *label : bar->findChildren<QLabel *>()) {
+      if (label->text().contains(QStringLiteral("Converting HTML to Markdown"))) {
+        return label;
+      }
+    }
+    return nullptr;
+  };
+  auto *indicator = findIndicator();
+  QVERIFY(indicator);
+  QVERIFY(!indicator->isVisible());
+
+  // 1. Pre-existing and mid-flight transient messages do not hide the indicator;
+  //    completion hides the indicator and inserts converted Markdown.
+  bar->showMessage(QStringLiteral("Existing notice"), 10000);
+  QVERIFY(bar->isMessageVisible());
+  auto *clipboard = new QMimeData();
+  clipboard->setHtml(QStringLiteral("<p><strong>pasted bold</strong></p>"));
+  clipboard->setText(QStringLiteral("pasted bold"));
+  QApplication::clipboard()->setMimeData(clipboard);
+  QVERIFY(QMetaObject::invokeMethod(editor, "parseToMarkdownAndPaste", Qt::DirectConnection));
+  QVERIFY(indicator->isVisible());
+  QVERIFY(!bar->isMessageVisible());
+  bar->showMessage(QStringLiteral("Mid-flight hover"), 10000);
+  QVERIFY(indicator->isVisible());
+  QVERIFY(!bar->isMessageVisible());
+  QTRY_VERIFY_WITH_TIMEOUT(editor->getText().contains(QStringLiteral("**pasted bold**")), 30000);
+  QVERIFY(!indicator->isVisible());
+  bar->showMessage(QString());
+
+  // 2. Switching to Read cancels pending paste indicator without error message or late insertion.
+  auto *webJobs = window.findChild<MarkdownWebJobController *>();
+  QVERIFY(webJobs);
+  auto *clipboard2 = new QMimeData();
+  clipboard2->setHtml(QStringLiteral("<p><em>cancelled paste</em></p>"));
+  clipboard2->setText(QStringLiteral("cancelled paste"));
+  QApplication::clipboard()->setMimeData(clipboard2);
+  QVERIFY(QMetaObject::invokeMethod(editor, "parseToMarkdownAndPaste", Qt::DirectConnection));
+  QVERIFY(indicator->isVisible());
+  window.setMode(ViewWindowMode::Read);
+  QVERIFY(!indicator->isVisible());
+  QVERIFY(!bar->isMessageVisible());
+  window.setMode(ViewWindowMode::Edit);
+  QVERIFY(!indicator->isVisible());
+  QTest::qWait(200);
+  QVERIFY(!editor->getText().contains(QStringLiteral("*cancelled paste*")));
+
+  // 3. Controller cancellation (invalidate) clears indicator silently without error message.
+  auto *clipboardCancel = new QMimeData();
+  clipboardCancel->setHtml(QStringLiteral("<p><em>invalidated paste</em></p>"));
+  clipboardCancel->setText(QStringLiteral("invalidated paste"));
+  QApplication::clipboard()->setMimeData(clipboardCancel);
+  QVERIFY(QMetaObject::invokeMethod(editor, "parseToMarkdownAndPaste", Qt::DirectConnection));
+  QVERIFY(indicator->isVisible());
+  webJobs->invalidate();
+  QVERIFY(!indicator->isVisible());
+  QVERIFY(!bar->isMessageVisible());
+  QVERIFY(!editor->getText().contains(QStringLiteral("*invalidated paste*")));
+
+  // 4. Stale timestamp does not clear a newer pending indicator; failure clears it
+  //    and shows the transient error message.
+  auto *clipboard3 = new QMimeData();
+  clipboard3->setHtml(QStringLiteral("<p><em>failure check</em></p>"));
+  clipboard3->setText(QStringLiteral("failure check"));
+  QApplication::clipboard()->setMimeData(clipboard3);
+  QSignalSpy requested(editor, &MarkdownEditor::htmlToMarkdownRequested);
+  QVERIFY(QMetaObject::invokeMethod(editor, "parseToMarkdownAndPaste", Qt::DirectConnection));
+  QCOMPARE(requested.count(), 1);
+  const auto activeStamp = requested.first().at(1).value<TimeStamp>();
+  QVERIFY(indicator->isVisible());
+
+  // Stale completion and failure must be ignored.
+  emit webJobs->htmlToMarkdownReady(0, activeStamp - 1, QStringLiteral("stale"));
+  QVERIFY(indicator->isVisible());
+  QVERIFY(!editor->getText().contains(QStringLiteral("stale")));
+  emit webJobs->operationFailed(QStringLiteral("markdown.htmlToMarkdown"), 0, activeStamp - 1,
+                                QStringLiteral("stale error"));
+  QVERIFY(indicator->isVisible());
+  QVERIFY(!bar->isMessageVisible());
+
+  // Matching failure clears the indicator and shows the transient error message.
+  emit webJobs->operationFailed(QStringLiteral("markdown.htmlToMarkdown"), 0, activeStamp,
+                                QStringLiteral("conversion failed"));
+  QVERIFY(!indicator->isVisible());
+  QVERIFY(bar->isMessageVisible());
+  QTRY_VERIFY_WITH_TIMEOUT(!bar->isMessageVisible(), 6000);
 }
 
 void TestMarkdownViewWindowLazy::sourceOnlySyntaxWithoutWebRuntime_data() {

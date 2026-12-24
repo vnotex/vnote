@@ -328,12 +328,17 @@ void StatusBar::setInputModePromptActive(bool p_active) {
   updateMessagePage();
 }
 
+void StatusBar::setPersistentIndicatorActive(bool p_active) {
+  m_persistentIndicatorActive = p_active;
+  updateMessagePage();
+}
+
 void StatusBar::updateMessagePage() {
   // The label holds the latest message, even when hidden. A timer with zero
   // remaining time is overdue but its timeout may not have been delivered yet;
   // a persistent message has no running timer (remaining time -1).
-  const bool visible = !m_inputModePromptActive && !m_messageLabel->text().isEmpty() &&
-                       m_messageTimer->remainingTime() != 0;
+  const bool visible = !m_inputModePromptActive && !m_persistentIndicatorActive &&
+                       !m_messageLabel->text().isEmpty() && m_messageTimer->remainingTime() != 0;
   if (visible == isMessageVisible()) {
     return;
   }

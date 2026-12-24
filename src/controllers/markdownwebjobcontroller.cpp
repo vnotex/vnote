@@ -480,6 +480,11 @@ void MarkdownWebJobController::htmlToMarkdown(quint64 p_id, quint64 p_timeStamp,
   const auto operation = QStringLiteral("markdown.htmlToMarkdown");
   submit(operation, {{QStringLiteral("source"), p_html}},
          [this, p_id, p_timeStamp, operation](const WebViewJobResult &p_result) {
+           if (p_result.status == WebViewJobResult::Status::Cancelled) {
+             emit operationCancelled(operation, p_id, p_timeStamp);
+             emit operationFailed(operation, p_id, p_timeStamp, p_result.error);
+             return;
+           }
            if (p_result.status != WebViewJobResult::Status::Success || !p_result.value.isString()) {
              emit operationFailed(operation, p_id, p_timeStamp, p_result.error);
              return;

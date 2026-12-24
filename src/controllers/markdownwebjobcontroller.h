@@ -61,6 +61,7 @@ signals:
   // Explicit user actions receive failure here, never a fabricated empty success.
   void operationFailed(const QString &p_operation, quint64 p_id, quint64 p_timeStamp,
                        const QString &p_error);
+  void operationCancelled(const QString &p_operation, quint64 p_id, quint64 p_timeStamp);
   void ready();
   void protectedSessionRequested();
   void protectedSessionReleaseRequested();
