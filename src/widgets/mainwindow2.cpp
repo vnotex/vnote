@@ -18,7 +18,6 @@
 #include <QScopeGuard>
 #include <QScreen>
 #include <QShortcut>
-#include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QToolBar>
@@ -1821,8 +1820,6 @@ void MainWindow2::onThemeChanged() {
   auto stylesheet = themeService->fetchQtStyleSheet();
   if (!stylesheet.isEmpty()) {
     qApp->setStyleSheet(stylesheet);
-    qApp->style()->unpolish(qApp);
-    qApp->style()->polish(qApp);
   }
 
   // Step 2: Refresh UI

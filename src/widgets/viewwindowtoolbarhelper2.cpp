@@ -3,8 +3,13 @@
 #include <QAction>
 #include <QCoreApplication>
 #include <QDebug>
+#include <QEvent>
+#include <QLayout>
 #include <QMenu>
+#include <QPointer>
 #include <QShortcut>
+#include <QStyle>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QWidget>
@@ -324,7 +329,39 @@ static void refreshActionIcons(const QList<QAction *> &p_actions, ServiceLocator
     }
   }
 }
+static void refreshToolBarGeometry(QToolBar *p_tb) {
+  if (!p_tb) {
+    return;
+  }
+  // QToolButton caches d->sizeHint across style()/unpolish()/polish() unless
+  // QEvent::StyleChange or QAction changes arrive. Repolish each direct button
+  // and invalidate its cached sizeHint so live theme switches (including
+  // Native -> QSS or RDP/DPI style churn) never leave buttons crushed at
+  // unstyled metrics under the new theme's QSS insets.
+  for (auto *btn : p_tb->findChildren<QToolButton *>(QString(), Qt::FindDirectChildrenOnly)) {
+    if (auto *style = btn->style()) {
+      style->unpolish(btn);
+      style->polish(btn);
+    }
+    QEvent styleChange(QEvent::StyleChange);
+    QCoreApplication::sendEvent(btn, &styleChange);
+    btn->updateGeometry();
+  }
+  if (auto *layout = p_tb->layout()) {
+    layout->invalidate();
+    layout->activate();
+  }
+  p_tb->updateGeometry();
+}
 
 void ViewWindowToolBarHelper2::refreshToolBarIcons(QToolBar *p_tb, ServiceLocator &p_services) {
+  if (!p_tb) {
+    return;
+  }
   refreshActionIcons(p_tb->actions(), p_services);
+  refreshToolBarGeometry(p_tb);
+  // Run a deferred pass after queued ThemeChange / ApplicationPaletteChange
+  // events drain so late platform style churn cannot leave stale button hints.
+  QPointer<QToolBar> tbGuard(p_tb);
+  QTimer::singleShot(0, p_tb, [tbGuard]() { refreshToolBarGeometry(tbGuard); });
 }

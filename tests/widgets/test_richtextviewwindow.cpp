@@ -15,6 +15,9 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QPdfWriter>
+#include <QPixmap>
+#include <QScopeGuard>
+#include <QStyle>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -56,6 +59,7 @@
 #include <widgets/outlineprovider.h>
 #include <widgets/propertydefs.h>
 #include <widgets/richtextviewwindow.h>
+#include <widgets/viewwindowtoolbarhelper2.h>
 
 using namespace vnotex;
 
@@ -88,6 +92,7 @@ private slots:
   void testWideImagePreviewParityLinkThemeOwnershipAndHookInvalidation();
   void testPasteAsPlainText();
   void testToolBarCodeBlockDisablesCustomStyling();
+  void testToolBarThemeSwitchRecoversStaleButtonSizeHints();
 };
 
 struct TestEnv {
@@ -2465,6 +2470,113 @@ void TestRichTextViewWindow::testToolBarCodeBlockDisablesCustomStyling() {
   QVERIFY(probe.charFormat().fontUnderline());
   probe.setPosition(editor->document()->findBlockByNumber(1).position() + 2);
   QVERIFY(!probe.charFormat().fontUnderline());
+}
+
+void TestRichTextViewWindow::testToolBarThemeSwitchRecoversStaleButtonSizeHints() {
+  const QString origStyleSheet = qApp->styleSheet();
+  const auto restoreStyleSheet = qScopeGuard([&origStyleSheet]() {
+    qApp->setStyleSheet(origStyleSheet);
+    QCoreApplication::processEvents();
+  });
+
+  TestEnv env;
+  QVERIFY(env.init());
+
+  // Mirror MainWindow2::onThemeChanged() applying the active theme QSS before
+  // ViewWindow2::handleThemeChanged() runs.
+  env.themeSvc->switchTheme(QStringLiteral("native"));
+  qApp->setStyleSheet(env.themeSvc->fetchQtStyleSheet());
+  QCoreApplication::processEvents();
+  QObject::connect(env.themeSvc, &ThemeService::themeChanged, env.themeSvc, [&env]() {
+    const QString qss = env.themeSvc->fetchQtStyleSheet();
+    if (!qss.isEmpty()) {
+      qApp->setStyleSheet(qss);
+    }
+  });
+
+  const QString notePath = QStringLiteral("theme_toolbar.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), notePath).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, notePath});
+  QVERIFY(buf.isValid());
+  QVERIFY(buf.setContentRaw(QByteArray("<p>hello</p>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(1400, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *toolBar = win.findChild<QToolBar *>();
+  QVERIFY(toolBar != nullptr);
+
+  // Add an action without an "iconName" property so refreshActionIcons() does
+  // not touch its QAction, allowing us to prove that refreshToolBarGeometry()
+  // itself clears a stale cached QToolButton::sizeHint().
+  QPixmap probePixmap(24, 24);
+  probePixmap.fill(Qt::black);
+  auto *probeAct = toolBar->addAction(QIcon(probePixmap), QStringLiteral("Probe"));
+  QCoreApplication::processEvents();
+  auto *probeBtn = qobject_cast<QToolButton *>(toolBar->widgetForAction(probeAct));
+  QVERIFY(probeBtn != nullptr);
+  QVERIFY(probeBtn->sizeHint().isValid());
+
+  // Switch from native -> aurora-light and drain the deferred repolish pass.
+  env.themeSvc->switchTheme(QStringLiteral("aurora-light"));
+  QCoreApplication::processEvents();
+  QTest::qWait(20);
+  QCoreApplication::processEvents();
+
+  // Every visible action-backed button (excluding the narrow overflow extension)
+  // must reflect Aurora Light's QSS box metrics rather than stale native sizeHints.
+  int checkedVisibleButtons = 0;
+  for (QAction *act : toolBar->actions()) {
+    if (!act || act->isSeparator() || !act->isVisible()) {
+      continue;
+    }
+    auto *btn = qobject_cast<QToolButton *>(toolBar->widgetForAction(act));
+    if (!btn || !btn->isVisible()) {
+      continue;
+    }
+    ++checkedVisibleButtons;
+    QVERIFY2(btn->sizeHint().width() >= 28 && btn->sizeHint().height() >= 28,
+             qPrintable(QStringLiteral("Stale sizeHint on '%1': %2x%3")
+                            .arg(act->text())
+                            .arg(btn->sizeHint().width())
+                            .arg(btn->sizeHint().height())));
+    QCOMPARE(btn->size(), btn->sizeHint());
+  }
+  QVERIFY(checkedVisibleButtons >= 20);
+
+  // Explicitly simulate a stale cached QToolButton::sizeHint() (unpolish/polish
+  // without StyleChange after a dynamic property change) on the probe button
+  // whose action is untouched by refreshActionIcons(), then verify
+  // ViewWindowToolBarHelper2::refreshToolBarIcons() recovers it.
+  qApp->setStyleSheet(
+      QStringLiteral("QToolButton[StaleProbe=\"true\"] { border: 1px solid #000000; "
+                     "margin: 4px; padding: 10px; }"));
+  QCoreApplication::processEvents();
+  const QSize unstyledSize = probeBtn->sizeHint();
+  QVERIFY(unstyledSize.isValid());
+
+  probeBtn->setProperty("StaleProbe", true);
+  probeBtn->style()->unpolish(probeBtn);
+  probeBtn->style()->polish(probeBtn);
+  QCoreApplication::processEvents();
+  // Confirm Qt leaves d->sizeHint stale across unpolish/polish alone.
+  QCOMPARE(probeBtn->sizeHint(), unstyledSize);
+
+  ViewWindowToolBarHelper2::refreshToolBarIcons(toolBar, env.services);
+  QCoreApplication::processEvents();
+  QTest::qWait(20);
+  QCoreApplication::processEvents();
+  QVERIFY2(probeBtn->sizeHint().width() >= unstyledSize.width() + 10 &&
+               probeBtn->sizeHint().height() >= unstyledSize.height() + 10,
+           qPrintable(QStringLiteral("Probe sizeHint did not recover from %1x%2: got %3x%4")
+                          .arg(unstyledSize.width())
+                          .arg(unstyledSize.height())
+                          .arg(probeBtn->sizeHint().width())
+                          .arg(probeBtn->sizeHint().height())));
+  QCOMPARE(probeBtn->size(), probeBtn->sizeHint());
 }
 
 } // namespace tests
