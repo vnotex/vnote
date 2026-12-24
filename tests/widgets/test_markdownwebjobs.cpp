@@ -678,6 +678,7 @@ private slots:
   void htmlMathUnderOver();
   void htmlMathTokenRecovery();
   void htmlMathUnsupportedTokens();
+  void htmlWordOmml();
   void allOperations_data();
   void allOperations();
   void nativeCodeRendering();
@@ -1957,6 +1958,265 @@ void TestMarkdownWebJobs::htmlMathUnsupportedTokens() {
               "vxcore.contentContainer.querySelectorAll('.tex-to-render, .katex-error').length"))
           .toInt(),
       0);
+}
+
+void TestMarkdownWebJobs::htmlWordOmml() {
+  const QString tinyPng = QStringLiteral(
+      "data:image/png;base64,"
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJg"
+      "gg==");
+  const auto wordEq = [&tinyPng](const QString &omml, bool withFallback = true,
+                                 bool closedFallback = true) {
+    QString out = QStringLiteral("<!--[if gte msEquation 12]>%1<![endif]-->").arg(omml);
+    if (withFallback) {
+      out += QStringLiteral(
+                 "<![if !msEquation]><span><!--[if gte vml 1]><v:shape id=\"_x0000_i1025\">"
+                 "<v:imagedata src=\"file:///C:/temp/clip_image001.png\"/></v:shape><![endif]-->"
+                 "<![if !vml]><img width=6 height=24 src=\"%1\" v:shapes=\"_x0000_i1025\">"
+                 "<![endif]></span>%2")
+                 .arg(tinyPng, closedFallback ? QStringLiteral("<![endif]>") : QString());
+    }
+    return out;
+  };
+  // Observed Word clipboard fraction with bold-italic numeric runs and nested HTML wrappers.
+  const auto wordFrac = [](const QString &num, const QString &den) {
+    return QStringLiteral(
+               "<m:oMath><m:f><m:fPr><span style='font-family:\"Cambria Math\"'>"
+               "<m:ctrlPr></m:ctrlPr></span></m:fPr><m:num><b><i><span>"
+               "<m:r><m:rPr><m:scr m:val=\"roman\"/><m:sty m:val=\"bi\"/></m:rPr>%1</m:r>"
+               "</span></i></b></m:num><m:den><b><i><span>"
+               "<m:r><m:rPr><m:scr m:val=\"roman\"/><m:sty m:val=\"bi\"/></m:rPr>%2</m:r>"
+               "</span></i></b></m:den></m:f></m:oMath>")
+        .arg(num, den);
+  };
+  struct Case {
+    const char *name;
+    QString html;
+    QString markdown;
+  };
+  const Case cases[] = {
+      {"observed-word-fractions-with-prose",
+       QStringLiteral("<p><b>(2)</b>%1<b> </b>%2<b> 不可以</b></p>")
+           .arg(wordEq(wordFrac(QStringLiteral("1"), QStringLiteral("2"))),
+                wordEq(wordFrac(QStringLiteral("3"), QStringLiteral("10")))),
+       QStringLiteral(R"(**(2)**$\frac{1}{2}$ $\frac{3}{10}$ **不可以**)")},
+      {"display-omathpara",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(QStringLiteral(
+               "<m:oMathPara><m:oMath><m:r><m:t>E=mc</m:t></m:r>"
+               "<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e>"
+               "<m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath></m:oMathPara>"))),
+       QStringLiteral("$$\nE=mcx^{2}\n$$")},
+      {"radicals-scripts-nary-delimiters",
+       QStringLiteral("<p>%1 %2 %3</p>")
+           .arg(wordEq(QStringLiteral(
+                    "<m:oMath><m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/>"
+                    "<m:e><m:r><m:t>x+1</m:t></m:r></m:e></m:rad></m:oMath>")),
+                wordEq(QStringLiteral("<m:oMath><m:rad><m:deg><m:r><m:t>3</m:t></m:r></m:deg>"
+                                      "<m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad></m:oMath>")),
+                wordEq(QStringLiteral(
+                    "<m:oMath><m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr>"
+                    "<m:sub><m:r><m:t>i=1</m:t></m:r></m:sub>"
+                    "<m:sup><m:r><m:t>n</m:t></m:r></m:sup>"
+                    "<m:e><m:d><m:dPr><m:begChr m:val=\"[\"/><m:endChr m:val=\"]\"/></m:dPr>"
+                    "<m:e><m:sSub><m:e><m:r><m:t>a</m:t></m:r></m:e>"
+                    "<m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub></m:e></m:d></m:e>"
+                    "</m:nary></m:oMath>"))),
+       QStringLiteral(R"($\sqrt{x+1}$ $\sqrt[{3}]{y}$ $\sum_{i=1}^{n} \left[a_{i}\right]$)")},
+      {"func-accent-bar-matrix",
+       QStringLiteral("<p>%1 %2</p>")
+           .arg(
+               wordEq(QStringLiteral(
+                   "<m:oMath><m:func><m:fName><m:r><m:t>sin</m:t></m:r></m:fName>"
+                   "<m:e><m:acc><m:accPr><m:chr m:val=\"\u0302\"/></m:accPr>"
+                   "<m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc></m:e></m:func>"
+                   "<m:r><m:t>+</m:t></m:r><m:bar><m:barPr><m:pos m:val=\"top\"/></m:barPr>"
+                   "<m:e><m:r><m:t>y</m:t></m:r></m:e></m:bar></m:oMath>")),
+               wordEq(QStringLiteral("<m:oMath><m:m><m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e>"
+                                     "<m:e><m:r><m:t>2</m:t></m:r></m:e></m:mr>"
+                                     "<m:mr><m:e><m:r><m:t>3</m:t></m:r></m:e>"
+                                     "<m:e><m:r><m:t>4</m:t></m:r></m:e></m:mr></m:m></m:oMath>"))),
+       QStringLiteral(R"($\sin \hat{x}+\overline{y}$ $\begin{matrix}1 & 2 \\ 3 & 4\end{matrix}$)")},
+      {"normal-text-escapes-tex-specials",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(QStringLiteral(
+               "<m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>a$b_c</m:t></m:r></m:oMath>"))),
+       QStringLiteral(R"($\text{a\$b\_c}$)")},
+      {"named-delimiters-and-structured-func",
+       QStringLiteral("<p>%1 %2 %3</p>")
+           .arg(wordEq(QStringLiteral(
+                    "<m:oMath><m:d><m:dPr><m:begChr m:val=\"⟨\"/><m:endChr m:val=\"⟩\"/></m:dPr>"
+                    "<m:e><m:r><m:t>x</m:t></m:r></m:e></m:d><m:r><m:t>y</m:t></m:r></m:oMath>")),
+                wordEq(QStringLiteral(
+                    "<m:oMath><m:func><m:fName><m:sSub><m:e><m:r><m:t>log</m:t></m:r></m:e>"
+                    "<m:sub><m:r><m:t>b</m:t></m:r></m:sub></m:sSub></m:fName>"
+                    "<m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:oMath>")),
+                wordEq(QStringLiteral("<m:oMath><m:f><m:fPr><m:type m:val=\"lin\"/></m:fPr>"
+                                      "<m:num><m:r><m:t>a+b</m:t></m:r></m:num>"
+                                      "<m:den><m:r><m:t>c+d</m:t></m:r></m:den></m:f></m:oMath>"))),
+       QStringLiteral(R"($\left\langle x\right\rangle y$ ${log}_{b} x$ $\frac{a+b}{c+d}$)")},
+      {"unwrapped-sibling-vml-comment-in-fallback",
+       QStringLiteral(
+           "<p>pre <!--[if gte msEquation 12]>%1<![endif]-->"
+           "<![if !msEquation]><!--[if gte vml 1]><v:shape/>"
+           "<![endif]--><![if !vml]><img width=6 height=24 src=\"%2\"><![endif]><![endif]>"
+           " mid %3 post</p>")
+           .arg(wordFrac(QStringLiteral("1"), QStringLiteral("2")), tinyPng,
+                wordEq(wordFrac(QStringLiteral("4"), QStringLiteral("5")))),
+       QStringLiteral(R"(pre $\frac{1}{2}$ mid $\frac{4}{5}$ post)")},
+      {"unsupported-omml-keeps-fallback-image",
+       QStringLiteral("<p>before %1 after</p>")
+           .arg(wordEq(QStringLiteral(
+               "<m:oMath><m:unknownNode><m:r><m:t>x</m:t></m:r></m:unknownNode></m:oMath>"))),
+       QStringLiteral("before <img src=\"%1\" width=\"6\" height=\"24\" /> after").arg(tinyPng)},
+      {"unsupported-child-inside-mt-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(
+               QStringLiteral("<m:oMath><m:r><m:t>a<m:unknownNode/>b</m:t></m:r></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"duplicate-numerator-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(
+               QStringLiteral("<m:oMath><m:f><m:num><m:r>1</m:r></m:num><m:num><m:r>2</m:r></m:num>"
+                              "<m:den><m:r>3</m:r></m:den></m:f></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"unsupported-word-wrapper-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(
+               QStringLiteral("<m:oMath><m:r>x</m:r><w:ins><m:r>+1</m:r></w:ins></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"unsupported-word-wrapper-in-prop-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(QStringLiteral(
+               "<m:oMath><m:nary><m:naryPr><w:ins><m:chr m:val=\"∑\"/></w:ins></m:naryPr>"
+               "<m:e><m:r>x</m:r></m:e></m:nary></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"unsupported-word-wrapper-around-root-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(QStringLiteral("<w:del><m:oMath><m:r>x</m:r></m:oMath></w:del>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"unsupported-word-wrapper-in-fname-rpr-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(QStringLiteral(
+               "<m:oMath><m:func><m:fName><m:r><m:rPr><w:ins><m:nor/></w:ins></m:rPr>sin</m:r>"
+               "</m:fName><m:e><m:r>x</m:r></m:e></m:func></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"unsupported-word-wrapper-inside-ignorable-wrpr-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(QStringLiteral(
+               "<m:oMath><m:r><w:rPr><w:ins><w:b/></w:ins></w:rPr>x</m:r></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"stray-text-in-fname-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(QStringLiteral("<m:oMath><m:func><m:fName><m:r>sin</m:r>+1</m:fName>"
+                                      "<m:e><m:r>x</m:r></m:e></m:func></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"degree-after-superscript",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(QStringLiteral("<m:oMath><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e>"
+                                      "<m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup><m:r><m:t>°</"
+                                      "m:t></m:r></m:oMath>"))),
+       QStringLiteral(R"($x^{2}{}^{\circ}$)")},
+      {"raw-tex-specials-in-math-run-keep-fallback-image",
+       QStringLiteral("<p>%1 %2 %3 %4</p>")
+           .arg(wordEq(QStringLiteral("<m:oMath><m:r><m:t>x$y</m:t></m:r></m:oMath>")),
+                wordEq(QStringLiteral("<m:oMath><m:r><m:t>x\\y</m:t></m:r></m:oMath>")),
+                wordEq(QStringLiteral("<m:oMath><m:r><m:t>x%y</m:t></m:r></m:oMath>")),
+                wordEq(QStringLiteral("<m:oMath><m:r><m:t>x_y</m:t></m:r></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" /> "
+                      "<img src=\"%1\" width=\"6\" height=\"24\" /> "
+                      "<img src=\"%1\" width=\"6\" height=\"24\" /> "
+                      "<img src=\"%1\" width=\"6\" height=\"24\" />")
+           .arg(tinyPng)},
+      {"malformed-fraction-keeps-fallback-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(
+               wordEq(QStringLiteral("<m:oMath><m:f><m:num><m:r>1</m:r></m:num></m:f></m:oMath>"))),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"unmatched-fallback-boundary-preserves-image",
+       QStringLiteral("<p>%1</p>")
+           .arg(wordEq(wordFrac(QStringLiteral("1"), QStringLiteral("2")), true, false)),
+       QStringLiteral("<img src=\"%1\" width=\"6\" height=\"24\" />").arg(tinyPng)},
+      {"code-element-excluded",
+       QStringLiteral("<p><code>%1</code></p>")
+           .arg(wordEq(wordFrac(QStringLiteral("1"), QStringLiteral("2")), false)),
+       QString()},
+  };
+
+  Runtime runtime(true);
+  QObject owner;
+  for (const auto &item : cases) {
+    const auto job = submit(runtime.session, QStringLiteral("markdown.htmlToMarkdown"),
+                            source(item.html), &owner);
+    QTRY_VERIFY_WITH_TIMEOUT(job->finished, 10000);
+    QCOMPARE(job->result.status, WebViewJobResult::Status::Success);
+    const auto actual = job->result.value.toString();
+    QVERIFY2(actual == item.markdown,
+             qPrintable(QStringLiteral("%1:\nexpected: %2\nactual:   %3")
+                            .arg(QString::fromLatin1(item.name), item.markdown, actual)));
+  }
+
+  // Round-trip observed Word fractions, named delimiters, matrices, structured functions,
+  // escaped normal text, and display OMML through KaTeX rendering.
+  const QString roundTripHtml =
+      QStringLiteral("<p>%1 %2 %3 %4 %5</p><p>%6</p>")
+          .arg(wordEq(wordFrac(QStringLiteral("3"), QStringLiteral("10"))),
+               wordEq(QStringLiteral(
+                   "<m:oMath><m:d><m:dPr><m:begChr m:val=\"⟨\"/><m:endChr m:val=\"⟩\"/></m:dPr>"
+                   "<m:e><m:r><m:t>x</m:t></m:r></m:e></m:d><m:r><m:t>y</m:t></m:r></m:oMath>")),
+               wordEq(QStringLiteral(
+                   "<m:oMath><m:func><m:fName><m:sSub><m:e><m:r><m:t>log</m:t></m:r></m:e>"
+                   "<m:sub><m:r><m:t>b</m:t></m:r></m:sub></m:sSub></m:fName>"
+                   "<m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:oMath>")),
+               wordEq(QStringLiteral(
+                   "<m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>a$b_c</m:t></m:r></m:oMath>")),
+               wordEq(QStringLiteral("<m:oMath><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e>"
+                                     "<m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>"
+                                     "<m:r><m:t>°</m:t></m:r></m:oMath>")),
+               wordEq(QStringLiteral(
+                   "<m:oMathPara><m:oMath><m:f>"
+                   "<m:num><m:r><m:t>a+b</m:t></m:r></m:num>"
+                   "<m:den><m:r><m:t>c</m:t></m:r></m:den>"
+                   "</m:f><m:r><m:t>=</m:t></m:r>"
+                   "<m:m><m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e>"
+                   "<m:e><m:r><m:t>2</m:t></m:r></m:e></m:mr></m:m></m:oMath></m:oMathPara>")));
+  const auto job = submit(runtime.session, QStringLiteral("markdown.htmlToMarkdown"),
+                          source(roundTripHtml), &owner);
+  QTRY_VERIFY_WITH_TIMEOUT(job->finished, 10000);
+  QCOMPARE(job->result.status, WebViewJobResult::Status::Success);
+  const auto markdown = job->result.value.toString();
+  QVERIFY(!markdown.contains(QStringLiteral("data:image/png")));
+
+  QSignalSpy rendered(runtime.adapter, &MarkdownViewerAdapter::workFinished);
+  const auto document = runtime.renderDocument(markdown);
+  QVERIFY2(document.error.isEmpty(), qPrintable(document.error));
+  QTRY_COMPARE_WITH_TIMEOUT(rendered.count(), 1, 30000);
+  QCOMPARE(
+      evaluate(runtime.page,
+               QStringLiteral("vxcore.contentContainer.querySelectorAll('.katex-error').length"))
+          .toInt(),
+      0);
+  QCOMPARE(evaluate(runtime.page,
+                    QStringLiteral("vxcore.contentContainer.querySelectorAll('.katex').length"))
+               .toInt(),
+           6);
+  QCOMPARE(
+      evaluate(runtime.page,
+               QStringLiteral("vxcore.contentContainer.querySelectorAll('.katex-display').length"))
+          .toInt(),
+      1);
+  QCOMPARE(evaluate(runtime.page,
+                    QStringLiteral("vxcore.contentContainer.querySelectorAll('mfrac').length"))
+               .toInt(),
+           2);
+  QCOMPARE(evaluate(runtime.page,
+                    QStringLiteral("vxcore.contentContainer.querySelectorAll('mtable').length"))
+               .toInt(),
+           1);
+  QCOMPARE(evaluate(runtime.page,
+                    QStringLiteral("vxcore.contentContainer.querySelectorAll('msub').length"))
+               .toInt(),
+           1);
 }
 
 void TestMarkdownWebJobs::allOperations_data() {

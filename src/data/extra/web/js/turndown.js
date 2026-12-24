@@ -51,8 +51,843 @@ class TurndownConverter {
         const root = document.implementation.createHTMLDocument('').body;
         root.innerHTML = p_html;
         this.normalizeCodeBlocks(root);
+        this.normalizeWordMath(root);
         this.normalizeMath(root);
         return this.ts.turndown(root);
+    }
+
+    normalizeWordMath(p_root) {
+        // Word clipboard HTML wraps OMML in <!--[if gte msEquation 12]>...<![endif]-->
+        // followed by a downlevel fallback <![if !msEquation]><span><img ...></span><![endif]>.
+        // Expand self-closing m:/w: XML tags before HTML5 parsing so empty elements
+        // like <m:deg/> or <m:scr m:val="roman"/> do not swallow following siblings.
+        const expandOmmlSelfClosing = markup => markup.replace(
+            /<((?:m|w):[A-Za-z][A-Za-z0-9_-]*)(\s(?:[^>"']|"[^"]*"|'[^']*')*)?\s*\/>/gi,
+            '<$1$2></$1>');
+        const isWhitespaceText = node => node.nodeType === 3 && !node.data.trim();
+        // Only standalone downlevel-revealed opening markers (`<![if ...]>`) increase
+        // nesting depth; self-contained hidden comments (`<!--[if ...]>...<![endif]-->`)
+        // are already balanced and must not increment depth.
+        const isOpenIfComment = node => node.nodeType === 8 &&
+            /^\s*\[if\b/i.test(node.data) && !/<!\[endif\]\s*$/i.test(node.data);
+        const isEndifComment = node => node.nodeType === 8 &&
+            /^\s*\[endif\]\s*$/i.test(node.data);
+        const isNotMsEquationComment = node => node.nodeType === 8 &&
+            /^\s*\[if\s+!msEquation\s*\]\s*$/i.test(node.data);
+        const findFallbackRange = comment => {
+            let cursor = comment.nextSibling;
+            const skipped = [];
+            while (cursor && isWhitespaceText(cursor)) {
+                skipped.push(cursor);
+                cursor = cursor.nextSibling;
+            }
+            if (!cursor || !isNotMsEquationComment(cursor)) {
+                return { valid: true, nodes: [] };
+            }
+            const nodes = skipped.concat(cursor);
+            let depth = 1;
+            cursor = cursor.nextSibling;
+            while (cursor) {
+                nodes.push(cursor);
+                if (isOpenIfComment(cursor)) {
+                    depth++;
+                } else if (isEndifComment(cursor)) {
+                    depth--;
+                    if (depth === 0) {
+                        return { valid: true, nodes };
+                    }
+                }
+                cursor = cursor.nextSibling;
+            }
+            return { valid: false, nodes: [] };
+        };
+        const convertPayload = payload => {
+            const holder = p_root.ownerDocument.implementation.createHTMLDocument('').body;
+            holder.innerHTML = expandOmmlSelfClosing(payload);
+            const roots = [];
+            const collectRoots = parent => {
+                for (const child of parent.childNodes) {
+                    if (child.nodeType === 3) {
+                        if (child.data.trim()) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (child.nodeType !== 1) {
+                        continue;
+                    }
+                    const tag = child.tagName.toLowerCase();
+                    if (tag === 'm:omathpara' || tag === 'm:omath') {
+                        roots.push(child);
+                        continue;
+                    }
+                    if (tag.startsWith('m:') || tag.startsWith('w:')) {
+                        return false;
+                    }
+                    if (!collectRoots(child)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (!collectRoots(holder) || roots.length !== 1) {
+                return null;
+            }
+            const omml = roots[0];
+            const tex = this.ommlToTex(omml);
+            if (!tex) {
+                return null;
+            }
+            const display = omml.tagName.toLowerCase() === 'm:omathpara' || /[\r\n]/.test(tex);
+            return { tex, display };
+        };
+        const comments = [];
+        const walker = p_root.ownerDocument.createTreeWalker(p_root, NodeFilter.SHOW_COMMENT);
+        let node;
+        while ((node = walker.nextNode())) {
+            comments.push(node);
+        }
+        const equationRe = /^\s*\[if\s+gte\s+msEquation\s+\d+\]>([\s\S]*?)<!\[endif\]\s*$/i;
+        for (const comment of comments) {
+            if (!p_root.contains(comment)) {
+                continue;
+            }
+            if (comment.parentElement && comment.parentElement.closest('pre, code')) {
+                continue;
+            }
+            const match = equationRe.exec(comment.data);
+            if (!match) {
+                continue;
+            }
+            const fallback = findFallbackRange(comment);
+            if (!fallback.valid) {
+                continue;
+            }
+            const parsed = convertPayload(match[1]);
+            if (!parsed) {
+                continue;
+            }
+            const replacement = p_root.ownerDocument.createElement(parsed.display ? 'div' : 'span');
+            replacement.setAttribute('data-vnote-math', parsed.tex);
+            replacement.textContent = 'math';
+            for (const fbNode of fallback.nodes) {
+                fbNode.remove();
+            }
+            comment.replaceWith(replacement);
+        }
+    }
+
+    ommlToTex(p_omml) {
+        // Conservative OMML -> TeX converter. Any unsupported element, malformed
+        // structure, or raw TeX syntax character returns null so Word's fallback
+        // image remains intact rather than producing a broken formula.
+        const operators = new Map([
+            ['−', '-'], ['⋅', '\\cdot '], ['·', '\\cdot '], ['×', '\\times '],
+            ['÷', '\\div '], ['⋯', '\\cdots '], ['…', '\\ldots '], ['±', '\\pm '],
+            ['∓', '\\mp '], ['≤', '\\le '], ['≥', '\\ge '], ['≠', '\\ne '],
+            ['≈', '\\approx '], ['≡', '\\equiv '], ['∞', '\\infty '],
+            ['→', '\\to '], ['←', '\\leftarrow '], ['↔', '\\leftrightarrow '],
+            ['⇒', '\\Rightarrow '], ['⇐', '\\Leftarrow '], ['⇔', '\\Leftrightarrow '],
+            ['∈', '\\in '], ['∉', '\\notin '], ['⊂', '\\subset '], ['⊆', '\\subseteq '],
+            ['∪', '\\cup '], ['∩', '\\cap '], ['∀', '\\forall '], ['∃', '\\exists '],
+            ['∂', '\\partial '], ['∇', '\\nabla '], ['∠', '\\angle '],
+            ['⊥', '\\perp '], ['∥', '\\parallel '], ['°', '{}^{\\circ}'],
+            ['{', '\\{'], ['}', '\\}']
+        ]);
+        const naryOps = new Map([
+            ['∫', '\\int'], ['∬', '\\iint'], ['∭', '\\iiint'], ['∮', '\\oint'],
+            ['∑', '\\sum'], ['∏', '\\prod'], ['∐', '\\coprod'],
+            ['⋃', '\\bigcup'], ['⋂', '\\bigcap'], ['⋁', '\\bigvee'], ['⋀', '\\bigwedge'],
+            ['⨁', '\\bigoplus'], ['⨂', '\\bigotimes']
+        ]);
+        const accents = new Map([
+            ['\u0302', '\\hat'], ['^', '\\hat'], ['ˆ', '\\hat'],
+            ['\u0303', '\\tilde'], ['~', '\\tilde'], ['˜', '\\tilde'],
+            ['\u0304', '\\bar'], ['¯', '\\bar'],
+            ['\u0305', '\\overline'],
+            ['\u0307', '\\dot'], ['˙', '\\dot'],
+            ['\u0308', '\\ddot'], ['¨', '\\ddot'],
+            ['\u0306', '\\breve'], ['˘', '\\breve'],
+            ['\u030C', '\\check'], ['ˇ', '\\check'],
+            ['\u0301', '\\acute'], ['\u0300', '\\grave'],
+            ['\u20D7', '\\vec'], ['→', '\\vec'], ['\u20D6', '\\overleftarrow'],
+            ['\u20E1', '\\overleftrightarrow']
+        ]);
+        const functions = new Set([
+            'arcsin', 'arccos', 'arctan', 'arctg', 'arcctg', 'arg', 'ch', 'cos', 'cosec',
+            'cosh', 'cot', 'cotg', 'coth', 'csc', 'ctg', 'cth', 'deg', 'dim', 'exp', 'hom',
+            'ker', 'lg', 'ln', 'log', 'sec', 'sin', 'sinh', 'sh', 'tan', 'tanh', 'tg', 'th',
+            'det', 'gcd', 'inf', 'lim', 'max', 'min', 'Pr', 'sup'
+        ]);
+        const tagOf = node => node.tagName.toLowerCase();
+        const escapeText = value => value.replace(/\r\n|[\r\n\t\u00a0]/g, ' ')
+            .replace(/[\\{}$%&#_^~]/g, ch => {
+                if (ch === '\\') return '\\textbackslash{}';
+                if (ch === '^') return '\\textasciicircum{}';
+                if (ch === '~') return '\\textasciitilde{}';
+                return '\\' + ch;
+            });
+        const ommlVal = node => {
+            if (!node) {
+                return null;
+            }
+            return node.getAttribute('m:val') ?? node.getAttribute('val');
+        };
+        const ommlBool = (node, defaultVal = false) => {
+            if (!node) {
+                return defaultVal;
+            }
+            const v = ommlVal(node);
+            if (v === null) {
+                return true;
+            }
+            const lower = v.trim().toLowerCase();
+            return lower === '1' || lower === 'true' || lower === 'on';
+        };
+        // Non-semantic WordprocessingML property/marker elements that may appear inside OMML.
+        const isIgnorableWordTag = tag => tag === 'w:rpr' || tag === 'w:ppr' ||
+            tag === 'w:prooferr' || tag === 'w:bookmarkstart' || tag === 'w:bookmarkend';
+        // Find direct OMML child elements, transparently unwrapping Word HTML wrappers
+        // (<span>, <b>, <i>, etc.) without descending into nested OMML elements.
+        const ommlChildren = parent => {
+            const result = [];
+            const walk = container => {
+                for (const child of container.children) {
+                    const tag = tagOf(child);
+                    if (tag.startsWith('m:')) {
+                        result.push(child);
+                    } else if (!tag.startsWith('w:')) {
+                        walk(child);
+                    }
+                }
+            };
+            walk(parent);
+            return result;
+        };
+        // Reject any unsupported WordprocessingML element anywhere in the OMML subtree
+        // (except inside known non-semantic property/marker elements) so tracked changes
+        // or other w:* wrappers can never be silently skipped on any conversion path.
+        const hasUnsupportedWordElement = root => {
+            const walk = container => {
+                for (const child of container.children) {
+                    const tag = tagOf(child);
+                    if (tag.startsWith('w:') && !isIgnorableWordTag(tag)) {
+                        return true;
+                    }
+                    if (walk(child)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            return walk(root);
+        };
+        if (hasUnsupportedWordElement(p_omml)) {
+            return null;
+        }
+        const findProp = (parent, name) => ommlChildren(parent).find(c => tagOf(c) === name) || null;
+        // Validate direct OMML children: reject unexpected semantic elements, unknown w:*
+        // wrappers, duplicate single-cardinality elements, or stray non-whitespace text.
+        const validateChildren = (parent, allowedOnce, allowedMany = []) => {
+            const onceSet = new Set(allowedOnce);
+            const manySet = new Set(allowedMany);
+            const seenOnce = new Set();
+            const walk = container => {
+                for (const child of container.childNodes) {
+                    if (child.nodeType === 3) {
+                        if (child.data.trim()) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (child.nodeType !== 1) {
+                        continue;
+                    }
+                    const tag = tagOf(child);
+                    if (tag.startsWith('m:')) {
+                        if (onceSet.has(tag)) {
+                            if (seenOnce.has(tag)) {
+                                return false;
+                            }
+                            seenOnce.add(tag);
+                        } else if (!manySet.has(tag)) {
+                            return false;
+                        }
+                    } else if (tag.startsWith('w:')) {
+                        if (!isIgnorableWordTag(tag)) {
+                            return false;
+                        }
+                    } else if (!walk(child)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            return walk(parent);
+        };
+        const convertMathChar = ch => {
+            if (operators.has(ch)) {
+                return operators.get(ch);
+            }
+            if (ch === '\u2061' || ch === '\u2062' || ch === '\u200b' || ch === '\ufeff') {
+                return '';
+            }
+            if (/^[A-Za-z0-9]$/.test(ch)) {
+                return ch;
+            }
+            if (/^\s$/.test(ch)) {
+                return ' ';
+            }
+            if (ch === '\\' || ch === '$' || ch === '%' || ch === '#' || ch === '&' ||
+                ch === '_' || ch === '^' || ch === '~') {
+                return null;
+            }
+            if (/^(?:[+\-=<>(),.;:!/\[\]|'"?]|\p{L}|\p{Sm})$/u.test(ch)) {
+                return ch;
+            }
+            return null;
+        };
+        const convertMathString = str => {
+            let out = '';
+            for (const ch of str) {
+                const piece = convertMathChar(ch);
+                if (piece === null) {
+                    return null;
+                }
+                out += piece;
+            }
+            return out;
+        };
+        const mapDelim = ch => {
+            if (ch === '') {
+                return '.';
+            }
+            const map = {
+                '(': '(', ')': ')', '[': '[', ']': ']',
+                '{': '\\{', '}': '\\}', '|': '|', '‖': '\\|',
+                '⟨': '\\langle ', '⟩': '\\rangle ', '⌊': '\\lfloor ', '⌋': '\\rfloor ',
+                '⌈': '\\lceil ', '⌉': '\\rceil ', '/': '/', '\\': '\\backslash '
+            };
+            if (Object.prototype.hasOwnProperty.call(map, ch)) {
+                return map[ch];
+            }
+            return null;
+        };
+        const extractRunText = run => {
+            // Collect text from <m:t> descendants if present; otherwise direct text
+            // outside <m:rPr> / <w:rPr> (Word HTML clipboard omits <m:t>).
+            const collectText = el => {
+                let text = '';
+                for (const child of el.childNodes) {
+                    if (child.nodeType === 3) {
+                        text += child.data;
+                    } else if (child.nodeType === 1) {
+                        const tag = tagOf(child);
+                        if (tag === 'm:rpr' || tag === 'm:ctrlpr' || isIgnorableWordTag(tag)) {
+                            continue;
+                        }
+                        if (tag === 'm:t') {
+                            const sub = collectText(child);
+                            if (sub === null) {
+                                return null;
+                            }
+                            text += sub;
+                        } else if (tag.startsWith('m:') || tag.startsWith('w:')) {
+                            return null;
+                        } else {
+                            const sub = collectText(child);
+                            if (sub === null) {
+                                return null;
+                            }
+                            text += sub;
+                        }
+                    }
+                }
+                return text;
+            };
+            return collectText(run);
+        };
+        const convertRun = run => {
+            const raw = extractRunText(run);
+            if (raw === null) {
+                return null;
+            }
+            if (!raw) {
+                return '';
+            }
+            const rPr = findProp(run, 'm:rpr');
+            const nor = rPr ? ommlBool(findProp(rPr, 'm:nor'), false) : false;
+            if (nor) {
+                return '\\text{' + escapeText(raw) + '}';
+            }
+            const scr = rPr ? (ommlVal(findProp(rPr, 'm:scr')) || '').trim().toLowerCase() : '';
+            const sty = rPr ? (ommlVal(findProp(rPr, 'm:sty')) || '').trim().toLowerCase() : '';
+            const converted = convertMathString(raw);
+            if (converted === null) {
+                return null;
+            }
+            const trimmed = raw.trim();
+            if (!trimmed) {
+                return converted;
+            }
+            if (scr && scr !== 'roman') {
+                const scrMap = new Map([
+                    ['script', 'mathcal'], ['fraktur', 'mathfrak'],
+                    ['double-struck', 'mathbb'], ['sans-serif', 'mathsf'],
+                    ['monospace', 'mathtt']
+                ]);
+                const cmd = scrMap.get(scr);
+                if (!cmd || !/^[A-Za-z]+$/.test(trimmed) ||
+                    (['mathcal', 'mathbb'].includes(cmd) && !/^[A-Z]+$/.test(trimmed))) {
+                    return null;
+                }
+                return '\\' + cmd + '{' + trimmed + '}';
+            }
+            if (sty === 'p') {
+                return /^[A-Za-z]+$/.test(trimmed) ? '\\mathrm{' + trimmed + '}' : converted;
+            }
+            if (sty === 'b') {
+                return /^[A-Za-z0-9]+$/.test(trimmed) ? '\\mathbf{' + trimmed + '}' : converted;
+            }
+            if (sty === 'bi') {
+                // Word clipboard frequently stamps sty="bi" on numeric runs inside
+                // bold/italic paragraphs (e.g. bold prose around a fraction). Apply
+                // \boldsymbol to letters; keep plain digits clean or bold.
+                if (/^[A-Za-z]+$/.test(trimmed)) {
+                    return '\\boldsymbol{' + trimmed + '}';
+                }
+                return converted;
+            }
+            return converted;
+        };
+        let convert;
+        const convertSequence = container => {
+            const parts = [];
+            const walk = el => {
+                for (const child of el.childNodes) {
+                    if (child.nodeType === 3) {
+                        if (child.data.trim()) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (child.nodeType !== 1) {
+                        continue;
+                    }
+                    const tag = tagOf(child);
+                    if ((tag.startsWith('m:') && tag.endsWith('pr')) || isIgnorableWordTag(tag)) {
+                        continue;
+                    }
+                    if (tag.startsWith('m:')) {
+                        const piece = convert(child);
+                        if (piece === null) {
+                            return false;
+                        }
+                        parts.push(piece);
+                    } else if (tag.startsWith('w:')) {
+                        return false;
+                    } else if (!walk(child)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            return walk(container) ? parts.join('') : null;
+        };
+        const wrapScriptBase = (baseEl, baseTex) => {
+            const kids = ommlChildren(baseEl).filter(c => !tagOf(c).endsWith('pr'));
+            if (kids.length === 1 && tagOf(kids[0]) === 'm:r' && /^[A-Za-z0-9]$/.test(baseTex)) {
+                return baseTex;
+            }
+            return '{' + baseTex + '}';
+        };
+        convert = node => {
+            const tag = tagOf(node);
+            switch (tag) {
+            case 'm:omathpara': {
+                if (!validateChildren(node, ['m:omathparapr'], ['m:omath'])) {
+                    return null;
+                }
+                const maths = ommlChildren(node).filter(c => tagOf(c) === 'm:omath');
+                if (!maths.length) {
+                    return null;
+                }
+                const lines = maths.map(convert);
+                if (lines.some(l => l === null || !l.trim())) {
+                    return null;
+                }
+                return lines.length === 1 ? lines[0] : lines.join(' \\\\\n');
+            }
+            case 'm:omath':
+            case 'm:e':
+            case 'm:num':
+            case 'm:den':
+            case 'm:sub':
+            case 'm:sup':
+            case 'm:deg':
+            case 'm:lim':
+            case 'm:fname':
+                return convertSequence(node);
+            case 'm:r':
+                return convertRun(node);
+            case 'm:f': {
+                if (!validateChildren(node, ['m:fpr', 'm:num', 'm:den'])) {
+                    return null;
+                }
+                const numEl = findProp(node, 'm:num');
+                const denEl = findProp(node, 'm:den');
+                if (!numEl || !denEl) {
+                    return null;
+                }
+                const num = convert(numEl);
+                const den = convert(denEl);
+                if (num === null || den === null || !num.trim() || !den.trim()) {
+                    return null;
+                }
+                const fPr = findProp(node, 'm:fpr');
+                const type = fPr ? (ommlVal(findProp(fPr, 'm:type')) || 'bar').trim().toLowerCase() : 'bar';
+                if (type === 'nobar') {
+                    return '\\genfrac{}{}{0pt}{}{' + num + '}{' + den + '}';
+                }
+                return '\\frac{' + num + '}{' + den + '}';
+            }
+            case 'm:rad': {
+                if (!validateChildren(node, ['m:radpr', 'm:deg', 'm:e'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                if (!eEl) {
+                    return null;
+                }
+                const body = convert(eEl);
+                if (body === null || !body.trim()) {
+                    return null;
+                }
+                const radPr = findProp(node, 'm:radpr');
+                const degHide = radPr ? ommlBool(findProp(radPr, 'm:deghide'), false) : false;
+                const degEl = findProp(node, 'm:deg');
+                if (degHide || !degEl) {
+                    return '\\sqrt{' + body + '}';
+                }
+                const deg = convert(degEl);
+                if (deg === null) {
+                    return null;
+                }
+                return deg.trim() ? '\\sqrt[{' + deg.trim() + '}]{' + body + '}' : '\\sqrt{' + body + '}';
+            }
+            case 'm:ssup':
+            case 'm:ssub': {
+                const scriptTag = tag === 'm:ssup' ? 'm:sup' : 'm:sub';
+                const prTag = tag === 'm:ssup' ? 'm:ssuppr' : 'm:ssubpr';
+                if (!validateChildren(node, [prTag, 'm:e', scriptTag])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                const sEl = findProp(node, scriptTag);
+                if (!eEl || !sEl) {
+                    return null;
+                }
+                const base = convert(eEl);
+                const script = convert(sEl);
+                if (base === null || script === null || !base.trim() || !script.trim()) {
+                    return null;
+                }
+                return wrapScriptBase(eEl, base) + (tag === 'm:ssup' ? '^{' : '_{') + script + '}';
+            }
+            case 'm:ssubsup': {
+                if (!validateChildren(node, ['m:ssubsuppr', 'm:e', 'm:sub', 'm:sup'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                const subEl = findProp(node, 'm:sub');
+                const supEl = findProp(node, 'm:sup');
+                if (!eEl || !subEl || !supEl) {
+                    return null;
+                }
+                const base = convert(eEl);
+                const sub = convert(subEl);
+                const sup = convert(supEl);
+                if (base === null || sub === null || sup === null ||
+                    !base.trim() || !sub.trim() || !sup.trim()) {
+                    return null;
+                }
+                return wrapScriptBase(eEl, base) + '_{' + sub + '}^{' + sup + '}';
+            }
+            case 'm:spre': {
+                if (!validateChildren(node, ['m:sprepr', 'm:e', 'm:sub', 'm:sup'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                const subEl = findProp(node, 'm:sub');
+                const supEl = findProp(node, 'm:sup');
+                if (!eEl || (!subEl && !supEl)) {
+                    return null;
+                }
+                const base = convert(eEl);
+                const sub = subEl ? convert(subEl) : '';
+                const sup = supEl ? convert(supEl) : '';
+                if (base === null || sub === null || sup === null || !base.trim()) {
+                    return null;
+                }
+                let prefix = '{}';
+                if (sub.trim()) {
+                    prefix += '_{' + sub + '}';
+                }
+                if (sup.trim()) {
+                    prefix += '^{' + sup + '}';
+                }
+                return prefix + wrapScriptBase(eEl, base);
+            }
+            case 'm:nary': {
+                if (!validateChildren(node, ['m:narypr', 'm:sub', 'm:sup', 'm:e'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                if (!eEl) {
+                    return null;
+                }
+                const body = convert(eEl);
+                if (body === null) {
+                    return null;
+                }
+                const naryPr = findProp(node, 'm:narypr');
+                const chr = naryPr ? (ommlVal(findProp(naryPr, 'm:chr')) || '∫') : '∫';
+                const op = naryOps.get(chr);
+                if (!op) {
+                    return null;
+                }
+                const subHide = naryPr ? ommlBool(findProp(naryPr, 'm:subhide'), false) : false;
+                const supHide = naryPr ? ommlBool(findProp(naryPr, 'm:suphide'), false) : false;
+                const subEl = findProp(node, 'm:sub');
+                const supEl = findProp(node, 'm:sup');
+                let out = op;
+                if (!subHide && subEl) {
+                    const sub = convert(subEl);
+                    if (sub === null) {
+                        return null;
+                    }
+                    if (sub.trim()) {
+                        out += '_{' + sub + '}';
+                    }
+                }
+                if (!supHide && supEl) {
+                    const sup = convert(supEl);
+                    if (sup === null) {
+                        return null;
+                    }
+                    if (sup.trim()) {
+                        out += '^{' + sup + '}';
+                    }
+                }
+                return body.trim() ? out + ' ' + body : out + ' ';
+            }
+            case 'm:d': {
+                if (!validateChildren(node, ['m:dpr'], ['m:e'])) {
+                    return null;
+                }
+                const eEls = ommlChildren(node).filter(c => tagOf(c) === 'm:e');
+                if (!eEls.length) {
+                    return null;
+                }
+                const parts = eEls.map(convert);
+                if (parts.some(p => p === null)) {
+                    return null;
+                }
+                const dPr = findProp(node, 'm:dpr');
+                const begChr = dPr && findProp(dPr, 'm:begchr') ? (ommlVal(findProp(dPr, 'm:begchr')) ?? '') : '(';
+                const endChr = dPr && findProp(dPr, 'm:endchr') ? (ommlVal(findProp(dPr, 'm:endchr')) ?? '') : ')';
+                const sepChr = dPr && findProp(dPr, 'm:sepchr') ? (ommlVal(findProp(dPr, 'm:sepchr')) ?? '|') : '|';
+                const left = mapDelim(begChr);
+                const right = mapDelim(endChr);
+                if (left === null || right === null) {
+                    return null;
+                }
+                const sep = parts.length > 1 ? convertMathString(sepChr) : '';
+                if (sep === null) {
+                    return null;
+                }
+                return '\\left' + left + parts.join(sep) + '\\right' + right;
+            }
+            case 'm:func': {
+                if (!validateChildren(node, ['m:funcpr', 'm:fname', 'm:e'])) {
+                    return null;
+                }
+                const fNameEl = findProp(node, 'm:fname');
+                const eEl = findProp(node, 'm:e');
+                if (!fNameEl || !eEl) {
+                    return null;
+                }
+                const arg = convert(eEl);
+                if (arg === null) {
+                    return null;
+                }
+                // Use the named-operator shortcut only when fName validates as plain runs
+                // only (no stray text, unsupported w:* wrappers, or nested scripts like \log_b).
+                const fNameKids = ommlChildren(fNameEl).filter(c => !tagOf(c).endsWith('pr'));
+                const plainRunsOnly = fNameKids.length > 0 &&
+                    validateChildren(fNameEl, ['m:ctrlpr'], ['m:r']);
+                let fnTex = null;
+                if (plainRunsOnly) {
+                    const runTexts = fNameKids.map(extractRunText);
+                    if (runTexts.some(t => t === null)) {
+                        return null;
+                    }
+                    const fnRaw = runTexts.join('').trim();
+                    if (functions.has(fnRaw)) {
+                        fnTex = '\\' + fnRaw + ' ';
+                    } else if (/^[A-Za-z]+$/.test(fnRaw)) {
+                        fnTex = '\\operatorname{' + fnRaw + '} ';
+                    }
+                }
+                if (fnTex === null) {
+                    fnTex = convert(fNameEl);
+                    if (fnTex === null || !fnTex.trim()) {
+                        return null;
+                    }
+                    fnTex += ' ';
+                }
+                return fnTex + arg;
+            }
+            case 'm:limlow':
+            case 'm:limupp': {
+                const prTag = tag === 'm:limlow' ? 'm:limlowpr' : 'm:limupppr';
+                if (!validateChildren(node, [prTag, 'm:e', 'm:lim'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                const limEl = findProp(node, 'm:lim');
+                if (!eEl || !limEl) {
+                    return null;
+                }
+                const base = convert(eEl);
+                const lim = convert(limEl);
+                if (base === null || lim === null || !base.trim() || !lim.trim()) {
+                    return null;
+                }
+                return (tag === 'm:limlow' ? '\\underset{' : '\\overset{') + lim + '}{' + base + '}';
+            }
+            case 'm:acc': {
+                if (!validateChildren(node, ['m:accpr', 'm:e'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                if (!eEl) {
+                    return null;
+                }
+                const body = convert(eEl);
+                if (body === null || !body.trim()) {
+                    return null;
+                }
+                const accPr = findProp(node, 'm:accpr');
+                const chr = accPr ? (ommlVal(findProp(accPr, 'm:chr')) || '\u0302') : '\u0302';
+                const cmd = accents.get(chr);
+                if (!cmd) {
+                    return null;
+                }
+                return cmd + '{' + body + '}';
+            }
+            case 'm:bar': {
+                if (!validateChildren(node, ['m:barpr', 'm:e'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                if (!eEl) {
+                    return null;
+                }
+                const body = convert(eEl);
+                if (body === null || !body.trim()) {
+                    return null;
+                }
+                const barPr = findProp(node, 'm:barpr');
+                const pos = barPr ? (ommlVal(findProp(barPr, 'm:pos')) || 'top').trim().toLowerCase() : 'top';
+                return (pos === 'bot' ? '\\underline{' : '\\overline{') + body + '}';
+            }
+            case 'm:groupchr': {
+                if (!validateChildren(node, ['m:groupchrpr', 'm:e'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                if (!eEl) {
+                    return null;
+                }
+                const body = convert(eEl);
+                if (body === null || !body.trim()) {
+                    return null;
+                }
+                const pr = findProp(node, 'm:groupchrpr');
+                const chr = pr ? (ommlVal(findProp(pr, 'm:chr')) || '⏟') : '⏟';
+                const pos = pr ? (ommlVal(findProp(pr, 'm:pos')) || 'bot').trim().toLowerCase() : 'bot';
+                if (chr === '⏟' || (chr === '{' && pos === 'bot')) {
+                    return '\\underbrace{' + body + '}';
+                }
+                if (chr === '⏞' || (chr === '{' && pos === 'top')) {
+                    return '\\overbrace{' + body + '}';
+                }
+                return null;
+            }
+            case 'm:m': {
+                if (!validateChildren(node, ['m:mpr'], ['m:mr'])) {
+                    return null;
+                }
+                const rows = ommlChildren(node).filter(c => tagOf(c) === 'm:mr');
+                if (!rows.length) {
+                    return null;
+                }
+                const rowTex = [];
+                for (const row of rows) {
+                    if (!validateChildren(row, [], ['m:e'])) {
+                        return null;
+                    }
+                    const cells = ommlChildren(row).filter(c => tagOf(c) === 'm:e');
+                    if (!cells.length) {
+                        return null;
+                    }
+                    const converted = cells.map(convert);
+                    if (converted.some(c => c === null)) {
+                        return null;
+                    }
+                    rowTex.push(converted.join(' & '));
+                }
+                return '\\begin{matrix}' + rowTex.join(' \\\\ ') + '\\end{matrix}';
+            }
+            case 'm:eqarr': {
+                if (!validateChildren(node, ['m:eqarrpr'], ['m:e'])) {
+                    return null;
+                }
+                const eEls = ommlChildren(node).filter(c => tagOf(c) === 'm:e');
+                if (!eEls.length) {
+                    return null;
+                }
+                const lines = eEls.map(convert);
+                if (lines.some(l => l === null)) {
+                    return null;
+                }
+                return '\\begin{aligned}' + lines.join(' \\\\ ') + '\\end{aligned}';
+            }
+            case 'm:box': {
+                if (!validateChildren(node, ['m:boxpr', 'm:e'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                return eEl ? convert(eEl) : null;
+            }
+            case 'm:borderbox': {
+                if (!validateChildren(node, ['m:borderboxpr', 'm:e'])) {
+                    return null;
+                }
+                const eEl = findProp(node, 'm:e');
+                if (!eEl) {
+                    return null;
+                }
+                const body = convert(eEl);
+                return body !== null && body.trim() ? '\\boxed{' + body + '}' : null;
+            }
+            default:
+                return null;
+            }
+        };
+        const result = convert(p_omml);
+        return result ? result.trim() : null;
     }
 
     normalizeMath(p_root) {
