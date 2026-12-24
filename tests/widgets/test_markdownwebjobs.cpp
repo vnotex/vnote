@@ -679,6 +679,7 @@ private slots:
   void htmlMathTokenRecovery();
   void htmlMathUnsupportedTokens();
   void htmlWordOmml();
+  void htmlInlineFormatting();
   void allOperations_data();
   void allOperations();
   void nativeCodeRendering();
@@ -2217,6 +2218,65 @@ void TestMarkdownWebJobs::htmlWordOmml() {
                     QStringLiteral("vxcore.contentContainer.querySelectorAll('msub').length"))
                .toInt(),
            1);
+}
+
+void TestMarkdownWebJobs::htmlInlineFormatting() {
+  struct Case {
+    const char *name;
+    QString html;
+    QString markdown;
+  };
+  const Case cases[] = {
+      {"observed-word-adjacent-bold-paragraphs",
+       QStringLiteral(
+           "<p><b><span>【新课学习】</span></b><b><span><o:p></o:p></span></b></p>"
+           "<p><b><span>引入　</span></b><b><span>(1)</span></b>"
+           "<b><span>整数　分数　</span></b><b><span><o:p></o:p></span></b></p>"
+           "<p><b><span>(3)3</span></b><b><span>　</span></b><b><span>8</span></b>"
+           "<b><span>　</span></b><b><span>0</span></b><b><span>　－</span></b>"
+           "<b><span>3</span></b><b><span>　－</span></b><b><span>8<o:p></o:p></span></b></p>"),
+       QStringLiteral("**【新课学习】**\n\n**引入　(1)整数　分数**　\n\n"
+                      "**(3)3　8　0　－3　－8**")},
+      {"mixed-aliases-and-comment-separated",
+       QStringLiteral("<p><b>a</b><!-- sep --><strong>b</strong><b>c</b> "
+                      "<i>d</i><em>e</em> <del>f</del><s>g</s><strike>h</strike></p>"),
+       QStringLiteral("**abc** *de* ~fgh~")},
+      {"nested-adjacent-formatting", QStringLiteral("<p><b><i>a</i></b><b><em>b</em></b></p>"),
+       QStringLiteral("***ab***")},
+      {"whitespace-separated-stays-distinct",
+       QStringLiteral("<p><b>a</b> <b>b</b>\n<b>c</b>\u00a0<b>d</b>　<b>e</b></p>"),
+       QStringLiteral("**a** **b** **c**\u00a0**d**　**e**")},
+      {"merged-table-cell-and-code-exclusion",
+       QStringLiteral("<table><tr><td colspan=\"2\"><b>a</b><strong>b</strong> "
+                      "<code><b>c</b><b>d</b></code></td></tr>"
+                      "<tr><td>1</td><td>2</td></tr></table>"),
+       QStringLiteral("<table>\n"
+                      "  <tr>\n"
+                      "    <td colspan=\"2\"><strong>ab</strong> "
+                      "<code><strong>c</strong><strong>d</strong></code></td>\n"
+                      "  </tr>\n"
+                      "  <tr>\n"
+                      "    <td>1</td>\n"
+                      "    <td>2</td>\n"
+                      "  </tr>\n"
+                      "</table>")},
+      {"data-vnote-math-not-merged",
+       QStringLiteral("<p><b data-vnote-math=\"x\">math</b><b>y</b></p>"),
+       QStringLiteral("$x$**y**")},
+  };
+
+  Runtime runtime(true);
+  QObject owner;
+  for (const auto &item : cases) {
+    const auto job = submit(runtime.session, QStringLiteral("markdown.htmlToMarkdown"),
+                            source(item.html), &owner);
+    QTRY_VERIFY_WITH_TIMEOUT(job->finished, 10000);
+    QCOMPARE(job->result.status, WebViewJobResult::Status::Success);
+    const auto actual = job->result.value.toString();
+    QVERIFY2(actual == item.markdown,
+             qPrintable(QStringLiteral("%1:\nexpected: %2\nactual:   %3")
+                            .arg(QString::fromLatin1(item.name), item.markdown, actual)));
+  }
 }
 
 void TestMarkdownWebJobs::allOperations_data() {

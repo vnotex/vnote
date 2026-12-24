@@ -53,7 +53,69 @@ class TurndownConverter {
         this.normalizeCodeBlocks(root);
         this.normalizeWordMath(root);
         this.normalizeMath(root);
+        this.normalizeInlineFormatting(root);
         return this.ts.turndown(root);
+    }
+
+    normalizeInlineFormatting(p_root) {
+        // Word splits a single bold/italic run into directly adjacent <b>/<i>
+        // elements whenever font or script changes (e.g. Latin vs CJK), which
+        // would otherwise emit broken `****` boundaries in Markdown.
+        const groupOf = node => {
+            if (!node || node.nodeType !== 1 || node.hasAttribute('data-vnote-math')) {
+                return null;
+            }
+            switch (node.nodeName) {
+            case 'B':
+            case 'STRONG':
+                return 'strong';
+            case 'I':
+            case 'EM':
+                return 'em';
+            case 'DEL':
+            case 'S':
+            case 'STRIKE':
+                return 'del';
+            default:
+                return null;
+            }
+        };
+        const nextMeaningfulSibling = node => {
+            let cursor = node.nextSibling;
+            while (cursor) {
+                if (cursor.nodeType === 8 || (cursor.nodeType === 3 && cursor.data === '')) {
+                    cursor = cursor.nextSibling;
+                    continue;
+                }
+                return cursor;
+            }
+            return null;
+        };
+        const walk = container => {
+            let child = container.firstChild;
+            while (child) {
+                if (child.nodeType !== 1 || child.nodeName === 'PRE' ||
+                    child.nodeName === 'CODE' || child.hasAttribute('data-vnote-math')) {
+                    child = child.nextSibling;
+                    continue;
+                }
+                const group = groupOf(child);
+                if (group) {
+                    let next = nextMeaningfulSibling(child);
+                    while (next && groupOf(next) === group) {
+                        while (next.firstChild) {
+                            child.appendChild(next.firstChild);
+                        }
+                        const toRemove = next;
+                        next = nextMeaningfulSibling(toRemove);
+                        toRemove.remove();
+                    }
+                }
+                walk(child);
+                child = child.nextSibling;
+            }
+        };
+        walk(p_root);
     }
 
     normalizeWordMath(p_root) {
