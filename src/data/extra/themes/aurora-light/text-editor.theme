@@ -36,16 +36,16 @@
             "text-color" : "@base#normal#fg"
         },
         "Folding" : {
-            "text-color" : "#6495ed"
+            "text-color" : "@palette#bg2_6"
         },
         "FoldedFolding" : {
-            "text-color" : "#4169e1"
+            "text-color" : "@palette#bg2_5"
         },
         "FoldingHighlight" : {
-            "text-color" : "#a9c4f5"
+            "text-color" : "@palette#bg2_6"
         },
         "FoldedFoldingRangeLine" : {
-            "background-color" : "#edf6f1"
+            "background-color" : "@palette#bg2_7"
         },
         "IncrementalSearch" : {
             "//comment" : "Incremental search highlight",

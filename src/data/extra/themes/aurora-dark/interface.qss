@@ -95,11 +95,11 @@ QDockWidget {
 QDockWidget::title {
     background-color: @widgets#qdockwidget#title#bg;
     text-align: center left;
-    border-left: 1px solid @widgets#separator#bg;
-    border-right: 1px solid @widgets#separator#bg;
+    border: none;
     border-radius: 8px;
     font-weight: 600;
-    padding: 6px 8px;
+    margin: 2px 4px;
+    padding: 5px 10px;
 }
 QDockWidget::close-button, QDockWidget::float-button {
     border: none;
@@ -271,6 +271,7 @@ QToolBar::separator {
     width: 1px;
     height: 1px;
     border: none;
+    margin: 6px 4px;
     background-color: @widgets#qtoolbar#separator#bg;
 }
 
@@ -1277,6 +1278,11 @@ QSizeGrip {
 /* ViewWindow2 */
 vnotex--ViewWindow2 QToolBar[ViewWindowToolBar="true"] {
     background-color: @widgets#viewwindow#toolbar#bg;
+}
+
+vnotex--ViewWindow2 QToolBar[ViewWindowToolBar="true"] QToolButton {
+    padding: 4px;
+    margin: 1px;
 }
 
 /* ViewSplit2 */

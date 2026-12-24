@@ -512,7 +512,7 @@
         },
         "qtabbar": {
             "tab": {
-                "fg": "@base#normal#fg",
+                "fg": "@base#muted#fg",
                 "bg": "@base#normal#bg",
                 "border": "@base#normal#border",
                 "hover": {
