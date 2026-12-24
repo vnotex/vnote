@@ -75,7 +75,8 @@ vnotex--ToolBox QToolButton[ToolBoxTitleButton="true"]:checked {
 /* TitleBar */
 /* The height should be large enough regarding to the action buttons. */
 vnotex--TitleBar QLabel[TitleBarTitle="true"] {
-    padding: 5px 1px;
+    font-weight: 600;
+    padding: 5px 2px;
     margin: 0px;
 }
 
@@ -96,7 +97,8 @@ QDockWidget::title {
     border-left: 1px solid @widgets#separator#bg;
     border-right: 1px solid @widgets#separator#bg;
     border-radius: 8px;
-    padding: 4px;
+    font-weight: 600;
+    padding: 6px 8px;
 }
 QDockWidget::close-button, QDockWidget::float-button {
     border: none;
@@ -135,9 +137,9 @@ QTabBar::tab:top, QTabBar::tab:bottom {
     border: 1px solid transparent;
     border-top: 2px solid transparent;
     border-radius: 8px;
-    margin: 2px 3px;
-    padding: 5px 14px;
-    height: 20px;
+    margin: 3px 3px;
+    padding: 6px 14px;
+    height: 22px;
 }
 QTabBar::tab:right {
     border-right: 3px solid transparent;
@@ -158,6 +160,7 @@ QTabBar::tab:hover {
 QTabBar::tab:selected {
     color: @widgets#qtabbar#tab#selected#fg;
     background-color: @widgets#qtabbar#tab#selected#bg;
+    font-weight: 600;
 }
 QTabBar::tab:top:selected, QTabBar::tab:bottom:selected {
     border-top: 2px solid @widgets#qtabbar#tab#selected#border;
@@ -305,7 +308,7 @@ QToolButton {
     color: @widgets#qtoolbutton#fg;
     background-color: @widgets#qtoolbutton#bg;
     margin: 2px;
-    padding: 4px;
+    padding: 5px;
 }
 
 QToolButton:checked {
@@ -425,8 +428,8 @@ QPushButton {
     border: 1px solid @widgets#qpushbutton#border;
     border-left: 2px solid @widgets#qpushbutton#border;
     border-radius: 8px;
-    padding: 6px 12px;
-    min-width: 64px;
+    padding: 6px 16px;
+    min-width: 72px;
 }
 
 QPushButton:default {
@@ -478,7 +481,7 @@ QMenu {
     background-color: @widgets#qmenu#bg;
     border: 1px solid @widgets#qmenu#border;
     border-radius: 8px;
-    padding: 4px 0;
+    padding: 6px 0;
 }
 
 QMenu::icon {
@@ -486,10 +489,10 @@ QMenu::icon {
 }
 
 QMenu::item {
-    padding: 6px 16px 6px 8px;
+    padding: 6px 18px 6px 10px;
     border: none;
-    margin: 0 4px;
-    border-radius: 8px;
+    margin: 1px 6px;
+    border-radius: 6px;
 }
 
 QMenu::item:selected {
@@ -571,8 +574,8 @@ vnotex--DragDropAreaIndicator {
 
 /* QComboBox */
 QComboBox {
-    padding: 4px 8px;
-    min-height: 24px;
+    padding: 5px 10px;
+    min-height: 26px;
     color: @widgets#qcombobox#fg;
     background-color: @widgets#qcombobox#bg;
     border: 1px solid @widgets#qcombobox#border;
@@ -663,8 +666,8 @@ vnotex--MainWindow2 QLabel#MainWindowTipsLabel {
 QLineEdit {
     border: 1px solid @widgets#qlineedit#border;
     border-radius: 8px;
-    padding: 4px 8px;
-    min-height: 24px;
+    padding: 5px 10px;
+    min-height: 26px;
     color: @widgets#qlineedit#fg;
     background-color: @widgets#qlineedit#bg;
     selection-color: @widgets#qlineedit#selection#fg;
@@ -767,7 +770,8 @@ QTreeView {
 
 QTreeView::item {
     border-left: 2px solid transparent;
-    padding: 4px 4px;
+    border-radius: 6px;
+    padding: 5px 4px;
 }
 
 /* Inline rename must fit the row instead of the form-field minimum. */
@@ -843,7 +847,8 @@ QListView {
 
 QListView::item {
     border-left: 2px solid transparent;
-    padding: 4px 8px;
+    border-radius: 6px;
+    padding: 6px 10px;
 }
 
 QListView::item:hover {
@@ -1080,8 +1085,8 @@ QAbstractSpinBox {
     border-radius: 8px;
     color: @widgets#qspinbox#fg;
     background-color: @widgets#qspinbox#bg;
-    padding: 4px 28px 4px 8px;
-    min-height: 24px;
+    padding: 5px 28px 5px 10px;
+    min-height: 26px;
     selection-color: @widgets#qspinbox#selection#fg;
     selection-background-color: @widgets#qspinbox#selection#bg;
 }
@@ -1335,7 +1340,7 @@ QFrame[SettingsCard="true"] {
 }
 
 QLabel[SettingsCardTitle="true"] {
-    font-size: 10pt;
+    font-size: 10.5pt;
     font-weight: bold;
     color: @widgets#settingscard#title#fg;
     background-color: transparent;
@@ -1343,7 +1348,7 @@ QLabel[SettingsCardTitle="true"] {
 }
 
 QLabel[SettingsDescription="true"] {
-    font-size: 8pt;
+    font-size: 9pt;
     color: @widgets#settingscard#description#fg;
     background-color: transparent;
     border: none;
