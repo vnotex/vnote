@@ -64,6 +64,7 @@ private slots:
   void numberingStatusTracksDocumentReplacement();
   void htmlAfterRepeatedUnreadyReset_data();
   void htmlAfterRepeatedUnreadyReset();
+  void deferredFindRespectsNewerQueriesAndClears();
   void emptyHtmlReplacesVisibleDocument();
   void reentrantHtmlPublication_data();
   void reentrantHtmlPublication();
@@ -88,6 +89,42 @@ private slots:
   void sourcePositionsRejectInvalidRanges();
   void sourcePositionsRequireCurrentDocument();
 };
+
+void TestMarkdownViewerAdapterAnchor::deferredFindRespectsNewerQueriesAndClears() {
+  const QStringList alpha{QStringLiteral("alpha")};
+  const QStringList beta{QStringLiteral("beta")};
+  MarkdownViewerAdapter cold, cleared, changed, reset;
+  QSignalSpy coldRequests(&cold, &MarkdownViewerAdapter::findTextRequested);
+  QSignalSpy clearedRequests(&cleared, &MarkdownViewerAdapter::findTextRequested);
+  QSignalSpy changedRequests(&changed, &MarkdownViewerAdapter::findTextRequested);
+  QSignalSpy resetRequests(&reset, &MarkdownViewerAdapter::findTextRequested);
+
+  cold.findText(alpha, FindNone);
+  cold.findText(beta, FindNone);
+  cold.setReady(true);
+  cleared.findText(alpha, FindNone);
+  cleared.setReady(true);
+  cleared.findText({}, FindNone);
+  changed.findText({}, FindNone);
+  changed.setReady(true);
+  changed.findText(beta, FindNone);
+  reset.findText(alpha, FindNone);
+  reset.setReady(true);
+  reset.setReady(false);
+  reset.setReady(true);
+
+  QCOMPARE(clearedRequests.size(), 1);
+  QCOMPARE(changedRequests.size(), 1);
+  // Observe past the delayed dispatch even for the requests that must stay cancelled.
+  QTest::qWait(1200);
+  QCOMPARE(coldRequests.size(), 1);
+  QCOMPARE(coldRequests.first().first().toStringList(), beta);
+  QCOMPARE(clearedRequests.size(), 1);
+  QVERIFY(clearedRequests.first().first().toStringList().isEmpty());
+  QCOMPARE(changedRequests.size(), 1);
+  QCOMPARE(changedRequests.first().first().toStringList(), beta);
+  QVERIFY(resetRequests.isEmpty());
+}
 
 void TestMarkdownViewerAdapterAnchor::commentSelectionsRequireCurrentRequest() {
   MarkdownViewerAdapter adapter;

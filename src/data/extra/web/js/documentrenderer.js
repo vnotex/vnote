@@ -195,18 +195,28 @@ class DocumentRenderer extends VxWorker {
             return;
         }
         this.preNodes = p_node.getElementsByTagName('pre');
-        // Yield one layout turn before diagrams measure their containing block.
-        // No inline event handlers or animation frames: protected CSP and hidden
-        // helper/export pages must both complete, including an empty document.
-        setTimeout(() => {
+        const finish = () => {
             if (!this.isCurrentWork(p_generation)) {
                 return;
             }
-            p_node.getBoundingClientRect();
             window.vxImageViewer.setupForAllImages(p_node);
             this.vxcore.setBasicMarkdownRendered(p_generation);
             this.finishWork(p_generation);
-        }, 0);
+        };
+        // For ordinary prose, let heading folding move nodes before the first layout.
+        // Otherwise thousands of paragraphs are laid out twice. Diagrams, math and
+        // embedded media still need a measured containing block before their workers run.
+        if (!window.vxOptions.protectedView && !window.vxOptions.strictDocument &&
+            !this.preNodes.length && !p_node.querySelector('eq, eqn, img, svg, video, iframe')) {
+            Promise.resolve().then(finish);
+        } else {
+            // A hidden helper/export page cannot rely on animation frames.
+            setTimeout(() => {
+                if (!this.isCurrentWork(p_generation)) return;
+                p_node.getBoundingClientRect();
+                finish();
+            }, 0);
+        }
     }
 
     // Parse into inert template contents. Nothing from a note enters the live DOM

@@ -211,6 +211,7 @@ private:
   bool nativeRenderSourceIsCurrent() const;
   bool pendingSourcePositionIsCurrent() const;
   bool readerDocumentCurrent() const;
+  bool reuseReaderForBuffer(const QString &p_content, int p_revision);
   bool canCaptureReadPosition() const;
   void applyPendingPersistentLine();
 
@@ -260,6 +261,7 @@ private:
 
   bool outlineSourceWriterCurrent() const;
   void publishSourceOutline();
+  void publishReaderOutline();
   void reconcileOutlineSourceEdit();
   void invalidateOutlineSourceHistory();
   bool replayOutlineSourceEdit(const QSharedPointer<OutlineSourceEditReceipt> &p_receipt,
@@ -379,6 +381,7 @@ private:
   int m_nativeRenderLineNumber = -1;
   bool m_renderUsesEditor = false;
   bool m_waitingNativeDocument = false;
+  bool m_editorWebRefreshPending = false;
   bool m_nativeLocking = false;
   bool m_applyingTaskToggle = false;
   bool m_editSectionNumberEnabled = false;

@@ -1587,15 +1587,15 @@ bool MarkdownViewWindow2::setupViewer() {
   m_viewer->setController(m_windowController);
   updateSectionNumberOptions();
 
-  m_splitter->addWidget(m_viewer);
-  // Start hidden. The viewer will be shown explicitly when entering
-  // Read mode or EditPreview mode. This avoids a visible blank pane
-  // in the QSplitter while WebEngine loads the HTML template.
+  // Adding a visible pane would briefly halve the editor width and reflow the entire note.
   m_viewer->hide();
+  m_splitter->addWidget(m_viewer);
+  perf.checkpoint("viewer_mounted");
 
   m_viewerPageInitialized = claimedFromPool;
   m_viewerBufferRevision = -1;
   m_webJobs->setPreferredSession(m_viewer->jobSession());
+  perf.checkpoint("viewer_session_bound");
 
   if (m_protectedView) {
     auto *webPage = qobject_cast<WebPage *>(m_viewer->page());
@@ -1884,9 +1884,7 @@ void MarkdownViewWindow2::connectViewerSignals() {
       return;
     }
     if (isReadMode()) {
-      auto outline = headingsToOutline(adapter()->getHeadings());
-      outline->m_hasSectionNumber = adapter()->getHeadingsHaveSectionNumber();
-      m_outlineProvider->setOutline(outline);
+      publishReaderOutline();
     }
   });
   connect(adapterObj, &MarkdownViewerAdapter::currentHeadingChanged, this, [this, current]() {
@@ -2125,6 +2123,12 @@ void MarkdownViewWindow2::invalidateWebJobs(bool p_suspend) {
 void MarkdownViewWindow2::refreshEditorWebJobs() {
   if (m_editor && m_sourceAvailable && !m_rebindingBuffer && isEnabled() &&
       !m_readerResourcesSuspended) {
+    // A warm reader can become ready synchronously during the switch. Don't replay the
+    // whole document's in-place previews for an editor that is about to be hidden.
+    m_editorWebRefreshPending = isReadMode();
+    if (m_editorWebRefreshPending) {
+      return;
+    }
     updateJobRenderContext();
     m_editor->refreshPreviewHighlight();
   }
@@ -2344,6 +2348,12 @@ OutlineSourceSnapshot MarkdownViewWindow2::outlineSourceSnapshot() const {
   }
   snapshot.m_revision = m_editor->document()->revision();
   return snapshot;
+}
+
+void MarkdownViewWindow2::publishReaderOutline() {
+  auto outline = headingsToOutline(adapter()->getHeadings());
+  outline->m_hasSectionNumber = adapter()->getHeadingsHaveSectionNumber();
+  m_outlineProvider->setOutline(outline);
 }
 
 void MarkdownViewWindow2::publishSourceOutline() {
@@ -3332,10 +3342,6 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
   // Show/hide widgets and set focus.
   switch (m_mode) {
   case ViewWindowMode::Read:
-    if (m_viewer) {
-      m_viewer->setVisible(m_sourceAvailable && (!m_rebindingBuffer || m_viewerReady));
-      m_viewer->setFocus();
-    }
     if (m_editor) {
       m_editor->hide();
       // Hide splitter handle to avoid visible border in readable-width mode.
@@ -3353,9 +3359,37 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
       statusBar()->hide();
     }
     setStatusBarFixed(false);
+    if (m_viewer) {
+      // QSplitter gives a hidden pane zero width and only lays it out after Show.
+      // Don't make Chromium reflow the previous document at one CSS pixel first.
+      if (m_viewer->isHidden() && m_splitter->isVisible()) {
+        layout()->activate();
+        m_viewer->setGeometry(m_splitter->contentsRect());
+        // As in setVisible(), restore the page before Qt shows its rendering children.
+        if (m_viewerReady && m_sourceAvailable && !m_rebindingBuffer && !m_nativeLocking &&
+            !m_readerResourcesSuspended && !m_readerLifecycleClosing &&
+            !m_viewer->page()->isVisible()) {
+          m_viewer->page()->setVisible(true);
+          if (!guard || generation != getBufferGeneration() || !m_viewer) {
+            return;
+          }
+        }
+      }
+      m_viewer->setVisible(m_sourceAvailable && (!m_rebindingBuffer || m_viewerReady));
+      m_viewer->setFocus();
+    }
     break;
 
   case ViewWindowMode::Edit:
+    // Find now targets the editor. Its next query must not leave the previous reader
+    // matches behind when we reuse the DOM, even if the Find bar stays open.
+    if (m_previousMode == ViewWindowMode::Read && adapter()) {
+      adapter()->findText({}, FindOption::FindNone);
+    }
+    if (m_viewer && desiredEditViewMode == MarkdownEditorConfig::EditOnly) {
+      // Keep the outgoing page at its reading width until hidden, not at a transient split.
+      m_viewer->hide();
+    }
     m_editor->setVisible(m_sourceAvailable);
     m_editor->setFocus();
     if (m_legacyImageBar) {
@@ -3391,17 +3425,32 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
     auto bufferRevision = getBuffer().isValid() ? getBuffer().getRevision() : 0;
     switch (m_mode) {
     case ViewWindowMode::Read:
-      if (m_viewer && m_viewerBufferRevision != bufferRevision) {
-        auto state = MarkdownEditorController::prepareBufferState(getBuffer());
-        if (state.valid) {
-          int lineNumber = transition.syncPositionFromPrevMode ? getEditLineNumber() : -1;
-          requestNativeRender(state.content, lineNumber);
-          m_viewerBufferRevision = state.revision;
+      if (m_viewer && !m_rebindingBuffer && !m_readerResourcesSuspended) {
+        const bool returning = transition.syncPositionFromPrevMode && !transition.needSetupViewer;
+        if (m_viewerBufferRevision != bufferRevision || (returning && !readerDocumentCurrent())) {
+          const auto state = MarkdownEditorController::prepareBufferState(getBuffer());
+          if (!state.valid) {
+            break;
+          }
+          if (!returning || !reuseReaderForBuffer(state.content, state.revision)) {
+            requestNativeRender(state.content,
+                                transition.syncPositionFromPrevMode ? getEditLineNumber() : -1);
+            m_viewerBufferRevision = state.revision;
+            break;
+          }
         }
-      } else if (m_viewer && transition.syncPositionFromPrevMode) {
-        // Already synced content, but still need to sync scroll position.
-        adapter()->scrollToPosition(
-            MarkdownViewerAdapter::Position(getEditLineNumber(), QString()));
+        if (transition.syncPositionFromPrevMode) {
+          adapter()->scrollToPosition(
+              MarkdownViewerAdapter::Position(getEditLineNumber(), QString()));
+          if (returning) {
+            const auto heading = adapter()->getCurrentHeadingIndex();
+            publishReaderOutline();
+            if (!guard || generation != getBufferGeneration()) {
+              return;
+            }
+            m_outlineProvider->setCurrentHeadingIndex(heading);
+          }
+        }
       }
       break;
     case ViewWindowMode::Edit:
@@ -3429,6 +3478,10 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
   // This must happen after all sync calls to avoid marking the buffer dirty
   // from the initial content load.
   if (m_mode == ViewWindowMode::Edit && m_editor && m_sourceAvailable) {
+    // Replay only after syncing the editor, still under the initial-load propagation guard.
+    if (m_editorWebRefreshPending) {
+      refreshEditorWebJobs();
+    }
     m_propagateEditorToBuffer = true;
 
     // Republish the existing editor snapshot when returning from Read mode;
@@ -3686,6 +3739,24 @@ bool MarkdownViewWindow2::nativeRenderSourceIsCurrent() const {
     return m_editor && m_editor->getHighlighter()->documentGeneration() == m_renderEditorGeneration;
   }
   return getBuffer().getRevision() == m_renderBufferRevision;
+}
+
+bool MarkdownViewWindow2::reuseReaderForBuffer(const QString &p_content, int p_revision) {
+  // Save and Read can advance the buffer revision without changing the source. Keep the
+  // installed generation (including fold state), never an unfinished or retired render.
+  if (!m_editor || m_protectedView || !m_viewerReady || m_waitingNativeDocument ||
+      m_renderBufferGeneration != getBufferGeneration() || !adapter()->isDocumentReady() ||
+      adapter()->documentGeneration() != m_nativeRenderToken ||
+      !m_nativeRender->isCurrent(m_nativeRenderToken)) {
+    return false;
+  }
+  // The parser uses LF, whereas getText() restores the editor's file line endings.
+  if (m_renderUsesEditor ? !nativeRenderSourceIsCurrent() || p_content != m_editor->getText()
+                         : !adapter()->matchesRenderedSource(p_content)) {
+    return false;
+  }
+  m_renderBufferRevision = m_viewerBufferRevision = p_revision;
+  return true;
 }
 
 void MarkdownViewWindow2::requestNativeRender(const QString &p_text, int p_lineNumber) {
@@ -4417,7 +4488,9 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
     }
     disconnect(m_editor, &MarkdownEditor::topLineChanged, this,
                &MarkdownViewWindow2::syncEditorPositionToPreview);
-    invalidateNativeRender();
+    if (m_protectedView || !readerDocumentCurrent()) {
+      invalidateNativeRender();
+    }
     updateNativeDocumentRetention();
     break;
 
@@ -4517,15 +4590,7 @@ void MarkdownViewWindow2::handleReplaceAll(const QString &p_text, FindOptions p_
   }
 }
 
-void MarkdownViewWindow2::handleFindAndReplaceWidgetClosed() {
-  if (isReadMode()) {
-    if (auto *a = adapter()) {
-      a->findText(QStringList(), FindOption::FindNone);
-    }
-  } else {
-    TextViewWindowHelper::clearSearchHighlights(this);
-  }
-}
+void MarkdownViewWindow2::handleFindAndReplaceWidgetClosed() { clearHighlights(); }
 
 void MarkdownViewWindow2::handleFindAndReplaceWidgetOpened() {
   // Disable replace in Read mode.
@@ -4629,11 +4694,12 @@ void MarkdownViewWindow2::applySnippet() {
 }
 
 void MarkdownViewWindow2::clearHighlights() {
-  if (isReadMode()) {
-    if (auto *a = adapter()) {
-      a->findText(QStringList(), FindOption::FindNone);
-    }
-  } else {
+  // A retained page can return without replacing its DOM. Clear both surfaces, but
+  // never resume an evicted reader just to clear a search.
+  if (auto *a = adapter()) {
+    a->findText({}, FindOption::FindNone);
+  }
+  if (m_editor) {
     TextViewWindowHelper::clearSearchHighlights(this);
   }
 }
@@ -5197,6 +5263,7 @@ void MarkdownViewWindow2::onTaskListItemToggleRequested(const QString &p_generat
   };
 
   if (p_lineNumber < 0 || !m_sourceAvailable || m_rebindingBuffer ||
+      (!isReadMode() && m_editViewMode == MarkdownEditorConfig::EditOnly) ||
       p_generation != m_nativeRenderToken || !m_nativeRender->isCurrent(p_generation) ||
       !nativeRenderSourceIsCurrent()) {
     reject(QString());
@@ -5283,6 +5350,9 @@ void MarkdownViewWindow2::onTaskListItemToggleRequested(const QString &p_generat
       reject(QString());
       return;
     }
+    // A later edit can restore the exact pre-toggle bytes. They no longer describe
+    // the installed checkbox and must not qualify that page for reuse.
+    adapter()->updateTaskSource(updated);
     onEditorContentsChanged();
     m_comments->syncSource(updated, true);
   }
@@ -5293,7 +5363,9 @@ void MarkdownViewWindow2::onTaskListItemToggleRequested(const QString &p_generat
   // mode change forces a reload (destroying undo history).
   const int rev = buffer.getRevision();
   m_renderBufferRevision = rev;
-  if (m_renderUsesEditor && m_editor) {
+  if (m_editor) {
+    // The installed checkbox now reflects the editor, not the pre-toggle source bytes.
+    m_renderUsesEditor = true;
     m_renderEditorGeneration = m_editor->getHighlighter()->documentGeneration();
   }
   m_viewerBufferRevision = rev;
@@ -5360,10 +5432,6 @@ bool MarkdownViewWindow2::readerDocumentCurrent() const {
       m_nativeLocking || m_rebindingBuffer || !m_sourceAvailable || !getBuffer().isValid() ||
       !adapter()->isDocumentReady() || m_waitingNativeDocument) {
     return false;
-  }
-  // EditOnly retires native work but a return to Read can reuse unchanged, installed HTML.
-  if (m_nativeRenderToken.isEmpty()) {
-    return m_viewerBufferRevision == getBuffer().getRevision();
   }
   return adapter()->documentGeneration() == m_nativeRenderToken &&
          m_nativeRender->isCurrent(m_nativeRenderToken) && nativeRenderSourceIsCurrent();

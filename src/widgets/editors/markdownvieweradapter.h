@@ -63,6 +63,11 @@ public:
   // Native render token and the exact UTF-8 source parsed for this HTML.
   void setRenderedHtml(QString p_generation, const QString &p_html, int p_lineNumber = -1,
                        const QByteArray &p_source = QByteArray());
+  bool matchesRenderedSource(const QString &p_text) const {
+    return !m_source.isNull() && QUtf8StringView(m_source) == p_text;
+  }
+  // Read-only presentation of a task changes in place, without a new HTML generation.
+  void updateTaskSource(const QString &p_text) { m_source = p_text.toUtf8(); }
 
   // Update <base href> on a warm viewer shell before HTML dispatch (ordered via pending actions).
   void setBaseUrl(const QString &p_baseUrl);

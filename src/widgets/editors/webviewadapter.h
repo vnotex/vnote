@@ -64,6 +64,7 @@ private:
 
   // Advances on every reset, including resets while a page is still loading.
   quint64 m_resetGeneration = 0;
+  quint64 m_findSequence = 0;
 
   // Pending actions for the editor once it is ready.
   QVector<std::function<void()>> m_pendingActions;

@@ -108,6 +108,7 @@
 #include <widgets/editors/markdownwebjobhost.h>
 #include <widgets/editors/previewhelper.h>
 #include <widgets/editors/statusbar.h>
+#include <widgets/editreaddiscardaction.h>
 #include <widgets/markdownviewwindow2.h>
 #include <widgets/outlineprovider.h>
 #include <widgets/tableinsertpopup.h>
@@ -413,6 +414,10 @@ private slots:
   void printAfterReaderRestoration();
   void warmViewerPoolAdoptionAndIsolation();
   void firstReadRestoresWarmViewerScrollbars();
+  void saveAndReadReusesUnchangedDocument();
+  void readFirstTaskToggleThenSourceRevert();
+  void closeFindInEditClearsRetainedReader();
+  void changedFindInEditDoesNotRestoreOldReaderMatches();
   void editModeFirstOpenAnchorJumpWaitsForHeadings();
 
 private:
@@ -5043,6 +5048,144 @@ void TestMarkdownViewWindowLazy::firstReadRestoresWarmViewerScrollbars() {
 #endif
   QVERIFY(evaluate(viewer->page(), QStringLiteral("window.scrollTo(0, 200); window.scrollY > 0"))
               .toBool());
+}
+
+void TestMarkdownViewWindowLazy::saveAndReadReusesUnchangedDocument() {
+  const auto note = openNote(QStringLiteral("save-read.md"),
+                             "[^a]: # Footnote\r\n\r\n# Body\r\n\r\n- [ ] Task\r\n\r\nUse[^a]\r\n");
+  Window window(m_services, note, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *action = window.findChild<EditReadDiscardAction *>();
+  QVERIFY(action);
+  action->trigger();
+  auto *reader = window.findChild<MarkdownViewer *>();
+  QVERIFY(reader && waitForRenderedHeading(reader, QStringLiteral("Body")));
+  auto *adapter = reader->adapter();
+  const auto generation = adapter->documentGeneration();
+  auto *editor = window.findChild<MarkdownEditor *>();
+  auto *native = window.findChild<MarkdownRenderController *>();
+  QVERIFY(editor && native);
+  QSignalSpy renders(native, &MarkdownRenderController::rendered);
+  struct ReaderViewport : QObject {
+    QSize sizeOnShow;
+    bool pageVisible = false;
+    bool eventFilter(QObject *p_object, QEvent *p_event) override {
+      if (p_event->type() == QEvent::Show) {
+        auto *viewer = static_cast<MarkdownViewer *>(p_object);
+        sizeOnShow = viewer->size();
+        pageVisible = viewer->page()->isVisible();
+      }
+      return false;
+    }
+  } viewport;
+  reader->installEventFilter(&viewport);
+  for (int i = 0; i < 2; ++i) {
+    action->trigger();
+    QVERIFY2(native->isCurrent(generation), "Entering EditOnly retired a completed document");
+    QCOMPARE(window.getMode(), ViewWindowMode::Edit);
+    viewport.sizeOnShow = {};
+    viewport.pageVisible = false;
+    QTRY_VERIFY(!m_buffers->isSaveQueueBusy(note.id()));
+    action->trigger();
+    QCOMPARE(window.getMode(), ViewWindowMode::Read);
+    QVERIFY(!viewport.sizeOnShow.isEmpty());
+    QCOMPARE(viewport.sizeOnShow, reader->size());
+    QVERIFY(viewport.pageVisible);
+    QVERIFY2(native->isCurrent(generation), i ? "Task round trip" : "Clean round trip");
+    QCOMPARE(adapter->documentGeneration(), generation);
+    const auto provider = window.getOutlineProvider();
+    const auto outline = provider->getOutline();
+    QVERIFY(outline);
+    QCOMPARE(outline->m_headings.size(), 2);
+    QCOMPARE(outline->m_headings.first().m_name, QStringLiteral("Body"));
+    QSignalSpy jump(adapter, &MarkdownViewerAdapter::anchorScrollRequested);
+    emit provider->headingClicked(1);
+    QCOMPARE(jump.size(), 1);
+    QCOMPARE(jump.first().first().toString(), adapter->getHeadings().last().m_anchor);
+    if (i == 0) {
+      QVERIFY(evaluate(reader->page(),
+                       QStringLiteral(
+                           "document.querySelector('.task-list-item-checkbox').click(); true"))
+                  .toBool());
+      QTRY_VERIFY(editor->getText().contains(QStringLiteral("[x] Task")));
+    }
+  }
+  QCOMPARE(renders.size(), 0);
+  action->trigger();
+  appendDraft(editor, QStringLiteral("\n# Updated\n"));
+  action->trigger();
+  QVERIFY(waitForRenderedHeading(reader, QStringLiteral("Updated")));
+  QVERIFY(adapter->documentGeneration() != generation);
+  QTRY_VERIFY(!m_buffers->isSaveQueueBusy(note.id()));
+}
+
+void TestMarkdownViewWindowLazy::readFirstTaskToggleThenSourceRevert() {
+  const auto note = openNote(QStringLiteral("revert-task.md"), "# Tasks\n\n- [ ] item\n");
+  Window window(m_services, note, nullptr, ViewWindowMode::Read);
+  showWindow(window);
+  auto *viewer = window.findChild<MarkdownViewer *>();
+  QVERIFY(viewer && waitForRenderedHeading(viewer, QStringLiteral("Tasks")));
+  QVERIFY(!window.findChild<MarkdownEditor *>());
+  const auto generation = viewer->adapter()->documentGeneration();
+  const auto checkbox = QStringLiteral("document.querySelector('input[type=checkbox]')");
+  evaluate(viewer->page(), checkbox + QStringLiteral(".click()"));
+  QTRY_VERIFY(window.getLatestContent().contains(QStringLiteral("[x] item")));
+  window.setMode(ViewWindowMode::Edit);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  auto cursor = editor->document()->find(QStringLiteral("[x]"));
+  QVERIFY(!cursor.isNull());
+  cursor.insertText(QStringLiteral("[ ]"));
+  auto *action = window.findChild<EditReadDiscardAction *>();
+  QVERIFY(action);
+  action->trigger();
+  QCOMPARE(window.getMode(), ViewWindowMode::Read);
+  QTRY_VERIFY_WITH_TIMEOUT(viewer->adapter()->documentGeneration() != generation &&
+                               viewer->adapter()->isDocumentReady(),
+                           15000);
+  QVERIFY(evaluate(viewer->page(), checkbox + QStringLiteral(".checked === false")).toBool());
+  QTRY_VERIFY(!m_buffers->isSaveQueueBusy(note.id()));
+}
+
+void TestMarkdownViewWindowLazy::closeFindInEditClearsRetainedReader() {
+  const auto note = openNote(QStringLiteral("close-find.md"), "# Reading\n\nFind this phrase\n");
+  Window window(m_services, note, nullptr, ViewWindowMode::Read);
+  showWindow(window);
+  auto *viewer = window.findChild<MarkdownViewer *>();
+  QVERIFY(viewer && waitForRenderedHeading(viewer, QStringLiteral("Reading")));
+  const auto generation = viewer->adapter()->documentGeneration();
+  const auto matches = QStringLiteral("document.querySelectorAll('.vx-search-match').length");
+  window.handleFindNext({QStringLiteral("phrase")}, FindNone);
+  QTRY_COMPARE(evaluate(viewer->page(), matches).toInt(), 1);
+  window.setMode(ViewWindowMode::Edit);
+  window.handleFindAndReplaceWidgetClosed();
+  window.setMode(ViewWindowMode::Read);
+  QCOMPARE(viewer->adapter()->documentGeneration(), generation);
+  QTRY_COMPARE(evaluate(viewer->page(), matches).toInt(), 0);
+  QVERIFY(evaluate(viewer->page(), QStringLiteral("document.body.innerText.includes('phrase')"))
+              .toBool());
+}
+
+void TestMarkdownViewWindowLazy::changedFindInEditDoesNotRestoreOldReaderMatches() {
+  const auto note = openNote(QStringLiteral("change-find.md"), "# Reading\n\nalpha beta\n");
+  Window window(m_services, note, nullptr, ViewWindowMode::Read);
+  showWindow(window);
+  auto *viewer = window.findChild<MarkdownViewer *>();
+  QVERIFY(viewer && waitForRenderedHeading(viewer, QStringLiteral("Reading")));
+  const auto generation = viewer->adapter()->documentGeneration();
+  const auto match =
+      QStringLiteral("document.querySelector('.vx-search-match')?.textContent || ''");
+  window.handleFindNext({QStringLiteral("alpha")}, FindNone);
+  QTRY_COMPARE(evaluate(viewer->page(), match).toString(), QStringLiteral("alpha"));
+  window.setMode(ViewWindowMode::Edit);
+  window.handleFindNext({QStringLiteral("beta")}, FindNone);
+  window.setMode(ViewWindowMode::Read);
+  QCOMPARE(viewer->adapter()->documentGeneration(), generation);
+  QTRY_VERIFY(
+      evaluate(viewer->page(), QStringLiteral("!document.querySelector('.vx-search-match')"))
+          .toBool());
+  window.handleFindNext({QStringLiteral("beta")}, FindNone);
+  QTRY_COMPARE(evaluate(viewer->page(), match).toString(), QStringLiteral("beta"));
 }
 
 void TestMarkdownViewWindowLazy::editModeFirstOpenAnchorJumpWaitsForHeadings() {

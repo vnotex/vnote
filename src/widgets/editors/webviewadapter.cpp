@@ -61,6 +61,8 @@ quint64 WebViewAdapter::addCallback(const CallbackPool::Callback &p_callback) {
 
 void WebViewAdapter::findText(const QStringList &p_texts, FindOptions p_options,
                               int p_currentMatchLine) {
+  // A new query or clear also supersedes searches waiting for the page to settle.
+  const auto sequence = ++m_findSequence;
   FindOption opts;
   if (p_options & vnotex::FindOption::FindBackward) {
     opts.m_findBackward = true;
@@ -79,14 +81,18 @@ void WebViewAdapter::findText(const QStringList &p_texts, FindOptions p_options,
     emit findTextRequested(p_texts, opts.toJson(), p_currentMatchLine);
   } else {
     const auto generation = getResetGeneration();
-    pendAction([this, generation, p_texts, opts, p_currentMatchLine]() {
+    pendAction([this, generation, sequence, p_texts, opts, p_currentMatchLine]() {
+      if (sequence != m_findSequence) {
+        return;
+      }
       // Let page initialization finish clearing highlights without a nested event loop.
-      QTimer::singleShot(1000, this, [this, generation, p_texts, opts, p_currentMatchLine]() {
-        if (generation != getResetGeneration() || !isReady()) {
-          return;
-        }
-        emit findTextRequested(p_texts, opts.toJson(), p_currentMatchLine);
-      });
+      QTimer::singleShot(
+          1000, this, [this, generation, sequence, p_texts, opts, p_currentMatchLine]() {
+            if (generation != getResetGeneration() || sequence != m_findSequence || !isReady()) {
+              return;
+            }
+            emit findTextRequested(p_texts, opts.toJson(), p_currentMatchLine);
+          });
     });
   }
 }
