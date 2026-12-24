@@ -28,6 +28,8 @@
 #include <QPointer>
 #include <QPrinter>
 #include <QPushButton>
+#include <QQuickWidget>
+#include <QQuickWindow>
 #include <QRadioButton>
 #include <QRectF>
 #include <QScopeGuard>
@@ -394,6 +396,8 @@ private slots:
   void legacyResourcesKeepCustomization();
   void syntaxResourceAvailability_data();
   void syntaxResourceAvailability();
+  void hiddenReaderRetainsPageAcrossHosts_data();
+  void hiddenReaderRetainsPageAcrossHosts();
   void inactiveTabPreservesDraft_data();
   void inactiveTabPreservesDraft();
   void inactiveTimeoutLivePolicy();
@@ -4075,6 +4079,71 @@ void TestMarkdownViewWindowLazy::protectedLockWithoutReader() {
   QVERIFY(!window.findChild<PreviewHelper *>());
   QVERIFY(!window.findChild<MarkdownViewer *>());
   QCOMPARE(webViewCount(), previousViews);
+}
+
+void TestMarkdownViewWindowLazy::hiddenReaderRetainsPageAcrossHosts_data() {
+  QTest::addColumn<bool>("preview");
+  QTest::newRow("Read") << false;
+  QTest::newRow("Live Preview") << true;
+}
+
+void TestMarkdownViewWindowLazy::hiddenReaderRetainsPageAcrossHosts() {
+  QFETCH(bool, preview);
+  markdownConfig().setEditViewMode(MarkdownEditorConfig::EditPreview);
+  const auto buffer = openNote(QStringLiteral("moving.md"), QByteArrayLiteral("# Moving reader\n"));
+  QVERIFY(buffer.isValid());
+  QTabWidget first, second;
+  QWidget firstOther, secondOther;
+  first.addTab(&firstOther, QStringLiteral("Other"));
+  second.addTab(&secondOther, QStringLiteral("Other"));
+  Window window(m_services, buffer, &first, preview ? ViewWindowMode::Edit : ViewWindowMode::Read);
+  first.addTab(&window, QStringLiteral("Note"));
+  first.setCurrentWidget(&window);
+  first.resize(1000, 720);
+  first.show();
+  // Switch away immediately, without waiting for the cold reader's JavaScript handshake.
+  first.setCurrentWidget(&firstOther);
+  first.setCurrentWidget(&window);
+  QVERIFY(QTest::qWaitForWindowExposed(&first));
+  QPointer<MarkdownViewer> viewer = window.findChild<MarkdownViewer *>();
+  QVERIFY(waitForRenderedHeading(viewer, QStringLiteral("Moving reader")));
+  QPointer<QWebEnginePage> page = viewer->page();
+  const auto sentinel = QStringLiteral("window.__readerState");
+  QCOMPARE(evaluate(page, sentinel + QStringLiteral(" = 42")).toInt(), 42);
+
+  const auto currentScene = [&viewer]() {
+    auto *quick = viewer ? viewer->findChild<QQuickWidget *>(Qt::FindDirectChildrenOnly) : nullptr;
+    return quick ? quick->quickWindow() : nullptr;
+  };
+  for (auto *host : {&first, &second}) {
+    if (host == &second) {
+      first.removeTab(first.indexOf(&window));
+      second.addTab(&window, QStringLiteral("Note"));
+      second.setCurrentWidget(&window);
+      second.resize(1000, 720);
+      second.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&second));
+    }
+    QVERIFY(viewer && viewer->isVisible());
+    QPointer<QQuickWindow> scene = currentScene();
+    // A software backend may not have a render hardware interface to invalidate.
+    const bool hasRhi = scene && scene->rhi();
+    if (hasRhi) {
+      QTRY_VERIFY(scene && scene->isSceneGraphInitialized());
+    }
+    host->setCurrentIndex(0);
+    if (hasRhi) {
+      QTRY_VERIFY(!scene || !scene->isSceneGraphInitialized());
+    }
+    host->setCurrentWidget(&window);
+    QVERIFY(viewer && page && viewer->page() == page);
+    QVERIFY(waitForRenderedHeading(viewer, QStringLiteral("Moving reader")));
+    QCOMPARE(evaluate(page, sentinel).toInt(), 42);
+    if (hasRhi) {
+      scene = currentScene();
+      QTRY_VERIFY(scene && scene->isSceneGraphInitialized());
+    }
+  }
 }
 
 void TestMarkdownViewWindowLazy::inactiveTabPreservesDraft_data() {
