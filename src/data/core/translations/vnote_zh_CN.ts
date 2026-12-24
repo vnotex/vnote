@@ -110,7 +110,7 @@
 <context>
     <name>CommentPanel</name>
     <message>
-        <location filename="../../../widgets/commentpanel.cpp" line="+61"/>
+        <location filename="../../../widgets/commentpanel.cpp" line="+65"/>
         <source>Detached: %1</source>
         <translation>已脱离原文：%1</translation>
     </message>
@@ -1041,6 +1041,88 @@ Trust is remembered until you close this notebook.</source>
         <source>Delete unused images from %1&apos;s assets folder?</source>
         <translation>删除 %1 的资源文件夹中未使用的图片吗？</translation>
     </message>
+    <message>
+        <location filename="../../../core/services/themepackageservice.cpp" line="+83"/>
+        <source>Ambiguous existing theme folders matching &quot;%1&quot;: %2</source>
+        <translation>有多个现有主题文件夹与“%1”匹配：%2</translation>
+    </message>
+    <message>
+        <location line="+76"/>
+        <source>Failed to initialize DEFLATE decompressor.</source>
+        <translation>无法初始化 DEFLATE 解压器。</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Corrupt compressed data in theme archive.</source>
+        <translation>主题压缩包中的压缩数据已损坏。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Theme archive exceeds the maximum allowed extracted size.</source>
+        <translation>主题压缩包解压后的大小超过允许的上限。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Truncated compressed stream in theme archive.</source>
+        <translation>主题压缩包中的压缩数据流不完整。</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <location line="+26"/>
+        <source>Refusing to copy symbolic link or reparse point: %1</source>
+        <translation>拒绝复制符号链接或重解析点：%1</translation>
+    </message>
+    <message>
+        <location line="-20"/>
+        <source>Source directory does not exist: %1</source>
+        <translation>源目录不存在：%1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Failed to create staging directory: %1</source>
+        <translation>无法创建暂存目录：%1</translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <source>Theme folder contains too many files.</source>
+        <translation>主题文件夹中的文件过多。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Theme folder exceeds the maximum allowed size.</source>
+        <translation>主题文件夹大小超过允许的上限。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Failed to copy theme file: %1</source>
+        <translation>无法复制主题文件：%1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Unsupported special file in theme folder: %1</source>
+        <translation>主题文件夹中有不支持的特殊文件：%1</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Refusing to read symbolic link or reparse point: %1</source>
+        <translation>拒绝读取符号链接或重解析点：%1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <location line="+24"/>
+        <source>Invalid theme folder name: %1</source>
+        <translation>主题文件夹名称无效：%1</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Duplicate theme name found in package: %1</source>
+        <translation>主题包中有重复的主题名称：%1</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Not a valid theme folder or theme pack: missing palette.json.</source>
+        <translation>不是有效的主题文件夹或主题包：缺少 palette.json。</translation>
+    </message>
 </context>
 <context>
     <name>QPlatformTheme</name>
@@ -1294,6 +1376,69 @@ Trust is remembered until you close this notebook.</source>
     </message>
 </context>
 <context>
+    <name>vnotex::AddThemeDialog</name>
+    <message>
+        <location filename="../../../widgets/dialogs/settings/addthemedialog.cpp" line="+34"/>
+        <source>Local</source>
+        <translation>本地</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Remote</source>
+        <translation>远程</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Type</source>
+        <translation>类型</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Gitee</source>
+        <translation>Gitee</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>GitHub</source>
+        <translation>GitHub</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Source</source>
+        <translation>来源</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Select Theme Folder</source>
+        <translation>选择主题文件夹</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>user/repo</source>
+        <translation>user/repo</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>URL</source>
+        <translation>URL</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Add Theme</source>
+        <translation>添加主题</translation>
+    </message>
+    <message>
+        <location line="+37"/>
+        <source>Please enter a valid repository in &quot;user/repo&quot; format.</source>
+        <translation>请以“user/repo”格式输入有效的仓库。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Please specify a local theme folder.</source>
+        <translation>请指定本地主题文件夹。</translation>
+    </message>
+</context>
+<context>
     <name>vnotex::AppearancePage</name>
     <message>
         <location filename="../../../widgets/dialogs/settings/appearancepage.cpp" line="+37"/>
@@ -1459,39 +1604,39 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::AsciiDocViewWindow</name>
     <message>
-        <location filename="../../../widgets/asciidocviewwindow.cpp" line="+206"/>
-        <location line="+256"/>
-        <location line="+271"/>
+        <location filename="../../../widgets/asciidocviewwindow.cpp" line="+208"/>
+        <location line="+294"/>
+        <location line="+273"/>
         <source>Unable to render AsciiDoc</source>
         <translation>无法渲染 AsciiDoc</translation>
     </message>
     <message>
-        <location line="-428"/>
+        <location line="-461"/>
         <source>Unable to read the AsciiDoc source</source>
         <translation>无法读取 AsciiDoc 源文档</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+51"/>
         <source>Finish the current edit before continuing</source>
         <translation>请先完成当前编辑再继续</translation>
     </message>
     <message>
-        <location line="+369"/>
+        <location line="+398"/>
         <source>Unable to load the AsciiDoc reader</source>
         <translation>无法加载 AsciiDoc 阅读器</translation>
     </message>
     <message>
-        <location line="-439"/>
+        <location line="-472"/>
         <source>Relative links and images were preserved, not rewritten</source>
         <translation>已保留相对链接和图片，未改写路径</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+75"/>
         <source>The table edit could not be applied to the source</source>
         <translation>无法将表格修改应用到源文档</translation>
     </message>
     <message>
-        <location line="+166"/>
+        <location line="+195"/>
         <source>Paste as Plain Text</source>
         <translation>粘贴为纯文本</translation>
     </message>
@@ -1548,7 +1693,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>复制链接</translation>
     </message>
     <message>
-        <location line="+403"/>
+        <location line="+407"/>
         <location line="+4"/>
         <source>Document Title</source>
         <translation>文档标题</translation>
@@ -1560,12 +1705,12 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+13"/>
-        <location line="+230"/>
+        <location line="+231"/>
         <source>Source Block</source>
         <translation>源代码块</translation>
     </message>
     <message>
-        <location line="-229"/>
+        <location line="-230"/>
         <source>Inline STEM</source>
         <translation>行内公式</translation>
     </message>
@@ -1575,7 +1720,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>块级公式</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+50"/>
         <source>None</source>
         <translation>无</translation>
     </message>
@@ -1786,7 +1931,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::BufferService</name>
     <message>
-        <location filename="../../../core/services/bufferservice.cpp" line="+4151"/>
+        <location filename="../../../core/services/bufferservice.cpp" line="+4170"/>
         <source>The note is no longer open.</source>
         <translation>该笔记已不再打开。</translation>
     </message>
@@ -1827,9 +1972,9 @@ Trust is remembered until you close this notebook.</source>
         <translation>保存已打开的笔记已取消。</translation>
     </message>
     <message>
-        <location line="-3991"/>
-        <location line="+328"/>
-        <location line="+413"/>
+        <location line="-4010"/>
+        <location line="+331"/>
+        <location line="+414"/>
         <location line="+184"/>
         <location line="+107"/>
         <location line="+51"/>
@@ -1837,25 +1982,26 @@ Trust is remembered until you close this notebook.</source>
         <translation>替换已取消。</translation>
     </message>
     <message>
-        <location line="-1077"/>
+        <location line="-1081"/>
         <location line="+5"/>
         <source>The note cannot be read or exceeds the search size limit.</source>
         <translation>无法读取笔记，或笔记超出搜索大小限制。</translation>
     </message>
     <message>
         <location line="+6"/>
+        <location line="+1131"/>
         <source>The saved note has changed.</source>
         <translation>已保存的笔记已发生变化。</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <location line="+608"/>
-        <location line="+341"/>
+        <location line="-1126"/>
+        <location line="+611"/>
+        <location line="+342"/>
         <source>The note has a binary or non-round-trippable encoding.</source>
         <translation>笔记为二进制内容，或其编码无法无损往返转换。</translation>
     </message>
     <message>
-        <location line="-940"/>
+        <location line="-944"/>
         <source>Binary content cannot be replaced.</source>
         <translation>无法替换二进制内容。</translation>
     </message>
@@ -1865,13 +2011,13 @@ Trust is remembered until you close this notebook.</source>
         <translation>笔记在编辑器中有未保存的修改。</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Mixed line endings cannot be replaced externally.</source>
         <translation>无法从外部替换使用混合换行符的内容。</translation>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+788"/>
+        <location line="+790"/>
         <location line="+143"/>
         <source>Could not prepare the replacement.</source>
         <translation>无法准备替换操作。</translation>
@@ -1894,14 +2040,14 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+347"/>
+        <location line="+354"/>
         <source>The operation is no longer authorized.</source>
         <translation>此操作的授权已失效。</translation>
     </message>
     <message>
-        <location line="-561"/>
+        <location line="-569"/>
         <location line="+9"/>
-        <location line="+211"/>
+        <location line="+212"/>
         <source>The notebook is busy.</source>
         <translation>笔记本正忙。</translation>
     </message>
@@ -1921,8 +2067,8 @@ Trust is remembered until you close this notebook.</source>
         <translation>笔记不存在、为只读或超出搜索大小限制。</translation>
     </message>
     <message>
-        <location line="-220"/>
-        <location line="+234"/>
+        <location line="-221"/>
+        <location line="+235"/>
         <source>The note has competing open buffers.</source>
         <translation>此笔记已打开的多个缓冲区存在冲突。</translation>
     </message>
@@ -1959,9 +2105,9 @@ Trust is remembered until you close this notebook.</source>
         <translation>准备替换期间笔记发生变化。</translation>
     </message>
     <message>
-        <location line="-485"/>
+        <location line="-486"/>
         <location line="+24"/>
-        <location line="+319"/>
+        <location line="+320"/>
         <source>Could not capture the current note content.</source>
         <translation>无法获取笔记的当前内容。</translation>
     </message>
@@ -1987,7 +2133,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>保存钩子修改了受防护的笔记内容。</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+12"/>
+        <source>Resolve the pending notebook transfer before saving.</source>
+        <translation>请先处理待完成的笔记本转移操作，再保存。</translation>
+    </message>
+    <message>
+        <location line="+18"/>
         <source>The replacement could not be queued. Try again in a moment.</source>
         <translation>无法将替换操作加入队列，请稍后重试。</translation>
     </message>
@@ -1997,7 +2148,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法保存替换结果。</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+59"/>
         <source>An editor could not refresh after replacement.</source>
         <translation>替换后有编辑器无法刷新。</translation>
     </message>
@@ -2085,12 +2236,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法读取编辑器内容</translation>
     </message>
     <message>
-        <location line="-4012"/>
+        <location line="-4031"/>
         <source>Mixed line endings cannot be edited from a snapshot.</source>
         <translation>无法通过快照编辑混合换行符的文档。</translation>
     </message>
     <message>
-        <location line="+499"/>
+        <location line="+502"/>
         <location line="+59"/>
         <source>The note snapshot is unavailable.</source>
         <translation>笔记快照不可用。</translation>
@@ -2136,7 +2287,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>不支持此笔记快照。</translation>
     </message>
     <message>
-        <location line="+171"/>
+        <location line="+172"/>
         <source>The note path is unavailable or linked.</source>
         <translation>笔记路径不可用或为链接路径。</translation>
     </message>
@@ -2232,12 +2383,17 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法读取批注存储，因此此文件的批注为只读：%1</translation>
     </message>
     <message>
-        <location line="+90"/>
+        <location line="+93"/>
+        <source>Select text that corresponds to the AsciiDoc source</source>
+        <translation>请选择与 AsciiDoc 源码对应的文本</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Select text that corresponds to the Markdown source</source>
         <translation>请选择与 Markdown 源码对应的文本</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+36"/>
         <source>Comments cannot be added to this file.</source>
         <translation>无法向此文件添加批注。</translation>
     </message>
@@ -2275,7 +2431,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location line="+145"/>
+        <location line="+147"/>
         <source>This comment was created by a newer version of VNote and cannot be shown on the page</source>
         <translation>此批注由较新版本的 VNote 创建，无法在页面上显示</translation>
     </message>
@@ -2283,14 +2439,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::CommentService</name>
     <message>
-        <location filename="../../../core/services/commentservice.cpp" line="+285"/>
-        <location line="+101"/>
+        <location filename="../../../core/services/commentservice.cpp" line="+286"/>
+        <location line="+102"/>
         <location line="+4"/>
         <source>Cannot locate the comment store for this file.</source>
         <translation>找不到此文件的批注存储。</translation>
     </message>
     <message>
-        <location line="-91"/>
+        <location line="-92"/>
         <source>Cannot read %1.</source>
         <translation>无法读取 %1。</translation>
     </message>
@@ -2300,7 +2456,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>%1 不是有效的 JSON（%2）。</translation>
     </message>
     <message>
-        <location line="+96"/>
+        <location line="+97"/>
         <source>This notebook is read-only.</source>
         <translation>该笔记本为只读。</translation>
     </message>
@@ -4657,37 +4813,47 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::HttpApiController</name>
     <message>
-        <location filename="../../../integrations/httpapi/httpapicontroller.cpp" line="+264"/>
+        <location filename="../../../integrations/httpapi/httpapicontroller.cpp" line="+293"/>
         <source>Token revocation failed</source>
         <translation>令牌撤销失败</translation>
     </message>
     <message>
-        <location line="-240"/>
-        <location line="+103"/>
+        <location line="-269"/>
+        <location line="+106"/>
         <source>Service disabled</source>
         <translation>服务已停用</translation>
     </message>
     <message>
-        <location line="-84"/>
+        <location line="-87"/>
         <location line="+9"/>
-        <location line="+66"/>
+        <location line="+69"/>
         <source>HTTP API configuration is unavailable</source>
         <translation>HTTP API 配置不可用</translation>
     </message>
     <message>
-        <location line="-50"/>
+        <location line="-59"/>
         <source>Could not load HTTP API credentials (%1)</source>
         <translation>无法加载 HTTP API 凭据（%1）</translation>
     </message>
     <message>
-        <location line="+46"/>
-        <location line="+103"/>
-        <location line="+58"/>
+        <location line="+7"/>
+        <source>Offline tokens disabled</source>
+        <translation>离线令牌已禁用</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>VNote could not confirm a clean shutdown. Tokens with offline access are disabled for both HTTP and offline use. Issue replacement tokens in Settings &gt; HTTP API, then quit VNote normally.</source>
+        <translation>VNote 无法确认上次是否正常退出。具有离线访问权限的令牌在 HTTP 和离线模式下均已禁用。请在“设置 &gt; HTTP API”中重新签发令牌，然后正常退出 VNote。</translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <location line="+119"/>
+        <location line="+62"/>
         <source>HTTP API is shutting down</source>
         <translation>HTTP API 正在关闭</translation>
     </message>
     <message>
-        <location line="-152"/>
+        <location line="-172"/>
         <source>Invalid HTTP API settings: %1</source>
         <translation>HTTP API 设置无效：%1</translation>
     </message>
@@ -4702,17 +4868,17 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法启动 HTTP API（%1）</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+7"/>
         <source>Listening on %1</source>
         <translation>正在监听 %1</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+14"/>
         <source>Stopped</source>
         <translation>已停止</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+80"/>
         <source>Select at least one available notebook</source>
         <translation>请选择至少一个可用的笔记本</translation>
     </message>
@@ -4722,7 +4888,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>无法签发 HTTP API 令牌（%1）</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+42"/>
         <source>Token access is blocked for this session, but revocation could not be saved (%1). The HTTP API has been stopped.</source>
         <translation>本次会话中已阻止令牌访问，但无法保存撤销记录（%1）。HTTP API 已停止。</translation>
     </message>
@@ -5915,7 +6081,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>不支持导出加密笔记。</translation>
     </message>
     <message>
-        <location line="+217"/>
+        <location line="+223"/>
         <location line="+14"/>
         <source>Tools</source>
         <translation>工具</translation>
@@ -5927,7 +6093,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>全局</translation>
     </message>
     <message>
-        <location line="+392"/>
+        <location line="+401"/>
         <source>Applying stylesheet...</source>
         <translation>正在应用样式表...</translation>
     </message>
@@ -5979,9 +6145,9 @@ Trust is remembered until you close this notebook.</source>
         <translation>导入文件夹</translation>
     </message>
     <message>
-        <location filename="../../../widgets/mainwindow2.cpp" line="-999"/>
+        <location filename="../../../widgets/mainwindow2.cpp" line="-1014"/>
         <location line="+22"/>
-        <location line="+337"/>
+        <location line="+343"/>
         <location filename="../../../widgets/toolbarhelper2.cpp" line="+90"/>
         <source>Export</source>
         <translation>导出</translation>
@@ -6181,17 +6347,22 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownComments</name>
     <message>
-        <location filename="../../../widgets/markdowncomments.cpp" line="+153"/>
+        <location filename="../../../widgets/markdowncomments.cpp" line="+245"/>
         <source>Unable to load comments while the previous save is pending</source>
         <translation>上一次保存尚未完成，无法加载批注</translation>
     </message>
     <message>
-        <location line="+211"/>
+        <location line="+239"/>
+        <source>Highlight</source>
+        <translation>高亮</translation>
+    </message>
+    <message>
+        <location line="+69"/>
         <source>Wait for the preview to finish updating</source>
         <translation>请等待预览更新完成</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+23"/>
         <source>The note has changed in another view</source>
         <translation>此笔记已在其他视图中更改</translation>
     </message>
@@ -6199,13 +6370,13 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownEditor</name>
     <message>
-        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+281"/>
-        <location line="+1154"/>
+        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+282"/>
+        <location line="+1157"/>
         <source>Insert Link</source>
         <translation>插入链接</translation>
     </message>
     <message>
-        <location line="-1069"/>
+        <location line="-1072"/>
         <source>Insert Image</source>
         <translation>插入图片</translation>
     </message>
@@ -6215,7 +6386,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>插入表格</translation>
     </message>
     <message>
-        <location line="+199"/>
+        <location line="+202"/>
         <source>Failed to read local image file (%1) (%2).</source>
         <translation>无法读取本地图片文件(%1)(%2)。</translation>
     </message>
@@ -6379,7 +6550,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>多功能粘贴</translation>
     </message>
     <message>
-        <location line="+518"/>
+        <location line="+534"/>
         <location line="+60"/>
         <source>Copy Ima&amp;ge</source>
         <translation>复制图片(&amp;G)</translation>
@@ -6407,7 +6578,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>请使用图片菜单复制嵌入的图片</translation>
     </message>
     <message>
-        <location line="-2014"/>
+        <location line="-2030"/>
         <location line="+953"/>
         <source>Paste as Plain Text</source>
         <translation>粘贴为纯文本</translation>
@@ -6423,7 +6594,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>插入片段</translation>
     </message>
     <message>
-        <location line="+472"/>
+        <location line="+488"/>
         <location line="+70"/>
         <source>&amp;View Image</source>
         <translation>查看图片(&amp;V)</translation>
@@ -6453,7 +6624,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>复制链接</translation>
     </message>
     <message>
-        <location line="-745"/>
+        <location line="-761"/>
         <source>Fetching images to local...</source>
         <translation>正在获取图片到本地...</translation>
     </message>
@@ -6496,7 +6667,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownEditorPage</name>
     <message>
-        <location filename="../../../widgets/dialogs/settings/markdowneditorpage.cpp" line="+249"/>
+        <location filename="../../../widgets/dialogs/settings/markdowneditorpage.cpp" line="+253"/>
         <source>Protect Markdown from XSS</source>
         <translation>防止 Markdown 中的 XSS 攻击</translation>
     </message>
@@ -6526,7 +6697,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>标签页隐藏指定分钟数后释放网页视图内存；返回时重新加载当前 Markdown，不会丢失未保存的文本或撤销历史</translation>
     </message>
     <message>
-        <location line="-349"/>
+        <location line="-353"/>
         <source>Editor Toolbar Options</source>
         <translation>编辑器工具栏选项</translation>
     </message>
@@ -6551,7 +6722,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>无：显示全部 Markdown 源码。温和：显示语法，并缩短较长的链接、图片和引用网址。适中：隐藏支持的 Markdown 标记和链接语法，光标移入时显示，并缩短较长的图片和引用网址。强烈：隐藏支持的 Markdown 标记和链接语法，并缩短较长的图片和引用网址；光标移入链接时重新显示其语法</translation>
     </message>
     <message>
-        <location line="+185"/>
+        <location line="+189"/>
         <source>Read</source>
         <translation>阅读</translation>
     </message>
@@ -6715,6 +6886,16 @@ Trust is remembered until you close this notebook.</source>
         <location line="+2"/>
         <source>Render a table as an editable sheet which writes back to the Markdown source</source>
         <translation>将表格渲染为可编辑的表格控件，编辑结果会写回 Markdown 源文本</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Suggest tags when typing #</source>
+        <translation>输入 # 时建议标签</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Automatically show matching tags from the current notebook</source>
+        <translation>自动显示当前笔记本中匹配的标签</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -6969,7 +7150,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>覆盖用于渲染数学公式的MathJax脚本</translation>
     </message>
     <message>
-        <location line="-567"/>
+        <location line="-581"/>
         <source>Markdown Editor</source>
         <translation>Markdown编辑器</translation>
     </message>
@@ -7274,7 +7455,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewerAdapter</name>
     <message>
-        <location filename="../../../widgets/editors/markdownvieweradapter.cpp" line="+562"/>
+        <location filename="../../../widgets/editors/markdownvieweradapter.cpp" line="+451"/>
         <source>No Background</source>
         <translation>无背景</translation>
     </message>
@@ -7935,17 +8116,22 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::NewHttpApiTokenDialog</name>
     <message>
-        <location filename="../../../widgets/dialogs/settings/newhttpapitokendialog.cpp" line="+177"/>
+        <location filename="../../../widgets/dialogs/settings/newhttpapitokendialog.cpp" line="+204"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
     <message>
-        <location line="-81"/>
+        <location line="-85"/>
         <source>Expiry</source>
         <translation>有效期</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="-80"/>
+        <source>Live reads may expose unsaved text. Trash moves notes to the recycle bin. Offline writes require offline reads and write access. Exit VNote normally for offline access. After an interrupted session, reissue offline tokens.</source>
+        <translation>实时读取可能会暴露未保存的文本。删除的笔记会移至回收站。离线写入需要离线读取权限和写入权限。请正常退出 VNote 以启用离线访问。若会话意外中断，请重新签发离线令牌。</translation>
+    </message>
+    <message>
+        <location line="+83"/>
         <source>1 day</source>
         <translation>1 天</translation>
     </message>
@@ -7980,17 +8166,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>永不过期</translation>
     </message>
     <message>
-        <location line="-73"/>
+        <location line="-96"/>
         <source>Issue Client Token</source>
         <translation>签发客户端令牌</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>Choose explicit notebook grants and permissions. Live reads may expose unsaved editor text. Write changes notes; trash moves notes to the recycle bin.</source>
-        <translation>请选择明确的笔记本授权和权限。实时读取可能会暴露编辑器中尚未保存的文本。写入会更改笔记；移至回收站会将笔记放入回收站。</translation>
-    </message>
-    <message>
-        <location line="+10"/>
+        <location line="+18"/>
         <source>Client label</source>
         <translation>客户端标签</translation>
     </message>
@@ -8015,12 +8196,22 @@ Trust is remembered until you close this notebook.</source>
         <translation>读取编辑器实时文本 (notes:read-live)</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+3"/>
+        <source>Allow offline saved reads when VNote is closed (notes:offline)</source>
+        <translation>允许在 VNote 关闭时离线读取已保存的内容 (notes:offline)</translation>
+    </message>
+    <message>
+        <location line="+8"/>
         <source>Create and edit notes (notes:write)</source>
         <translation>创建和编辑笔记 (notes:write)</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+3"/>
+        <source>Allow offline writes (notes:offline-write)</source>
+        <translation>允许离线写入 (notes:offline-write)</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Trash notes (notes:trash)</source>
         <translation>将笔记移至回收站 (notes:trash)</translation>
     </message>
@@ -8030,7 +8221,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>签发令牌</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+36"/>
         <source>Enter a client label, select at least one notebook and permission, and choose a valid expiry option.</source>
         <translation>请输入客户端标签，选择至少一个笔记本和一项权限，并选择有效的有效期选项。</translation>
     </message>
@@ -8045,12 +8236,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>请立即复制此持有者令牌并妥善保密。之后将无法再次查看。</translation>
     </message>
     <message>
-        <location line="-86"/>
+        <location line="-112"/>
         <source>Permissions</source>
         <translation>权限</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+56"/>
         <source>HTTP API controller is unavailable.</source>
         <translation>HTTP API 控制器不可用。</translation>
     </message>
@@ -8471,12 +8662,12 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location filename="../../../core/services/nodetransferservice.cpp" line="+93"/>
         <location line="+56"/>
-        <location line="+160"/>
+        <location line="+163"/>
         <source>Node transfer was cancelled.</source>
         <translation>节点转移已取消。</translation>
     </message>
     <message>
-        <location line="-205"/>
+        <location line="-208"/>
         <source>The source item no longer exists.</source>
         <translation>源项目已不存在。</translation>
     </message>
@@ -8502,37 +8693,37 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+302"/>
+        <location line="+313"/>
         <source>Pending comments could not be saved.</source>
         <translation>无法保存待保存的批注。</translation>
     </message>
     <message>
-        <location line="-286"/>
+        <location line="-297"/>
         <location line="+63"/>
         <source>The source changed while it was being prepared.</source>
         <translation>准备过程中，源项目发生了变化。</translation>
     </message>
     <message>
         <location line="-52"/>
-        <location line="+294"/>
+        <location line="+305"/>
         <source>A source or destination notebook is busy syncing.</source>
         <translation>源笔记本或目标笔记本正在同步。</translation>
     </message>
     <message>
-        <location line="-220"/>
+        <location line="-228"/>
         <source>Node transfer was cancelled by a hook.</source>
         <translation>节点转移已被钩子取消。</translation>
     </message>
     <message>
         <location line="+30"/>
-        <location line="+207"/>
+        <location line="+215"/>
         <source>A source or destination notebook is busy.</source>
         <translation>源笔记本或目标笔记本正忙。</translation>
     </message>
     <message>
         <location line="-194"/>
-        <source>The source changed before transfer commit.</source>
-        <translation>提交转移操作前，源项目发生了变化。</translation>
+        <source>The source or destination changed before transfer commit.</source>
+        <translation>提交转移操作前，源或目标发生了变化。</translation>
     </message>
     <message>
         <location line="+50"/>
@@ -8904,30 +9095,30 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::NotebookCoreService</name>
     <message>
-        <location filename="../../../core/services/notebookcoreservice.cpp" line="+777"/>
+        <location filename="../../../core/services/notebookcoreservice.cpp" line="+905"/>
         <source>Unable to unlock: incorrect password or damaged key data</source>
         <translation>无法解锁：密码错误或密钥数据损坏</translation>
     </message>
     <message>
-        <location line="+542"/>
-        <location line="+61"/>
-        <location line="+63"/>
-        <location line="+783"/>
-        <location line="+152"/>
-        <location line="+63"/>
+        <location line="+546"/>
+        <location line="+64"/>
+        <location line="+65"/>
+        <location line="+806"/>
+        <location line="+151"/>
+        <location line="+66"/>
         <source>Notebook service context is not initialized.</source>
         <translation>笔记本服务上下文尚未初始化。</translation>
     </message>
     <message>
-        <location line="-1107"/>
-        <location line="+61"/>
-        <location line="+837"/>
-        <location line="+161"/>
+        <location line="-1136"/>
+        <location line="+63"/>
+        <location line="+862"/>
+        <location line="+160"/>
         <source>Operation was cancelled by a plugin or hook.</source>
         <translation>操作已被插件或钩子取消。</translation>
     </message>
     <message>
-        <location line="-836"/>
+        <location line="-858"/>
         <source>Invalid arguments</source>
         <translation>参数无效</translation>
     </message>
@@ -8983,7 +9174,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>vxcore 上下文尚未初始化</translation>
     </message>
     <message>
-        <location line="+186"/>
+        <location line="+211"/>
         <location line="+57"/>
         <location line="+5"/>
         <location line="+14"/>
@@ -9023,7 +9214,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>要归档的资源缺失或不安全。</translation>
     </message>
     <message>
-        <location line="+83"/>
+        <location line="+81"/>
         <source>The created file needs recovery; its contents were not overwritten.</source>
         <translation>创建的文件需要恢复，未覆盖其内容。</translation>
     </message>
@@ -9043,7 +9234,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>文件已写入，但创建后钩子失败。</translation>
     </message>
     <message>
-        <location line="+776"/>
+        <location line="+778"/>
         <source>Failed to query the links database. Please rebuild the notebook database from JSON metadata.</source>
         <translation>查询链接数据库失败。请从 JSON 元数据重建笔记本数据库。</translation>
     </message>
@@ -9051,7 +9242,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::NotebookExplorer2</name>
     <message>
-        <location filename="../../../widgets/notebookexplorer2.cpp" line="+821"/>
+        <location filename="../../../widgets/notebookexplorer2.cpp" line="+829"/>
         <source>Select one of all the notebooks as current notebook.&lt;br/&gt;Move mouse on one item to check its details.</source>
         <translation>从全部笔记本中选择一个作为当前笔记本。&lt;br/&gt;移动鼠标到某个项目上查看详情。</translation>
     </message>
@@ -9375,13 +9566,13 @@ This will re-scan all files and rebuild the metadata cache from the filesystem.<
 %4</translation>
     </message>
     <message>
-        <location line="-2250"/>
-        <location line="+2280"/>
+        <location line="-2258"/>
+        <location line="+2288"/>
         <source>%1: %2</source>
         <translation>%1：%2</translation>
     </message>
     <message>
-        <location line="-2404"/>
+        <location line="-2412"/>
         <source>Encrypt Note</source>
         <translation>加密笔记</translation>
     </message>
@@ -9552,7 +9743,7 @@ Images and attachments stored as separate files are NOT encrypted. Comments also
         <translation>正在创建加密笔记...</translation>
     </message>
     <message>
-        <location line="+300"/>
+        <location line="+308"/>
         <source>Read-only notebook</source>
         <translation>只读笔记本</translation>
     </message>
@@ -9646,7 +9837,7 @@ Last sync init failed: error code %1</source>
         <translation>正在准备…</translation>
     </message>
     <message>
-        <location line="-2122"/>
+        <location line="-2130"/>
         <source>The selected legacy note needs its original vx_notebook/encryption.vne. Restore that file from a backup. Creating a new encryption context cannot recover existing encrypted notes.</source>
         <translation>所选旧版笔记需要其原始 vx_notebook/encryption.vne 文件。请从备份中恢复该文件。创建新的加密上下文无法恢复已有的加密笔记。</translation>
     </message>
@@ -9725,7 +9916,7 @@ Notebook: %1
         <translation>确认密码</translation>
     </message>
     <message>
-        <location line="+1957"/>
+        <location line="+1965"/>
         <location line="+72"/>
         <source>Cancel</source>
         <translation>取消</translation>
@@ -11007,7 +11198,7 @@ Continue?</source>
 <context>
     <name>vnotex::OpenNotebookController</name>
     <message>
-        <location filename="../../../controllers/opennotebookcontroller.cpp" line="+137"/>
+        <location filename="../../../controllers/opennotebookcontroller.cpp" line="+202"/>
         <source>Please specify a folder path.</source>
         <translation>请指定文件夹路径。</translation>
     </message>
@@ -11015,12 +11206,12 @@ Continue?</source>
         <location line="+9"/>
         <location line="+77"/>
         <location line="+45"/>
-        <location line="+90"/>
+        <location line="+76"/>
         <source>Environment variable &apos;%1&apos; is not defined.</source>
         <translation>环境变量“%1”未定义。</translation>
     </message>
     <message>
-        <location line="-204"/>
+        <location line="-190"/>
         <source>Please specify a valid folder path.</source>
         <translation>请指定有效的文件夹路径。</translation>
     </message>
@@ -11041,12 +11232,12 @@ Continue?</source>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+126"/>
+        <location line="+122"/>
         <source>NotebookService not available.</source>
         <translation>NotebookService 不可用。</translation>
     </message>
     <message>
-        <location line="-102"/>
+        <location line="-98"/>
         <source>Failed to open notebook from (%1). The folder may not be a valid VNote notebook.</source>
         <translation>无法从 (%1) 打开笔记本。该文件夹可能不是有效的 VNote 笔记本。</translation>
     </message>
@@ -11066,32 +11257,69 @@ Continue?</source>
         <translation>正在打开远程笔记本。</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+24"/>
         <source>Sync services not available; cannot save credentials.</source>
         <translation>同步服务不可用，无法保存凭据。</translation>
     </message>
     <message>
-        <location line="+113"/>
+        <location line="+24"/>
+        <source>The destination is in use by another VNote process.</source>
+        <translation>目标位置正由另一个 VNote 进程使用。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Could not start the notebook download.</source>
+        <translation>无法开始下载笔记本。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Failed to create staging directory.</source>
+        <translation>无法创建暂存目录。</translation>
+    </message>
+    <message>
+        <location line="+60"/>
+        <source>Opening downloaded notebook...</source>
+        <translation>正在打开已下载的笔记本...</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <source>Failed to clone remote notebook. Verify the URL is reachable, the credentials (if any) are valid, and the remote is an actual VNote notebook.</source>
         <translation>无法克隆远程笔记本。请确认 URL 可访问、凭据（如有）有效，且远端确实是 VNote 笔记本。</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+10"/>
         <source>Could not record ownership of the downloaded notebook.</source>
         <translation>无法记录已下载笔记本的所有权。</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+6"/>
         <source>Failed to move cloned notebook into the destination.</source>
         <translation>无法将克隆的笔记本移到目标位置。</translation>
     </message>
     <message>
-        <location line="-224"/>
+        <location line="+13"/>
+        <source>The downloaded notebook or its destination is already registered.</source>
+        <translation>已下载的笔记本或其目标位置已注册。</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cloned notebook could not be opened from %1.</source>
+        <translation>无法从 %1 打开克隆的笔记本。</translation>
+    </message>
+    <message>
+        <location line="-216"/>
         <source>Local root folder path must not be empty.</source>
         <translation>本地根文件夹路径不能为空。</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="-168"/>
+        <source>
+Could not close the downloaded notebook. Its files were kept at %1.</source>
+        <translation>
+无法关闭已下载的笔记本。其文件已保留在 %1。</translation>
+    </message>
+    <message>
+        <location line="+182"/>
         <source>Local root folder path is not valid.</source>
         <translation>本地根文件夹路径无效。</translation>
     </message>
@@ -11101,32 +11329,22 @@ Continue?</source>
         <translation>该目标位置已打开一个笔记本 (%1)。</translation>
     </message>
     <message>
-        <location line="+77"/>
-        <source>Failed to create staging directory: %1</source>
-        <translation>无法创建暂存目录：%1</translation>
-    </message>
-    <message>
-        <location line="+37"/>
+        <location line="+94"/>
         <source>Cloning...</source>
         <translation>正在克隆...</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+49"/>
         <source>Clone cancelled by user.</source>
         <translation>克隆已被用户取消。</translation>
     </message>
     <message>
-        <location line="+51"/>
-        <source>Cloned notebook could not be re-opened from %1.</source>
-        <translation>无法从 %1 重新打开克隆的笔记本。</translation>
-    </message>
-    <message>
-        <location line="+23"/>
+        <location line="+55"/>
         <source>Failed to save the downloaded notebook&apos;s sync settings.</source>
         <translation>无法保存已下载笔记本的同步设置。</translation>
     </message>
     <message>
-        <location line="+62"/>
+        <location line="+38"/>
         <source>Cloned notebook but failed to enable sync: %1</source>
         <translation>已克隆笔记本，但启用同步失败：%1</translation>
     </message>
@@ -11964,22 +12182,22 @@ The legacy notebook would be kept for data backup.</source>
         <translation>AsciiDoc 渲染失败。</translation>
     </message>
     <message>
-        <location line="+309"/>
+        <location line="+318"/>
         <source>Document rendering failed.</source>
         <translation>文档渲染失败。</translation>
     </message>
     <message>
-        <location line="+108"/>
+        <location line="+109"/>
         <source>The document viewer is unavailable.</source>
         <translation>文档阅读器不可用。</translation>
     </message>
     <message>
-        <location line="-468"/>
+        <location line="-478"/>
         <source>Typst returned an invalid result.</source>
         <translation>Typst 返回了无效结果。</translation>
     </message>
     <message>
-        <location line="+498"/>
+        <location line="+620"/>
         <location line="+18"/>
         <source>Typst is unavailable in this view.</source>
         <translation>此视图中无法使用 Typst。</translation>
@@ -12026,12 +12244,12 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::RenderedDocumentViewer</name>
     <message>
-        <location filename="../../../widgets/editors/rendereddocumentviewer.cpp" line="+634"/>
+        <location filename="../../../widgets/editors/rendereddocumentviewer.cpp" line="+637"/>
         <source>&amp;Edit</source>
         <translation>编辑(&amp;E)</translation>
     </message>
     <message>
-        <location line="-235"/>
+        <location line="-238"/>
         <source>Copy Link</source>
         <translation>复制链接</translation>
     </message>
@@ -12041,7 +12259,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>打开链接</translation>
     </message>
     <message>
-        <location line="+92"/>
+        <location line="+95"/>
         <location line="+117"/>
         <source>Copy Image Address</source>
         <translation>复制图片地址</translation>
@@ -12275,13 +12493,13 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::RichTextViewWindow</name>
     <message>
-        <location filename="../../../widgets/richtextviewwindow.cpp" line="+297"/>
-        <location line="+392"/>
+        <location filename="../../../widgets/richtextviewwindow.cpp" line="+303"/>
+        <location line="+393"/>
         <source>Fonts</source>
         <translation>字体</translation>
     </message>
     <message>
-        <location line="-366"/>
+        <location line="-367"/>
         <source>Clear background color</source>
         <translation>清除背景色</translation>
     </message>
@@ -12311,7 +12529,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>演示模式</translation>
     </message>
     <message>
-        <location line="+397"/>
+        <location line="+398"/>
         <source>Unable to clean up uncommitted resource.</source>
         <translation>无法清理未提交的资源。</translation>
     </message>
@@ -12452,7 +12670,12 @@ The legacy notebook would be kept for data backup.</source>
         <translation>复制链接</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+27"/>
+        <source>Paste as Plain Text</source>
+        <translation>粘贴为纯文本</translation>
+    </message>
+    <message>
+        <location line="+68"/>
         <source>Protected Note</source>
         <translation>受保护笔记</translation>
     </message>
@@ -13991,7 +14214,7 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::SyncService</name>
     <message>
-        <location filename="../../../core/services/syncservice.cpp" line="+195"/>
+        <location filename="../../../core/services/syncservice.cpp" line="+211"/>
         <source>Sync is in progress for this notebook. Please wait for sync to complete before closing.</source>
         <translation>该笔记本正在同步。请等待同步完成后再关闭。</translation>
     </message>
@@ -14002,13 +14225,13 @@ The legacy notebook would be kept for data backup.</source>
     </message>
     <message>
         <location line="+150"/>
-        <location line="+210"/>
-        <location line="+1182"/>
+        <location line="+209"/>
+        <location line="+1224"/>
         <source>Open Sync Info to restore the interrupted sync configuration change.</source>
         <translation>请打开同步信息以恢复中断的同步配置更改。</translation>
     </message>
     <message>
-        <location line="-1359"/>
+        <location line="-1401"/>
         <source>Sync is in progress. Try again when it finishes.</source>
         <translation>正在同步。请在同步完成后重试。</translation>
     </message>
@@ -14028,17 +14251,17 @@ The legacy notebook would be kept for data backup.</source>
         <translation>同步任务队列不可用。</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+34"/>
         <source>The sync queue is full. Conflict choices were not applied.</source>
         <translation>同步队列已满。冲突处理选项未应用。</translation>
     </message>
     <message>
-        <location line="+64"/>
+        <location line="+78"/>
         <source>Sync could not complete.</source>
         <translation>无法完成同步。</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+99"/>
         <source>The notebook IO gate is unavailable.</source>
         <translation>笔记本 I/O 访问控制不可用。</translation>
     </message>
@@ -14210,7 +14433,7 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::TagExplorer2</name>
     <message>
-        <location filename="../../../widgets/tagexplorer2.cpp" line="+159"/>
+        <location filename="../../../widgets/tagexplorer2.cpp" line="+167"/>
         <source>Open</source>
         <translation>打开</translation>
     </message>
@@ -14240,19 +14463,19 @@ Notebook: %3</source>
 笔记本：%3</translation>
     </message>
     <message>
-        <location line="+62"/>
+        <location line="+50"/>
         <source>Search tags</source>
         <translation>搜索标签</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+110"/>
+        <location line="+117"/>
         <location line="+26"/>
         <source>New Tag</source>
         <translation>新建标签</translation>
     </message>
     <message>
-        <location line="-130"/>
+        <location line="-137"/>
         <source>Clear Selection</source>
         <translation>清除选择</translation>
     </message>
@@ -14262,7 +14485,7 @@ Notebook: %3</source>
         <translation>双列</translation>
     </message>
     <message>
-        <location line="+89"/>
+        <location line="+96"/>
         <source>Tag path (e.g. tag1/tag2/tag3):</source>
         <translation>标签路径（例如 tag1/tag2/tag3）：</translation>
     </message>
@@ -14273,17 +14496,17 @@ Notebook: %3</source>
     </message>
     <message>
         <location line="+15"/>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location line="-17"/>
+        <location line="-18"/>
         <source>Are you sure you want to delete tag &quot;%1&quot;?</source>
         <translation>确定要删除标签 &quot;%1&quot; 吗？</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>Move</source>
         <translation>移动</translation>
     </message>
@@ -14301,7 +14524,12 @@ Notebook: %3</source>
 <context>
     <name>vnotex::TagPopup2</name>
     <message>
-        <location filename="../../../widgets/tagpopup2.cpp" line="+33"/>
+        <location filename="../../../widgets/tagpopup2.cpp" line="+31"/>
+        <source>Failed to update tags.</source>
+        <translation>无法更新标签。</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>Tags not supported for this notebook type</source>
         <translation>该类型的笔记本不支持标签</translation>
     </message>
@@ -14309,14 +14537,61 @@ Notebook: %3</source>
 <context>
     <name>vnotex::TagViewer2</name>
     <message>
-        <location filename="../../../widgets/tagviewer2.cpp" line="+54"/>
+        <location filename="../../../widgets/tagviewer2.cpp" line="+61"/>
+        <location line="+54"/>
+        <location line="+68"/>
         <source>Search tags...</source>
         <translation>搜索标签...</translation>
     </message>
     <message>
-        <location line="+152"/>
-        <source>Applied to %1 of %2 selected files</source>
-        <translation>已应用于所选 %2 个文件中的 %1 个</translation>
+        <location line="-5"/>
+        <source>Loading tags...</source>
+        <translation>正在加载标签...</translation>
+    </message>
+    <message>
+        <location line="+102"/>
+        <source>Manual tag</source>
+        <translation>手动标签</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Manual: %1 of %2 notes</source>
+        <translation>手动：%2 篇笔记中有 %1 篇</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Inline tag</source>
+        <translation>行内标签</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Inline: %1 of %2 notes</source>
+        <translation>行内：%2 篇笔记中有 %1 篇</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>YAML tag</source>
+        <translation>YAML 标签</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>YAML: %1 of %2 notes</source>
+        <translation>YAML：%2 篇笔记中有 %1 篇</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Edit this tag in the note</source>
+        <translation>在笔记中编辑此标签</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Toggle only the manual assignment</source>
+        <translation>仅切换手动标记状态</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Found in other notes — apply as a manual tag</source>
+        <translation>在其他笔记中找到 — 可作为手动标签添加</translation>
     </message>
 </context>
 <context>
@@ -14651,21 +14926,696 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
 </context>
 <context>
+    <name>vnotex::ThemeController</name>
+    <message>
+        <location filename="../../../controllers/themecontroller.cpp" line="+142"/>
+        <source>Please specify a local theme folder.</source>
+        <translation>请指定本地主题文件夹。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>The specified folder does not exist.</source>
+        <translation>指定的文件夹不存在。</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Please enter a valid repository in &quot;user/repo&quot; format.</source>
+        <translation>请以“user/repo”格式输入有效的仓库。</translation>
+    </message>
+    <message>
+        <location line="+158"/>
+        <location line="+57"/>
+        <location line="+100"/>
+        <location line="+247"/>
+        <location line="+32"/>
+        <source>Theme package service is not available.</source>
+        <translation>主题包服务不可用。</translation>
+    </message>
+    <message>
+        <location line="-390"/>
+        <source>The pending theme installation is no longer available.</source>
+        <translation>待安装的主题已不可用。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Cancelled.</source>
+        <translation>已取消。</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>No theme selected.</source>
+        <translation>未选择主题。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Invalid theme name: %1</source>
+        <translation>主题名称无效：%1</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <location line="+62"/>
+        <source>Cannot delete theme: bundled theme protection list is unavailable.</source>
+        <translation>无法删除主题：内置主题保护列表不可用。</translation>
+    </message>
+    <message>
+        <location line="-58"/>
+        <source>Built-in theme &quot;%1&quot; cannot be deleted.</source>
+        <translation>无法删除内置主题“%1”。</translation>
+    </message>
+    <message>
+        <location line="+38"/>
+        <source>Another theme operation is currently in progress.</source>
+        <translation>正在执行其他主题操作。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Invalid delete plan.</source>
+        <translation>删除计划无效。</translation>
+    </message>
+    <message>
+        <location line="+28"/>
+        <location line="+50"/>
+        <source>Theme state changed before deletion. Please try again.</source>
+        <translation>删除前主题状态已更改，请重试。</translation>
+    </message>
+    <message>
+        <location line="-25"/>
+        <source>Cannot delete the active theme because the default theme &quot;%1&quot; is missing or invalid.</source>
+        <translation>默认主题“%1”缺失或无效，无法删除当前主题。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+5"/>
+        <source>Failed to switch to default theme &quot;%1&quot; before deleting active theme.</source>
+        <translation>删除当前主题前，无法切换到默认主题“%1”。</translation>
+    </message>
+    <message>
+        <location line="+143"/>
+        <location line="+282"/>
+        <source>Cannot update themes: bundled theme protection list is unavailable.</source>
+        <translation>无法更新主题：内置主题保护列表不可用。</translation>
+    </message>
+    <message>
+        <location line="-271"/>
+        <location line="+51"/>
+        <location line="+238"/>
+        <source>A previous theme download is still cancelling. Please try again in a moment.</source>
+        <translation>上一次主题下载仍在取消中，请稍后重试。</translation>
+    </message>
+    <message>
+        <location line="-246"/>
+        <source>Cannot install theme: bundled theme protection list is unavailable.</source>
+        <translation>无法安装主题：内置主题保护列表不可用。</translation>
+    </message>
+    <message>
+        <location line="+35"/>
+        <source>Failed to write provenance metadata for theme &quot;%1&quot;.</source>
+        <translation>无法写入主题“%1”的来源信息。</translation>
+    </message>
+    <message>
+        <location line="+59"/>
+        <location line="+39"/>
+        <location line="+172"/>
+        <source>Theme &quot;%1&quot; is already managed by remote repository &quot;%2&quot;.</source>
+        <translation>主题“%1”已由远程仓库“%2”管理。</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::ThemePackageService</name>
+    <message>
+        <location filename="../../../core/services/themepackageservice.cpp" line="+132"/>
+        <source>Invalid or truncated ZIP archive.</source>
+        <translation>ZIP 压缩包无效或不完整。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Theme archive exceeds the maximum allowed size.</source>
+        <translation>主题压缩包大小超过允许的上限。</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Invalid ZIP archive: central directory not found.</source>
+        <translation>ZIP 压缩包无效：未找到中央目录。</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Multi-disk ZIP archives are not supported.</source>
+        <translation>不支持分卷 ZIP 压缩包。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>ZIP64 archives are not supported.</source>
+        <translation>不支持 ZIP64 压缩包。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Theme archive contains too many entries.</source>
+        <translation>主题压缩包中的条目过多。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Corrupt ZIP central directory.</source>
+        <translation>ZIP 中央目录已损坏。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Failed to create extraction directory.</source>
+        <translation>无法创建解压目录。</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Corrupt ZIP central directory entry.</source>
+        <translation>ZIP 中央目录条目已损坏。</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Truncated ZIP central directory entry.</source>
+        <translation>ZIP 中央目录条目不完整。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Encrypted ZIP archives are not supported.</source>
+        <translation>不支持加密的 ZIP 压缩包。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Symbolic links inside theme archives are not allowed.</source>
+        <translation>主题压缩包中不允许包含符号链接。</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Unsafe path in theme archive: %1</source>
+        <translation>主题压缩包中有不安全的路径：%1</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Failed to create directory during extraction: %1</source>
+        <translation>解压时无法创建目录：%1</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Duplicate file path in theme archive: %1</source>
+        <translation>主题压缩包中有重复的文件路径：%1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>File in theme archive exceeds the maximum allowed size: %1</source>
+        <translation>主题压缩包中的文件大小超过允许的上限：%1</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Corrupt ZIP local file header.</source>
+        <translation>ZIP 本地文件头已损坏。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Truncated file data in ZIP archive.</source>
+        <translation>ZIP 压缩包中的文件数据不完整。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <location line="+10"/>
+        <source>Theme archive exceeds the maximum allowed extracted size.</source>
+        <translation>主题压缩包解压后的大小超过允许的上限。</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <source>Corrupt stored entry in ZIP archive: %1</source>
+        <translation>ZIP 压缩包中未压缩的条目已损坏：%1</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Decompressed size mismatch in theme archive: %1</source>
+        <translation>主题压缩包中的文件解压后大小不符：%1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Unsupported compression method (%1) in theme archive.</source>
+        <translation>主题压缩包使用了不支持的压缩方式（%1）。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>CRC-32 checksum mismatch in theme archive: %1</source>
+        <translation>主题压缩包中的 CRC-32 校验和不匹配：%1</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+769"/>
+        <source>Failed to create parent directory for %1</source>
+        <translation>无法为 %1 创建父目录</translation>
+    </message>
+    <message>
+        <location line="-764"/>
+        <source>Failed to write extracted file: %1</source>
+        <translation>无法写入解压后的文件：%1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Failed to write full extracted file: %1</source>
+        <translation>未能完整写入解压后的文件：%1</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <location line="+94"/>
+        <location line="+653"/>
+        <source>Cannot install theme: bundled theme protection list is unavailable.</source>
+        <translation>无法安装主题：内置主题保护列表不可用。</translation>
+    </message>
+    <message>
+        <location line="-741"/>
+        <source>Please specify a local theme folder.</source>
+        <translation>请指定本地主题文件夹。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Refusing to install from a symbolic link or reparse point.</source>
+        <translation>拒绝从符号链接或重解析点安装。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The specified folder does not exist.</source>
+        <translation>指定的文件夹不存在。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Themes directory is not configured.</source>
+        <translation>未配置主题目录。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <location line="+81"/>
+        <source>Failed to create themes directory: %1</source>
+        <translation>无法创建主题目录：%1</translation>
+    </message>
+    <message>
+        <location line="-76"/>
+        <source>The source folder cannot overlap with VNote&apos;s themes directory.</source>
+        <translation>源文件夹不能与 VNote 的主题目录重叠。</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <location line="+74"/>
+        <location line="+730"/>
+        <source>Cannot overwrite built-in theme &quot;%1&quot;.</source>
+        <translation>无法覆盖内置主题“%1”。</translation>
+    </message>
+    <message>
+        <location line="-795"/>
+        <location line="+759"/>
+        <source>Failed to create staging directory in themes folder.</source>
+        <translation>无法在主题文件夹中创建暂存目录。</translation>
+    </message>
+    <message>
+        <location line="-742"/>
+        <source>Staged theme &quot;%1&quot; is missing a valid palette.json.</source>
+        <translation>暂存的主题“%1”缺少有效的 palette.json。</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>No staged themes to install.</source>
+        <translation>没有可安装的暂存主题。</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <location line="+155"/>
+        <source>Invalid theme name: %1</source>
+        <translation>主题名称无效：%1</translation>
+    </message>
+    <message>
+        <location line="-147"/>
+        <source>Staged theme &quot;%1&quot; is invalid.</source>
+        <translation>暂存的主题“%1”无效。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <location line="+73"/>
+        <source>Theme &quot;%1&quot; already exists.</source>
+        <translation>主题“%1”已存在。</translation>
+    </message>
+    <message>
+        <location line="-34"/>
+        <source>Could not remove partial installation(s) during rollback: %1</source>
+        <translation>回滚时无法移除未完成的安装：%1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Could not restore all previous themes automatically; backup(s) retained at: %1</source>
+        <translation>无法自动恢复所有原有主题，备份保留在：%1</translation>
+    </message>
+    <message>
+        <location line="+40"/>
+        <source>Failed to back up existing theme &quot;%1&quot; before overwriting.</source>
+        <translation>覆盖前无法备份现有主题“%1”。</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Failed to install theme &quot;%1&quot;.</source>
+        <translation>无法安装主题“%1”。</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Cannot delete theme: bundled theme protection list is unavailable.</source>
+        <translation>无法删除主题：内置主题保护列表不可用。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>No theme specified for deletion.</source>
+        <translation>未指定要删除的主题。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Themes directory does not exist.</source>
+        <translation>主题目录不存在。</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <location line="+18"/>
+        <source>Cannot delete built-in theme &quot;%1&quot;.</source>
+        <translation>无法删除内置主题“%1”。</translation>
+    </message>
+    <message>
+        <location line="-5"/>
+        <source>Theme folder name mismatch: expected &quot;%1&quot;, found &quot;%2&quot;.</source>
+        <translation>主题文件夹名称不匹配：应为“%1”，实际为“%2”。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Refusing to delete symbolic link or reparse point: %1</source>
+        <translation>拒绝删除符号链接或重解析点：%1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Refusing to delete &quot;%1&quot;: not a valid theme folder.</source>
+        <translation>拒绝删除“%1”：不是有效的主题文件夹。</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Failed to create temporary trash directory in themes folder.</source>
+        <translation>无法在主题文件夹中创建临时回收站目录。</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Could not restore all themes after failure; retained at: %1</source>
+        <translation>操作失败后无法恢复所有主题，保留位置：%1</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Failed to remove theme &quot;%1&quot;.</source>
+        <translation>无法移除主题“%1”。</translation>
+    </message>
+    <message>
+        <location line="+120"/>
+        <location line="+28"/>
+        <location line="+189"/>
+        <location line="+106"/>
+        <source>Cancelled.</source>
+        <translation>已取消。</translation>
+    </message>
+    <message>
+        <location line="-319"/>
+        <source>Refusing to contact unexpected host: %1</source>
+        <translation>拒绝连接非预期主机：%1</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <location line="+38"/>
+        <source>Downloaded file exceeds the maximum allowed size.</source>
+        <translation>下载的文件大小超过允许的上限。</translation>
+    </message>
+    <message>
+        <location line="-33"/>
+        <source>The request to %1 timed out.</source>
+        <translation>对 %1 的请求超时。</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <location line="+31"/>
+        <source>Too many redirects while downloading theme.</source>
+        <translation>下载主题时重定向次数过多。</translation>
+    </message>
+    <message>
+        <location line="-18"/>
+        <source>Server returned HTTP %1.</source>
+        <translation>服务器返回 HTTP %1。</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>Invalid repository metadata response from Gitee.</source>
+        <translation>Gitee 返回的仓库元数据无效。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Could not determine the default branch for Gitee repository %1/%2.</source>
+        <translation>无法确定 Gitee 仓库 %1/%2 的默认分支。</translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <source>Fetching file list from Gitee (%1/%2)...</source>
+        <translation>正在从 Gitee 获取文件列表（%1/%2）...</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Invalid repository tree response from Gitee.</source>
+        <translation>Gitee 返回的仓库目录树无效。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Gitee repository tree is empty.</source>
+        <translation>Gitee 仓库目录树为空。</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Unsafe path in Gitee repository tree: %1</source>
+        <translation>Gitee 仓库目录树中有不安全的路径：%1</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Not a valid theme folder or theme pack: missing palette.json.</source>
+        <translation>不是有效的主题文件夹或主题包：缺少 palette.json。</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Theme repository contains too many files.</source>
+        <translation>主题仓库中的文件过多。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Failed to create staging directory.</source>
+        <translation>无法创建暂存目录。</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Downloading %1 (%2/%3)...</source>
+        <translation>正在下载 %1（%2/%3）...</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Duplicate file path in theme repository: %1</source>
+        <translation>主题仓库中有重复的文件路径：%1</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Theme repository exceeds the maximum allowed size.</source>
+        <translation>主题仓库大小超过允许的上限。</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Downloaded palette.json is not valid JSON (%1).</source>
+        <translation>下载的 palette.json 不是有效的 JSON（%1）。</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Failed to write downloaded file: %1</source>
+        <translation>无法写入下载的文件：%1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Failed to write full downloaded file: %1</source>
+        <translation>未能完整写入下载的文件：%1</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Invalid repository format &quot;%1&quot;. Expected &quot;user/repo&quot;.</source>
+        <translation>仓库格式“%1”无效。应为“user/repo”。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Failed to prepare themes directory.</source>
+        <translation>无法准备主题目录。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Downloading archive from GitHub (%1)...</source>
+        <translation>正在从 GitHub 下载压缩包（%1）...</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Resolving repository on Gitee (%1)...</source>
+        <translation>正在解析 Gitee 仓库（%1）...</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Downloading archive from Gitee (%1)...</source>
+        <translation>正在从 Gitee 下载压缩包（%1）...</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Downloaded file is not a valid ZIP archive.</source>
+        <translation>下载的文件不是有效的 ZIP 压缩包。</translation>
+    </message>
+    <message>
+        <location line="+59"/>
+        <source>Failed to prepare staged theme directory.</source>
+        <translation>无法准备主题暂存目录。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Failed to stage theme &quot;%1&quot;.</source>
+        <translation>无法暂存主题“%1”。</translation>
+    </message>
+</context>
+<context>
     <name>vnotex::ThemePage</name>
     <message>
-        <location filename="../../../widgets/dialogs/settings/themepage.cpp" line="+44"/>
+        <location filename="../../../widgets/dialogs/settings/themepage.cpp" line="+62"/>
+        <location line="+72"/>
+        <source>Overwrite existing theme(s) from &quot;%1&quot;?</source>
+        <translation>要覆盖来自“%1”的现有主题吗？</translation>
+    </message>
+    <message>
+        <location line="-71"/>
+        <location line="+72"/>
+        <location line="+223"/>
+        <source>The following custom theme(s) already exist and will be replaced:
+%1</source>
+        <translation>以下自定义主题已存在，将被替换：
+%1</translation>
+    </message>
+    <message>
+        <location line="-286"/>
+        <location line="+320"/>
+        <source>Update Themes</source>
+        <translation>更新主题</translation>
+    </message>
+    <message>
+        <location line="-320"/>
+        <location line="+320"/>
+        <source>Updating remote themes...</source>
+        <translation>正在更新远程主题...</translation>
+    </message>
+    <message>
+        <location line="-306"/>
+        <source>Theme installed successfully.</source>
+        <translation>主题安装成功。</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+291"/>
+        <source>Installed theme(s): %1</source>
+        <translation>已安装的主题：%1</translation>
+    </message>
+    <message>
+        <location line="-285"/>
+        <location line="+288"/>
+        <source>Failed to add theme.</source>
+        <translation>无法添加主题。</translation>
+    </message>
+    <message>
+        <location line="-280"/>
+        <source>No remote themes are configured.</source>
+        <translation>未配置远程主题。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Updated %1 of %2 remote theme repository(ies).</source>
+        <translation>已更新 %2 个远程主题仓库中的 %1 个。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Installed/updated themes: %1</source>
+        <translation>已安装或更新的主题：%1</translation>
+    </message>
+    <message>
+        <location line="+50"/>
+        <source>Add</source>
+        <translation>添加</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Update</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Update configured remote themes and download missing ones</source>
+        <translation>更新已配置的远程主题并下载缺失的主题</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Delete</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Refresh</source>
         <translation>刷新</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+8"/>
         <source>Open Location</source>
         <translation>打开所在文件夹</translation>
     </message>
     <message>
-        <location line="-20"/>
-        <location line="+56"/>
-        <location line="+28"/>
+        <location line="+128"/>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <location line="+38"/>
+        <source>Add Theme</source>
+        <translation>添加主题</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Downloading theme &quot;%1&quot;...</source>
+        <translation>正在下载主题“%1”...</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Overwrite existing theme(s)?</source>
+        <translation>要覆盖现有主题吗？</translation>
+    </message>
+    <message>
+        <location line="+46"/>
+        <source>Cannot delete theme.</source>
+        <translation>无法删除主题。</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>This will remove the remote repository &quot;%1&quot; from your configuration and delete the following theme(s):
+%2</source>
+        <translation>此操作将从配置中移除远程仓库“%1”，并删除以下主题：
+%2</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>This will permanently delete the theme folder &quot;%1&quot;.</source>
+        <translation>此操作将永久删除主题文件夹“%1”。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Delete theme &quot;%1&quot;?</source>
+        <translation>要删除主题“%1”吗？</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Failed to delete theme.</source>
+        <translation>无法删除主题。</translation>
+    </message>
+    <message>
+        <location line="-272"/>
+        <location line="+66"/>
+        <location line="+25"/>
         <source>Theme</source>
         <translation>主题</translation>
     </message>
@@ -14799,33 +15749,33 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+1555"/>
+        <location line="+1598"/>
         <location line="+199"/>
         <source>New List</source>
         <translation>新建列表</translation>
     </message>
     <message>
-        <location line="-1754"/>
-        <location line="+1554"/>
+        <location line="-1797"/>
+        <location line="+1597"/>
         <source>New list</source>
         <translation>新建列表</translation>
     </message>
     <message>
-        <location line="-1553"/>
+        <location line="-1596"/>
         <location line="+1"/>
-        <location line="+1614"/>
+        <location line="+1657"/>
         <source>New group</source>
         <translation>新建分组</translation>
     </message>
     <message>
-        <location line="-1611"/>
+        <location line="-1654"/>
         <location line="+566"/>
-        <location line="+1079"/>
+        <location line="+1122"/>
         <source>Archive Completed Tasks</source>
         <translation>归档已完成的任务</translation>
     </message>
     <message>
-        <location line="-1608"/>
+        <location line="-1651"/>
         <source>Tasks or details</source>
         <translation>任务或详情</translation>
     </message>
@@ -14839,12 +15789,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="-763"/>
-        <location line="+1773"/>
+        <location line="+1816"/>
         <source>Add list icon</source>
         <translation>添加列表图标</translation>
     </message>
     <message>
-        <location line="-1765"/>
+        <location line="-1808"/>
         <source>List title</source>
         <translation>列表标题</translation>
     </message>
@@ -14855,22 +15805,22 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+1726"/>
+        <location line="+1769"/>
         <source>List description</source>
         <translation>列表描述</translation>
     </message>
     <message>
-        <location line="-1716"/>
+        <location line="-1759"/>
         <source>Tasks; Enter opens details, Space completes</source>
         <translation>任务；按 Enter 打开详情，按空格键完成任务</translation>
     </message>
     <message>
-        <location line="+835"/>
+        <location line="+861"/>
         <source>New task due date</source>
         <translation>新任务的截止日期</translation>
     </message>
     <message>
-        <location line="-827"/>
+        <location line="-853"/>
         <location line="+4"/>
         <location line="+1"/>
         <source>Add a task</source>
@@ -14926,19 +15876,19 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="-37"/>
         <location line="+426"/>
-        <location line="+1695"/>
+        <location line="+1738"/>
         <source>Add to My Day</source>
         <translation>添加到我的一天</translation>
     </message>
     <message>
-        <location line="-2081"/>
-        <location line="+1167"/>
-        <location line="+38"/>
+        <location line="-2124"/>
+        <location line="+1201"/>
+        <location line="+47"/>
         <source>Task due date</source>
         <translation>任务截止日期</translation>
     </message>
     <message>
-        <location line="-1079"/>
+        <location line="-1122"/>
         <location line="+1"/>
         <source>Task note in Markdown</source>
         <translation>Markdown 格式的任务备注</translation>
@@ -14956,12 +15906,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="+6"/>
         <location line="+4"/>
-        <location line="+1590"/>
+        <location line="+1633"/>
         <source>Delete task</source>
         <translation>删除任务</translation>
     </message>
     <message>
-        <location line="-1346"/>
+        <location line="-1389"/>
         <source>Archive Completed Tasks (requires completed tasks in an editable file)</source>
         <translation>归档已完成的任务（需要可编辑文件中有已完成的任务）</translation>
     </message>
@@ -14991,12 +15941,12 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>标记为重要</translation>
     </message>
     <message>
-        <location line="+1452"/>
+        <location line="+1495"/>
         <source>Added to My Day</source>
         <translation>已添加到我的一天</translation>
     </message>
     <message>
-        <location line="-1445"/>
+        <location line="-1488"/>
         <source>My Day: %1</source>
         <translation>我的一天：%1</translation>
     </message>
@@ -15008,13 +15958,13 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="-598"/>
         <location line="+602"/>
-        <location line="+121"/>
-        <location line="+57"/>
+        <location line="+122"/>
+        <location line="+70"/>
         <source>Add Due Date</source>
         <translation>添加截止日期</translation>
     </message>
     <message>
-        <location line="-140"/>
+        <location line="-154"/>
         <source>Step title</source>
         <translation>步骤标题</translation>
     </message>
@@ -15026,12 +15976,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="-17"/>
-        <location line="+692"/>
+        <location line="+725"/>
         <source>Step options</source>
         <translation>步骤选项</translation>
     </message>
     <message>
-        <location line="-674"/>
+        <location line="-707"/>
         <source>Complete step: %1</source>
         <translation>完成步骤：%1</translation>
     </message>
@@ -15041,54 +15991,54 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>步骤选项：%1</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+47"/>
         <source>Choose a due date before adding to Planned</source>
         <translation>添加到“计划”前请选择截止日期</translation>
     </message>
     <message>
-        <location line="+627"/>
-        <location line="+949"/>
+        <location line="+659"/>
+        <location line="+959"/>
         <source>Mark as Not Completed</source>
         <translation>标记为未完成</translation>
     </message>
     <message>
-        <location line="-949"/>
-        <location line="+949"/>
+        <location line="-959"/>
+        <location line="+959"/>
         <source>Mark as Completed</source>
         <translation>标记为已完成</translation>
     </message>
     <message>
-        <location line="-944"/>
+        <location line="-954"/>
         <source>Promote to Task</source>
         <translation>提升为任务</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+742"/>
+        <location line="+752"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location line="-1311"/>
-        <location line="+593"/>
+        <location line="-1332"/>
+        <location line="+613"/>
         <source>Today</source>
         <translation>今天</translation>
     </message>
     <message>
-        <location line="-1418"/>
+        <location line="-1460"/>
         <location line="+1"/>
-        <location line="+2011"/>
+        <location line="+2054"/>
         <source>More</source>
         <translation>更多</translation>
     </message>
     <message>
-        <location line="-1980"/>
-        <location line="+753"/>
+        <location line="-2023"/>
+        <location line="+766"/>
         <source>Select List</source>
         <translation>选择列表</translation>
     </message>
     <message>
-        <location line="-34"/>
+        <location line="-47"/>
         <source>List no longer exists</source>
         <translation>列表已不存在</translation>
     </message>
@@ -15100,49 +16050,49 @@ This removes the file and any sub-tasks it contains: %2</source>
 %1</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Add Due Date
 %1</source>
         <translation>添加截止日期
 %1</translation>
     </message>
     <message>
-        <location line="+70"/>
-        <location line="+593"/>
+        <location line="+91"/>
+        <location line="+613"/>
         <source>Tomorrow</source>
         <translation>明天</translation>
     </message>
     <message>
-        <location line="-592"/>
-        <location line="+593"/>
+        <location line="-612"/>
+        <location line="+613"/>
         <source>Next Week</source>
         <translation>下周</translation>
     </message>
     <message>
-        <location line="-592"/>
-        <location line="+19"/>
+        <location line="-611"/>
+        <location line="+22"/>
         <location line="+2"/>
-        <location line="+572"/>
+        <location line="+589"/>
         <location line="+20"/>
         <location line="+2"/>
         <source>Pick A Date</source>
         <translation>选择日期</translation>
     </message>
     <message>
-        <location line="-606"/>
-        <location line="+593"/>
+        <location line="-623"/>
+        <location line="+610"/>
         <source>Remove Due Date</source>
         <translation>移除截止日期</translation>
     </message>
     <message>
-        <location line="-573"/>
-        <location line="+593"/>
+        <location line="-590"/>
+        <location line="+610"/>
         <source>Set due date</source>
         <translation>设置截止日期</translation>
     </message>
     <message>
-        <location line="-592"/>
-        <location line="+593"/>
+        <location line="-609"/>
+        <location line="+610"/>
         <source>Cancel due date</source>
         <translation>取消设置截止日期</translation>
     </message>
@@ -15371,14 +16321,14 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>HTML 文件 (*.html *.htm);;所有文件 (*)</translation>
     </message>
     <message>
-        <location line="-2003"/>
-        <location line="+2049"/>
+        <location line="-2046"/>
+        <location line="+2092"/>
         <source>Task actions</source>
         <translation>任务操作</translation>
     </message>
     <message>
-        <location line="-1672"/>
-        <location line="+1695"/>
+        <location line="-1715"/>
+        <location line="+1738"/>
         <source>Remove from My Day</source>
         <translation>从我的一天中移除</translation>
     </message>
@@ -16895,7 +17845,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::UnitedEntryAlias</name>
     <message>
-        <location filename="../../../core/coreconfig.cpp" line="+481"/>
+        <location filename="../../../core/coreconfig.cpp" line="+574"/>
         <source>Search for files by name in current notebook</source>
         <translation>按名称搜索当前笔记本中的文件</translation>
     </message>
@@ -17782,6 +18732,11 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <location line="+4"/>
         <source>Tags</source>
         <translation>标签</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Failed to create the selected tags</source>
+        <translation>无法创建所选标签</translation>
     </message>
 </context>
 <context>

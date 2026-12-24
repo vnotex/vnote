@@ -1,23 +1,22 @@
-## v4.20.0
-This release adds native AsciiDoc notes, Markdown highlight comments and images in TODO tasks on top of VNote 4.19.0:
+## v4.21.0
+This release adds Markdown tag suggestions, a command-line client and custom theme installation on top of VNote 4.20.0:
 
-* **AsciiDoc notes**
-    * Write AsciiDoc with syntax highlighting, in-place previews and a dedicated reading view. Choose how much markup to hide with four presets independent of Markdown
-    * Navigate headings in the outline, explore note links in the graph and choose whether to load remote images
-    * Export to HTML or PDF, or save the AsciiDoc source with its local images
-* **Markdown highlights and tables**
-    * Highlight text and add comments in Edit, Read or split preview. Highlights follow edits without changing the Markdown source or exported documents
-    * Reattach a detached comment by selecting the corresponding text in the note
-    * Edit Markdown and AsciiDoc tables directly in the preview. Paste or drop images into cells, insert links and follow them with `Ctrl+Click`
-* **TODO tasks and attachments**
-    * Paste or insert images in task notes, preview them in place and clean up unused images
-    * Archive completed tasks with their attachments and images. Shared files stay in the original note. Undo restores the tasks without deleting the archive
-* **Rich Text, Typst and Vi**
-    * Automatically number Rich Text headings, copy heading links and clear formatting without removing embedded objects
-    * Insert tables and format Typst text from the toolbar, and copy rendered previews from the context menu
-    * Keep Vi search matches highlighted, see the match count and read status messages without losing the search prompt
-* **Navigation and fixes**
-    * Assign a shortcut to Links Graph and open newly created link targets in an editable preview
-    * Fix image paths in Markdown Cross Copy and preserve unsaved edits when saving or closing notes open in multiple views
-    * Show more detail when explorer operations fail and fix renaming files and folders on Windows when only the letter case changes
-* **Translations**: Updated the Simplified Chinese (zh_CN), Japanese (ja) and Korean (ko) catalogs for VNote and VTextEdit
+* **Markdown tags**
+    * Inline `#tags` stand out in Edit and Read modes. Find notes by inline tags, nested `#project/topic` paths or YAML `tags` in the Tags explorer and tag search
+    * See where each tag comes from in the toolbar and batch tag pickers. Edit inline and YAML tags in the note, or apply tags from other notes as manual tags
+    * Type `#` to see matching notebook tags in the `Ctrl+N` popup. Press Enter or Tab to insert a tag, or Esc to keep typing. Turn off **Suggest tags when typing #** in Markdown Editor settings to keep only manual completion
+* **Command line**
+    * Use `vnote-cli` to browse, search and edit notes, manage notebooks, folders and tags, and move notes to or from the recycle bin
+    * Work with the running desktop or access saved notes while VNote is closed. API clients need separate permissions for offline reads and writes, and VNote must exit normally before offline access
+* **Themes**
+    * Install themes from a local folder or a GitHub or Gitee repository. Update the selected remote theme or delete custom themes in Settings
+* **Tables and editing**
+    * Move, copy, cut and paste rows and columns, or resize the whole table in Markdown and AsciiDoc previews and the Rich Text editor
+    * Insert a line break with `Alt+Enter` in a table preview. Editing a tall table now keeps your scroll position
+    * Keep merged cells as HTML when pasting into Markdown, and paste as plain text in Rich Text notes
+    * See matching text highlighted across the editor and previews when you select text in either one
+* **Highlights, Vi and tasks**
+    * Add highlight comments to AsciiDoc notes. Right-click selected text in Markdown or AsciiDoc to highlight it in Edit or Read mode
+    * Replace text with `:s` in Vi mode, jump back with double backticks or `''`, and select paragraphs and sentences more reliably in Visual mode
+    * Tasks added with Quick Add in the Planned view now default to today
+* **Translations**: Updated the Simplified Chinese (zh_CN), Japanese (ja) and Korean (ko) catalogs for VNote and VTextEdit. The bundled m3 catalogs are unchanged

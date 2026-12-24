@@ -34,7 +34,7 @@ constexpr int kWriteIntervalMs = 500;
 constexpr char kMainConfigFileBaseName[] = "vnotex";
 constexpr char kSessionFileBaseName[] = "session";
 
-const QVersionNumber ConfigMgr2::c_version{4, 20, 0};
+const QVersionNumber ConfigMgr2::c_version{4, 21, 0};
 
 ConfigMgr2::ConfigMgr2(ConfigCoreService *p_configService, QObject *p_parent)
     : QObject(p_parent), m_configService(p_configService), m_mainConfig(new MainConfig(this)),
