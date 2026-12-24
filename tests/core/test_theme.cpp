@@ -606,9 +606,9 @@ void TestTheme::testEnabledContrast_data() {
   QTest::addColumn<QString>("foregroundRole");
   QTest::addColumn<QString>("backgroundRole");
   QTest::addColumn<QString>("editorLayer");
-  const QStringList themes = {"everforest-dark", "latex-dark",      "latex-light", "moonlight",
-                              "solarized-dark",  "solarized-light", "vscode-dark", "vue-dark",
-                              "vue-light",       "vx-idea"};
+  const QStringList themes = {
+      "everforest-dark", "latex-dark",  "latex-light", "moonlight", "pure",   "solarized-dark",
+      "solarized-light", "vscode-dark", "vue-dark",    "vue-light", "vx-idea"};
   for (const auto &theme : themes) {
     const auto add = [&](const QString &fg, const QString &bg, const QString &layer = QString()) {
       const QByteArray label = (theme + "/" + (layer.isEmpty() ? fg + "/" + bg : layer)).toUtf8();

@@ -1,3 +1,16 @@
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+html {
+    scroll-padding-top: 16px;
+}
+
 body {
     --vx-plantuml-preview-background: transparent;
     --vx-code-block-bg: @palette#bg3_5;
@@ -55,8 +68,14 @@ a {
     margin: 0;
     padding: 0;
     vertical-align: baseline;
-    text-decoration: none;
+    text-decoration: underline;
+    text-underline-offset: 2px;
     word-break: break-word;
+}
+
+a:focus-visible {
+    outline: 2px solid @palette#fg_link;
+    outline-offset: 2px;
 }
 
 a:hover {

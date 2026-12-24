@@ -1,3 +1,16 @@
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+html {
+    scroll-padding-top: 16px;
+}
+
 body {
     --vx-code-block-bg: @palette#bg_code_block;
     margin: 0 auto;
@@ -52,10 +65,11 @@ a {
     padding: 0;
     vertical-align: baseline;
     text-decoration: underline;
+    text-underline-offset: 2px;
     word-break: break-word;
 }
 
-a:focus {
+a:focus-visible {
     outline: 2px solid @palette#fg_link;
     outline-offset: 2px;
 }
@@ -72,18 +86,18 @@ ul, ol {
     padding: 0;
     padding-left: 24px;
 }
-
 li {
-    line-height: 24px;
+    line-height: inherit;
 }
 
 li ul, li ol {
     margin-left: 16px;
 }
 
+/* Relative line height reads better for CJK text and follows zoom. */
 p, ul, ol {
     font-size: 16px;
-    line-height: 24px;
+    line-height: 1.7;
 }
 
 mark {
@@ -102,14 +116,18 @@ pre {
 
 code {
     font-family: "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, "Andale Mono", Monospace, "Courier New";
+    font-size: 0.9em;
     color: @palette#fg_inline_code;
+    background-color: @palette#bg_code_block;
+    padding: 0.15em 0.35em;
+    border-radius: 4px;
     word-break: break-word;
 }
 
 pre code {
     display: block;
-    padding-left: 0.5em;
-    padding-right: 0.5em;
+    padding: 0.8em 1em;
+    border-radius: 6px;
     color: @palette#fg_inline_code;
     background-color: @palette#bg_code_block;
     line-height: 1.5;
@@ -165,6 +183,7 @@ table tr:hover {
 
 table tr th {
    font-weight: bold;
+   background-color: @palette#bg1_6;
    border: 1px solid @palette#border_table;
    margin: 0;
    padding: 6px 13px;

@@ -436,8 +436,8 @@ QPushButton:default {
 QPushButton:focus {
     color: @widgets#qpushbutton#focus#fg;
     background-color: @widgets#qpushbutton#focus#bg;
-    border: 1px solid @widgets#qpushbutton#default#border;
-    border-left-width: 2px;
+    border: 1px solid @widgets#qlineedit#focus#border;
+    border-left: 2px solid @widgets#qlineedit#focus#border;
 }
 
 QPushButton:checked {
@@ -1419,9 +1419,10 @@ QToolButton:focus:enabled,
 QToolButton[ActionToolButton="true"]:focus:enabled,
 QToolButton[DangerButton="true"]:focus:enabled,
 QToolButton[DangerButton="true"]:hover:focus:enabled,
+QPushButton:flat:focus:enabled,
 QPushButton[DangerButton="true"]:hover:focus:enabled {
-    border: 1px solid @widgets#qpushbutton#default#border;
-    border-left-width: 2px;
+    border: 1px solid @widgets#qlineedit#focus#border;
+    border-left: 2px solid @widgets#qlineedit#focus#border;
 }
 
 QToolButton:checked:enabled,

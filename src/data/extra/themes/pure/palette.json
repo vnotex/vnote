@@ -26,24 +26,24 @@
         "bg3_6" : "#ffffff",
         "fg3_5" : "#222222",
         "fg3_6" : "#646464",
-        "fg3_7" : "#7a7a7a",
+        "fg3_7" : "#6c6c6c",
         "fg3_8" : "#9e9e9e",
         "fg3_9" : "#b0b0b0",
         "fg3_10" : "#d0d0d0",
         "bg2_4" : "#007b6e",
-        "bg2_5" : "#00897b",
+        "bg2_5" : "#00796b",
         "bg2_6" : "#199488",
         "bg2_7" : "#e5f3f1",
         "fg10" : "#b71c1c",
-        "fg11" : "#ab5683",
+        "fg11" : "#9e4776",
         "fg12" : "#007b6e",
         "fg13" : "#b42b1f",
         "fg_success" : "#2e7d32",
         "fg15_3" : "#b0b0b0",
-        "fg15_4" : "#7a7a7a",
+        "fg15_4" : "#6c6c6c",
         "fg15_5" : "#222222",
         "bg11" : "#1976d2",
-        "fg_link" : "#0099ff",
+        "fg_link" : "#0066cc",
         "fg_inline_code" : "#8e24aa",
         "fg_blockquote" : "#666666",
         "bg_code_block" : "#e0e0e0",
@@ -255,7 +255,7 @@
                 "fg" : "@base#icon#inactive#fg"
             },
             "external_node_text" : {
-                "fg" : "#80808080"
+                "fg" : "#595959"
             }
         },
         "locationlist" : {
@@ -366,7 +366,7 @@
             "bg" : "transparent",
             "border" : "@base#normal#border",
             "default" : {
-                "border" : "@base#master#bg"
+                "border" : "@palette#bg11"
             },
             "focus" : {
                 "fg" : "@base#focus#fg",

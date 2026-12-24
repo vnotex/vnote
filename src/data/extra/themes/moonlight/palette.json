@@ -226,7 +226,7 @@
                 "fg": "@base#danger#fg"
             },
             "selected" : {
-                "fg" : "@base#master#bg"
+                "fg" : "@palette#bg2_9"
             }
         }
     },
@@ -521,7 +521,7 @@
                 "selected" : {
                     "fg" : "@base#content#fg",
                     "bg" : "@base#content#bg",
-                    "border" : "#C8CDEC"
+                    "border" : "@palette#fg_link"
                 }
             }
         },
