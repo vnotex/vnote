@@ -5,6 +5,7 @@
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -153,8 +154,6 @@ class TestThemeController : public QObject {
   Q_OBJECT
 
 private slots:
-  void initTestCase() { vxcore_set_test_mode(1); }
-
   void testCoreConfigRemoteThemesRoundTrip() {
     CoreConfig cfg(nullptr, nullptr);
     CoreConfig::RemoteTheme a;
@@ -184,6 +183,27 @@ private slots:
   }
 
   void testEndToEndLocalRemoteUpdateAndOwnership() {
+    // A shared vxcore test profile can have a current version stamp from a different
+    // bundle, causing ConfigMgr2 to skip installing this fixture's themes.
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    const auto root = QFile::encodeName(profile.path());
+    QList<QPair<const char *, QByteArray>> previous;
+    const auto restoreEnvironment = qScopeGuard([&previous]() {
+      for (const auto &entry : previous) {
+        if (entry.second.isNull()) {
+          qunsetenv(entry.first);
+        } else {
+          qputenv(entry.first, entry.second);
+        }
+      }
+    });
+    for (const char *name : {"TMPDIR", "TMP", "TEMP"}) {
+      previous.append({name, qgetenv(name)});
+      QVERIFY(qputenv(name, root));
+    }
+
+    vxcore_set_test_mode(1);
     VxCoreContextHandle ctx = nullptr;
     QCOMPARE(vxcore_context_create("{}", &ctx), VXCORE_OK);
     auto cleanupCtx = qScopeGuard([&ctx]() { vxcore_context_destroy(ctx); });
@@ -204,13 +224,8 @@ private slots:
     configMgr.initAfterQtAppStarted();
     configMgr.getCoreConfig().setRemoteThemes({});
     const QString themesDir = configCore.getDataPath(DataLocation::App) + QStringLiteral("/themes");
-    QDir(themesDir + QStringLiteral("/local-custom")).removeRecursively();
-    QDir(themesDir + QStringLiteral("/remote-one")).removeRecursively();
-    QDir(themesDir + QStringLiteral("/pack")).removeRecursively();
-    QDir(themesDir + QStringLiteral("/duo-a")).removeRecursively();
-    QDir(themesDir + QStringLiteral("/duo-b")).removeRecursively();
-    QDir(themesDir + QStringLiteral("/repo-one")).removeRecursively();
-    QDir(themesDir + QStringLiteral("/repo-two")).removeRecursively();
+    const QString purePalettePath = themesDir + QStringLiteral("/pure/palette.json");
+    QVERIFY2(QFile::exists(purePalettePath), qPrintable(purePalettePath));
 
     QVERIFY(configMgr.isBundledThemeNamesKnown());
     QVERIFY(configMgr.getBundledThemeNames().contains(QStringLiteral("pure")));
@@ -538,7 +553,6 @@ private slots:
     // 10. Deleting active theme when pure/palette.json is malformed must fail
     // without deleting the active custom theme.
     controller.applyTheme(QStringLiteral("repo-one"));
-    const QString purePalettePath = themesDir + QStringLiteral("/pure/palette.json");
     QFile origPure(purePalettePath);
     QVERIFY(origPure.open(QIODevice::ReadOnly));
     const QByteArray savedPureBytes = origPure.readAll();
