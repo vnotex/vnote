@@ -132,7 +132,9 @@ void MarkdownViewerPool::warmUpNow() {
   viewer->setAttribute(Qt::WA_DontShowOnScreen, true);
   viewer->setAttribute(Qt::WA_ShowWithoutActivating, true);
   viewer->setFocusPolicy(Qt::NoFocus);
-  viewer->resize(1024, 768);
+  // Keep the off-screen surface small: its backing cost scales with physical pixels.
+  // The owning splitter sizes the viewer when a tab takes it.
+  viewer->resize(64, 48);
 
   auto *rawViewer = viewer.get();
   connect(rawViewer->page(), &QWebEnginePage::renderProcessTerminated, this,
