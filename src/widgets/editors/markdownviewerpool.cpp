@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 #include <QWebEngineLoadingInfo>
 #include <QWebEnginePage>
+#include <QWebEngineSettings>
 
 #include "../markdownviewwindow2.h"
 #include "../viewwindow2.h"
@@ -184,6 +185,9 @@ void MarkdownViewerPool::warmUpNow() {
   // Keep the off-screen surface small: its backing cost scales with physical pixels.
   // The owning splitter sizes the viewer when a tab takes it.
   viewer->resize(64, 48);
+  // Even the empty template overflows this tiny viewport. Its last frame can be visible
+  // during adoption, before Chromium paints the reader at its new size.
+  viewer->settings()->setAttribute(QWebEngineSettings::ShowScrollBars, false);
 
   auto *rawViewer = viewer.get();
   connect(rawViewer->page(), &QWebEnginePage::renderProcessTerminated, this,
@@ -235,6 +239,7 @@ MarkdownViewer *MarkdownViewerPool::take(const ViewWindow2 *p_owner, const QColo
   // Hide before clearing off-screen attributes so the owning splitter/window controls
   // visibility cleanly on reparent.
   spare->hide();
+  spare->settings()->resetAttribute(QWebEngineSettings::ShowScrollBars);
   spare->setAttribute(Qt::WA_DontShowOnScreen, false);
   spare->setAttribute(Qt::WA_ShowWithoutActivating, false);
   spare->setFocusPolicy(Qt::StrongFocus);

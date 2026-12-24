@@ -412,6 +412,7 @@ private slots:
   void inactiveProtectedResources();
   void printAfterReaderRestoration();
   void warmViewerPoolAdoptionAndIsolation();
+  void firstReadRestoresWarmViewerScrollbars();
   void editModeFirstOpenAnchorJumpWaitsForHeadings();
 
 private:
@@ -5010,6 +5011,38 @@ void TestMarkdownViewWindowLazy::warmViewerPoolAdoptionAndIsolation() {
   // 5. Invalidation cleanly discards the spare; deferred teardown also leaves no crash.
   pool->invalidate(false);
   QVERIFY(!pool->hasSpare());
+}
+
+void TestMarkdownViewWindowLazy::firstReadRestoresWarmViewerScrollbars() {
+  MarkdownViewerPool pool(m_services);
+  m_services.registerService(&pool);
+  const auto unregister =
+      qScopeGuard([&]() { m_services.registerService<MarkdownViewerPool>(nullptr); });
+  const auto note = openNote(QStringLiteral("first-read.md"), longNote());
+  Window window(m_services, note, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  QVERIFY(!window.findChild<MarkdownViewer *>());
+
+  pool.scheduleWarmUp(0);
+  QTRY_VERIFY_WITH_TIMEOUT(pool.isSpareReady(), 15000);
+  QPointer<MarkdownViewer> spare = pool.spareForTesting();
+  QVERIFY(
+      evaluate(spare->page(), QStringLiteral("innerWidth === document.documentElement.clientWidth"))
+          .toBool());
+
+  window.setMode(ViewWindowMode::Read);
+  auto *viewer = window.findChild<MarkdownViewer *>();
+  QVERIFY(viewer && viewer == spare);
+  QVERIFY(waitForRenderedHeading(viewer, QStringLiteral("Section 35")));
+  QVERIFY(viewer->settings()->testAttribute(QWebEngineSettings::ShowScrollBars));
+#ifdef Q_OS_WIN
+  // Pure uses a non-overlay scrollbar on Windows, where the stale thumb was visible.
+  QTRY_VERIFY(
+      evaluate(viewer->page(), QStringLiteral("innerWidth > document.documentElement.clientWidth"))
+          .toBool());
+#endif
+  QVERIFY(evaluate(viewer->page(), QStringLiteral("window.scrollTo(0, 200); window.scrollY > 0"))
+              .toBool());
 }
 
 void TestMarkdownViewWindowLazy::editModeFirstOpenAnchorJumpWaitsForHeadings() {
