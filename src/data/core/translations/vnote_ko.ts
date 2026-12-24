@@ -6693,8 +6693,8 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-3"/>
-        <source>Release web view memory after the tab has been hidden for this many minutes; returning reloads the current Markdown without losing unsaved text or undo history</source>
-        <translation>탭이 지정한 시간 동안 숨겨져 있으면 웹 뷰 메모리를 해제합니다. 탭으로 돌아오면 저장하지 않은 텍스트나 실행 취소 기록을 잃지 않고 현재 Markdown을 다시 불러옵니다</translation>
+        <source>Unload hidden Markdown readers after this many minutes. Only the two most recently hidden unencrypted readers stay loaded until then. Never disables both limits. Unsaved text and undo history are preserved</source>
+        <translation>지정한 시간이 지나면 숨겨진 Markdown 읽기 뷰를 해제합니다. 암호화되지 않은 읽기 뷰 중 가장 최근에 숨긴 두 개만 그때까지 유지됩니다. ‘안 함’을 선택하면 두 제한이 모두 해제됩니다. 저장하지 않은 텍스트와 실행 취소 기록은 유지됩니다</translation>
     </message>
     <message>
         <location line="-353"/>

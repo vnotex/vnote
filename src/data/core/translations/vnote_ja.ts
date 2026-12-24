@@ -6693,8 +6693,8 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-3"/>
-        <source>Release web view memory after the tab has been hidden for this many minutes; returning reloads the current Markdown without losing unsaved text or undo history</source>
-        <translation>タブが非表示になってから指定した分数が経過するとウェブビューのメモリを解放します。タブに戻ると、未保存のテキストや元に戻す履歴を失わずに現在の Markdown を再読み込みします</translation>
+        <source>Unload hidden Markdown readers after this many minutes. Only the two most recently hidden unencrypted readers stay loaded until then. Never disables both limits. Unsaved text and undo history are preserved</source>
+        <translation>指定した分数が経過すると、非表示の Markdown 閲覧ビューを解放します。暗号化されていない閲覧ビューのうち、最後に非表示にした 2 つだけをそれまで保持します。「しない」を選ぶと両方の制限が無効になります。未保存のテキストと元に戻す履歴は保持されます</translation>
     </message>
     <message>
         <location line="-353"/>

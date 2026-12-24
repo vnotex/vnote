@@ -13,6 +13,7 @@
 namespace vnotex {
 
 class MarkdownViewer;
+class MarkdownViewWindow2;
 class ServiceLocator;
 class ViewWindow2;
 
@@ -47,8 +48,18 @@ public:
   MarkdownViewer *spareForTesting() const { return m_spare.get(); }
   void retireSpareDeferred(MarkdownViewer *p_viewer);
 
+  // The views own their pages. Keep only the two most recently hidden ordinary readers warm.
+  void trackHiddenReader(MarkdownViewWindow2 *p_window, bool p_recent);
+  void forgetHiddenReader(MarkdownViewWindow2 *p_window);
+  void scheduleTrim();
+
 private:
   void warmUpNow();
+  void trimHiddenReaders();
+
+  static constexpr int c_maxHiddenReaders = 2;
+  QList<QPointer<MarkdownViewWindow2>> m_hiddenReaders; // Oldest first.
+  bool m_trimScheduled = false;
 
   ServiceLocator &m_services;
   QTimer m_warmUpTimer;

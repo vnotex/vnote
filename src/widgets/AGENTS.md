@@ -1640,6 +1640,12 @@ counts whole-window hidden time, not focus loss or preview-pane visibility. A ch
 restarts the full interval; visible split/detached panes remain loaded. Printing/mode switches
 postpone eviction. Disabled or successfully closing windows stop their timer.
 
+With unloading enabled, keep at most the two most recently hidden ordinary Markdown readers
+warm across all windows. Older readers can unload before the timeout. Never disables both limits.
+Visible panes, protected readers (timeout only), editor-only views without a reader and the
+unbound spare do not count. Trim after tab switches settle; wait for printing, mode changes,
+explicit paste conversions and native heading requests rather than cancelling user actions.
+
 Eviction suspends job admission before cancelling work, drops preview rasters/DevTools and deletes
 the reader, its adapter/channel/session, and any per-view protected profile/fallback. Shared ordinary
 WebEngine resources and the native editor/document/undo remain. Never retain HTML, plaintext or

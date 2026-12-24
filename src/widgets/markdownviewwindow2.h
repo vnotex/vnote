@@ -61,6 +61,7 @@ class MarkdownViewWindow2 : public ViewWindow2 {
 public:
   friend class TextViewWindowHelper;
   friend class MarkdownComments;
+  friend class MarkdownViewerPool;
 
   explicit MarkdownViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                QWidget *p_parent = nullptr,
@@ -210,13 +211,19 @@ private:
   bool nativeRenderSourceIsCurrent() const;
   bool pendingSourcePositionIsCurrent() const;
   bool readerDocumentCurrent() const;
+  bool canCaptureReadPosition() const;
   void applyPendingPersistentLine();
 
   void updateJobRenderContext();
 
   void invalidateWebJobs(bool p_suspend = false);
 
-  void updateInactiveReaderTimer(bool p_restart = false);
+  bool canSuspendReader() const;
+  bool canEvictForCapacity() const;
+  void scheduleReaderTrim();
+  void stopInactiveReaderTimer();
+  void updateInactiveReaderTimer(bool p_restart = false, bool p_recent = false);
+  void resetPrinter();
 
   void unloadInactiveReader();
 
@@ -415,11 +422,14 @@ private:
 
   QTimer *m_syncPreviewTimer = nullptr;
   QTimer *m_inactiveReaderTimer = nullptr;
+  int m_pendingHeadingLinks = 0;
   int m_inactiveReaderTimeoutMinutes = -1;
+  bool m_shownAsCurrent = false;
   bool m_readerResourcesSuspended = false;
   bool m_readerLifecycleClosing = false;
   struct InactiveReaderState {
     int m_topLineNumber = -1;
+    int m_persistentReadRevision = -1;
     qreal m_zoomFactor = 1.0;
     QList<int> m_splitterSizes;
   };

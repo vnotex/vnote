@@ -6693,8 +6693,8 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-3"/>
-        <source>Release web view memory after the tab has been hidden for this many minutes; returning reloads the current Markdown without losing unsaved text or undo history</source>
-        <translation>标签页隐藏指定分钟数后释放网页视图内存；返回时重新加载当前 Markdown，不会丢失未保存的文本或撤销历史</translation>
+        <source>Unload hidden Markdown readers after this many minutes. Only the two most recently hidden unencrypted readers stay loaded until then. Never disables both limits. Unsaved text and undo history are preserved</source>
+        <translation>在指定分钟数后卸载已隐藏的 Markdown 阅读视图。只有最近隐藏的两个未加密阅读视图会保留到那时。选择“从不”可关闭这两项限制。未保存的文本和撤销历史都会保留</translation>
     </message>
     <message>
         <location line="-353"/>

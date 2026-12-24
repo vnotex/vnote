@@ -401,6 +401,9 @@ private slots:
   void inactiveTabPreservesDraft_data();
   void inactiveTabPreservesDraft();
   void inactiveTimeoutLivePolicy();
+  void hiddenReaderLimit();
+  void hiddenReaderLimitDefersWork_data();
+  void hiddenReaderLimitDefersWork();
   void dormantModeChanges_data();
   void dormantModeChanges();
   void inactiveReadNavigation_data();
@@ -4304,6 +4307,138 @@ void TestMarkdownViewWindowLazy::inactiveTimeoutLivePolicy() {
   QTRY_VERIFY(unshownTimer->isActive());
   QVERIFY(expireHiddenReader(neverShown));
   QVERIFY(!unshownReader);
+}
+
+void TestMarkdownViewWindowLazy::hiddenReaderLimit() {
+  MarkdownViewerPool pool(m_services);
+  m_services.registerService(&pool);
+  const auto unregister =
+      qScopeGuard([&]() { m_services.registerService<MarkdownViewerPool>(nullptr); });
+  markdownConfig().setInactiveReaderTimeoutMinutes(5);
+  const auto buffer = openNote(QStringLiteral("recent.md"), QByteArrayLiteral("# Recent\n"));
+  const auto secret = openProtectedNote(QByteArrayLiteral("# Private\n"));
+  QVERIFY(buffer.isValid() && secret.isValid() && secret.isEncrypted());
+
+  // Distinct views of the same buffer, including a visible sibling in a separate host.
+  Window visible(m_services, buffer), first(m_services, buffer), second(m_services, buffer),
+      third(m_services, buffer), protectedTab(m_services, secret);
+  for (auto *view : {&visible, &first, &second, &third, &protectedTab}) {
+    showWindow(*view);
+    QVERIFY(waitForRenderedHeading(view->findChild<MarkdownViewer *>(),
+                                   view == &protectedTab ? QStringLiteral("Private")
+                                                         : QStringLiteral("Recent")));
+  }
+  QPointer<MarkdownViewer> active = visible.findChild<MarkdownViewer *>();
+  QPointer<MarkdownViewer> a = first.findChild<MarkdownViewer *>();
+  QPointer<MarkdownViewer> b = second.findChild<MarkdownViewer *>();
+  QPointer<MarkdownViewer> c = third.findChild<MarkdownViewer *>();
+  QPointer<MarkdownViewer> isolated = protectedTab.findChild<MarkdownViewer *>();
+  first.hide();
+  protectedTab.hide();
+  second.hide();
+  QCoreApplication::sendPostedEvents(&pool, QEvent::MetaCall);
+  QVERIFY(active && a && b && c && isolated);
+
+  // Hide-before-show is one switch, not a reason to evict its destination.
+  third.hide();
+  first.show();
+  QCoreApplication::sendPostedEvents(&pool, QEvent::MetaCall);
+  QVERIFY(active && a && b && c && isolated);
+  first.hide();
+  QTRY_VERIFY(!b);
+  QVERIFY(active && a && c && isolated);
+  second.show();
+  QVERIFY(waitForRenderedHeading(second.findChild<MarkdownViewer *>(), QStringLiteral("Recent")));
+  b = second.findChild<MarkdownViewer *>();
+
+  // Opt out while a trim is queued; restoring the setting must keep the original recency.
+  second.hide();
+  markdownConfig().setInactiveReaderTimeoutMinutes(0);
+  for (auto *view : {&second, &first, &third}) {
+    view->handleEditorConfigChange();
+  }
+  QCoreApplication::sendPostedEvents(&pool, QEvent::MetaCall);
+  QVERIFY(active && a && b && c && isolated);
+  markdownConfig().setInactiveReaderTimeoutMinutes(5);
+  for (auto *view : {&first, &second, &third}) {
+    view->handleEditorConfigChange();
+  }
+  QTRY_VERIFY(!c);
+  QVERIFY(active && a && b && isolated);
+  QVERIFY(expireHiddenReader(first));
+  QVERIFY(!a && active && b && isolated);
+  QVERIFY(expireHiddenReader(protectedTab));
+  QVERIFY(!isolated);
+}
+
+void TestMarkdownViewWindowLazy::hiddenReaderLimitDefersWork_data() {
+  QTest::addColumn<bool>("printing");
+  QTest::newRow("paste") << false;
+  QTest::newRow("printing") << true;
+}
+
+void TestMarkdownViewWindowLazy::hiddenReaderLimitDefersWork() {
+  QFETCH(bool, printing);
+  MarkdownViewerPool pool(m_services);
+  m_services.registerService(&pool);
+  const auto unregister =
+      qScopeGuard([&]() { m_services.registerService<MarkdownViewerPool>(nullptr); });
+  markdownConfig().setInactiveReaderTimeoutMinutes(5);
+  markdownConfig().setEditViewMode(MarkdownEditorConfig::EditPreview);
+  const auto buffer = openNote(QStringLiteral("busy.md"), QByteArrayLiteral("# Busy reader\n"));
+  const auto other = openNote(QStringLiteral("other.md"), QByteArrayLiteral("# Other\n"));
+  QVERIFY(buffer.isValid() && other.isValid());
+  Window second(m_services, other), third(m_services, other);
+  Window first(m_services, buffer, nullptr, printing ? ViewWindowMode::Read : ViewWindowMode::Edit);
+  showWindow(second);
+  showWindow(third);
+  showWindow(first);
+  QPointer<MarkdownViewer> reader = first.findChild<MarkdownViewer *>();
+  QVERIFY(waitForRenderedHeading(reader, QStringLiteral("Busy reader")));
+  bool survived = false;
+  const auto hideUnderPressure = [&]() {
+    first.hide();
+    second.hide();
+    third.hide();
+    QCoreApplication::sendPostedEvents(&pool, QEvent::MetaCall);
+    survived = !reader.isNull();
+  };
+  if (printing) {
+    const auto output = m_directory.filePath(QStringLiteral("busy-reader.pdf"));
+    auto printer = QSharedPointer<QPrinter>::create();
+    printer->setOutputFormat(QPrinter::PdfFormat);
+    printer->setOutputFileName(output);
+    QSignalSpy printed(reader, &MarkdownViewer::printFinished);
+    // The window's earlier workFinished connection dispatches print() before this hide.
+    connect(reader->adapter(), &MarkdownViewerAdapter::workFinished, &first, hideUnderPressure,
+            Qt::SingleShotConnection);
+    first.printDocument(printer);
+    QTRY_COMPARE_WITH_TIMEOUT(printed.count(), 1, 30000);
+    QVERIFY(survived && printed.first().first().toBool());
+    QPdfDocument pdf;
+    QCOMPARE(pdf.load(output), QPdfDocument::Error::None);
+    QTRY_VERIFY(!reader);
+  } else {
+    auto *editor = first.findChild<MarkdownEditor *>();
+    QVERIFY(editor);
+    const auto original = editor->getText();
+    auto *clipboard = new QMimeData();
+    clipboard->setHtml(QStringLiteral("<p><strong>pending paste</strong></p>"));
+    QApplication::clipboard()->setMimeData(clipboard);
+    QVERIFY(QMetaObject::invokeMethod(editor, "parseToMarkdownAndPaste", Qt::DirectConnection));
+    hideUnderPressure();
+    QVERIFY(survived);
+    QTRY_VERIFY_WITH_TIMEOUT(editor->getText().contains(QStringLiteral("**pending paste**")),
+                             30000);
+    QTRY_VERIFY(!reader);
+    QVERIFY(first.isModified());
+    first.show();
+    QVERIFY(waitForRenderedHeading(first.findChild<MarkdownViewer *>(),
+                                   QStringLiteral("pending paste")));
+    editor->getTextEdit()->document()->undo();
+    QCOMPARE(editor->getText(), original);
+  }
+  QVERIFY(second.findChild<MarkdownViewer *>() && third.findChild<MarkdownViewer *>());
 }
 
 void TestMarkdownViewWindowLazy::dormantModeChanges_data() {

@@ -4,6 +4,7 @@
 #include <QWebEngineLoadingInfo>
 #include <QWebEnginePage>
 
+#include "../markdownviewwindow2.h"
 #include "../viewwindow2.h"
 #include "markdownviewer.h"
 #include "markdownvieweradapter.h"
@@ -48,6 +49,54 @@ MarkdownViewerPool::MarkdownViewerPool(ServiceLocator &p_services, QObject *p_pa
 MarkdownViewerPool::~MarkdownViewerPool() {
   m_destroying = true;
   invalidate(false);
+}
+
+void MarkdownViewerPool::trackHiddenReader(MarkdownViewWindow2 *p_window, bool p_recent) {
+  if (!m_hiddenReaders.contains(p_window)) {
+    // Background opens must not displace a reader the user just visited.
+    if (p_recent) {
+      m_hiddenReaders.append(p_window);
+    } else {
+      m_hiddenReaders.prepend(p_window);
+    }
+  }
+  scheduleTrim();
+}
+
+void MarkdownViewerPool::forgetHiddenReader(MarkdownViewWindow2 *p_window) {
+  m_hiddenReaders.removeOne(p_window);
+}
+
+void MarkdownViewerPool::scheduleTrim() {
+  if (m_trimScheduled || m_hiddenReaders.size() <= c_maxHiddenReaders) {
+    return;
+  }
+  // A tab switch hides the outgoing view before showing the incoming one. Wait for both,
+  // and never delete a viewer synchronously from its own signal stack.
+  m_trimScheduled = true;
+  QMetaObject::invokeMethod(this, &MarkdownViewerPool::trimHiddenReaders, Qt::QueuedConnection);
+}
+
+void MarkdownViewerPool::trimHiddenReaders() {
+  // Keep recency while Never is selected, so enabling unloading doesn't use settings fan-out
+  // order. Recheck the live setting and the list after every potentially reentrant teardown.
+  const auto &config = m_services.get<ConfigMgr2>()->getEditorConfig().getMarkdownEditorConfig();
+  while (m_hiddenReaders.size() > c_maxHiddenReaders &&
+         config.getInactiveReaderTimeoutMinutes() > 0) {
+    m_hiddenReaders.removeIf(
+        [](const auto &window) { return !window || !window->canSuspendReader(); });
+    int victim = 0;
+    const auto excess = m_hiddenReaders.size() - c_maxHiddenReaders;
+    while (victim < excess && !m_hiddenReaders.at(victim)->canEvictForCapacity()) {
+      ++victim;
+    }
+    if (victim >= excess) {
+      break; // Busy views reschedule on completion, without evicting either recent reader.
+    }
+    auto window = m_hiddenReaders.takeAt(victim);
+    window->unloadInactiveReader();
+  }
+  m_trimScheduled = false;
 }
 
 void MarkdownViewerPool::scheduleWarmUp(int p_delayMs) {

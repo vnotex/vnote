@@ -397,8 +397,9 @@ void MarkdownEditorPage::setupReadGroup() {
     m_inactiveReaderTimeoutMinutesSpinBox->setSuffix(tr(" min"));
     m_inactiveReaderTimeoutMinutesSpinBox->setSpecialValueText(tr("Never"));
     m_inactiveReaderTimeoutMinutesSpinBox->setToolTip(
-        tr("Release web view memory after the tab has been hidden for this many minutes; "
-           "returning reloads the current Markdown without losing unsaved text or undo history"));
+        tr("Unload hidden Markdown readers after this many minutes. Only the two most recently "
+           "hidden unencrypted readers stay loaded until then. Never disables both limits. "
+           "Unsaved text and undo history are preserved"));
 
     const QString label(tr("Unload inactive web view after"));
     cardLayout->addWidget(SettingsPageHelper::createSeparator(this));

@@ -117,6 +117,7 @@
 #include <widgets/editors/markdowneditor.h>
 #include <widgets/editors/markdownviewer.h>
 #include <widgets/editors/markdownvieweradapter.h>
+#include <widgets/editors/markdownviewerpool.h>
 #include <widgets/editors/markdownwebjobhost.h>
 #include <widgets/editors/mindmapeditor.h>
 #include <widgets/editors/pdfviewer.h>
@@ -1263,6 +1264,7 @@ private slots:
   void persistentCaret_data();
   void persistentCaret();
   void persistentReaderAndEditor();
+  void evictedReaderPositions();
   void persistentSplitPositions();
   void persistentTaskAndMap();
   void imageAndPdfDocuments();
@@ -11796,6 +11798,98 @@ void TestViewAreaTabReuse::persistentReaderAndEditor() {
   QVERIFY(f->controller()->closeViewWindow(f->current()->getViewWindowId(), true));
   QVERIFY(f->open(name).isValid());
   QCOMPARE(f->current()->getCursorLineAndColumn(), qMakePair(1, 8));
+}
+
+void TestViewAreaTabReuse::evictedReaderPositions() {
+  MarkdownViewerPool pool(f->services);
+  f->services.registerService(&pool);
+  const auto unregister =
+      qScopeGuard([&]() { f->services.registerService<MarkdownViewerPool>(nullptr); });
+  f->config->getEditorConfig().getMarkdownEditorConfig().setInactiveReaderTimeoutMinutes(5);
+  FileOpenSettings read;
+  read.m_mode = ViewWindowMode::Read;
+  read.m_alwaysNewWindow = true;
+  const auto content = QByteArray("A long paragraph of text.\n\n").repeated(180);
+  QList<QPointer<MarkdownViewer>> readers;
+  QList<ViewWindow2 *> windows;
+  for (int i = 0; i < 3; ++i) {
+    const auto name = QStringLiteral("warm-%1.md").arg(i);
+    QVERIFY(f->create(name, content));
+    QVERIFY(f->buffers->openBuffer(f->node(name), read).isValid());
+    windows.append(f->current());
+    readers.append(f->current()->findChild<MarkdownViewer *>());
+    QVERIFY(waitForRender(readers.last(), QStringLiteral("A long paragraph")));
+  }
+  const auto workspace = f->workspace();
+  FileOpenSettings background = read;
+  background.m_focus = false;
+  const QList<int> lines{64, 128, 192};
+  for (int line : lines) {
+    const auto name = QStringLiteral("background-%1.md").arg(line);
+    QVERIFY(f->create(name, content));
+    const QJsonObject state{{QStringLiteral("topLine"), line}};
+    const QJsonObject states{
+        {QStringLiteral("markdown.read"),
+         QJsonObject{{QStringLiteral("version"), 1}, {QStringLiteral("state"), state}}}};
+    QVERIFY(f->activity->setViewStates(f->node(name), states));
+    const auto buffer = f->buffers->openBuffer(f->node(name), background);
+    QVERIFY(buffer.isValid());
+    QCOMPARE(f->current(), windows.at(2));
+    auto *view = f->area->getCurrentViewSplit()->getAllViewWindows().last();
+    QCOMPARE(view->getBuffer().id(), buffer.id());
+    QTRY_VERIFY(!view->findChild<MarkdownViewer *>());
+    QVERIFY(readers.at(0) && readers.at(1) && readers.at(2));
+  }
+
+  // Scroll and evict the active tab without waiting for the periodic activity flush.
+  auto *reader = readers.at(2).data();
+  evaluate(reader->page(), QStringLiteral("window.scrollTo(0, document.body.scrollHeight / 2)"));
+  QTRY_VERIFY_WITH_TIMEOUT(reader->adapter()->getTopLineNumber() > 50, 10000);
+  const int top = reader->adapter()->getTopLineNumber();
+  for (int line : lines) {
+    const auto name = QStringLiteral("background-%1.md").arg(line);
+    QVERIFY(f->buffers->openBuffer(f->node(name), read).isValid());
+    auto *restored = f->current()->findChild<MarkdownViewer *>();
+    QVERIFY(restored && waitForRender(restored, QStringLiteral("A long paragraph")));
+    QTRY_VERIFY_WITH_TIMEOUT(qAbs(restored->adapter()->getTopLineNumber() - line) <= 2, 10000);
+    QVERIFY(evaluate(restored->page(), QStringLiteral("window.scrollY > 500")).toBool());
+  }
+  QTRY_VERIFY(!readers.at(2));
+
+  // Return briefly, then switch through the three warm views without pumping another render.
+  // The second eviction must retain the last settled line, not the loading shell's top.
+  auto *split = f->area->getCurrentViewSplit();
+  const auto views = split->getAllViewWindows();
+  QCOMPARE(views.size(), 6);
+  split->setCurrentViewWindow(windows.at(2));
+  QPointer<MarkdownViewer> loading = windows.at(2)->findChild<MarkdownViewer *>();
+  QVERIFY(loading && !loading->adapter()->isDocumentReady());
+  QSignalSpy completed(loading->adapter(), &MarkdownViewerAdapter::workFinished);
+  for (int i = 3; i < views.size(); ++i) {
+    split->setCurrentViewWindow(views.at(i));
+  }
+  QCoreApplication::sendPostedEvents(&pool, QEvent::MetaCall);
+  QVERIFY(!loading);
+  QVERIFY(completed.isEmpty());
+
+  f->area->saveSession();
+  const auto metadata =
+      f->workspaces->getBufferMetadata(workspace, windows.at(2)->getBuffer().id());
+  QCOMPARE(metadata.value(QStringLiteral("viewStates"))
+               .toObject()
+               .value(QStringLiteral("markdown.read"))
+               .toObject()
+               .value(QStringLiteral("state"))
+               .toObject()
+               .value(QStringLiteral("topLine"))
+               .toInt(-1),
+           top);
+  f->controller()->setShouldPropagateToCore(true);
+  QVERIFY(f->controller()->closeViewWindow(windows.at(2)->getViewWindowId(), true));
+  QVERIFY(f->buffers->openBuffer(f->node(QStringLiteral("warm-2.md")), read).isValid());
+  auto *reopened = f->current()->findChild<MarkdownViewer *>();
+  QVERIFY(reopened && waitForRender(reopened, QStringLiteral("A long paragraph")));
+  QTRY_VERIFY_WITH_TIMEOUT(qAbs(reopened->adapter()->getTopLineNumber() - top) <= 2, 10000);
 }
 
 void TestViewAreaTabReuse::persistentSplitPositions() {
