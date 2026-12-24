@@ -219,7 +219,7 @@ private:
   void initDefaults();
 
   // Theme name.
-  QString m_theme{"pure"};
+  QString m_theme{"aurora-light"};
   QVector<RemoteTheme> m_remoteThemes;
 
   QString m_appName{QStringLiteral("VNote")};

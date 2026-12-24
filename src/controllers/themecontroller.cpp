@@ -500,13 +500,13 @@ ThemeController::DeleteResult ThemeController::deleteTheme(const DeletePlan &p_c
   setBusy(true);
   auto busyGuard = qScopeGuard([this]() { setBusy(false); });
 
-  // If the active theme is being deleted, validate "pure" on disk BEFORE
-  // switching, switch to "pure", and verify it loaded cleanly.
+  // If the active theme is being deleted, validate "aurora-light" on disk BEFORE
+  // switching, switch to "aurora-light", and verify it loaded cleanly.
   const QString activeName = currentThemeName();
   const bool deletingActive = !activeName.isEmpty() && p_confirmedPlan.m_themesToDelete.contains(
                                                            activeName, Qt::CaseInsensitive);
   if (deletingActive && themeService) {
-    const QString fallbackTheme = QStringLiteral("pure");
+    const QString fallbackTheme = QStringLiteral("aurora-light");
     const auto *fallbackInfo = themeService->findTheme(fallbackTheme);
     const QString fallbackFolder = fallbackInfo ? fallbackInfo->m_folderPath : QString();
     bool fallbackValid = ThemePackageService::isValidThemeFolderStrict(fallbackFolder);

@@ -41,6 +41,7 @@ private slots:
   void initTestCase();
   void cleanup();
   void qtAppearanceFollowsThemeChanges();
+  void missingThemeFallsBackToDefaultTheme();
   void systemPaletteAppearanceUsesMetadata();
   void standardContextMenuIconsFollowThemeChanges();
 
@@ -196,11 +197,18 @@ void TestThemeService::qtAppearanceFollowsThemeChanges() {
 
   service.switchTheme(QStringLiteral("everforest-dark"));
   service.switchTheme(QStringLiteral("missing-theme-for-appearance-test"));
-  QCOMPARE(service.getCurrentTheme().name(), QStringLiteral("pure"));
+  QCOMPARE(service.getCurrentTheme().name(), QStringLiteral("aurora-light"));
   QCOMPARE(hints->colorScheme(), Qt::ColorScheme::Light);
 #else
   QSKIP("Qt color-scheme overrides require Qt 6.8");
 #endif
+}
+
+void TestThemeService::missingThemeFallsBackToDefaultTheme() {
+  auto config = makeConfig();
+  config.themeName = QStringLiteral("nonexistent-theme-for-fallback-test");
+  vnotex::ThemeService service(config);
+  QCOMPARE(service.getCurrentTheme().name(), QStringLiteral("aurora-light"));
 }
 
 void TestThemeService::systemPaletteAppearanceUsesMetadata() {

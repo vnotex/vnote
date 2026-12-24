@@ -210,7 +210,8 @@ private slots:
 
     QTemporaryDir fixtureExtra;
     QVERIFY(fixtureExtra.isValid());
-    writeFile(fixtureExtra.filePath("themes/pure/palette.json"), paletteJson("Pure"));
+    writeFile(fixtureExtra.filePath("themes/aurora-light/palette.json"),
+              paletteJson("Aurora Light"));
     QDir().mkpath(fixtureExtra.filePath("tasks"));
     QDir().mkpath(fixtureExtra.filePath("web"));
     QDir().mkpath(fixtureExtra.filePath("dicts"));
@@ -224,14 +225,14 @@ private slots:
     configMgr.initAfterQtAppStarted();
     configMgr.getCoreConfig().setRemoteThemes({});
     const QString themesDir = configCore.getDataPath(DataLocation::App) + QStringLiteral("/themes");
-    const QString purePalettePath = themesDir + QStringLiteral("/pure/palette.json");
-    QVERIFY2(QFile::exists(purePalettePath), qPrintable(purePalettePath));
+    const QString defaultPalettePath = themesDir + QStringLiteral("/aurora-light/palette.json");
+    QVERIFY2(QFile::exists(defaultPalettePath), qPrintable(defaultPalettePath));
 
     QVERIFY(configMgr.isBundledThemeNamesKnown());
-    QVERIFY(configMgr.getBundledThemeNames().contains(QStringLiteral("pure")));
+    QVERIFY(configMgr.getBundledThemeNames().contains(QStringLiteral("aurora-light")));
 
     ThemeService themeService(
-        {QStringLiteral("pure"), QString(), configCore.getDataPath(DataLocation::App)});
+        {QStringLiteral("aurora-light"), QString(), configCore.getDataPath(DataLocation::App)});
     ThemePackageService pkgService;
 
     LocalThemeServer server;
@@ -427,22 +428,23 @@ private slots:
     }
 
     // 8. Delete & Update scoping:
-    // - Built-in "pure" cannot be deleted and Update is disabled when no remote themes are missing.
+    // - Built-in "aurora-light" cannot be deleted and Update is disabled when no remote themes are
+    //   missing.
     // - Installing a 2-theme remote pack ("carol/duo" -> duo-a, duo-b), replacing duo-b locally,
     //   switching active theme to duo-a, and deleting duo-a:
     //     * canUpdateTheme("duo-a") is true; canUpdateTheme("local-custom") is false when none
     //     missing.
     //     * planDeleteTheme("duo-a") only includes duo-a (preserves locally replaced duo-b) and
     //       marks carol/duo for CoreConfig removal.
-    //     * deleteTheme(plan) switches active theme back to "pure", removes duo-a and carol/duo
-    //       from CoreConfig, and leaves duo-b intact.
+    //     * deleteTheme(plan) switches active theme back to "aurora-light", removes duo-a and
+    //       carol/duo from CoreConfig, and leaves duo-b intact.
     //     * Stale plan whose membership changed is rejected.
-    QVERIFY(!controller.canDeleteTheme(QStringLiteral("pure")));
+    QVERIFY(!controller.canDeleteTheme(QStringLiteral("aurora-light")));
     QVERIFY(controller.canDeleteTheme(QStringLiteral("local-custom")));
 
     // Clear alice/remote-one so hasMissingRemoteThemes() is deterministic.
     configMgr.getCoreConfig().setRemoteThemes({});
-    QVERIFY(!controller.canUpdateTheme(QStringLiteral("pure")));
+    QVERIFY(!controller.canUpdateTheme(QStringLiteral("aurora-light")));
     QVERIFY(!controller.canUpdateTheme(QStringLiteral("local-custom")));
 
     server.routes.insert(QStringLiteral("/carol/duo/archive/HEAD.zip"),
@@ -458,7 +460,7 @@ private slots:
     }
     QVERIFY(controller.isRemoteTheme(QStringLiteral("duo-a")));
     QVERIFY(controller.canUpdateTheme(QStringLiteral("duo-a")));
-    QVERIFY(!controller.canUpdateTheme(QStringLiteral("pure")));
+    QVERIFY(!controller.canUpdateTheme(QStringLiteral("aurora-light")));
     QVERIFY(!controller.canUpdateTheme(QStringLiteral("local-custom")));
 
     // Capture plan while both duo-a and duo-b are owned by carol/duo.
@@ -490,14 +492,16 @@ private slots:
     const auto delRes = controller.deleteTheme(freshPlan);
     QVERIFY2(delRes.m_ok, qPrintable(delRes.m_error));
     QVERIFY(delRes.m_switchedToDefault);
-    QCOMPARE(controller.currentThemeName(), QStringLiteral("pure"));
+    QCOMPARE(controller.currentThemeName(), QStringLiteral("aurora-light"));
+    QCOMPARE(configMgr.getCoreConfig().getTheme(), QStringLiteral("aurora-light"));
     QVERIFY(!QDir(themesDir + QStringLiteral("/duo-a")).exists());
     QVERIFY(QDir(themesDir + QStringLiteral("/duo-b")).exists());
     QVERIFY(configMgr.getCoreConfig().getRemoteThemes().isEmpty());
 
     // 9. Scoped Update via startUpdateTheme():
     // Configure two repos (repo-one installed, repo-two missing).
-    // Selecting repo-one updates ONLY repo-one; selecting "pure" syncs ONLY missing repo-two.
+    // Selecting repo-one updates ONLY repo-one; selecting "aurora-light" syncs ONLY missing
+    // repo-two.
     server.routes.insert(QStringLiteral("/u1/repo-one/archive/HEAD.zip"),
                          buildStoredZip({{QStringLiteral("repo-one-main/palette.json"),
                                           paletteJson("Repo One v1")}}));
@@ -519,7 +523,7 @@ private slots:
       configMgr.getCoreConfig().upsertRemoteTheme(missingEntry);
     }
     QVERIFY(controller.hasMissingRemoteThemes());
-    QVERIFY(controller.canUpdateTheme(QStringLiteral("pure")));
+    QVERIFY(controller.canUpdateTheme(QStringLiteral("aurora-light")));
     QVERIFY(controller.canUpdateTheme(QStringLiteral("repo-one")));
 
     // Selecting repo-one updates only repo-one (repo-two remains missing).
@@ -536,10 +540,10 @@ private slots:
       QVERIFY(!QDir(themesDir + QStringLiteral("/repo-two")).exists());
     }
 
-    // Selecting "pure" syncs only missing repo-two.
+    // Selecting "aurora-light" syncs only missing repo-two.
     {
       QSignalSpy updSpy(&controller, &ThemeController::updateRemoteThemesFinished);
-      QVERIFY(controller.startUpdateTheme(QStringLiteral("pure")));
+      QVERIFY(controller.startUpdateTheme(QStringLiteral("aurora-light")));
       QVERIFY(updSpy.wait(5000));
       const auto summary = updSpy.first().at(0).value<ThemeController::UpdateSummary>();
       QCOMPARE(summary.m_totalRepos, 1);
@@ -550,14 +554,14 @@ private slots:
 
     QVERIFY(!controller.isRemoteTheme(QStringLiteral(" repo-one")));
     QVERIFY(!controller.canUpdateTheme(QStringLiteral(" repo-one")));
-    // 10. Deleting active theme when pure/palette.json is malformed must fail
+    // 10. Deleting active theme when aurora-light/palette.json is malformed must fail
     // without deleting the active custom theme.
     controller.applyTheme(QStringLiteral("repo-one"));
-    QFile origPure(purePalettePath);
-    QVERIFY(origPure.open(QIODevice::ReadOnly));
-    const QByteArray savedPureBytes = origPure.readAll();
-    origPure.close();
-    writeFile(purePalettePath, QByteArray("{not valid json"));
+    QFile origDefault(defaultPalettePath);
+    QVERIFY(origDefault.open(QIODevice::ReadOnly));
+    const QByteArray savedDefaultBytes = origDefault.readAll();
+    origDefault.close();
+    writeFile(defaultPalettePath, QByteArray("{not valid json"));
     {
       const auto plan = controller.planDeleteTheme(QStringLiteral("repo-one"));
       QVERIFY(plan.m_ok);
@@ -566,8 +570,8 @@ private slots:
       QVERIFY(QDir(themesDir + QStringLiteral("/repo-one")).exists());
       QCOMPARE(controller.currentThemeName(), QStringLiteral("repo-one"));
     }
-    writeFile(purePalettePath, savedPureBytes);
-    controller.applyTheme(QStringLiteral("pure"));
+    writeFile(defaultPalettePath, savedDefaultBytes);
+    controller.applyTheme(QStringLiteral("aurora-light"));
   }
 };
 

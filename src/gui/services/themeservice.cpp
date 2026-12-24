@@ -104,7 +104,7 @@ void ThemeService::loadCurrentTheme(const QString &p_themeName) {
   }
 
   if (!theme) {
-    const QString defaultTheme("pure");
+    const QString defaultTheme("aurora-light");
     qWarning() << "fall back to default theme" << defaultTheme;
     theme.reset(loadTheme(findThemeFolder(defaultTheme), systemPalette));
   }

@@ -141,6 +141,8 @@ private slots:
   void testMindMapEditor_shortcutFilteringPreservesRawOverrides();
 
   void testHttpApi_mergeAndPersistence();
+  void testDefaultTheme_mergeAndPreservesSavedChoices_data();
+  void testDefaultTheme_mergeAndPreservesSavedChoices();
   void testHttpApi_rejectsMalformedSettings_data();
   void testHttpApi_rejectsMalformedSettings();
 
@@ -4424,6 +4426,54 @@ void TestConfigMgr2::testRichTextEditor_persistenceAndInvalidNormalization() {
   QCOMPARE(normalizedObj.value(QStringLiteral("codeBlockLineWrapEnabled")).toBool(), false);
   QCOMPARE(normalizedObj.value(QStringLiteral("highlightCursorLine")).toBool(), false);
   QCOMPARE(normalizedObj.value(QStringLiteral("autoSectionNumber")), QJsonValue(false));
+}
+
+void TestConfigMgr2::testDefaultTheme_mergeAndPreservesSavedChoices_data() {
+  QTest::addColumn<QJsonObject>("coreSection");
+  QTest::addColumn<QString>("expectedTheme");
+  QTest::newRow("missing-theme") << QJsonObject{} << QStringLiteral("aurora-light");
+  QTest::newRow("saved-pure") << QJsonObject{{QStringLiteral("theme"), QStringLiteral("pure")}}
+                              << QStringLiteral("pure");
+  QTest::newRow("saved-custom") << QJsonObject{{QStringLiteral("theme"),
+                                                QStringLiteral("my-custom-theme")}}
+                                << QStringLiteral("my-custom-theme");
+}
+
+void TestConfigMgr2::testDefaultTheme_mergeAndPreservesSavedChoices() {
+  QFETCH(QJsonObject, coreSection);
+  QFETCH(QString, expectedTheme);
+
+  const auto originalMain = m_configService->getConfigByName(DataLocation::App, "vnotex");
+  const auto originalSession = m_configService->getConfigByName(DataLocation::Local, "session");
+  const auto restore = qScopeGuard([&]() {
+    m_configService->updateConfigByName(DataLocation::App, "vnotex", originalMain);
+    m_configService->updateConfigByName(DataLocation::Local, "session", originalSession);
+  });
+
+  const QJsonObject onDisk{{QStringLiteral("metadata"),
+                            QJsonObject{{QStringLiteral("version"), QStringLiteral("4.20.0")}}},
+                           {QStringLiteral("core"), coreSection}};
+  QVERIFY(!m_configService->updateConfigByName(DataLocation::App, "vnotex", onDisk));
+
+  TempDirFixture tmp;
+  QVERIFY(tmp.isValid());
+  const auto fixture = buildExtraDataFixture(tmp);
+  {
+    ConfigMgr2 mgr(m_configService);
+    mgr.setExtraDataSourceRootOverrideForTesting(fixture);
+    mgr.init();
+    QCOMPARE(mgr.getCoreConfig().getTheme(), expectedTheme);
+    mgr.initAfterQtAppStarted();
+    QCOMPARE(mgr.getCoreConfig().getTheme(), expectedTheme);
+  }
+  {
+    ConfigMgr2 restarted(m_configService);
+    restarted.setExtraDataSourceRootOverrideForTesting(fixture);
+    restarted.init();
+    QVERIFY(!restarted.isVersionChanged());
+    restarted.initAfterQtAppStarted();
+    QCOMPARE(restarted.getCoreConfig().getTheme(), expectedTheme);
+  }
 }
 
 } // namespace tests
