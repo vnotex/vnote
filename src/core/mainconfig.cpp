@@ -303,6 +303,17 @@ void MainConfig::doVersionSpecificOverride(const QString &p_previousVersion) {
     }
     coreConfig.setUnitedEntryAlias(aliases);
   }
+
+  // Migrate legacy default theme "pure" to "aurora-light" for profiles below
+  // 4.21.1. Non-"pure" themes are preserved; profiles stamped 4.21.1+ keep
+  // explicit "pure" choices.
+  static const QVersionNumber c_defaultThemeVersion(4, 21, 1);
+  if (QVersionNumber::fromString(p_previousVersion) < c_defaultThemeVersion) {
+    auto &coreConfig = getCoreConfig();
+    if (coreConfig.getTheme() == QStringLiteral("pure")) {
+      coreConfig.setTheme(QStringLiteral("aurora-light"));
+    }
+  }
 }
 
 QString MainConfig::peekVersion(const QJsonObject &p_jboj) {

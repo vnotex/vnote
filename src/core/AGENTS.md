@@ -209,6 +209,15 @@ aliases and commands, extra fields, ordering, removed aliases and empty lists ar
 No version bump is included: profiles stamped `4.18.0` wait for their next version change, and
 same-version launches skip migration.
 
+The default theme is `aurora-light`. `MainConfig::doVersionSpecificOverride()` migrates saved
+`core.theme == "pure"` to `"aurora-light"` for previous versions below `4.21.1`, while preserving
+all other bundled and custom themes. At `4.21.1` and later, saved `"pure"` choices are preserved.
+No version bump is included: profiles stamped `4.21.0` migrate on their next version change, and
+ordinary same-version restarts preserve a choice back to `"pure"` (durable preservation across
+upgrades begins at `4.21.1`). `VX_DEBUG_REFRESH` can reapply the override while the stamp remains
+below the boundary, as can downgrade/re-upgrade. Coverage: the default-theme migration cases in
+`tests/core/test_configmgr2.cpp`.
+
 `SessionConfig::doVersionSpecificOverride(previousVersion)` seeds the shared Quick Note default
 when the loaded scheme list is empty and the previous version is below `4.14.2`. Missing legacy
 keys also load as empty; nonempty custom lists are unchanged. Legacy empty lists cannot be
