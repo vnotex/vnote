@@ -15,7 +15,7 @@ body {
     --vx-plantuml-preview-background: transparent;
     --vx-code-block-bg: @palette#bg_code_block;
     margin: 0 auto;
-    font-family: "Plus Jakarta Sans", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans", "Helvetica Neue", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+    font-family: "YaHei Consolas Hybrid", "Noto Sans", "Helvetica Neue", "Segoe UI", Helvetica, Tahoma, Arial, Geneva, Georgia, Palatino, "Times New Roman", "PingFang SC", "冬青黑体", "Microsoft YaHei", "微软雅黑", "Microsoft YaHei UI", "WenQuanYi Micro Hei", "文泉驿雅黑", Dengxian, "等线体", STXihei, "华文细黑", "Liberation Sans", "Droid Sans", NSimSun, "新宋体", SimSun, "宋体", "Apple Color Emoji", "Segoe UI Emoji";
     color: @base#normal#fg;
     line-height: 1.6;
     padding: 20px 24px;
@@ -129,7 +129,7 @@ pre {
 }
 
 code {
-    font-family: "JetBrains Mono", "Cascadia Code", "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, Monospace;
+    font-family: "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, "Andale Mono", Monospace, "Courier New";
     font-size: 0.9em;
     color: @palette#fg_inline_code;
     background-color: @palette#bg2_7;
@@ -147,7 +147,7 @@ pre code {
     background-color: @palette#bg_code_block;
     box-shadow: 0 2px 8px rgba(30, 36, 51, 0.04);
     line-height: 1.55;
-    font-family: "JetBrains Mono", "Cascadia Code", "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, Monospace;
+    font-family: "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, "Andale Mono", Monospace, "Courier New";
     white-space: pre;
     -moz-tab-size: 4;
     -o-tab-size: 4;
@@ -332,7 +332,7 @@ div.vx-graphviz-graph > svg > g.graph > polygon:first-of-type {
     border-radius: 100%;
     color: #ffffff;
     content: '!';
-    font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
+    font-family: 'Dosis', 'Source Sans Pro', 'Helvetica Neue', Arial, sans-serif;
     font-size: 13px;
     font-weight: 700;
     left: -12px;
