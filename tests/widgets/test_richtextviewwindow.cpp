@@ -675,9 +675,12 @@ void TestRichTextViewWindow::testToolBarColors() {
   auto *edit = editor->getTextEdit();
   edit->setFocus();
   QTRY_VERIFY(edit->hasFocus());
-  QTextCursor cursor(editor->document());
-  cursor.setPosition(3, QTextCursor::KeepAnchor);
-  edit->setTextCursor(cursor);
+  auto selectOne = [editor, edit]() {
+    QTextCursor sel(editor->document());
+    sel.setPosition(3, QTextCursor::KeepAnchor);
+    edit->setTextCursor(sel);
+  };
+  selectOne();
 
   auto choose = [edit](QToolButton *p_button, Qt::Key p_key, const QString &p_code) {
     auto *menu = p_button->defaultAction()->menu();
@@ -697,7 +700,9 @@ void TestRichTextViewWindow::testToolBarColors() {
   };
   choose(text, Qt::Key_C, QStringLiteral("22")); // Red.
   QVERIFY(win.isModified());
-  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("one"));
+  QVERIFY(!edit->textCursor().hasSelection());
+  QCOMPARE(edit->textCursor().position(), 3);
+  selectOne();
   auto *menu = background->defaultAction()->menu();
   QVERIFY(menu);
   menu->popup(background->mapToGlobal(background->rect().bottomLeft()));
@@ -719,17 +724,15 @@ void TestRichTextViewWindow::testToolBarColors() {
   saved.movePosition(QTextCursor::End);
   QCOMPARE(saved.charFormat().background().style(), Qt::NoBrush);
 
-  // Auto affects only the requested brush; removing background also collapses selection.
-  auto selectOne = [editor, edit]() {
-    QTextCursor sel(editor->document());
-    sel.setPosition(3, QTextCursor::KeepAnchor);
-    edit->setTextCursor(sel);
-  };
+  // Auto affects only the requested brush; removing text or background color also collapses
+  // selection.
   selectOne();
   choose(text, Qt::Key_C, QStringLiteral("11"));
-  QCOMPARE(edit->textCursor().selectedText(), QStringLiteral("one"));
+  QVERIFY(!edit->textCursor().hasSelection());
+  QCOMPARE(edit->textCursor().position(), 3);
   QVERIFY(!editor->formatState().m_textColor.isValid());
   QCOMPARE(editor->formatState().m_backgroundColor, QColor("#a8e6cf"));
+  selectOne();
   choose(background, Qt::Key_B, QStringLiteral("11"));
   QVERIFY(!edit->textCursor().hasSelection());
   QCOMPARE(edit->textCursor().position(), 3);
