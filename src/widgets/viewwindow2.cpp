@@ -55,6 +55,7 @@
 
 #include "attachmentdragdropareaindicator2.h"
 #include "attachmentpopup2.h"
+#include "buttonpopup.h"
 #include "commentprovider.h"
 #include "contentfullscreenhost.h"
 #include "editors/statusbar.h"
@@ -147,11 +148,63 @@ ViewWindow2 *viewWindowForFocus(QWidget *p_widget) {
 }
 } // namespace
 
+namespace vnotex {
+class ViewWindowScrollFilter final : public QObject {
+public:
+  explicit ViewWindowScrollFilter(QObject *p_parent) : QObject(p_parent) {}
+
+protected:
+  bool eventFilter(QObject *p_obj, QEvent *p_event) override {
+    const auto type = p_event->type();
+    if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress) {
+      return false;
+    }
+    auto *ke = static_cast<QKeyEvent *>(p_event);
+    if ((ke->modifiers() & ~Qt::KeypadModifier) != Qt::ControlModifier ||
+        (ke->key() != Qt::Key_Up && ke->key() != Qt::Key_Down)) {
+      return false;
+    }
+    if (ButtonPopup::activePopupWidget() || QApplication::activeModalWidget()) {
+      return false;
+    }
+    auto *widget = qobject_cast<QWidget *>(p_obj);
+    if (!widget) {
+      return false;
+    }
+    auto *view = viewWindowForFocus(widget);
+    if (!view || !view->isVisible() || !view->isEnabled() ||
+        view != viewWindowForFocus(QApplication::focusWidget())) {
+      return false;
+    }
+    ke->accept();
+    if (type == QEvent::KeyPress) {
+      if (ke->key() == Qt::Key_Up) {
+        view->scrollUp();
+      } else {
+        view->scrollDown();
+      }
+    }
+    return true;
+  }
+};
+} // namespace vnotex
+
+namespace {
+void ensureScrollEventFilter() {
+  static QPointer<ViewWindowScrollFilter> s_filter;
+  if (!s_filter && qApp) {
+    s_filter = new ViewWindowScrollFilter(qApp);
+    qApp->installEventFilter(s_filter);
+  }
+}
+} // namespace
+
 ViewWindow2::ViewWindow2(ServiceLocator &p_services, const Buffer2 &p_buffer, QWidget *p_parent)
     : QFrame(p_parent), m_services(p_services), m_buffer(p_buffer) {
   NoteOpenTrace perf("view.base_construct", true);
   setupUI();
   perf.checkpoint("base_ui_done");
+  ensureScrollEventFilter();
 
   // Initialize revision from buffer.
   m_lastKnownRevision = m_buffer.getRevision();

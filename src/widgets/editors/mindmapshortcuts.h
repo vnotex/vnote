@@ -1,6 +1,8 @@
 #ifndef VNOTEX_MINDMAPSHORTCUTS_H
 #define VNOTEX_MINDMAPSHORTCUTS_H
 
+#include <algorithm>
+
 #include <QJsonArray>
 #include <QJsonValue>
 
@@ -27,6 +29,24 @@ struct MindMapShortcut {
       }
     }
     return result;
+  }
+
+  static Shortcuts defaultShortcuts() {
+    Shortcuts defaults;
+    // ViewWindow2 reserves Ctrl+Up/Down for viewport scrolling.
+    defaults.moveUp = {QKeySequence(Qt::ALT | Qt::Key_Up)};
+    defaults.moveDown = {QKeySequence(Qt::ALT | Qt::Key_Down)};
+    return defaults;
+  }
+
+  static void stripReservedScrollShortcuts(QList<QKeySequence> &p_bindings) {
+    static const QKeySequence c_scrollUp(Qt::CTRL | Qt::Key_Up);
+    static const QKeySequence c_scrollDown(Qt::CTRL | Qt::Key_Down);
+    p_bindings.erase(std::remove_if(p_bindings.begin(), p_bindings.end(),
+                                    [](const QKeySequence &p_seq) {
+                                      return p_seq == c_scrollUp || p_seq == c_scrollDown;
+                                    }),
+                     p_bindings.end());
   }
 };
 

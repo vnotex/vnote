@@ -2685,14 +2685,14 @@ void RichTextViewWindow::updateEditorFromConfig() {
 void RichTextViewWindow::scrollUp() {
   QScrollBar *vbar = m_editor->getTextEdit()->verticalScrollBar();
   if (vbar && (vbar->minimum() != vbar->maximum())) {
-    vbar->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    vbar->triggerAction(QAbstractSlider::SliderSingleStepSub);
   }
 }
 
 void RichTextViewWindow::scrollDown() {
   QScrollBar *vbar = m_editor->getTextEdit()->verticalScrollBar();
   if (vbar && (vbar->minimum() != vbar->maximum())) {
-    vbar->triggerAction(QAbstractSlider::SliderSingleStepSub);
+    vbar->triggerAction(QAbstractSlider::SliderSingleStepAdd);
   }
 }
 

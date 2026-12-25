@@ -48,6 +48,7 @@ private slots:
 private:
   void setupUI();
   void setupToolBar();
+  void scroll(bool p_up);
 
   // NOT owned by QObject parent. Managed via IViewWindowContent::contentWidget().
   IViewWindowContent *m_content = nullptr;

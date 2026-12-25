@@ -71,6 +71,7 @@ private slots:
   void aStateArrivingBeforeReadinessStillReplays();
   void oneShotVerbsAreNeverReplayed();
   void commandsAreDroppedWhileThePageIsNotReady();
+  void scrollIsOneShotAndDroppedWhenNotReady();
 };
 
 void TestPdfViewerAdapterViewer::aValidStateIsAccepted() {
@@ -669,6 +670,33 @@ void TestPdfViewerAdapterViewer::commandsAreDroppedWhileThePageIsNotReady() {
   adapter.gotoPage(4);
   QCOMPARE(pageSpy.count(), 1);
   QCOMPARE(pageSpy.first().first().toInt(), 4);
+}
+
+void TestPdfViewerAdapterViewer::scrollIsOneShotAndDroppedWhenNotReady() {
+  PdfViewerAdapter adapter;
+  QSignalSpy scrollSpy(&adapter, &PdfViewerAdapter::scrollRequested);
+
+  // Dropped while not ready.
+  adapter.scroll(true);
+  adapter.scroll(false);
+  QCOMPARE(scrollSpy.count(), 0);
+
+  // Emits direction when ready.
+  adapter.setReady(true);
+  adapter.setViewerState(goodState(2, 10));
+  adapter.scroll(true);
+  adapter.scroll(false);
+  QCOMPARE(scrollSpy.count(), 2);
+  QCOMPARE(scrollSpy.at(0).first().toBool(), true);
+  QCOMPARE(scrollSpy.at(1).first().toBool(), false);
+
+  // Never replayed across reload.
+  scrollSpy.clear();
+  adapter.clearViewerState();
+  adapter.setReady(false);
+  adapter.setReady(true);
+  adapter.setViewerState(goodState(1, 10));
+  QCOMPARE(scrollSpy.count(), 0);
 }
 
 } // namespace tests

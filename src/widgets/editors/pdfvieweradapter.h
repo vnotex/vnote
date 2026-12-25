@@ -234,6 +234,8 @@ public:
 
   void showDocumentProperties();
 
+  void scroll(bool p_up);
+
   // NOTE: there is deliberately no startPrint()/printDocument() and no
   // enterPresentationMode(). Neither verb can be completed from inside the
   // page: pdf.js's print service destroys its own prepared DOM on a hardcoded
@@ -352,6 +354,8 @@ signals:
   void documentPropertiesRequested();
 
   void findCleared();
+
+  void scrollRequested(bool p_up);
 
   // Signals to be connected at cpp side.
 signals:

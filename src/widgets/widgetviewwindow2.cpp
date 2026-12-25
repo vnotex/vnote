@@ -1,6 +1,9 @@
 #include "widgetviewwindow2.h"
 
+#include <QAbstractScrollArea>
+#include <QApplication>
 #include <QMessageBox>
+#include <QScrollBar>
 #include <QToolBar>
 
 #include <core/iviewwindowcontent.h>
@@ -131,9 +134,36 @@ void WidgetViewWindow2::setModified(bool p_modified) {
   emit statusChanged();
 }
 
-void WidgetViewWindow2::scrollUp() {}
+void WidgetViewWindow2::scrollUp() { scroll(true); }
 
-void WidgetViewWindow2::scrollDown() {}
+void WidgetViewWindow2::scrollDown() { scroll(false); }
+
+void WidgetViewWindow2::scroll(bool p_up) {
+  const auto action =
+      p_up ? QAbstractSlider::SliderSingleStepSub : QAbstractSlider::SliderSingleStepAdd;
+  auto tryScroll = [action](QAbstractScrollArea *p_area) {
+    if (!p_area || !p_area->isVisible()) {
+      return false;
+    }
+    auto *vbar = p_area->verticalScrollBar();
+    if (!vbar || vbar->minimum() == vbar->maximum()) {
+      return false;
+    }
+    vbar->triggerAction(action);
+    return true;
+  };
+  for (auto *widget = QApplication::focusWidget(); widget && widget != this;
+       widget = widget->parentWidget()) {
+    if (tryScroll(qobject_cast<QAbstractScrollArea *>(widget))) {
+      return;
+    }
+  }
+  for (auto *area : findChildren<QAbstractScrollArea *>()) {
+    if (tryScroll(area)) {
+      return;
+    }
+  }
+}
 
 void WidgetViewWindow2::zoom(bool p_zoomIn) { Q_UNUSED(p_zoomIn); }
 

@@ -1071,24 +1071,14 @@ void PdfViewWindow2::revokeDocumentToken() {
 }
 
 void PdfViewWindow2::scrollUp() {
-  auto *a = adapter();
-  if (!a) {
-    return;
-  }
-  const auto &state = a->getViewerState();
-  if (state.m_valid && state.m_page > 1) {
-    a->gotoPage(state.m_page - 1);
+  if (auto *a = adapter()) {
+    a->scroll(true);
   }
 }
 
 void PdfViewWindow2::scrollDown() {
-  auto *a = adapter();
-  if (!a) {
-    return;
-  }
-  const auto &state = a->getViewerState();
-  if (state.m_valid && state.m_page < state.m_pageCount) {
-    a->gotoPage(state.m_page + 1);
+  if (auto *a = adapter()) {
+    a->scroll(false);
   }
 }
 

@@ -3807,8 +3807,8 @@ void TodoEditor::scroll(bool p_up) {
       m_detailsOpen && (m_narrow || m_details->isAncestorOf(QApplication::focusWidget()))
           ? m_detailsScroll->verticalScrollBar()
           : m_tasks->verticalScrollBar();
-  bar->triggerAction(p_up ? QAbstractSlider::SliderPageStepSub
-                          : QAbstractSlider::SliderPageStepAdd);
+  bar->triggerAction(p_up ? QAbstractSlider::SliderSingleStepSub
+                          : QAbstractSlider::SliderSingleStepAdd);
 }
 
 QListView *TodoEditor::getTaskView() const { return m_tasks; }

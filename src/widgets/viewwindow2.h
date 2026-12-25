@@ -73,6 +73,7 @@ class FindAndReplaceWidget2;
 class ViewWindow2 : public QFrame {
   Q_OBJECT
   friend class ViewArea2;
+  friend class ViewWindowScrollFilter;
 
 public:
   // Constructor receives ServiceLocator for dependency injection and Buffer2 as the file handle.

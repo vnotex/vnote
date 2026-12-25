@@ -1824,7 +1824,7 @@ void TestViewAreaTabReuse::outlineMindMapSourceEditing() {
       QVERIFY(box && box->defaultButton() == box->button(QMessageBox::No));
       QCOMPARE(source->getLatestContent(), expected);
     });
-    QTest::keyClick(canvas->viewport(), Qt::Key_Up, Qt::ControlModifier);
+    QTest::keyClick(canvas->viewport(), Qt::Key_Up, Qt::AltModifier);
     QVERIFY(accept.accepted());
   }
   expected = QStringLiteral("# Book\n\nIntro\n\n## Beta\n\nB body\n"
@@ -2121,16 +2121,20 @@ void TestViewAreaTabReuse::richTextOutlineMindMapSourceEditing() {
   QVERIFY(map->selectNode(alpha));
   {
     DialogAnswer decline(QMessageBox::No);
-    QTest::keyClick(canvas->viewport(), Qt::Key_Down, Qt::ControlModifier);
+    QTest::keyClick(canvas->viewport(), Qt::Key_Down, Qt::AltModifier);
     QVERIFY(decline.accepted());
   }
   QCOMPARE(source->getLatestContent(), beforeMoveHtml);
   QCOMPARE(map->toJson(), beforeMoveJson);
   {
     DialogAnswer accept(QMessageBox::Yes);
-    QTest::keyClick(canvas->viewport(), Qt::Key_Down, Qt::ControlModifier);
+    QTest::keyClick(canvas->viewport(), Qt::Key_Down, Qt::AltModifier);
     QVERIFY(accept.accepted());
   }
+  // Ctrl+Up/Down scroll the viewport without reordering nodes or opening confirmation.
+  QTest::keyClick(canvas->viewport(), Qt::Key_Up, Qt::ControlModifier);
+  QTest::keyClick(canvas->viewport(), Qt::Key_Down, Qt::ControlModifier);
+  QVERIFY(!QApplication::activeModalWidget());
   QVERIFY(waitForSourceMap(source, map));
   QCOMPARE(mapChildren(map, QStringLiteral("root")), QStringList({beta, alpha}));
   QVERIFY(source->getLatestContent().contains(QStringLiteral("language-cpp")));

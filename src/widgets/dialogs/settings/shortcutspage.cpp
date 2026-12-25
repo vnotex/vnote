@@ -218,7 +218,7 @@ ShortcutsPage::ShortcutsPage(ServiceLocator &p_services, QWidget *p_parent)
          QCoreApplication::translate("vnotex::ViewWindow2", "Links Graph"));
   editor(EditorConfig::MindMap, tr("Mind Map"));
 
-  const MindMapShortcut::Shortcuts defaults;
+  const auto defaults = MindMapShortcut::defaultShortcuts();
   for (const auto &command : c_mindMapShortcuts) {
     new Entry(m_table, Group::MindMap, -1, QLatin1String(command.name), tr(command.label),
               tr("Mind Map"), defaults.*(command.bindings));
@@ -335,6 +335,17 @@ void ShortcutsPage::updateSelection() {
 
 QString ShortcutsPage::conflicts(const Entry &p_entry, const QList<QKeySequence> &p_keys) const {
   QStringList matches;
+  static const QKeySequence c_scrollUp(Qt::CTRL | Qt::Key_Up);
+  static const QKeySequence c_scrollDown(Qt::CTRL | Qt::Key_Down);
+  for (const auto &key : p_keys) {
+    if (key.matches(c_scrollUp) != QKeySequence::NoMatch ||
+        c_scrollUp.matches(key) != QKeySequence::NoMatch) {
+      matches << tr("%1 (%2)").arg(tr("Scroll Up"), tr("View"));
+    } else if (key.matches(c_scrollDown) != QKeySequence::NoMatch ||
+               c_scrollDown.matches(key) != QKeySequence::NoMatch) {
+      matches << tr("%1 (%2)").arg(tr("Scroll Down"), tr("View"));
+    }
+  }
   for (int i = 0; i < m_table->topLevelItemCount(); ++i) {
     const auto *other = static_cast<Entry *>(m_table->topLevelItem(i));
     if (&p_entry == other) {

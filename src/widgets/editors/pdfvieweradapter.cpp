@@ -833,6 +833,12 @@ void PdfViewerAdapter::clearFind() {
   }
 }
 
+void PdfViewerAdapter::scroll(bool p_up) {
+  if (isReady()) {
+    emit scrollRequested(p_up);
+  }
+}
+
 void PdfViewerAdapter::findText(const QStringList &p_texts, FindOptions p_options,
                                 int p_currentMatchLine) {
   if (isReady()) {

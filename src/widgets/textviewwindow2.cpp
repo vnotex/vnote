@@ -366,14 +366,14 @@ void TextViewWindow2::updateEditorFromConfig() {
 void TextViewWindow2::scrollUp() {
   QScrollBar *vbar = m_editor->getTextEdit()->verticalScrollBar();
   if (vbar && (vbar->minimum() != vbar->maximum())) {
-    vbar->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    vbar->triggerAction(QAbstractSlider::SliderSingleStepSub);
   }
 }
 
 void TextViewWindow2::scrollDown() {
   QScrollBar *vbar = m_editor->getTextEdit()->verticalScrollBar();
   if (vbar && (vbar->minimum() != vbar->maximum())) {
-    vbar->triggerAction(QAbstractSlider::SliderSingleStepSub);
+    vbar->triggerAction(QAbstractSlider::SliderSingleStepAdd);
   }
 }
 

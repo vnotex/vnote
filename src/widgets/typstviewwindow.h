@@ -116,6 +116,7 @@ private:
   };
   struct NativeInteraction;
   std::shared_ptr<NativeInteraction> retainNativeInteraction();
+  void scroll(bool p_up);
   struct Insertion;
   enum class ImageResourceAction { View, Copy };
 

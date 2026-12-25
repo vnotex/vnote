@@ -464,6 +464,7 @@ private slots:
   void testWaveDrom_serializationXssNeutralized();
   void testDiagramSanitization_ordinaryAnchorsAndNativeGraphviz();
   void testMermaid_strictSecurityLockedUnderProtectFromXss();
+  void testScrollDirectionAndPresentationRouting();
 
 private:
   void runCrossCopyScript(const QString &p_script, const QUrl &p_baseUrl, QJsonObject &p_result);
@@ -5646,6 +5647,62 @@ return {
   QVERIFY(result.value(QStringLiteral("ordinaryKeepsHtmlLabels")).toBool());
   QVERIFY(result.value(QStringLiteral("protectedDisablesHtmlLabels")).toBool());
   QVERIFY(result.value(QStringLiteral("documentStrict")).toBool());
+}
+
+void TestMarkdownViewerJs::testScrollDirectionAndPresentationRouting() {
+  QWebEngineProfile profile;
+  QWebEnginePage page(&profile);
+  setupNavigationPage(page, false);
+
+  QString error;
+  QString script =
+      readFile(webDir() + QStringLiteral("/js/easyaccess.js"), &error) + QLatin1Char('\n');
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  script += QStringLiteral(R"JS(
+window.vxEasyAccess.setupViNavigation();
+const calls = [];
+window.scrollBy = function(dx, dy) { calls.push([dx, dy]); };
+EasyAccess.scroll(true);
+EasyAccess.scroll(false);
+const jEvent = new KeyboardEvent('keydown', { key: 'j', keyCode: 74, which: 74 });
+Object.defineProperty(jEvent, 'which', { value: 74 });
+Object.defineProperty(jEvent, 'keyCode', { value: 74 });
+document.dispatchEvent(jEvent);
+const kEvent = new KeyboardEvent('keydown', { key: 'k', keyCode: 75, which: 75 });
+Object.defineProperty(kEvent, 'which', { value: 75 });
+Object.defineProperty(kEvent, 'keyCode', { value: 75 });
+document.dispatchEvent(kEvent);
+
+const presentationCalls = [];
+window.vxPresentation = {
+  isActive: function() { return true; },
+  scroll: function(up) { presentationCalls.push(up); return true; }
+};
+const callsBeforePres = calls.length;
+window.vxcore.scroll(true);
+window.vxcore.scroll(false);
+
+return {
+  upDy: calls[0][1],
+  downDy: calls[1][1],
+  jDy: calls[2][1],
+  kDy: calls[3][1],
+  docUntouchedDuringPres: calls.length === callsBeforePres,
+  presCalls: presentationCalls
+};
+)JS");
+
+  QJsonObject result;
+  evaluateNavigation(page, script, result);
+  QVERIFY(result.value(QStringLiteral("upDy")).toInt() < 0);
+  QVERIFY(result.value(QStringLiteral("downDy")).toInt() > 0);
+  QVERIFY(result.value(QStringLiteral("jDy")).toInt() > 0);
+  QVERIFY(result.value(QStringLiteral("kDy")).toInt() < 0);
+  QVERIFY(result.value(QStringLiteral("docUntouchedDuringPres")).toBool());
+  const auto presCalls = result.value(QStringLiteral("presCalls")).toArray();
+  QCOMPARE(presCalls.size(), 2);
+  QCOMPARE(presCalls.at(0).toBool(), true);
+  QCOMPARE(presCalls.at(1).toBool(), false);
 }
 
 } // namespace tests

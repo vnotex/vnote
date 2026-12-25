@@ -3,9 +3,13 @@
 #include <QAction>
 #include <QApplication>
 #include <QFrame>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QScopeGuard>
+#include <QScrollBar>
+#include <QShortcut>
+#include <QTextEdit>
 #include <QToolBar>
 #include <QtTest>
 
@@ -40,12 +44,15 @@ public:
   void syncEditorFromBuffer() override {}
   void setModified(bool) override {}
   QString getLatestContent() const override { return {}; }
-  void scrollUp() override {}
-  void scrollDown() override {}
+  void scrollUp() override { ++m_scrollUpCount; }
+  void scrollDown() override { ++m_scrollDownCount; }
   void zoom(bool) override {}
 
   using ViewWindow2::addAction;
   using ViewWindow2::addGraphToolBarAction;
+  using ViewWindow2::setCentralWidget;
+  int m_scrollUpCount = 0;
+  int m_scrollDownCount = 0;
 
   // Test seam: flip dirty state and trigger the Save action's refresh lambda.
   void setDirty(bool p_dirty) {
@@ -73,6 +80,7 @@ private slots:
   void testInsertActionDisabledForReadOnlyBufferInEditMode();
   void testInsertActionEnabledForWritableBufferInEditMode();
   void testGraphActionEnabledForReadOnlyNote();
+  void testCtrlUpDownScrollShortcuts();
 
 private:
   vnotex::Buffer2 openBuffer(const QString &p_relativePath);
@@ -347,6 +355,107 @@ void TestViewWindow2ReadOnlyToolbar::testGraphActionEnabledForReadOnlyNote() {
   QCOMPARE(requests.size(), 3);
   QCOMPARE(buffer.getContentRaw(), before);
   QVERIFY(!buffer.isModified());
+}
+
+void TestViewWindow2ReadOnlyToolbar::testCtrlUpDownScrollShortcuts() {
+  const QString path = QStringLiteral("scroll_shortcuts.md");
+  const auto id = m_notebookService->createFile(m_notebookId, QString(), path);
+  QVERIFY(!id.isEmpty());
+  const auto buffer = openBuffer(path);
+  QVERIFY(buffer.isValid());
+
+  TestViewWindow2 outer(m_services, buffer);
+  auto *container = new QWidget(&outer);
+  auto *layout = new QHBoxLayout(container);
+  auto *outerContent = new QWidget(container);
+  outerContent->setFocusPolicy(Qt::StrongFocus);
+  auto *inner = new TestViewWindow2(m_services, buffer, container);
+  inner->setFocusPolicy(Qt::StrongFocus);
+  layout->addWidget(outerContent);
+  layout->addWidget(inner);
+  outer.setCentralWidget(container);
+  outer.resize(400, 240);
+  outer.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&outer));
+  outer.activateWindow();
+  QApplication::setActiveWindow(&outer);
+
+  // Focus on outer content: Ctrl+Up / Ctrl+Down fire on outer without setupShortcuts().
+  outerContent->setFocus();
+  QTRY_VERIFY(outerContent->hasFocus());
+  QTest::keySequence(outerContent, QKeySequence(Qt::CTRL | Qt::Key_Up));
+  QTest::keySequence(outerContent, QKeySequence(Qt::CTRL | Qt::Key_Down));
+  QCOMPARE(outer.m_scrollUpCount, 1);
+  QCOMPARE(outer.m_scrollDownCount, 1);
+  QCOMPARE(inner->m_scrollUpCount, 0);
+  QCOMPARE(inner->m_scrollDownCount, 0);
+
+  // Focus on nested preview view: Ctrl+Up / Ctrl+Down route only to the nested view.
+  inner->setFocus();
+  QTRY_VERIFY(inner->hasFocus());
+  QTest::keySequence(inner, QKeySequence(Qt::CTRL | Qt::Key_Up));
+  QTest::keySequence(inner, QKeySequence(Qt::CTRL | Qt::Key_Down));
+  QCOMPARE(outer.m_scrollUpCount, 1);
+  QCOMPARE(outer.m_scrollDownCount, 1);
+  QCOMPARE(inner->m_scrollUpCount, 1);
+  QCOMPARE(inner->m_scrollDownCount, 1);
+
+  // Verify editable QTextEdit scrolls via Ctrl+Up/Down without moving caret/selection,
+  // even when a conflicting QShortcut is registered on the same ViewWindow2.
+  class EditableScrollViewWindow final : public TestViewWindow2 {
+  public:
+    EditableScrollViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer)
+        : TestViewWindow2(p_services, p_buffer), m_edit(new QTextEdit(this)) {
+      QStringList lines;
+      for (int i = 0; i < 80; ++i) {
+        lines << QStringLiteral("Line %1 content for scrolling").arg(i);
+      }
+      m_edit->setPlainText(lines.join(QLatin1Char('\n')));
+      setCentralWidget(m_edit);
+    }
+    void scrollUp() override {
+      m_edit->verticalScrollBar()->triggerAction(QAbstractSlider::SliderSingleStepSub);
+    }
+    void scrollDown() override {
+      m_edit->verticalScrollBar()->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+    }
+    QTextEdit *m_edit = nullptr;
+  };
+
+  EditableScrollViewWindow editableView(m_services, buffer);
+  bool conflictingFired = false;
+  auto *conflict = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Down), &editableView, nullptr,
+                                 nullptr, Qt::WidgetWithChildrenShortcut);
+  QObject::connect(conflict, &QShortcut::activated, &editableView,
+                   [&]() { conflictingFired = true; });
+  editableView.resize(320, 160);
+  editableView.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&editableView));
+  editableView.activateWindow();
+  QApplication::setActiveWindow(&editableView);
+  editableView.m_edit->setFocus();
+  QTRY_VERIFY(editableView.m_edit->hasFocus());
+  auto *vbar = editableView.m_edit->verticalScrollBar();
+  QVERIFY(vbar->maximum() > vbar->minimum());
+  QTextCursor cursor = editableView.m_edit->textCursor();
+  cursor.setPosition(10);
+  cursor.setPosition(25, QTextCursor::KeepAnchor);
+  editableView.m_edit->setTextCursor(cursor);
+  for (const auto mods : {Qt::KeyboardModifiers(Qt::ControlModifier),
+                          Qt::KeyboardModifiers(Qt::ControlModifier | Qt::KeypadModifier)}) {
+    const int beforeDown = vbar->value();
+    QTest::keyClick(editableView.m_edit, Qt::Key_Down, mods);
+    QVERIFY(vbar->value() > beforeDown);
+    QVERIFY(!conflictingFired);
+    QCOMPARE(editableView.m_edit->textCursor().anchor(), 10);
+    QCOMPARE(editableView.m_edit->textCursor().position(), 25);
+
+    const int afterDown = vbar->value();
+    QTest::keyClick(editableView.m_edit, Qt::Key_Up, mods);
+    QVERIFY(vbar->value() < afterDown);
+    QCOMPARE(editableView.m_edit->textCursor().anchor(), 10);
+    QCOMPARE(editableView.m_edit->textCursor().position(), 25);
+  }
 }
 
 } // namespace tests

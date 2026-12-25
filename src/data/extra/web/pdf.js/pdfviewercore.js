@@ -721,6 +721,17 @@ class PdfViewerCore extends VXCore {
         return this.viewerDispatch('pagenumberchanged', { value: String(page) });
     }
 
+    scroll(p_up) {
+        var viewer = this.viewerApp && this.viewerApp.pdfViewer;
+        var container = viewer && viewer.container;
+        if (!container) {
+            return false;
+        }
+        this.viewerInteracted = true;
+        container.scrollTop += p_up ? -100 : 100;
+        return true;
+    }
+
     // 'auto' | 'page-actual' | 'page-fit' | 'page-width' | a numeric string.
     setZoom(p_value) {
         if (typeof p_value === 'number') {

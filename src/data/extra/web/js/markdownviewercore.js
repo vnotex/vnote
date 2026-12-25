@@ -566,6 +566,10 @@ class MarkdownViewerCore extends VXCore {
     }
 
     scroll(p_up) {
+        if (window.vxPresentation && window.vxPresentation.isActive()) {
+            window.vxPresentation.scroll(p_up);
+            return;
+        }
         EasyAccess.scroll(p_up);
     }
 

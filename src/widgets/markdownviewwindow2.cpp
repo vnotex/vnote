@@ -3963,28 +3963,34 @@ void MarkdownViewWindow2::setModified(bool p_modified) {
 
 void MarkdownViewWindow2::scrollUp() {
   m_pendingPersistentLine = -1;
-  if (isReadMode()) {
+  const auto *focus = QApplication::focusWidget();
+  const bool viewerFocused = m_viewer && m_viewer->isVisible() && focus &&
+                             (focus == m_viewer || m_viewer->isAncestorOf(focus));
+  if (isReadMode() || viewerFocused) {
     if (adapter()) {
       adapter()->scroll(true);
     }
   } else if (m_editor) {
     auto *vbar = m_editor->getTextEdit()->verticalScrollBar();
     if (vbar && (vbar->minimum() != vbar->maximum())) {
-      vbar->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+      vbar->triggerAction(QAbstractSlider::SliderSingleStepSub);
     }
   }
 }
 
 void MarkdownViewWindow2::scrollDown() {
   m_pendingPersistentLine = -1;
-  if (isReadMode()) {
+  const auto *focus = QApplication::focusWidget();
+  const bool viewerFocused = m_viewer && m_viewer->isVisible() && focus &&
+                             (focus == m_viewer || m_viewer->isAncestorOf(focus));
+  if (isReadMode() || viewerFocused) {
     if (adapter()) {
       adapter()->scroll(false);
     }
   } else if (m_editor) {
     auto *vbar = m_editor->getTextEdit()->verticalScrollBar();
     if (vbar && (vbar->minimum() != vbar->maximum())) {
-      vbar->triggerAction(QAbstractSlider::SliderSingleStepSub);
+      vbar->triggerAction(QAbstractSlider::SliderSingleStepAdd);
     }
   }
 }

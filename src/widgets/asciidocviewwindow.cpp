@@ -1719,11 +1719,17 @@ void AsciiDocViewWindow::scrollUp() { scroll(true); }
 void AsciiDocViewWindow::scrollDown() { scroll(false); }
 
 void AsciiDocViewWindow::scroll(bool p_up) {
-  if (m_mode == ViewWindowMode::Edit && m_editor) {
-    m_editor->getTextEdit()->verticalScrollBar()->triggerAction(
-        p_up ? QAbstractSlider::SliderSingleStepAdd : QAbstractSlider::SliderSingleStepSub);
-  } else if (readerCurrent()) {
+  const auto *focus = QApplication::focusWidget();
+  const bool viewerFocused = m_viewer && m_viewer->isVisible() && focus &&
+                             (focus == m_viewer || m_viewer->isAncestorOf(focus));
+  if (readerCurrent() && (m_mode == ViewWindowMode::Read || viewerFocused)) {
     m_viewer->adapter()->scroll(p_up);
+  } else if (m_mode == ViewWindowMode::Edit && m_editor) {
+    auto *vbar = m_editor->getTextEdit()->verticalScrollBar();
+    if (vbar && (vbar->minimum() != vbar->maximum())) {
+      vbar->triggerAction(p_up ? QAbstractSlider::SliderSingleStepSub
+                               : QAbstractSlider::SliderSingleStepAdd);
+    }
   }
 }
 

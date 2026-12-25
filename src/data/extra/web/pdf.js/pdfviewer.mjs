@@ -120,6 +120,10 @@ new QWebChannel(qt.webChannelTransport,
         adapter.cursorToolRequested.connect(function(p_tool) {
             window.vxcore.setCursorTool(p_tool);
         });
+        adapter.scrollRequested.connect(function(p_up) {
+            window.vxcore.scroll(p_up);
+        });
+
 
         adapter.sidebarToggleRequested.connect(function() {
             window.vxcore.toggleSidebar();

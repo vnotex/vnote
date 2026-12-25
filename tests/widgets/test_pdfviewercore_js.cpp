@@ -341,6 +341,7 @@ window.__fakeAdapter = {
     scrollModeRequested:        window.__connectViewer('scrollMode'),
     spreadModeRequested:        window.__connectViewer('spreadMode'),
     cursorToolRequested:        window.__connectViewer('cursorTool'),
+    scrollRequested:            window.__connectViewer('scroll'),
     sidebarToggleRequested:     window.__connectViewer('sidebar'),
     documentPropertiesRequested: window.__connectViewer('documentProperties'),
     findTextRequested:          window.__connectViewer('find'),
@@ -465,6 +466,7 @@ private slots:
   void theSidebarIsNotInsideTheHiddenToolbarSubtree();
   void changingAFindOptionStartsAFreshSearch();
   void glueWiresTheViewerControlSignals();
+  void scrollAdjustsContainerTopAndMarksInteracted();
 
 private:
   // Fresh engine per case: pdfviewercore.js declares `class PdfViewerCore` at
@@ -3521,8 +3523,8 @@ void TestPdfViewerCoreJs::glueWiresTheViewerControlSignals() {
   for (const auto &name :
        {QStringLiteral("page"), QStringLiteral("replay"), QStringLiteral("zoom"),
         QStringLiteral("zoomStep"), QStringLiteral("rotation"), QStringLiteral("scrollMode"),
-        QStringLiteral("spreadMode"), QStringLiteral("cursorTool"), QStringLiteral("sidebar"),
-        QStringLiteral("documentProperties"), QStringLiteral("find"),
+        QStringLiteral("spreadMode"), QStringLiteral("cursorTool"), QStringLiteral("scroll"),
+        QStringLiteral("sidebar"), QStringLiteral("documentProperties"), QStringLiteral("find"),
         QStringLiteral("findCleared")}) {
     QVERIFY2(eval(engine,
                   QStringLiteral("typeof window.__viewerHandlers['%1'] === 'function'").arg(name))
@@ -3568,6 +3570,32 @@ void TestPdfViewerCoreJs::glueWiresTheViewerControlSignals() {
   QCOMPARE(
       eval(engine, QStringLiteral("window.__lastDispatch(window.__app, 'find').query")).toString(),
       QStringLiteral("alpha"));
+}
+
+void TestPdfViewerCoreJs::scrollAdjustsContainerTopAndMarksInteracted() {
+  QJSEngine engine;
+  loadCore(engine);
+
+  // Guarded before viewer attachment.
+  QCOMPARE(eval(engine, QStringLiteral("window.vxcore.scroll(true)")).toBool(), false);
+  QCOMPARE(eval(engine, QStringLiteral("window.vxcore.scroll(false)")).toBool(), false);
+
+  // Scroll moves container.scrollTop in viewport direction and marks viewerInteracted.
+  eval(engine,
+       QStringLiteral("window.__app = window.__makeViewerApp();"
+                      "window.__app.pdfViewer.container = { scrollTop: 250, scrollLeft: 0 };"
+                      "window.vxcore.attachViewerBridge(window.__app);"
+                      "window.vxcore.viewerInteracted = false;"));
+  QCOMPARE(eval(engine, QStringLiteral("window.vxcore.scroll(false)")).toBool(), true);
+  QCOMPARE(
+      eval(engine, QStringLiteral("window.vxcore.viewerApp.pdfViewer.container.scrollTop")).toInt(),
+      350);
+  QCOMPARE(eval(engine, QStringLiteral("window.vxcore.viewerInteracted")).toBool(), true);
+
+  QCOMPARE(eval(engine, QStringLiteral("window.vxcore.scroll(true)")).toBool(), true);
+  QCOMPARE(
+      eval(engine, QStringLiteral("window.vxcore.viewerApp.pdfViewer.container.scrollTop")).toInt(),
+      250);
 }
 
 } // namespace tests

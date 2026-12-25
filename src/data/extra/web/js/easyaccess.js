@@ -158,7 +158,7 @@ class EasyAccess {
 
             case 74: // J
                 if (!shift && (!ctrl || isCtrl) && (!meta || isCtrl)) {
-                    EasyAccess.scroll(true);
+                    EasyAccess.scroll(false);
                     break;
                 }
 
@@ -167,7 +167,7 @@ class EasyAccess {
 
             case 75: // K
                 if (!shift && (!ctrl || isCtrl) && (!meta || isCtrl)) {
-                    EasyAccess.scroll(false);
+                    EasyAccess.scroll(true);
                     break;
                 }
 
@@ -438,9 +438,9 @@ class EasyAccess {
     static scroll(p_up) {
         let delta = 100;
         if (p_up) {
-            window.scrollBy(0, delta);
-        } else {
             window.scrollBy(0, -delta);
+        } else {
+            window.scrollBy(0, delta);
         }
     }
 }

@@ -163,6 +163,7 @@ private:
 m3::qt::EditorConfig editorConfig(ServiceLocator &p_services, const Buffer2 &p_buffer) {
   m3::qt::EditorConfig config;
   config.separateNodePropertiesPanel = true;
+  config.shortcuts = MindMapShortcut::defaultShortcuts();
   if (auto *manager = p_services.get<ConfigMgr2>()) {
     const auto &settings = manager->getEditorConfig().getMindMapEditorConfig();
     config.style = {settings.getFontFamily(), settings.getFontPointSize()};
@@ -188,6 +189,9 @@ m3::qt::EditorConfig editorConfig(ServiceLocator &p_services, const Buffer2 &p_b
   config.shortcuts.zoomIn.clear();
   config.shortcuts.zoomOut.clear();
   config.shortcuts.resetZoom.clear();
+  for (const auto &entry : c_mindMapShortcuts) {
+    MindMapShortcut::stripReservedScrollShortcuts(config.shortcuts.*(entry.bindings));
+  }
   return config;
 }
 } // namespace

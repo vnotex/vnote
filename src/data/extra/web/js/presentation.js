@@ -618,6 +618,19 @@
             p_event.preventDefault();
             p_event.stopImmediatePropagation();
         }
+
+        scroll(p_up) {
+            if (!this.isActive() || !this.session || !this.session.deck) {
+                return false;
+            }
+            const slide = this.session.deck.getCurrentSlide();
+            const body = slide && slide.querySelector('.vx-presentation-body');
+            if (!body) {
+                return false;
+            }
+            body.scrollTop += p_up ? -60 : 60;
+            return true;
+        }
     }
 
     window.vxPresentation = new Presentation();

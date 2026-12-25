@@ -1,5 +1,6 @@
 #include "typstviewwindow.h"
 
+#include <QAbstractScrollArea>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -3130,17 +3131,26 @@ void TypstViewWindow::paintEvent(QPaintEvent *p_event) {
   }
 }
 
-void TypstViewWindow::scrollUp() {
-  if (m_editor) {
-    m_editor->getTextEdit()->verticalScrollBar()->triggerAction(
-        QAbstractSlider::SliderSingleStepAdd);
-  }
-}
+void TypstViewWindow::scrollUp() { scroll(true); }
 
-void TypstViewWindow::scrollDown() {
-  if (m_editor) {
-    m_editor->getTextEdit()->verticalScrollBar()->triggerAction(
-        QAbstractSlider::SliderSingleStepSub);
+void TypstViewWindow::scrollDown() { scroll(false); }
+
+void TypstViewWindow::scroll(bool p_up) {
+  auto *preview = m_typstEditor
+                      ? m_typstEditor->findChild<QAbstractScrollArea *>(QStringLiteral("typstPdf"))
+                      : nullptr;
+  const auto *focus = QApplication::focusWidget();
+  const bool previewFocused = preview && preview->isVisible() && focus &&
+                              (focus == preview || preview->isAncestorOf(focus));
+  QScrollBar *vbar = nullptr;
+  if (preview && (m_mode == ViewWindowMode::Read || previewFocused)) {
+    vbar = preview->verticalScrollBar();
+  } else if (m_editor) {
+    vbar = m_editor->getTextEdit()->verticalScrollBar();
+  }
+  if (vbar && (vbar->minimum() != vbar->maximum())) {
+    vbar->triggerAction(p_up ? QAbstractSlider::SliderSingleStepSub
+                             : QAbstractSlider::SliderSingleStepAdd);
   }
 }
 
