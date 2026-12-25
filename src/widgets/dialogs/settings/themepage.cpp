@@ -101,6 +101,11 @@ ThemePage::ThemePage(ServiceLocator &p_services, QWidget *p_parent)
                                          tr("No remote themes are configured."), this);
                 return;
               }
+              if (!p_summary.m_cancelled && p_summary.m_upToDateRepos == p_summary.m_totalRepos) {
+                MessageBoxHelper::notify(MessageBoxHelper::Information,
+                                         tr("Remote themes are already up to date."), this);
+                return;
+              }
               loadThemes(currentTheme());
               if (p_summary.m_cancelled) {
                 return;

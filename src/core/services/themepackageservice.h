@@ -51,6 +51,7 @@ public:
     bool m_isRemote = false;
     RemoteSource m_source = RemoteSource::Gitee;
     QString m_repo;
+    QString m_commit; // Empty when the download could not be pinned to a commit.
 
     QStringList themeNames() const;
   };
@@ -60,6 +61,7 @@ public:
     bool m_cancelled = false;
     QString m_error;
     QSharedPointer<StagingBatch> m_batch;
+    bool m_upToDate = false; // Successful update check with no staged batch.
   };
 
   struct CommitResult {
@@ -76,6 +78,8 @@ public:
   struct RemoteRepoSpec {
     RemoteSource m_source = RemoteSource::Gitee;
     QString m_repo;
+    QString m_installedCommit; // Only set for a complete, locally owned installation.
+    QSet<QString> m_installedThemes;
   };
 
   static RemoteSource sourceFromString(const QString &p_source);
@@ -158,8 +162,8 @@ signals:
   void remoteBatchFinished(quint64 p_opId, bool p_cancelled);
 
 private:
-  StageResult downloadAndStageRemoteSync(quint64 p_opId, RemoteSource p_source,
-                                         const QString &p_repo, const QString &p_themesRoot,
+  StageResult downloadAndStageRemoteSync(quint64 p_opId, const RemoteRepoSpec &p_spec,
+                                         const QString &p_themesRoot,
                                          const QSet<QString> &p_bundledThemes,
                                          bool p_bundledThemesKnown) const;
 
@@ -168,6 +172,9 @@ private:
   bool downloadBytes(QNetworkAccessManager &p_nam, RemoteSource p_source, const QUrl &p_url,
                      qint64 p_maxBytes, QByteArray *p_outData, QString *p_error) const;
 
+  QString resolveRemoteCommit(QNetworkAccessManager &p_nam, RemoteSource p_source,
+                              const QString &p_owner, const QString &p_repo,
+                              const QString &p_branch) const;
   bool resolveGiteeDefaultBranch(QNetworkAccessManager &p_nam, const QString &p_owner,
                                  const QString &p_repo, QString *p_branch, QString *p_error) const;
   bool downloadGiteeTreeFallback(quint64 p_opId, QNetworkAccessManager &p_nam,
@@ -177,7 +184,8 @@ private:
 
   void emitProgress(quint64 p_opId, const QString &p_message, int p_done, int p_total) const;
 
-  QUrl buildGitHubArchiveUrl(const QString &p_owner, const QString &p_repo) const;
+  QUrl buildGitHubArchiveUrl(const QString &p_owner, const QString &p_repo,
+                             const QString &p_ref) const;
   QUrl buildGiteeApiUrl(const QString &p_owner, const QString &p_repo) const;
   QUrl buildGiteeArchiveUrl(const QString &p_owner, const QString &p_repo,
                             const QString &p_branch) const;

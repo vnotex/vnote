@@ -115,6 +115,13 @@ class LocalThemeServer : public QObject {
   Q_OBJECT
 public:
   QHash<QString, QByteArray> routes;
+  QStringList requests;
+
+  void setGitHubCommit(const QString &p_repo, const QString &p_commit, const QByteArray &p_zip) {
+    routes.insert(QStringLiteral("/repos/%1/commits?per_page=1").arg(p_repo),
+                  QStringLiteral(R"([{"sha":"%1"}])").arg(p_commit).toUtf8());
+    routes.insert(QStringLiteral("/%1/archive/%2.zip").arg(p_repo, p_commit), p_zip);
+  }
 
   bool start() {
     connect(&m_server, &QTcpServer::newConnection, this, [this]() {
@@ -124,6 +131,7 @@ public:
           const int lineEnd = req.indexOf("\r\n");
           const QList<QByteArray> parts = (lineEnd >= 0 ? req.left(lineEnd) : req).split(' ');
           const QString path = parts.size() >= 2 ? QString::fromUtf8(parts[1]) : QString();
+          requests.append(path);
           const bool found = routes.contains(path);
           const QByteArray body = found ? routes.value(path) : QByteArray("not found");
           QByteArray raw = found ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 404 Not Found\r\n";
@@ -447,11 +455,14 @@ private slots:
     QVERIFY(!controller.canUpdateTheme(QStringLiteral("aurora-light")));
     QVERIFY(!controller.canUpdateTheme(QStringLiteral("local-custom")));
 
-    server.routes.insert(QStringLiteral("/carol/duo/archive/HEAD.zip"),
-                         buildStoredZip({
-                             {QStringLiteral("duo-main/duo-a/palette.json"), paletteJson("Duo A")},
-                             {QStringLiteral("duo-main/duo-b/palette.json"), paletteJson("Duo B")},
-                         }));
+    const QString firstCommit(40, QLatin1Char('a'));
+    const QString nextCommit(40, QLatin1Char('b'));
+    server.setGitHubCommit(
+        QStringLiteral("carol/duo"), firstCommit,
+        buildStoredZip({
+            {QStringLiteral("duo-main/duo-a/palette.json"), paletteJson("Duo A")},
+            {QStringLiteral("duo-main/duo-b/palette.json"), paletteJson("Duo B")},
+        }));
     {
       QSignalSpy doneSpy(&controller, &ThemeController::addRemoteThemeFinished);
       QVERIFY(controller.startAddRemoteTheme(ThemePackageService::RemoteSource::GitHub,
@@ -462,6 +473,40 @@ private slots:
     QVERIFY(controller.canUpdateTheme(QStringLiteral("duo-a")));
     QVERIFY(!controller.canUpdateTheme(QStringLiteral("aurora-light")));
     QVERIFY(!controller.canUpdateTheme(QStringLiteral("local-custom")));
+    // A fresh controller must recognize the installed pack without retrieving the archive.
+    {
+      ThemeController reopened(services);
+      QSignalSpy done(&reopened, &ThemeController::updateRemoteThemesFinished);
+      QSignalSpy refreshed(&reopened, &ThemeController::themesListChanged);
+      server.requests.clear();
+      QVERIFY(reopened.startUpdateTheme(QStringLiteral("duo-a")));
+      QVERIFY(done.wait(5000));
+      const auto summary = done.first().first().value<ThemeController::UpdateSummary>();
+      QCOMPARE(summary.m_upToDateRepos, 1);
+      QCOMPARE(summary.m_updatedRepos, 0);
+      QCOMPARE(summary.m_skippedRepos, 0);
+      QVERIFY(summary.m_errors.isEmpty());
+      QVERIFY(summary.m_installedThemes.isEmpty());
+      QCOMPARE(refreshed.count(), 0);
+      QCOMPARE(server.requests, QStringList{QStringLiteral("/repos/carol/duo/commits?per_page=1")});
+    }
+
+    // Restore missing or corrupt pack members even when every marker matches.
+    for (bool removePalette : {true, false}) {
+      const QString palette = themesDir + QStringLiteral("/duo-b/palette.json");
+      if (removePalette) {
+        QVERIFY(QFile::remove(palette));
+      } else {
+        writeFile(palette, QByteArray("{invalid json"));
+      }
+      QSignalSpy done(&controller, &ThemeController::updateRemoteThemesFinished);
+      QVERIFY(controller.startUpdateTheme(QStringLiteral("duo-a")));
+      QVERIFY(done.wait(5000));
+      QCOMPARE(done.first().first().value<ThemeController::UpdateSummary>().m_updatedRepos, 1);
+      QFile restored(palette);
+      QVERIFY(restored.open(QIODevice::ReadOnly));
+      QCOMPARE(restored.readAll(), paletteJson("Duo B"));
+    }
 
     // Capture plan while both duo-a and duo-b are owned by carol/duo.
     const auto stalePlan = controller.planDeleteTheme(QStringLiteral("duo-a"));
@@ -476,6 +521,17 @@ private slots:
       QCOMPARE(res.m_status, ThemeController::LocalAddResult::Status::NeedsOverwriteConfirmation);
       auto ok = controller.confirmLocalOverwrite(res.m_confirmationToken, true);
       QCOMPARE(ok.m_status, ThemeController::LocalAddResult::Status::Success);
+    }
+    // The remaining marker alone must not hide the collision with the local replacement.
+    {
+      QSignalSpy prompt(&controller, &ThemeController::overwriteConfirmationRequested);
+      QSignalSpy done(&controller, &ThemeController::updateRemoteThemesFinished);
+      QVERIFY(controller.startUpdateRemoteThemes());
+      QVERIFY(prompt.wait(5000));
+      QCOMPARE(prompt.first().at(2).toStringList(), QStringList{QStringLiteral("duo-b")});
+      controller.confirmRemoteOverwrite(prompt.first().first().toULongLong(), false);
+      QTRY_COMPARE(done.count(), 1);
+      QCOMPARE(done.first().first().value<ThemeController::UpdateSummary>().m_skippedRepos, 1);
     }
 
     // Executing stalePlan must be rejected because membership changed.
@@ -527,9 +583,10 @@ private slots:
     QVERIFY(controller.canUpdateTheme(QStringLiteral("repo-one")));
 
     // Selecting repo-one updates only repo-one (repo-two remains missing).
-    server.routes.insert(QStringLiteral("/u1/repo-one/archive/HEAD.zip"),
-                         buildStoredZip({{QStringLiteral("repo-one-main/palette.json"),
-                                          paletteJson("Repo One v2")}}));
+    // The legacy source/repo-only marker still establishes ownership, not freshness.
+    server.setGitHubCommit(QStringLiteral("u1/repo-one"), firstCommit,
+                           buildStoredZip({{QStringLiteral("repo-one-main/palette.json"),
+                                            paletteJson("Repo One v2")}}));
     {
       QSignalSpy updSpy(&controller, &ThemeController::updateRemoteThemesFinished);
       QVERIFY(controller.startUpdateTheme(QStringLiteral("repo-one")));
@@ -550,6 +607,42 @@ private slots:
       QCOMPARE(summary.m_updatedRepos, 1);
       QVERIFY(QFile::exists(themesDir + QStringLiteral("/repo-two/palette.json")));
       QVERIFY(!controller.hasMissingRemoteThemes());
+    }
+
+    // Mixed update: skip the current repository and install the other one.
+    server.setGitHubCommit(QStringLiteral("u2/repo-two"), firstCommit,
+                           buildStoredZip({{QStringLiteral("repo-two-main/palette.json"),
+                                            paletteJson("Repo Two v2")}}));
+    {
+      QSignalSpy done(&controller, &ThemeController::updateRemoteThemesFinished);
+      QVERIFY(controller.startUpdateRemoteThemes());
+      QVERIFY(done.wait(5000));
+      const auto summary = done.first().first().value<ThemeController::UpdateSummary>();
+      QCOMPARE(summary.m_totalRepos, 2);
+      QCOMPARE(summary.m_upToDateRepos, 1);
+      QCOMPARE(summary.m_updatedRepos, 1);
+      QCOMPARE(summary.m_installedThemes, QStringList{QStringLiteral("repo-two")});
+    }
+
+    // A failed pinned download must not advance the marker; retry the same tip.
+    server.setGitHubCommit(QStringLiteral("u1/repo-one"), nextCommit, QByteArray("invalid zip"));
+    {
+      QSignalSpy done(&controller, &ThemeController::updateRemoteThemesFinished);
+      QVERIFY(controller.startUpdateTheme(QStringLiteral("repo-one")));
+      QVERIFY(done.wait(5000));
+      QVERIFY(!done.first().first().value<ThemeController::UpdateSummary>().m_errors.isEmpty());
+    }
+    server.setGitHubCommit(QStringLiteral("u1/repo-one"), nextCommit,
+                           buildStoredZip({{QStringLiteral("repo-one-main/palette.json"),
+                                            paletteJson("Repo One v3")}}));
+    {
+      QSignalSpy done(&controller, &ThemeController::updateRemoteThemesFinished);
+      QVERIFY(controller.startUpdateTheme(QStringLiteral("repo-one")));
+      QVERIFY(done.wait(5000));
+      QCOMPARE(done.first().first().value<ThemeController::UpdateSummary>().m_updatedRepos, 1);
+      QFile palette(themesDir + QStringLiteral("/repo-one/palette.json"));
+      QVERIFY(palette.open(QIODevice::ReadOnly));
+      QVERIFY(palette.readAll().contains("Repo One v3"));
     }
 
     QVERIFY(!controller.isRemoteTheme(QStringLiteral(" repo-one")));

@@ -12,6 +12,7 @@
 #include <core/configmgr2.h>
 #include <core/coreconfig.h>
 #include <core/servicelocator.h>
+#include <core/services/foldermetadatavalidator.h>
 #include <core/theme.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/themeutils.h>
@@ -188,11 +189,15 @@ const QString c_originMarkerFileName = QStringLiteral(".vx_theme_origin.json");
 } // namespace
 
 bool ThemeController::writeRemoteOriginMarker(const QString &p_themeFolder,
-                                              ThemePackageService::RemoteSource p_source,
-                                              const QString &p_repo) {
+                                              const ThemePackageService::StagingBatch &p_batch) {
   QJsonObject obj;
-  obj[QStringLiteral("source")] = ThemePackageService::sourceToString(p_source);
-  obj[QStringLiteral("repo")] = p_repo;
+  obj[QStringLiteral("source")] = ThemePackageService::sourceToString(p_batch.m_source);
+  obj[QStringLiteral("repo")] = p_batch.m_repo;
+  if (!p_batch.m_commit.isEmpty()) {
+    obj[QStringLiteral("commit")] = p_batch.m_commit;
+    // Local Add can revoke a single member and shrink the configured set.
+    obj[QStringLiteral("themeCount")] = p_batch.m_themes.size();
+  }
   QSaveFile f(QDir(p_themeFolder).filePath(c_originMarkerFileName));
   if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     return false;
@@ -205,22 +210,13 @@ bool ThemeController::writeRemoteOriginMarker(const QString &p_themeFolder,
   return f.commit();
 }
 
-bool ThemeController::themeOwnedLocallyByRepo(const QString &p_themeFolder,
-                                              ThemePackageService::RemoteSource p_source,
-                                              const QString &p_repo) {
+QJsonObject ThemeController::readRemoteOriginMarker(const QString &p_themeFolder) {
   QFile f(QDir(p_themeFolder).filePath(c_originMarkerFileName));
-  if (!f.open(QIODevice::ReadOnly)) {
-    return false;
+  if (FolderMetadataValidator::isLinkOrReparsePoint(f.fileName()) || !QFileInfo(f).isFile() ||
+      !f.open(QIODevice::ReadOnly)) {
+    return {};
   }
-  const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-  if (!doc.isObject()) {
-    return false;
-  }
-  const QJsonObject obj = doc.object();
-  const QString src = obj.value(QStringLiteral("source")).toString();
-  const QString repo = obj.value(QStringLiteral("repo")).toString();
-  return src.compare(ThemePackageService::sourceToString(p_source), Qt::CaseInsensitive) == 0 &&
-         repo.compare(p_repo, Qt::CaseInsensitive) == 0;
+  return QJsonDocument::fromJson(f.readAll()).object();
 }
 
 void ThemeController::clearRemoteOriginMarker(const QString &p_themeFolder) {
@@ -256,18 +252,38 @@ void ThemeController::revokeRemoteOwnershipForThemes(const QStringList &p_themeN
 }
 
 QSet<QString> ThemeController::locallyOwnedThemesForRepo(ThemePackageService::RemoteSource p_source,
-                                                         const QString &p_repo) const {
+                                                         const QString &p_repo,
+                                                         QString *p_installedCommit) const {
   QSet<QString> owned;
   const QSet<QString> configured = themesOwnedByRepo(p_source, p_repo);
   const QDir rootDir(themesRootPath());
   const QStringList onDisk = rootDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
+  const QString source = ThemePackageService::sourceToString(p_source);
+  QString commit;
+  bool complete = p_installedCommit && !configured.isEmpty();
   for (const QString &diskName : onDisk) {
     if (!setContainsCI(configured, diskName)) {
       continue;
     }
-    if (themeOwnedLocallyByRepo(rootDir.filePath(diskName), p_source, p_repo)) {
-      owned.insert(diskName);
+    const QString folder = rootDir.filePath(diskName);
+    const auto marker = readRemoteOriginMarker(folder);
+    if (marker.value(QStringLiteral("source")).toString().compare(source, Qt::CaseInsensitive) !=
+            0 ||
+        marker.value(QStringLiteral("repo")).toString().compare(p_repo, Qt::CaseInsensitive) != 0) {
+      complete = false;
+      continue;
     }
+    if (complete) {
+      const QString sha = marker.value(QStringLiteral("commit")).toString();
+      complete = !sha.isEmpty() && (owned.isEmpty() || sha == commit) &&
+                 marker.value(QStringLiteral("themeCount")).toInt() == configured.size() &&
+                 !setContainsCI(owned, diskName);
+      commit = sha;
+    }
+    owned.insert(diskName);
+  }
+  if (p_installedCommit) {
+    *p_installedCommit = complete && owned.size() == configured.size() ? commit : QString();
   }
   return owned;
 }
@@ -636,9 +652,11 @@ bool ThemeController::startUpdateTheme(const QString &p_themeName) {
   if (!p_themeName.isEmpty()) {
     for (const auto &entry : configMgr->getCoreConfig().getRemoteThemes()) {
       const auto src = ThemePackageService::sourceFromString(entry.m_source);
-      const QSet<QString> owned = locallyOwnedThemesForRepo(src, entry.m_repo);
+      QString installedCommit;
+      const auto owned = locallyOwnedThemesForRepo(src, entry.m_repo, &installedCommit);
       if (setContainsCI(owned, p_themeName)) {
-        specs.append(ThemePackageService::RemoteRepoSpec{src, entry.m_repo});
+        specs.append(
+            ThemePackageService::RemoteRepoSpec{src, entry.m_repo, installedCommit, owned});
         break;
       }
     }
@@ -657,7 +675,7 @@ bool ThemeController::startUpdateTheme(const QString &p_themeName) {
       }
       if (missing) {
         specs.append(ThemePackageService::RemoteRepoSpec{
-            ThemePackageService::sourceFromString(entry.m_source), entry.m_repo});
+            ThemePackageService::sourceFromString(entry.m_source), entry.m_repo, {}, {}});
       }
     }
   }
@@ -760,7 +778,7 @@ bool ThemeController::commitRemoteBatch(
   // Write and verify local remote-origin markers inside each STAGED theme
   // folder BEFORE publication so a marker write failure aborts cleanly.
   for (const auto &staged : p_batch->m_themes) {
-    if (!writeRemoteOriginMarker(staged.m_stagedPath, p_batch->m_source, p_batch->m_repo)) {
+    if (!writeRemoteOriginMarker(staged.m_stagedPath, *p_batch)) {
       if (p_errorOut) {
         *p_errorOut =
             tr("Failed to write provenance metadata for theme \"%1\".").arg(staged.m_name);
@@ -964,8 +982,10 @@ bool ThemeController::startUpdateRemoteThemes() {
   QVector<ThemePackageService::RemoteRepoSpec> specs;
   specs.reserve(remoteThemes.size());
   for (const auto &entry : remoteThemes) {
-    specs.append(ThemePackageService::RemoteRepoSpec{
-        ThemePackageService::sourceFromString(entry.m_source), entry.m_repo});
+    const auto source = ThemePackageService::sourceFromString(entry.m_source);
+    QString installedCommit;
+    const auto owned = locallyOwnedThemesForRepo(source, entry.m_repo, &installedCommit);
+    specs.append(ThemePackageService::RemoteRepoSpec{source, entry.m_repo, installedCommit, owned});
   }
 
   const quint64 opId =
@@ -995,6 +1015,10 @@ void ThemeController::onRemoteRepoStaged(quint64 p_opId, int p_index, int p_tota
     return;
   }
 
+  if (p_result.m_upToDate) {
+    ++m_activeUpdate->m_summary.m_upToDateRepos;
+    return;
+  }
   if (!p_result.m_ok || !p_result.m_batch) {
     if (!p_result.m_cancelled) {
       m_activeUpdate->m_summary.m_errors.append(p_result.m_error);

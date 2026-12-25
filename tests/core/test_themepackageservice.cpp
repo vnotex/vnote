@@ -346,6 +346,9 @@ private slots:
         {QStringLiteral("cool-theme-main/palette.json"), minimalPaletteJson("Cool Theme"), 8},
         {QStringLiteral("cool-theme-main/web.css"), QByteArray("body{}"), 8},
     });
+    // Malformed metadata must not become a URL ref or an installed revision.
+    server.routes.insert(QStringLiteral("/repos/alice/cool-theme/commits?per_page=1"),
+                         {200, QByteArray(R"([{"sha":"bad/ref"}])"), "application/json"});
     server.routes.insert(QStringLiteral("/alice/cool-theme/archive/HEAD.zip"),
                          {302, {}, "text/plain", "/codeload/cool-theme.zip"});
     server.routes.insert(QStringLiteral("/codeload/cool-theme.zip"), {200, ghZip});
@@ -379,6 +382,7 @@ private slots:
       QCOMPARE(spy.count(), 1);
       const auto res = spy.first().at(1).value<ThemePackageService::StageResult>();
       QVERIFY2(res.m_ok, qPrintable(res.m_error));
+      QVERIFY(res.m_batch->m_commit.isEmpty());
       QCOMPARE(res.m_batch->themeNames(), QStringList{QStringLiteral("cool-theme")});
       auto commit = svc.commitStagedBatch(res.m_batch, bundled, true, false);
       QVERIFY2(commit.m_ok, qPrintable(commit.m_error));
@@ -406,12 +410,17 @@ private slots:
     // Gitee login-HTML archive response falls back to git/trees API + raw files
     server.routes.insert(QStringLiteral("/api/v5/repos/kwonder/vnote-theme-cerulean-glaze"),
                          {200, QByteArray(R"({"default_branch":"main"})"), "application/json"});
-    server.routes.insert(
-        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/repository/archive/main.zip"),
-        {200, QByteArray("<!DOCTYPE html><html><body>Please login</body></html>"), "text/html"});
+    const QString sha(40, QLatin1Char('a'));
     server.routes.insert(
         QStringLiteral(
-            "/api/v5/repos/kwonder/vnote-theme-cerulean-glaze/git/trees/main?recursive=1"),
+            "/api/v5/repos/kwonder/vnote-theme-cerulean-glaze/commits?per_page=1&sha=main"),
+        {200, QStringLiteral(R"([{"sha":"%1"}])").arg(sha).toUtf8(), "application/json"});
+    server.routes.insert(
+        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/repository/archive/%1.zip").arg(sha),
+        {200, QByteArray("<!DOCTYPE html><html><body>Please login</body></html>"), "text/html"});
+    server.routes.insert(
+        QStringLiteral("/api/v5/repos/kwonder/vnote-theme-cerulean-glaze/git/trees/%1?recursive=1")
+            .arg(sha),
         {200,
          QByteArray(R"({"tree":[)"
                     R"({"path":"README.md","type":"blob"},)"
@@ -421,12 +430,14 @@ private slots:
                     R"({"path":"screenshots/preview.png","type":"blob"}]})"),
          "application/json"});
     server.routes.insert(
-        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/raw/main/cerulean-glaze/palette.json"),
+        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/raw/%1/cerulean-glaze/palette.json")
+            .arg(sha),
         {302, {}, "text/html", "/raw-cdn/palette.json"});
     server.routes.insert(QStringLiteral("/raw-cdn/palette.json"),
                          {200, minimalPaletteJson("Cerulean Glaze"), "application/json"});
     server.routes.insert(
-        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/raw/main/cerulean-glaze/web.css"),
+        QStringLiteral("/kwonder/vnote-theme-cerulean-glaze/raw/%1/cerulean-glaze/web.css")
+            .arg(sha),
         {200, QByteArray("body { color: #0077aa; }"), "text/css"});
     {
       QSignalSpy spy(&svc, &ThemePackageService::remoteThemeStaged);
@@ -437,6 +448,7 @@ private slots:
       QVERIFY(spy.wait(5000));
       const auto res = spy.first().at(1).value<ThemePackageService::StageResult>();
       QVERIFY2(res.m_ok, qPrintable(res.m_error));
+      QCOMPARE(res.m_batch->m_commit, sha);
       QCOMPARE(res.m_batch->themeNames(), QStringList{QStringLiteral("cerulean-glaze")});
       auto commit = svc.commitStagedBatch(res.m_batch, bundled, true, false);
       QVERIFY2(commit.m_ok, qPrintable(commit.m_error));

@@ -674,6 +674,7 @@ const QStringList &ThemePackageService::allowedHosts(RemoteSource p_source) {
   static const QStringList giteeHosts{QStringLiteral("gitee.com"),
                                       QStringLiteral("raw.giteeusercontent.com")};
   static const QStringList githubHosts{QStringLiteral("github.com"),
+                                       QStringLiteral("api.github.com"),
                                        QStringLiteral("codeload.github.com")};
   return p_source == RemoteSource::GitHub ? githubHosts : giteeHosts;
 }
@@ -1092,14 +1093,15 @@ bool ThemePackageService::isHostAllowed(RemoteSource p_source, const QUrl &p_url
   return false;
 }
 
-QUrl ThemePackageService::buildGitHubArchiveUrl(const QString &p_owner,
-                                                const QString &p_repo) const {
+QUrl ThemePackageService::buildGitHubArchiveUrl(const QString &p_owner, const QString &p_repo,
+                                                const QString &p_ref) const {
   if (m_endpointOverride.isValid() && !m_endpointOverride.isEmpty()) {
     QUrl url = m_endpointOverride;
-    url.setPath(QStringLiteral("/%1/%2/archive/HEAD.zip").arg(p_owner, p_repo));
+    url.setPath(QStringLiteral("/%1/%2/archive/%3.zip").arg(p_owner, p_repo, p_ref));
     return url;
   }
-  return QUrl(QStringLiteral("https://github.com/%1/%2/archive/HEAD.zip").arg(p_owner, p_repo));
+  return QUrl(
+      QStringLiteral("https://github.com/%1/%2/archive/%3.zip").arg(p_owner, p_repo, p_ref));
 }
 
 QUrl ThemePackageService::buildGiteeApiUrl(const QString &p_owner, const QString &p_repo) const {
@@ -1250,6 +1252,38 @@ bool ThemePackageService::downloadBytes(QNetworkAccessManager &p_nam, RemoteSour
 
   *p_error = tr("Too many redirects while downloading theme.");
   return false;
+}
+
+QString ThemePackageService::resolveRemoteCommit(QNetworkAccessManager &p_nam,
+                                                 RemoteSource p_source, const QString &p_owner,
+                                                 const QString &p_repo,
+                                                 const QString &p_branch) const {
+  // Request just the tip, not the full diff of a potentially large commit.
+  QUrl url;
+  if (p_source == RemoteSource::GitHub) {
+    url = m_endpointOverride.isEmpty() ? QUrl(QStringLiteral("https://api.github.com"))
+                                       : m_endpointOverride;
+    url.setPath(QStringLiteral("/repos/%1/%2/commits").arg(p_owner, p_repo));
+    url.setQuery(QStringLiteral("per_page=1"));
+  } else {
+    url = buildGiteeApiUrl(p_owner, p_repo);
+    url.setPath(url.path() + QStringLiteral("/commits"));
+    url.setQuery(QStringLiteral("per_page=1&sha=") +
+                 QString::fromLatin1(QUrl::toPercentEncoding(p_branch)));
+  }
+
+  QByteArray body;
+  QString error;
+  if (!downloadBytes(p_nam, p_source, url, c_maxApiBytes, &body, &error)) {
+    return {};
+  }
+  const auto commits = QJsonDocument::fromJson(body).array();
+  if (commits.size() != 1) {
+    return {};
+  }
+  const QString sha = commits.at(0).toObject().value(QStringLiteral("sha")).toString();
+  static const QRegularExpression fullSha(QStringLiteral("\\A[0-9a-fA-F]{40}\\z"));
+  return fullSha.match(sha).hasMatch() ? sha.toLower() : QString();
 }
 
 bool ThemePackageService::resolveGiteeDefaultBranch(QNetworkAccessManager &p_nam,
@@ -1440,7 +1474,7 @@ bool ThemePackageService::downloadGiteeTreeFallback(quint64 p_opId, QNetworkAcce
 }
 
 ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync(
-    quint64 p_opId, RemoteSource p_source, const QString &p_repo, const QString &p_themesRoot,
+    quint64 p_opId, const RemoteRepoSpec &p_spec, const QString &p_themesRoot,
     const QSet<QString> &p_bundledThemes, bool p_bundledThemesKnown) const {
   StageResult res;
   if (!p_bundledThemesKnown) {
@@ -1451,8 +1485,10 @@ ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync
   QString owner;
   QString repoName;
   QString normalizedRepo;
-  if (!parseRepoSpec(p_repo, &owner, &repoName, &normalizedRepo)) {
-    res.m_error = tr("Invalid repository format \"%1\". Expected \"user/repo\".").arg(p_repo);
+  const auto source = p_spec.m_source;
+  if (!parseRepoSpec(p_spec.m_repo, &owner, &repoName, &normalizedRepo)) {
+    res.m_error =
+        tr("Invalid repository format \"%1\". Expected \"user/repo\".").arg(p_spec.m_repo);
     return res;
   }
 
@@ -1461,28 +1497,64 @@ ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync
     return res;
   }
 
-  qInfo() << "ThemePackageService: downloading remote theme" << sourceToString(p_source)
+  qInfo() << "ThemePackageService: checking remote theme" << sourceToString(source)
           << normalizedRepo;
   QNetworkAccessManager nam;
-  QString giteeBranch;
-  QUrl archiveUrl;
-  if (p_source == RemoteSource::GitHub) {
-    emitProgress(p_opId, tr("Downloading archive from GitHub (%1)...").arg(normalizedRepo), 0, 0);
-    archiveUrl = buildGitHubArchiveUrl(owner, repoName);
-  } else {
+  QString branch = QStringLiteral("HEAD");
+  if (source == RemoteSource::Gitee) {
     emitProgress(p_opId, tr("Resolving repository on Gitee (%1)...").arg(normalizedRepo), 0, 0);
-    if (!resolveGiteeDefaultBranch(nam, owner, repoName, &giteeBranch, &res.m_error)) {
+    if (!resolveGiteeDefaultBranch(nam, owner, repoName, &branch, &res.m_error)) {
       qWarning() << "ThemePackageService: Gitee default branch resolution failed for"
                  << normalizedRepo << ":" << res.m_error;
       res.m_cancelled = isCancelled();
       return res;
     }
+  }
+
+  // Check palettes on the worker only for a matching revision. A broken or
+  // incomplete local installation still needs the normal repair download.
+  const auto palettesIntact = [&]() {
+    const QDir root(p_themesRoot);
+    for (const QString &name : p_spec.m_installedThemes) {
+      const QString folder = root.filePath(name);
+      if (isCancelled() || !isValidThemeName(name) || !isValidThemeFolderStrict(folder)) {
+        return false;
+      }
+      QFile palette(QDir(folder).filePath(c_paletteFileName));
+      if (!palette.open(QIODevice::ReadOnly) || palette.size() > c_maxSingleFileBytes ||
+          !QJsonDocument::fromJson(palette.readAll()).isObject()) {
+        return false;
+      }
+    }
+    return !p_spec.m_installedThemes.isEmpty();
+  };
+
+  // Metadata may be unavailable (e.g. API rate limits). Keep the original branch
+  // download in that case, but never claim a revision for an unpinned package.
+  const QString commit = resolveRemoteCommit(nam, source, owner, repoName, branch);
+  if (isCancelled()) {
+    res.m_cancelled = true;
+    res.m_error = tr("Cancelled.");
+    return res;
+  }
+  if (!commit.isEmpty() && commit == p_spec.m_installedCommit && palettesIntact()) {
+    res.m_ok = true;
+    res.m_upToDate = true;
+    return res;
+  }
+
+  const QString &ref = commit.isEmpty() ? branch : commit;
+  QUrl archiveUrl;
+  if (source == RemoteSource::GitHub) {
+    emitProgress(p_opId, tr("Downloading archive from GitHub (%1)...").arg(normalizedRepo), 0, 0);
+    archiveUrl = buildGitHubArchiveUrl(owner, repoName, ref);
+  } else {
     emitProgress(p_opId, tr("Downloading archive from Gitee (%1)...").arg(normalizedRepo), 0, 0);
-    archiveUrl = buildGiteeArchiveUrl(owner, repoName, giteeBranch);
+    archiveUrl = buildGiteeArchiveUrl(owner, repoName, ref);
   }
 
   QByteArray zipData;
-  if (!downloadBytes(nam, p_source, archiveUrl, c_maxArchiveBytes, &zipData, &res.m_error)) {
+  if (!downloadBytes(nam, source, archiveUrl, c_maxArchiveBytes, &zipData, &res.m_error)) {
     qWarning() << "ThemePackageService: archive download failed for" << normalizedRepo << ":"
                << res.m_error;
     res.m_cancelled = isCancelled();
@@ -1500,7 +1572,7 @@ ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync
   // immediately above.
   const bool looksLikeZip = zipData.size() >= 4 && zipData[0] == 'P' && zipData[1] == 'K' &&
                             (zipData[2] == 3 || zipData[2] == 5);
-  if (!looksLikeZip && p_source == RemoteSource::GitHub) {
+  if (!looksLikeZip && source == RemoteSource::GitHub) {
     res.m_error = tr("Downloaded file is not a valid ZIP archive.");
     return res;
   }
@@ -1529,8 +1601,7 @@ ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync
     }
   } else {
     res.m_error.clear();
-    if (!downloadGiteeTreeFallback(p_opId, nam, owner, repoName, giteeBranch, extractRoot,
-                                   &res.m_error)) {
+    if (!downloadGiteeTreeFallback(p_opId, nam, owner, repoName, ref, extractRoot, &res.m_error)) {
       res.m_cancelled = isCancelled();
       return res;
     }
@@ -1552,7 +1623,8 @@ ThemePackageService::StageResult ThemePackageService::downloadAndStageRemoteSync
   batch->m_tempDir = tempDir;
   batch->m_themesRoot = p_themesRoot;
   batch->m_isRemote = true;
-  batch->m_source = p_source;
+  batch->m_source = source;
+  batch->m_commit = commit;
   batch->m_repo = normalizedRepo;
 
   // Move each candidate into a dedicated staged slot inside tempDir so commit
@@ -1596,19 +1668,19 @@ quint64 ThemePackageService::startStageRemoteTheme(RemoteSource p_source, const 
   m_cancelled.store(false);
   const quint64 opId = m_nextOpId.fetch_add(1);
 
-  auto future = QtConcurrent::run(
-      [this, opId, p_source, p_repo, p_themesRoot, p_bundledThemes, p_bundledThemesKnown]() {
-        StageResult result = downloadAndStageRemoteSync(opId, p_source, p_repo, p_themesRoot,
-                                                        p_bundledThemes, p_bundledThemesKnown);
-        if (!result.m_ok && !result.m_cancelled) {
-          qWarning() << "ThemePackageService: remote theme staging failed for" << p_repo << ":"
-                     << result.m_error;
-        }
-        m_busy.store(false);
-        QMetaObject::invokeMethod(
-            this, [this, opId, result]() { emit remoteThemeStaged(opId, result); },
-            Qt::QueuedConnection);
-      });
+  auto future = QtConcurrent::run([this, opId, p_source, p_repo, p_themesRoot, p_bundledThemes,
+                                   p_bundledThemesKnown]() {
+    StageResult result = downloadAndStageRemoteSync(opId, {p_source, p_repo, {}, {}}, p_themesRoot,
+                                                    p_bundledThemes, p_bundledThemesKnown);
+    if (!result.m_ok && !result.m_cancelled) {
+      qWarning() << "ThemePackageService: remote theme staging failed for" << p_repo << ":"
+                 << result.m_error;
+    }
+    m_busy.store(false);
+    QMetaObject::invokeMethod(
+        this, [this, opId, result]() { emit remoteThemeStaged(opId, result); },
+        Qt::QueuedConnection);
+  });
   trackWorker(future);
   return opId;
 }
@@ -1634,8 +1706,8 @@ quint64 ThemePackageService::startStageRemoteBatch(const QVector<RemoteRepoSpec>
         break;
       }
       const auto &spec = p_repos[i];
-      StageResult result = downloadAndStageRemoteSync(
-          opId, spec.m_source, spec.m_repo, p_themesRoot, p_bundledThemes, p_bundledThemesKnown);
+      StageResult result = downloadAndStageRemoteSync(opId, spec, p_themesRoot, p_bundledThemes,
+                                                      p_bundledThemesKnown);
       if (result.m_cancelled || isCancelled()) {
         cancelled = true;
         break;

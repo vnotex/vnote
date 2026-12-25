@@ -11,6 +11,8 @@
 
 #include <core/services/themepackageservice.h>
 
+class QJsonObject;
+
 namespace vnotex {
 
 class ServiceLocator;
@@ -44,6 +46,7 @@ public:
   struct UpdateSummary {
     int m_totalRepos = 0;
     int m_updatedRepos = 0;
+    int m_upToDateRepos = 0;
     int m_skippedRepos = 0;
     QStringList m_installedThemes;
     QStringList m_errors;
@@ -211,16 +214,14 @@ private:
   // so Update can distinguish locally established remote ownership from an
   // unrelated local folder or a theme overwritten via Local Add.
   static bool writeRemoteOriginMarker(const QString &p_themeFolder,
-                                      ThemePackageService::RemoteSource p_source,
-                                      const QString &p_repo);
-  static bool themeOwnedLocallyByRepo(const QString &p_themeFolder,
-                                      ThemePackageService::RemoteSource p_source,
-                                      const QString &p_repo);
+                                      const ThemePackageService::StagingBatch &p_batch);
+  static QJsonObject readRemoteOriginMarker(const QString &p_themeFolder);
   static void clearRemoteOriginMarker(const QString &p_themeFolder);
   void revokeRemoteOwnershipForThemes(const QStringList &p_themeNames);
 
   QSet<QString> locallyOwnedThemesForRepo(ThemePackageService::RemoteSource p_source,
-                                          const QString &p_repo) const;
+                                          const QString &p_repo,
+                                          QString *p_installedCommit = nullptr) const;
 
   // Returns themes currently recorded in CoreConfig::getRemoteThemes() as owned
   // by (p_source, p_repo).
