@@ -901,6 +901,21 @@ void NotebookExplorer2::setupTitleBar() {
   m_syncButton->setEnabled(false);
   connect(m_syncButton, &QToolButton::clicked, this, &NotebookExplorer2::onSyncButtonClicked);
 
+  // Collapse All button
+  {
+    auto btn = m_titleBar->addActionButton(QStringLiteral("collapse_all.svg"), tr("Collapse All"));
+    connect(btn, &QToolButton::clicked, this, [this]() {
+      if (!m_nodeExplorer) {
+        return;
+      }
+      m_nodeExplorer->collapseAll();
+      const auto notebookId = m_nodeExplorer->getNotebookId();
+      if (!notebookId.isEmpty() && m_notebookStateCache.contains(notebookId)) {
+        m_notebookStateCache[notebookId].expandedFolders.clear();
+      }
+    });
+  }
+
   setupTitleBarMenu();
 }
 
