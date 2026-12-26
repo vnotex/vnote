@@ -118,7 +118,11 @@ QJsonObject RenderedDocumentAdapter::Position::toJson() const {
 }
 
 RenderedDocumentAdapter::RenderedDocumentAdapter(ServiceLocator *p_services, QObject *p_parent)
-    : WebViewAdapter(p_parent), m_services(p_services) {}
+    : WebViewAdapter(p_parent), m_services(p_services) {
+  // Replay the current epoch once the page's WebChannel subscriptions are established.
+  connect(this, &WebViewAdapter::ready, this,
+          [this]() { emit imageViewInvalidated(m_imageViewEpoch); });
+}
 
 RenderedDocumentAdapter::~RenderedDocumentAdapter() {
   m_retiringTypst = true;
@@ -262,6 +266,17 @@ void RenderedDocumentAdapter::activateLink(const QString &p_generation, const QS
   } else {
     emit linkRequested(p_url);
   }
+}
+
+void RenderedDocumentAdapter::openImageView(const QString &p_generation, const QString &p_url,
+                                            const QString &p_background, qint64 p_epoch) {
+  if (!isDocumentReady() || p_generation != m_generation || p_url.isEmpty()) {
+    return;
+  }
+  if (p_epoch >= 0 && static_cast<quint64>(p_epoch) != m_imageViewEpoch) {
+    return;
+  }
+  emit imageViewRequested(p_url, p_background);
 }
 
 void RenderedDocumentAdapter::publish(QString p_generation, const QString &p_html,

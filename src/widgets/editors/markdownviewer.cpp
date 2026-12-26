@@ -76,20 +76,14 @@ MarkdownViewer::MarkdownViewer(MarkdownViewerAdapter *p_adapter, const ViewWindo
     }
     if (adapter()->isReady()) {
       adapter()->reset();
-    } else {
-      adapter()->cancelImageView();
     }
   });
   connect(page(), &QWebEnginePage::loadFinished, this, [this](bool p_ok) {
-    if (!p_ok) {
-      adapter()->cancelImageView();
-    } else {
+    if (p_ok) {
       // A cold page may create its rendering widget after the first show.
       configureReaderSceneGraph();
     }
   });
-  connect(page(), &QWebEnginePage::renderProcessTerminated, p_adapter,
-          &MarkdownViewerAdapter::cancelImageView);
   connect(p_adapter, &MarkdownViewerAdapter::htmlUpdated, this,
           &MarkdownViewer::invalidateNavigationTargets);
 
@@ -167,6 +161,7 @@ void MarkdownViewer::addContextActions(QMenu *menu, QContextMenuEvent *p_event, 
   if (m_controller) {
     auto info = populateContextInfo();
     const QUrl imageUrl = info.imageUrl;
+    const QString docGeneration = adapter() ? adapter()->documentGeneration() : QString();
     m_controller->createContextMenu(
         info, menu, [this]() { copyImage(); }, [this]() { emit editRequested(); },
         [this](const QString &target) {
@@ -175,7 +170,11 @@ void MarkdownViewer::addContextActions(QMenu *menu, QContextMenuEvent *p_event, 
           clipboard->setProperty(c_propertyCrossCopy, true);
           triggerPageAction(QWebEnginePage::Copy);
         },
-        [this, imageUrl]() { adapter()->requestImageView(imageUrl.toString(QUrl::FullyEncoded)); },
+        [this, imageUrl, docGeneration]() {
+          if (adapter() && !docGeneration.isEmpty()) {
+            adapter()->openImageView(docGeneration, imageUrl.toString(QUrl::FullyEncoded));
+          }
+        },
         [this]() { emit exportRequested(); });
   } else {
     addStandardActions(menu,

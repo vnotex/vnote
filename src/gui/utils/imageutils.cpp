@@ -145,6 +145,9 @@ bool ImageUtils::decodeImageUrl(const QString &p_url, QByteArray &p_data) {
   if (base64) {
     header.chop(7);
   }
+  if (header == QStringLiteral("data:image/svg+xml;charset=utf-8")) {
+    header = QStringLiteral("data:image/svg+xml");
+  }
   if (!header.startsWith(QStringLiteral("data:image/")) || header.contains(QLatin1Char(';')) ||
       header.size() <= 11) {
     return false;

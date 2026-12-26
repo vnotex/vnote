@@ -38,6 +38,8 @@
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -109,6 +111,7 @@
 #include <widgets/editors/previewhelper.h>
 #include <widgets/editors/statusbar.h>
 #include <widgets/editreaddiscardaction.h>
+#include <widgets/imageviewer.h>
 #include <widgets/markdownviewwindow2.h>
 #include <widgets/outlineprovider.h>
 #include <widgets/tableinsertpopup.h>
@@ -183,8 +186,10 @@ public:
   using MarkdownViewWindow2::aboutToClose;
   using MarkdownViewWindow2::handleFindAndReplaceWidgetClosed;
   using MarkdownViewWindow2::handleFindNext;
+  using MarkdownViewWindow2::initializeViewerPage;
   using MarkdownViewWindow2::MarkdownViewWindow2;
   using MarkdownViewWindow2::printDocument;
+  using MarkdownViewWindow2::setupViewer;
   using ViewWindow2::fetchWordCountInfo;
   using ViewWindow2::isViewFullScreen;
   using ViewWindow2::onFocusGained;
@@ -2300,16 +2305,10 @@ void TestMarkdownViewWindowLazy::endpointChangeReplaysCachedMath() {
   const auto undo = editor->getTextEdit()->document()->availableUndoSteps();
   images.clear();
 
-  // A cancelled image request initializes an empty reader without rendering the note.
-  // The new reader therefore cannot accidentally inherit macros from document rendering.
-  QImage image(2, 2, QImage::Format_ARGB32);
-  image.fill(Qt::white);
-  QByteArray png;
-  QBuffer bytes(&png);
-  QVERIFY(bytes.open(QIODevice::WriteOnly));
-  QVERIFY(image.save(&bytes, "PNG"));
-  editor->imageViewRequested(
-      QStringLiteral("data:image/png;base64,%1").arg(QString::fromLatin1(png.toBase64())));
+  // Initialize an empty reader without rendering the note so the new reader cannot
+  // accidentally inherit macros from document rendering.
+  QVERIFY(window.setupViewer());
+  window.initializeViewerPage();
   auto *viewer = window.findChild<MarkdownViewer *>();
   QVERIFY(viewer);
   QStringList replayed;
@@ -2319,7 +2318,6 @@ void TestMarkdownViewWindowLazy::endpointChangeReplaysCachedMath() {
               replayed.append(p_arguments.value(QStringLiteral("source")).toString());
             }
           });
-  QTest::keyClick(editor->getTextEdit(), Qt::Key_Escape);
   QTRY_VERIFY_WITH_TIMEOUT(viewer->jobSession()->isReady(), 30000);
   QTRY_VERIFY_WITH_TIMEOUT(replayed.size() >= 2, 30000);
   QVERIFY(replayed.at(0).contains(QStringLiteral("\\def\\vxendpointmacro")));
@@ -2856,36 +2854,126 @@ void TestMarkdownViewWindowLazy::imagePopupCreatesOnlyRequestedSurface() {
   QVERIFY(image.save(&bytes, "PNG"));
   const auto url =
       QStringLiteral("data:image/png;base64,%1").arg(QString::fromLatin1(png.toBase64()));
+  auto *splitter = qobject_cast<QSplitter *>(editor->parentWidget());
+  QVERIFY(splitter);
+  const int splitterCount = splitter->count();
+  const auto splitterSizes = splitter->sizes();
   editor->imageViewRequested(url);
-  auto *viewer = window.findChild<MarkdownViewer *>();
-  QVERIFY(viewer);
-  QSignalSpy rendered(viewer->adapter(), &MarkdownViewerAdapter::htmlUpdated);
-  // Cancel before the initial page is ready; late acknowledgements must not open it.
-  QTest::keyClick(editor->getTextEdit(), Qt::Key_Escape);
-  QTRY_VERIFY_WITH_TIMEOUT(viewer->jobSession()->isReady(), 30000);
+  // EditOnly uses the native ImageViewer overlay and must never spin up MarkdownViewer.
+  QVERIFY(!window.findChild<MarkdownViewer *>());
+  QPointer<ImageViewer> overlay =
+      window.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer"));
+  QVERIFY(overlay && overlay->isVisible());
+  QCOMPARE(splitter->count(), splitterCount);
+  QCOMPARE(splitter->sizes(), splitterSizes);
   QVERIFY(editor->isVisible());
-  QVERIFY(viewer->isHidden());
-  QSignalSpy popup(viewer->adapter(), &MarkdownViewerAdapter::imageViewStateChanged);
-  editor->imageViewRequested(url);
-  QTRY_VERIFY_WITH_TIMEOUT(viewer->isVisible() && editor->isHidden(), 10000);
-  QVERIFY(!popup.isEmpty());
-  QCOMPARE(rendered.count(), 0);
-  QTest::keyClick(viewer, Qt::Key_Escape);
-  QTRY_VERIFY(editor->isVisible() && viewer->isHidden());
+  QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!overlay);
   QTRY_VERIFY(editor->getTextEdit()->hasFocus());
+  // Active/DTD SVG must be rejected by passive-image validation; passive SVG must open.
+  const auto activeSvgUrl = QStringLiteral(
+      "data:image/"
+      "svg+xml;charset=utf-8,%3C!DOCTYPE%20svg%3E%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3."
+      "org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%3E%3Cscript%2F%3E%3C%2Fsvg%3E");
+  editor->imageViewRequested(activeSvgUrl);
+  QVERIFY(!window.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer")));
+  const auto passiveSvgUrl = QStringLiteral(
+      "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg"
+      "%22%20width%3D%2224%22%20height%3D%2224%22%3E%3Crect%20width%3D%2224%22%20height%3D%2224%22"
+      "%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E");
+  editor->imageViewRequested(passiveSvgUrl);
+  QPointer<ImageViewer> svgOverlay =
+      window.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer"));
+  QVERIFY(svgOverlay && svgOverlay->isVisible());
+  QTRY_VERIFY(svgOverlay->getCamera().has_value());
+  QTest::keyClick(svgOverlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!svgOverlay);
+  // Escape must cancel a pending remote HTTP image request before it completes.
+  QTcpServer server;
+  QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+  QPointer<QTcpSocket> pendingConn;
+  QObject::connect(&server, &QTcpServer::newConnection, &server,
+                   [&]() { pendingConn = server.nextPendingConnection(); });
+  editor->imageViewRequested(
+      QStringLiteral("http://127.0.0.1:%1/slow.png").arg(server.serverPort()));
+  QTRY_VERIFY(pendingConn);
+  QTest::keyClick(editor->getTextEdit(), Qt::Key_Escape);
+  QCoreApplication::processEvents();
+  if (pendingConn) {
+    pendingConn->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
+                       QByteArray::number(png.size()) + "\r\n\r\n" + png);
+    pendingConn->flush();
+    pendingConn->disconnectFromHost();
+  }
+  QTest::qWait(100);
+  QVERIFY(!window.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer")));
   QCOMPARE(editor->size(), size);
   QCOMPARE(editor->getText(), source);
   QCOMPARE(editor->getTextEdit()->document()->availableUndoSteps(), undo);
+
+  // Cold EditPreview readiness must not dismiss an already-open editor image overlay.
+  markdownConfig().setEditViewMode(MarkdownEditorConfig::EditPreview);
+  Window coldWindow(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(coldWindow);
+  auto *coldEditor = coldWindow.findChild<MarkdownEditor *>();
+  auto *coldViewer = coldWindow.findChild<MarkdownViewer *>();
+  QVERIFY(coldEditor && coldViewer);
+  coldEditor->imageViewRequested(url);
+  QPointer<ImageViewer> coldOverlay =
+      coldWindow.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer"));
+  QVERIFY(coldOverlay && coldOverlay->isVisible());
+  QTRY_VERIFY_WITH_TIMEOUT(coldViewer->adapter()->isDocumentReady(), 30000);
+  QVERIFY(coldOverlay && coldOverlay->isVisible());
+  // A delayed reader callback must not close or replace an already-open overlay.
+  QSignalSpy readerImageSpy(coldViewer->adapter(), &RenderedDocumentAdapter::imageViewRequested);
+  coldViewer->adapter()->openImageView(coldViewer->adapter()->documentGeneration(), url);
+  QCOMPARE(readerImageSpy.size(), 1);
+  QVERIFY(coldOverlay && coldOverlay->isVisible());
+  QCOMPARE(coldWindow.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer")),
+           coldOverlay.data());
+  QSignalSpy invalidatedSpy(coldViewer->adapter(), &RenderedDocumentAdapter::imageViewInvalidated);
+  QTest::keyClick(coldOverlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!coldOverlay);
+  QVERIFY(invalidatedSpy.size() >= 1);
+  // A stale reader callback carrying an earlier epoch must not abort a newer pending HTTP download.
+  const quint64 staleEpoch = coldViewer->adapter()->imageViewEpoch();
+  QTcpServer raceServer;
+  QVERIFY(raceServer.listen(QHostAddress::LocalHost, 0));
+  QPointer<QTcpSocket> raceConn;
+  QObject::connect(&raceServer, &QTcpServer::newConnection, &raceServer,
+                   [&]() { raceConn = raceServer.nextPendingConnection(); });
+  coldEditor->imageViewRequested(
+      QStringLiteral("http://127.0.0.1:%1/race.png").arg(raceServer.serverPort()));
+  QTRY_VERIFY(raceConn);
+  QSignalSpy staleReaderSpy(coldViewer->adapter(), &RenderedDocumentAdapter::imageViewRequested);
+  coldViewer->adapter()->openImageView(coldViewer->adapter()->documentGeneration(), url, QString(),
+                                       static_cast<qint64>(staleEpoch));
+  QCOMPARE(staleReaderSpy.size(), 0);
+  QVERIFY(!coldWindow.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer")));
+  raceConn->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
+                  QByteArray::number(png.size()) + "\r\n\r\n" + png);
+  raceConn->flush();
+  raceConn->disconnectFromHost();
+  QTRY_VERIFY(coldWindow.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer")));
+  QPointer<ImageViewer> downloadedOverlay =
+      coldWindow.findChild<ImageViewer *>(QStringLiteral("markdownImageViewer"));
+  QVERIFY(downloadedOverlay && downloadedOverlay->isVisible());
+  QTest::keyClick(downloadedOverlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!downloadedOverlay);
+  markdownConfig().setEditViewMode(MarkdownEditorConfig::EditOnly);
 }
 
 void TestMarkdownViewWindowLazy::imagePopupTabSwitchPreservesUpdates_data() {
-  QTest::addColumn<bool>("preview");
-  QTest::newRow("EditOnly") << false;
-  QTest::newRow("EditPreview") << true;
+  QTest::addColumn<int>("mode");
+  QTest::newRow("EditOnly") << 0;
+  QTest::newRow("EditPreview") << 1;
+  QTest::newRow("Read") << 2;
 }
 
 void TestMarkdownViewWindowLazy::imagePopupTabSwitchPreservesUpdates() {
-  QFETCH(bool, preview);
+  QFETCH(int, mode);
+  const bool preview = mode == 1;
+  const bool readOnly = mode == 2;
   markdownConfig().setEditViewMode(preview ? MarkdownEditorConfig::EditPreview
                                            : MarkdownEditorConfig::EditOnly);
   const auto buffer = openNote(QStringLiteral("tab-image.md"), QByteArrayLiteral("# Tab image\n"));
@@ -2894,14 +2982,13 @@ void TestMarkdownViewWindowLazy::imagePopupTabSwitchPreservesUpdates() {
   tabs.resize(1000, 700);
   auto *other = new QWidget(&tabs);
   tabs.addTab(other, QStringLiteral("other"));
-  auto *window = new Window(m_services, buffer, &tabs, ViewWindowMode::Edit);
+  auto *window =
+      new Window(m_services, buffer, &tabs, readOnly ? ViewWindowMode::Read : ViewWindowMode::Edit);
   tabs.addTab(window, QStringLiteral("tab-image.md"));
   tabs.setCurrentWidget(window);
   tabs.show();
   QCoreApplication::processEvents();
 
-  auto *editor = window->findChild<MarkdownEditor *>();
-  QVERIFY(editor);
   QImage image(48, 24, QImage::Format_ARGB32);
   image.fill(Qt::red);
   QByteArray png;
@@ -2911,40 +2998,61 @@ void TestMarkdownViewWindowLazy::imagePopupTabSwitchPreservesUpdates() {
   const auto url =
       QStringLiteral("data:image/png;base64,%1").arg(QString::fromLatin1(png.toBase64()));
 
-  MarkdownViewer *viewer = window->findChild<MarkdownViewer *>();
-  if (preview) {
+  auto *editor = window->findChild<MarkdownEditor *>();
+  auto *viewer = window->findChild<MarkdownViewer *>();
+  if (readOnly) {
     QVERIFY(viewer);
-    QTRY_VERIFY_WITH_TIMEOUT(viewer->adapter()->isReady(), 30000);
-    QSignalSpy popup(viewer->adapter(), &MarkdownViewerAdapter::imageViewStateChanged);
-    editor->imageViewRequested(url);
-    QTRY_VERIFY_WITH_TIMEOUT(!popup.isEmpty() && popup.last().at(1).toBool(), 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(viewer->adapter()->isDocumentReady(), 30000);
+    // Dispatch a real JS double-click on a cold reader whose native epoch may already be > 0.
+    viewer->page()->runJavaScript(
+        QStringLiteral("(() => {"
+                       "  const img = document.createElement('img');"
+                       "  img.src = '%1';"
+                       "  document.body.appendChild(img);"
+                       "  window.vxImageViewer.setupIMGToView(img);"
+                       "  img.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));"
+                       "})()")
+            .arg(url));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        window->findChild<ImageViewer *>(QStringLiteral("markdownImageViewer")), 10000);
   } else {
+    QVERIFY(editor);
+    if (preview) {
+      QVERIFY(viewer);
+      QTRY_VERIFY_WITH_TIMEOUT(viewer->adapter()->isReady(), 30000);
+    }
     editor->imageViewRequested(url);
-    viewer = window->findChild<MarkdownViewer *>();
-    QVERIFY(viewer);
-    QSignalSpy popup(viewer->adapter(), &MarkdownViewerAdapter::imageViewStateChanged);
-    QTRY_VERIFY_WITH_TIMEOUT(viewer->isVisible() && editor->isHidden(), 30000);
-    QVERIFY(!popup.isEmpty());
   }
 
-  auto *splitter = qobject_cast<QSplitter *>(viewer->parentWidget());
+  QPointer<ImageViewer> overlay =
+      window->findChild<ImageViewer *>(QStringLiteral("markdownImageViewer"));
+  QVERIFY(overlay && overlay->isVisible());
+  QWidget *pane = editor ? static_cast<QWidget *>(editor) : static_cast<QWidget *>(viewer);
+  auto *splitter = qobject_cast<QSplitter *>(pane->parentWidget());
   QVERIFY(splitter);
 
   tabs.setCurrentWidget(other);
   QCoreApplication::processEvents();
+  QTRY_VERIFY(!overlay);
   tabs.setCurrentWidget(window);
   QCoreApplication::processEvents();
 
-  QVERIFY(editor->isVisible());
-  QCOMPARE(viewer->isVisible(), preview);
   QVERIFY(!splitter->testAttribute(Qt::WA_ForceUpdatesDisabled));
   QVERIFY(splitter->updatesEnabled());
-  QVERIFY(editor->updatesEnabled());
-  QVERIFY(editor->getTextEdit()->updatesEnabled());
-  if (preview) {
+  if (readOnly) {
+    QVERIFY(viewer->isVisible());
     QVERIFY(viewer->updatesEnabled());
   } else {
-    QCOMPARE(editor->width(), splitter->contentsRect().width());
+    QVERIFY(editor->isVisible());
+    QVERIFY(editor->updatesEnabled());
+    QVERIFY(editor->getTextEdit()->updatesEnabled());
+    QCOMPARE(viewer != nullptr && viewer->isVisible(), preview);
+    if (preview) {
+      QVERIFY(viewer->updatesEnabled());
+    } else {
+      QVERIFY(!window->findChild<MarkdownViewer *>());
+      QCOMPARE(editor->width(), splitter->contentsRect().width());
+    }
   }
 }
 

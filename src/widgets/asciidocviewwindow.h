@@ -110,7 +110,11 @@ private:
   void extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_event);
   void pastePlainText();
   void viewImageTarget(const QString &p_target);
+  void viewReaderImage(const QString &p_url, const QString &p_background);
+  void ensureImageViewer(bool p_fromReader);
   void showImage(const QImage &p_image);
+  void showImageData(const QByteArray &p_data, const QColor &p_background, bool p_fromReader);
+  void updateImageOverlayGeometry();
   void closeImage();
   bool ensureViewer();
   void retireViewer();
@@ -148,6 +152,7 @@ private:
   EditorStatusBarBinder *m_statusBinder = nullptr;
   MarkdownComments *m_comments = nullptr;
   QPointer<ImageViewer> m_imageViewer;
+  QPointer<QWidget> m_imageOriginFocus;
   QPointer<QDialog> m_resizeDialog;
   QAction *m_editRead = nullptr;
   QAction *m_undo = nullptr;

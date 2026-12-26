@@ -74,8 +74,7 @@ private slots:
   void deletionDuringScroll();
   void deletionDuringContentCancellation_data();
   void deletionDuringContentCancellation();
-  void deletionDuringImageCancellation_data();
-  void deletionDuringImageCancellation();
+  void openImageViewRespectsDocumentGeneration();
   void resetCancellationKeepsIncomingHtml();
   void taskTogglesRequireCurrentGeneration();
   void graphCallbacksFollowDocumentLifetime_data();
@@ -635,29 +634,28 @@ void TestMarkdownViewerAdapterAnchor::deletionDuringContentCancellation() {
   QVERIFY(adapter.isNull());
 }
 
-void TestMarkdownViewerAdapterAnchor::deletionDuringImageCancellation_data() {
-  QTest::addColumn<int>("operation");
-  QTest::newRow("cancel") << 0;
-  QTest::newRow("reset") << 1;
-  QTest::newRow("replace-image") << 2;
-}
+void TestMarkdownViewerAdapterAnchor::openImageViewRespectsDocumentGeneration() {
+  MarkdownViewerAdapter adapter;
+  adapter.setReady(true);
+  QSignalSpy requested(&adapter, &RenderedDocumentAdapter::imageViewRequested);
 
-void TestMarkdownViewerAdapterAnchor::deletionDuringImageCancellation() {
-  QFETCH(int, operation);
-  QObject owner;
-  QPointer<MarkdownViewerAdapter> adapter = new MarkdownViewerAdapter(&owner);
-  adapter->setReady(true);
-  QVERIFY(adapter->requestImageView(QStringLiteral("old.png")) != 0);
-  connect(adapter, &MarkdownViewerAdapter::imageViewCancelRequested, this,
-          [&]() { delete adapter.data(); });
-  if (operation == 0) {
-    adapter->cancelImageView();
-  } else if (operation == 1) {
-    adapter->reset();
-  } else {
-    QCOMPARE(adapter->requestImageView(QStringLiteral("new.png")), quint64(0));
-  }
-  QVERIFY(adapter.isNull());
+  adapter.openImageView(QString(), QStringLiteral("data:image/png;base64,AA=="));
+  QCOMPARE(requested.size(), 0);
+
+  adapter.setRenderedHtml(QStringLiteral("gen-1"), QStringLiteral("<p>One</p>"));
+  // Not finished yet.
+  adapter.openImageView(QStringLiteral("gen-1"), QStringLiteral("data:image/png;base64,AA=="));
+  QCOMPARE(requested.size(), 0);
+
+  adapter.setWorkFinished(QStringLiteral("gen-1"));
+  adapter.openImageView(QStringLiteral("stale"), QStringLiteral("data:image/png;base64,AA=="));
+  QCOMPARE(requested.size(), 0);
+
+  adapter.openImageView(QStringLiteral("gen-1"), QStringLiteral("data:image/png;base64,AA=="),
+                        QStringLiteral("rgb(255, 255, 255)"));
+  QCOMPARE(requested.size(), 1);
+  QCOMPARE(requested.first().at(0).toString(), QStringLiteral("data:image/png;base64,AA=="));
+  QCOMPARE(requested.first().at(1).toString(), QStringLiteral("rgb(255, 255, 255)"));
 }
 
 void TestMarkdownViewerAdapterAnchor::resetCancellationKeepsIncomingHtml() {

@@ -483,56 +483,6 @@ void MarkdownViewerAdapter::setPresentationState(bool p_active, const QString &p
   emit presentationStateChanged(p_active, p_error);
 }
 
-quint64 MarkdownViewerAdapter::requestImageView(const QString &p_url,
-                                                const QSizeF &p_viewportHint) {
-  const auto resetGeneration = getResetGeneration();
-  const QPointer<MarkdownViewerAdapter> guard(this);
-  cancelImageView();
-  if (!guard || guard->getResetGeneration() != resetGeneration) {
-    return 0;
-  }
-  const auto id = ++m_imageViewSequence;
-  m_imageViewRequest = id;
-  m_pendingImageViewUrl = p_url;
-  const auto dispatch = [this, id, p_viewportHint]() {
-    if (id == m_imageViewRequest) {
-      const auto url = std::move(m_pendingImageViewUrl);
-      emit imageViewRequested(id, url, p_viewportHint.width(), p_viewportHint.height());
-    }
-  };
-  if (isReady()) {
-    dispatch();
-  } else {
-    // The queued closure retains only identity/geometry, not protected image bytes.
-    pendAction(dispatch);
-  }
-  return id;
-}
-
-void MarkdownViewerAdapter::cancelImageView() {
-  const auto id = m_imageViewRequest;
-  m_imageViewRequest = 0;
-  m_pendingImageViewUrl.clear();
-  if (id) {
-    const QPointer<MarkdownViewerAdapter> guard(this);
-    emit imageViewCancelRequested(id);
-    if (guard) {
-      emit imageViewCancelled(id);
-    }
-  }
-}
-
-void MarkdownViewerAdapter::setImageViewState(quint64 p_id, bool p_opened) {
-  if (!p_id || p_id != m_imageViewRequest) {
-    return;
-  }
-  if (!p_opened) {
-    m_imageViewRequest = 0;
-    m_pendingImageViewUrl.clear();
-  }
-  emit imageViewStateChanged(p_id, p_opened);
-}
-
 void MarkdownViewerAdapter::clearDocument() {
   RenderedDocumentAdapter::clearDocument();
   m_source.clear();
@@ -542,8 +492,6 @@ void MarkdownViewerAdapter::clearDocument() {
   m_crossCopyTargets.clear();
   m_codeHighlightController->resetPage();
 }
-
-void MarkdownViewerAdapter::pageReset() { cancelImageView(); }
 
 void MarkdownViewerAdapter::renderGraph(quint64 p_id, quint64 p_index, const QString &p_format,
                                         const QString &p_lang, const QString &p_text,

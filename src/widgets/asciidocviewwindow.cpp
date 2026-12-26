@@ -3,11 +3,13 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QDropEvent>
 #include <QFormLayout>
+#include <QImageReader>
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
@@ -42,6 +44,7 @@
 #include <core/widgetconfig.h>
 #include <gui/services/themeservice.h>
 #include <gui/services/webviewjobs.h>
+#include <gui/utils/imageutils.h>
 #include <gui/utils/printutils.h>
 #include <gui/utils/widgetutils.h>
 #include <utils/clipboardutils.h>
@@ -124,11 +127,14 @@ void copyDestination(const Buffer2 &p_buffer, const QString &p_target) {
 
 AsciiDocViewWindow::AsciiDocViewWindow(ServiceLocator &p_services, const Buffer2 &p_buffer,
                                        QWidget *p_parent, ViewWindowMode p_initialMode)
-    : ViewWindow2(p_services, p_buffer, p_parent), m_splitter(new QSplitter(this)),
-      m_statusBinder(new EditorStatusBarBinder(this)), m_outline(new OutlineProvider()) {
+    : ViewWindow2(p_services, p_buffer, p_parent), m_outline(new OutlineProvider()) {
+  m_splitter = new QSplitter(this);
+  m_statusBinder = new EditorStatusBarBinder(this);
   m_comments = new MarkdownComments(*this);
   m_mode = ViewWindowMode::Invalid;
   m_splitter->setChildrenCollapsible(false);
+  installEventFilter(this);
+  m_splitter->installEventFilter(this);
   setCentralWidget(m_splitter);
   auto columns = m_statusBinder->buildDef();
   if (p_buffer.isFileBacked()) {
@@ -740,6 +746,9 @@ void AsciiDocViewWindow::viewImageTarget(const QString &p_target) {
       !isEnabled() || !m_editor || m_imageViewer || m_resizeDialog) {
     return;
   }
+  if (m_viewer && m_viewer->adapter()) {
+    m_viewer->adapter()->invalidateImageView();
+  }
   const auto epoch = m_sourceEpoch;
   m_resources->requestImage(p_target, [this, epoch](const QByteArray &p_bytes, const QString &) {
     if (epoch != m_sourceEpoch || !m_sourceAvailable || m_mode != ViewWindowMode::Edit ||
@@ -755,24 +764,108 @@ void AsciiDocViewWindow::viewImageTarget(const QString &p_target) {
   });
 }
 
-void AsciiDocViewWindow::showImage(const QImage &p_image) {
-  m_imageViewer = new ImageViewer(getServices(), m_editor, ImageViewer::Mode::Overlay);
-  m_imageViewer->setGeometry(m_editor->rect());
-  m_imageViewer->setImage(p_image);
+void AsciiDocViewWindow::viewReaderImage(const QString &p_url, const QString &p_background) {
+  if (p_url.isEmpty() || !m_sourceAvailable || m_suspended || !isEnabled() || !isVisible() ||
+      m_imageViewer || m_resizeDialog || !readerCurrent()) {
+    return;
+  }
+  // Strict AsciiDoc reader only accepts passive raster data URLs (SVGs are rasterized to PNG
+  // via Chromium canvas before crossing the bridge).
+  if (!p_url.startsWith(QLatin1String("data:image/"), Qt::CaseInsensitive) ||
+      p_url.startsWith(QLatin1String("data:image/svg+xml"), Qt::CaseInsensitive)) {
+    showMessage(tr("This image is blocked or unavailable"));
+    return;
+  }
+  QByteArray bytes;
+  if (!ImageUtils::decodeImageUrl(p_url, bytes)) {
+    bytes.fill('\0');
+    showMessage(tr("This image is blocked or unavailable"));
+    return;
+  }
+  QBuffer probe(&bytes);
+  QByteArray detectedFormat;
+  if (probe.open(QIODevice::ReadOnly)) {
+    QImageReader reader(&probe);
+    reader.setDecideFormatFromContent(true);
+    detectedFormat = reader.format().toLower();
+    probe.close();
+  }
+  if (detectedFormat.isEmpty() || detectedFormat == "svg" || detectedFormat == "svgz") {
+    bytes.fill('\0');
+    showMessage(tr("This image is blocked or unavailable"));
+    return;
+  }
+  const QColor bg(p_background.trimmed());
+  showImageData(bytes, bg.isValid() && bg.alpha() > 0 ? bg : QColor(), true);
+  bytes.fill('\0');
+}
+
+void AsciiDocViewWindow::ensureImageViewer(bool p_fromReader) {
+  auto *focus = QApplication::focusWidget();
+  if (focus && (focus == this || isAncestorOf(focus))) {
+    m_imageOriginFocus = focus;
+  } else if (p_fromReader && m_viewer) {
+    m_imageOriginFocus = m_viewer;
+  } else if (m_mode == ViewWindowMode::Read && m_viewer) {
+    m_imageOriginFocus = m_viewer;
+  } else if (m_editor) {
+    m_imageOriginFocus = m_editor->getTextEdit();
+  }
+  m_imageViewer = new ImageViewer(getServices(), this, ImageViewer::Mode::Overlay);
+  m_imageViewer->setObjectName(QStringLiteral("asciiDocImageViewer"));
+  updateImageOverlayGeometry();
   connect(m_imageViewer, &ImageViewer::closeRequested, this, [this] {
+    const auto restoreFocus = m_imageOriginFocus;
     closeImage();
-    m_editor->getTextEdit()->setFocus();
+    if (restoreFocus && restoreFocus->isVisible()) {
+      restoreFocus->setFocus();
+    } else if (m_mode == ViewWindowMode::Read && m_viewer) {
+      m_viewer->setFocus();
+    } else if (m_editor) {
+      m_editor->getTextEdit()->setFocus();
+    }
   });
+}
+
+void AsciiDocViewWindow::showImage(const QImage &p_image) {
+  ensureImageViewer(false);
+  m_imageViewer->setImage(p_image);
   m_imageViewer->show();
   m_imageViewer->raise();
   m_imageViewer->setFocus();
 }
 
+void AsciiDocViewWindow::showImageData(const QByteArray &p_data, const QColor &p_background,
+                                       bool p_fromReader) {
+  ensureImageViewer(p_fromReader);
+  if (!m_imageViewer->setImageData(p_data, QByteArray(), p_background)) {
+    m_imageOriginFocus.clear();
+    delete m_imageViewer;
+    m_imageViewer.clear();
+    showMessage(tr("This image is blocked or unavailable"));
+    return;
+  }
+  m_imageViewer->show();
+  m_imageViewer->raise();
+  m_imageViewer->setFocus();
+}
+
+void AsciiDocViewWindow::updateImageOverlayGeometry() {
+  if (m_imageViewer && m_splitter) {
+    m_imageViewer->setGeometry(QRect(m_splitter->mapTo(this, QPoint(0, 0)), m_splitter->size()));
+  }
+}
+
 void AsciiDocViewWindow::closeImage() {
+  m_imageOriginFocus.clear();
+  if (m_viewer && m_viewer->adapter()) {
+    m_viewer->adapter()->invalidateImageView();
+  }
   if (auto dialog = std::exchange(m_resizeDialog, {})) {
     dialog->reject();
   }
   if (auto viewer = std::exchange(m_imageViewer, {})) {
+    viewer->setImage(QImage());
     viewer->hide();
     viewer->deleteLater();
   }
@@ -835,6 +928,8 @@ bool AsciiDocViewWindow::ensureViewer() {
     }
   };
   connect(adapter, &RenderedDocumentAdapter::linkRequested, this, open);
+  connect(adapter, &RenderedDocumentAdapter::imageViewRequested, this,
+          &AsciiDocViewWindow::viewReaderImage);
   connect(m_viewer, &RenderedDocumentViewer::linkOpenRequested, this, open);
   connect(m_viewer, &RenderedDocumentViewer::contextLinkOpenRequested, this,
           [this](const QString &p_link) {
@@ -853,6 +948,7 @@ bool AsciiDocViewWindow::ensureViewer() {
 }
 
 void AsciiDocViewWindow::retireViewer() {
+  closeImage();
   invalidateRender();
   if (!m_viewer) {
     return;
@@ -884,11 +980,17 @@ bool AsciiDocViewWindow::eventFilter(QObject *p_watched, QEvent *p_event) {
       p_watched == m_editor->getTextEdit() && m_editor->isReadOnly()) {
     closeImage();
   }
+  if ((p_watched == this || p_watched == m_splitter) && m_imageViewer) {
+    if (p_event->type() == QEvent::Resize || p_event->type() == QEvent::Move) {
+      updateImageOverlayGeometry();
+    } else if (p_event->type() == QEvent::Hide || p_event->type() == QEvent::Close ||
+               (p_event->type() == QEvent::EnabledChange && !isEnabled())) {
+      closeImage();
+    }
+  }
   if (p_watched == m_editor && (m_imageViewer || m_resizeDialog)) {
-    if (p_event->type() == QEvent::Resize && m_imageViewer) {
-      m_imageViewer->setGeometry(m_editor->rect());
-    } else if (p_event->type() == QEvent::Hide ||
-               (p_event->type() == QEvent::EnabledChange && !m_editor->isEnabled())) {
+    if (p_event->type() == QEvent::Hide ||
+        (p_event->type() == QEvent::EnabledChange && !m_editor->isEnabled())) {
       closeImage();
     }
   }
@@ -982,6 +1084,7 @@ void AsciiDocViewWindow::setMode(ViewWindowMode p_mode) {
   if (!m_controller || m_mode == p_mode || !settlePendingEdits()) {
     return;
   }
+  closeImage();
   const bool edit = p_mode == ViewWindowMode::Edit;
   const bool initial = m_mode == ViewWindowMode::Invalid;
   const auto previousLine = initial ? -1 : getScrollPosition();

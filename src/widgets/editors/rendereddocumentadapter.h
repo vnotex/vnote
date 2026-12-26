@@ -26,6 +26,7 @@ class ServiceLocator;
 // a reader replacement must not retire the page's in-place preview session.
 class RenderedDocumentAdapter : public WebViewAdapter {
   Q_OBJECT
+  Q_PROPERTY(quint64 imageViewEpoch READ imageViewEpoch CONSTANT)
 public:
   struct Position {
     Position() = default;
@@ -45,6 +46,11 @@ public:
                    const vte::AsciiDocHtmlResult &p_result, int p_lineNumber = -1);
   void invalidateDocument();
   void reset();
+  quint64 imageViewEpoch() const { return m_imageViewEpoch; }
+  void invalidateImageView() {
+    ++m_imageViewEpoch;
+    emit imageViewInvalidated(m_imageViewEpoch);
+  }
   const QString &documentGeneration() const { return m_generation; }
   bool isDocumentReady() const;
   const QString &currentHeadingAnchor() const { return m_currentHeadingAnchor; }
@@ -64,6 +70,8 @@ public:
 
 public slots:
   void activateLink(const QString &p_generation, const QString &p_url);
+  void openImageView(const QString &p_generation, const QString &p_url,
+                     const QString &p_background = QString(), qint64 p_epoch = -1);
   void setWorkFinished(const QString &p_generation);
   void setWorkFailed(const QString &p_generation, const QString &p_error);
   void setWorkCancelled(const QString &p_generation);
@@ -120,6 +128,8 @@ signals:
 
   void pdfRenderReady();
   void linkRequested(const QString &p_url);
+  void imageViewRequested(const QString &p_url, const QString &p_background);
+  void imageViewInvalidated(quint64 p_epoch);
 
   void commentRunsUpdated(const QString &p_generation, const QJsonArray &p_runs);
   void commentHighlightsUpdated(const QString &p_generation, const QJsonArray &p_ranges,
@@ -161,6 +171,7 @@ protected:
   QString m_finishedGeneration;
   QString m_settledGeneration;
   QString m_installedGeneration;
+  quint64 m_imageViewEpoch = 0;
   quint64 m_pageEpoch = 0;
   qsizetype m_sourceLength = 0;
   // Source line number of the top element node at web side.

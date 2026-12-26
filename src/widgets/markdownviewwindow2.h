@@ -19,6 +19,8 @@
 
 #include "outlineprovider.h"
 
+class QNetworkAccessManager;
+class QNetworkReply;
 class QSplitter;
 class QTimer;
 class QPrinter;
@@ -32,6 +34,7 @@ class MarkdownDocument;
 namespace vnotex {
 class MarkdownComments;
 class MarkdownEditor;
+class ImageViewer;
 class MarkdownViewer;
 class WebViewer;
 class MarkdownViewerAdapter;
@@ -192,14 +195,14 @@ private:
 
   void setupTextEditor();
 
+protected:
   bool setupViewer();
+  void initializeViewerPage();
 
+private:
   void connectViewerSignals();
 
   void retireReader();
-
-  void initializeViewerPage();
-
   void handleViewerReady();
 
   void bindWarmViewerToBuffer();
@@ -236,10 +239,12 @@ private:
 
   bool reloadProtectedViewer();
 
-  void requestEditorImageView(const QString &p_url);
-  void handleImageViewStateChanged(quint64 p_id, bool p_opened);
-  void cancelEditorImageView(bool p_restoreFocus = false);
-  void resumeDeferredPreviewUpdate();
+  void requestImageView(const QString &p_url, const QString &p_background = QString(),
+                        bool p_fromReader = false);
+  void showImageOverlayData(const QByteArray &p_data, const QByteArray &p_format,
+                            const QColor &p_background);
+  void updateImageOverlayGeometry();
+  void closeImageOverlay(bool p_restoreFocus = false);
 
   void setPresentationMode(bool p_on);
 
@@ -399,13 +404,11 @@ private:
   bool m_viewerPageInitialized = false;
   bool m_printPending = false;
   quint64 m_printBufferGeneration = 0;
-  quint64 m_editorImageRequest = 0;
-  bool m_editorImageOpened = false;
-  bool m_deferredPreviewUpdate = false;
-  bool m_imageEditorVisible = false;
-  bool m_imageViewerVisible = false;
-  bool m_imageHandleVisible = false;
-  QList<int> m_imageSplitterSizes;
+  QPointer<ImageViewer> m_imageOverlay;
+  QNetworkAccessManager *m_imageNetwork = nullptr;
+  QPointer<QNetworkReply> m_imageReply;
+  QTimer *m_imageReplyTimer = nullptr;
+  quint64 m_imageOverlayGeneration = 0;
   QPointer<QWidget> m_imageOriginalFocus;
   // Intent, dispatch and web confirmation are distinct while the page/deck initializes.
   bool m_presentationRequested = false;

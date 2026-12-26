@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -18,11 +19,15 @@
 #include <QLabel>
 #include <QLayout>
 #include <QMenu>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPainter>
 #include <QPointer>
 #include <QPrinter>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScrollBar>
@@ -57,6 +62,7 @@
 #include <vtextedit/texteditutils.h>
 #include <vtextedit/vtextedit.h>
 
+#include "imageviewer.h"
 #include <controllers/imagehostcontroller.h>
 #include <controllers/markdowneditorcontroller.h>
 #include <controllers/markdownrendercontroller.h>
@@ -81,6 +87,7 @@
 #include <gui/services/webengineprofileservice.h>
 #include <gui/services/webviewjobs.h>
 #include <gui/utils/externallinkconfirmation.h>
+#include <gui/utils/imageutils.h>
 #include <gui/utils/printutils.h>
 #include <gui/utils/widgetutils.h>
 #include <imagehost/iimagehostprovider.h>
@@ -495,7 +502,7 @@ MarkdownViewWindow2::~MarkdownViewWindow2() {
   stopInactiveReaderTimer();
   invalidateNativeRender(true);
   m_nativeRender->revoke();
-  cancelEditorImageView();
+  closeImageOverlay();
   setPresentationMode(false);
   if (m_viewer && m_debugViewer) {
     m_viewer->page()->setDevToolsPage(nullptr);
@@ -535,7 +542,7 @@ void MarkdownViewWindow2::setVisible(bool p_visible) {
 }
 
 void MarkdownViewWindow2::releaseProtectedView() {
-  cancelEditorImageView();
+  closeImageOverlay();
   setPresentationMode(false);
   ++m_navigationGeneration;
   if (m_viewer) {
@@ -624,7 +631,7 @@ void MarkdownViewWindow2::releaseBufferResources() {
   m_readerResourcesSuspended = true;
   m_switchingMode = false;
   m_propagateEditorToBuffer = false;
-  cancelEditorImageView();
+  closeImageOverlay();
   setPresentationMode(false);
   setDebugVisible(false);
   updateEditSectionNumberOptions(false);
@@ -632,7 +639,6 @@ void MarkdownViewWindow2::releaseBufferResources() {
   m_inactiveReaderFileOpenSettings.reset();
   m_restoreReaderStatePending = false;
   m_pendingAnchor.clear();
-  m_deferredPreviewUpdate = false;
   ++m_navigationGeneration;
   if (m_viewer) {
     m_inactiveReaderState.m_zoomFactor = m_viewer->zoomFactor();
@@ -957,7 +963,7 @@ void MarkdownViewWindow2::setPresentationMode(bool p_on) {
     m_presentationRequestSent = false;
     m_presentationActive = false;
     ++m_presentationGeneration;
-    if (!m_editorImageRequest) {
+    if (!m_imageReply) {
       qApp->removeEventFilter(this);
     }
     if (cancelWeb && adapter() && adapter()->isReady()) {
@@ -1046,7 +1052,9 @@ void MarkdownViewWindow2::handlePresentationStateChanged(bool p_active, const QS
   }
 
   m_presentationActive = true;
-  qApp->removeEventFilter(this);
+  if (!m_imageReply) {
+    qApp->removeEventFilter(this);
+  }
   if (!isViewFullScreen() && !setViewFullScreen(true)) {
     handlePresentationStateChanged(false, QStringLiteral("Unable to enter native fullscreen"));
     return;
@@ -1209,7 +1217,7 @@ void MarkdownViewWindow2::handlePrint() {
   if (m_printPending || m_printer || !m_sourceAvailable || m_rebindingBuffer) {
     return;
   }
-  cancelEditorImageView(true);
+  closeImageOverlay(true);
   const bool hasSelection = m_mode == ViewWindowMode::Edit
                                 ? m_editor && m_editor->getTextEdit()->hasSelection()
                                 : m_viewer && m_viewer->hasSelection();
@@ -1230,7 +1238,7 @@ void MarkdownViewWindow2::printDocument(const QSharedPointer<QPrinter> &p_printe
     return;
   }
   setPresentationMode(false);
-  cancelEditorImageView(true);
+  closeImageOverlay(true);
   m_printer = p_printer;
   m_printBufferGeneration = getBufferGeneration();
   if (m_mode == ViewWindowMode::Edit) {
@@ -1275,7 +1283,7 @@ bool MarkdownViewWindow2::aboutToClose(bool p_force) {
   if (m_applyingOutlineSourceEdit) {
     return false;
   }
-  cancelEditorImageView();
+  closeImageOverlay();
   setPresentationMode(false);
   updateEditSectionNumberOptions(false);
   const QPointer<MarkdownViewWindow2> self(this);
@@ -1702,16 +1710,10 @@ void MarkdownViewWindow2::connectViewerSignals() {
             }
           });
 
-  connect(adapterObj, &MarkdownViewerAdapter::imageViewStateChanged, this,
-          [this, current](quint64 p_id, bool p_opened) {
+  connect(adapterObj, &RenderedDocumentAdapter::imageViewRequested, this,
+          [this, current](const QString &p_url, const QString &p_background) {
             if (current()) {
-              handleImageViewStateChanged(p_id, p_opened);
-            }
-          });
-  connect(adapterObj, &MarkdownViewerAdapter::imageViewCancelled, this,
-          [this, current](quint64 p_id) {
-            if (current() && p_id == m_editorImageRequest) {
-              cancelEditorImageView();
+              requestImageView(p_url, p_background, true);
             }
           });
   connect(adapterObj, &MarkdownViewerAdapter::presentationStateChanged, this,
@@ -1743,7 +1745,7 @@ void MarkdownViewWindow2::connectViewerSignals() {
     m_viewerReady = false;
     m_viewerPageInitialized = false;
     setPresentationMode(false);
-    cancelEditorImageView(true);
+    closeImageOverlay(true);
     if (m_mode == ViewWindowMode::Edit) {
       setEditViewMode(MarkdownEditorConfig::EditViewMode::EditOnly);
     }
@@ -1762,7 +1764,7 @@ void MarkdownViewWindow2::connectViewerSignals() {
             }
             m_viewerReady = false;
             m_viewerPageInitialized = false;
-            cancelEditorImageView(true);
+            closeImageOverlay(true);
             if (m_mode == ViewWindowMode::Edit) {
               setEditViewMode(MarkdownEditorConfig::EditViewMode::EditOnly);
             }
@@ -2038,7 +2040,7 @@ void MarkdownViewWindow2::unloadInactiveReader() {
   if (m_syncPreviewTimer) {
     m_syncPreviewTimer->stop();
   }
-  cancelEditorImageView();
+  closeImageOverlay();
   setPresentationMode(false);
   setDebugVisible(false);
   delete m_debugViewer;
@@ -2057,7 +2059,6 @@ void MarkdownViewWindow2::unloadInactiveReader() {
   }
   invalidateWebJobs(true);
   retireReader();
-  m_deferredPreviewUpdate = false;
 }
 
 bool MarkdownViewWindow2::resumeInactiveReader() {
@@ -2161,7 +2162,7 @@ void MarkdownViewWindow2::refreshEditorWebJobs() {
 }
 
 bool MarkdownViewWindow2::reloadProtectedViewer() {
-  cancelEditorImageView();
+  closeImageOverlay();
   Q_ASSERT(m_viewer && m_protectedView);
   if (m_readerResourcesSuspended) {
     return false;
@@ -2759,128 +2760,333 @@ QSharedPointer<Outline> MarkdownViewWindow2::headingsToOutline(const QVector<T> 
 
 // ============ connectEditorSignals ============
 
-void MarkdownViewWindow2::requestEditorImageView(const QString &p_url) {
-  cancelEditorImageView();
-  if (m_mode != ViewWindowMode::Edit || !m_editor || !m_sourceAvailable || m_rebindingBuffer ||
-      !isEnabled() || !isVisible()) {
+namespace {
+constexpr qint64 c_maxOverlayImageBytes = 32 * 1024 * 1024;
+
+QColor parseCssOverlayColor(const QString &p_css) {
+  const QString trimmed = p_css.trimmed();
+  if (trimmed.isEmpty() ||
+      trimmed.compare(QLatin1String("transparent"), Qt::CaseInsensitive) == 0) {
+    return QColor();
+  }
+  static const QRegularExpression rgbaRe(
+      QStringLiteral("^rgba?\\(\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})(?:\\s*,\\s*([0-"
+                     "9.]+))?\\s*\\)$"),
+      QRegularExpression::CaseInsensitiveOption);
+  const auto match = rgbaRe.match(trimmed);
+  if (match.hasMatch()) {
+    const int r = qBound(0, match.captured(1).toInt(), 255);
+    const int g = qBound(0, match.captured(2).toInt(), 255);
+    const int b = qBound(0, match.captured(3).toInt(), 255);
+    int a = 255;
+    if (!match.captured(4).isEmpty()) {
+      a = qBound(0, qRound(match.captured(4).toDouble() * 255.0), 255);
+    }
+    return a > 0 ? QColor(r, g, b, a) : QColor();
+  }
+  const QColor color(trimmed);
+  return color.isValid() && color.alpha() > 0 ? color : QColor();
+}
+
+} // namespace
+
+void MarkdownViewWindow2::requestImageView(const QString &p_url, const QString &p_background,
+                                           bool p_fromReader) {
+  if (p_url.isEmpty() || !m_sourceAvailable || m_rebindingBuffer || m_readerLifecycleClosing ||
+      m_nativeLocking || !isEnabled() || !isVisible()) {
     return;
   }
-  if (!resumeInactiveReader()) {
+  if (p_fromReader) {
+    // A modal overlay already covers the splitter; ignore delayed reader callbacks.
+    if (m_imageOverlay && m_imageOverlay->isVisible()) {
+      return;
+    }
+    const bool readerVisible =
+        m_viewer && m_viewer->isVisible() &&
+        (m_mode == ViewWindowMode::Read ||
+         (m_mode == ViewWindowMode::Edit &&
+          m_editViewMode == MarkdownEditorConfig::EditViewMode::EditPreview));
+    if (!readerVisible) {
+      return;
+    }
+  } else if (m_mode != ViewWindowMode::Edit || !m_editor || !m_editor->isVisible()) {
     return;
   }
-  if (!m_viewer && !setupViewer()) {
-    return;
+
+  closeImageOverlay();
+
+  const bool encrypted = getBuffer().isEncrypted();
+  const auto lease = encrypted ? getBuffer().acquireProtectedLease() : nullptr;
+  if (encrypted) {
+    if (!lease || !lease->isCurrent()) {
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
+    if (p_fromReader && (!m_protectedView || !m_protectedView->page.isAuthorized ||
+                         !m_protectedView->page.isAuthorized())) {
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
   }
-  if (!m_viewerPageInitialized) {
-    // An empty runtime is sufficient for a resolved image URL. Do not render the note.
-    initializeViewerPage();
-  }
-  // The source URL is already resolved. Do not rebuild the note merely to view it.
-  if (m_syncPreviewTimer) {
-    m_deferredPreviewUpdate |= m_syncPreviewTimer->isActive() &&
-                               m_editViewMode == MarkdownEditorConfig::EditViewMode::EditPreview;
-    m_syncPreviewTimer->stop();
-  }
-  m_imageSplitterSizes = m_splitter->sizes();
-  m_imageEditorVisible = !m_editor->isHidden();
-  m_imageViewerVisible = !m_viewer->isHidden();
-  m_imageHandleVisible = m_splitter->count() > 1 && !m_splitter->handle(1)->isHidden();
+
   auto *focus = QApplication::focusWidget();
-  m_imageOriginalFocus = focus && (focus == m_editor || m_editor->isAncestorOf(focus))
-                             ? focus
-                             : m_editor->getTextEdit();
-  QSizeF viewportHint;
-  if (m_editViewMode == MarkdownEditorConfig::EditViewMode::EditOnly) {
-    const auto size = m_splitter->contentsRect().size();
-    m_viewer->resize(size);
-    viewportHint = QSizeF(size) / m_viewer->zoomFactor();
+  if (focus && (focus == this || isAncestorOf(focus))) {
+    m_imageOriginalFocus = focus;
+  } else if (p_fromReader && m_viewer) {
+    m_imageOriginalFocus = m_viewer;
+  } else if (m_mode == ViewWindowMode::Edit && m_editor) {
+    m_imageOriginalFocus = m_editor->getTextEdit();
+  } else if (m_viewer) {
+    m_imageOriginalFocus = m_viewer;
   }
-  m_editorImageRequest = adapter()->requestImageView(p_url, viewportHint);
-  qApp->installEventFilter(this);
+
+  const QColor bgColor = parseCssOverlayColor(p_background);
+
+  // 1. Data URI (inline images, protected editor bytes, rasterized/serialized SVG diagrams).
+  if (p_url.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)) {
+    QByteArray bytes;
+    if (!ImageUtils::decodeImageUrl(p_url, bytes)) {
+      bytes.fill('\0');
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
+    if (encrypted && !lease->isCurrent()) {
+      bytes.fill('\0');
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
+    showImageOverlayData(bytes, QByteArray(), bgColor);
+    bytes.fill('\0');
+    return;
+  }
+
+  const QUrl url(p_url);
+
+  // 2. Protected reader resource (vxnote://<token>/files/<base64url>).
+  if (encrypted) {
+    static const QRegularExpression filesRe(QStringLiteral("^/files/([A-Za-z0-9_-]{1,8192})$"));
+    const QString path = url.path(QUrl::FullyEncoded);
+    const auto match = filesRe.match(path);
+    if (!m_protectedView || !url.isValid() || url.scheme() != QLatin1String("vxnote") ||
+        url.host() != m_protectedView->page.token || !url.userInfo().isEmpty() ||
+        url.port() != -1 || url.hasQuery() || url.hasFragment() || !match.hasMatch()) {
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
+    const QByteArray decoded = QByteArray::fromBase64(match.captured(1).toLatin1(),
+                                                      QByteArray::Base64UrlEncoding |
+                                                          QByteArray::AbortOnBase64DecodingErrors);
+    const QString source = QString::fromUtf8(decoded);
+    const QUrl relative(source, QUrl::StrictMode);
+    if (decoded.isEmpty() || source.toUtf8() != decoded || !relative.isValid() ||
+        !relative.isRelative() || relative.hasQuery() || relative.hasFragment() ||
+        !relative.authority().isEmpty() || relative.path().startsWith(QLatin1Char('/')) ||
+        relative.path().contains(QChar(92)) || relative.path().contains(QChar::Null)) {
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
+    const QString local = QDir::cleanPath(relative.path(QUrl::FullyDecoded));
+    if (local.isEmpty() || QDir::isAbsolutePath(local) || local == QLatin1String("..") ||
+        local.startsWith(QLatin1String("../")) || local.contains(QLatin1Char(':')) ||
+        local.contains(QChar(92)) || local.contains(QChar::Null)) {
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
+    const QString base = QFileInfo(getBuffer().nodeId().relativePath).path();
+    const QString resource = QDir::cleanPath(QDir(base).filePath(local));
+    VxCoreError error = VXCORE_OK;
+    QByteArray input = getBuffer().readResource(resource, &error);
+    if (error != VXCORE_OK || !lease->isCurrent()) {
+      input.fill('\0');
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
+    showImageOverlayData(input, QByteArray(), bgColor);
+    input.fill('\0');
+    return;
+  }
+
+  // 3. Ordinary local file.
+  if (url.isLocalFile()) {
+    QByteArray data;
+    if (!ImageUtils::readImageFile(url.toLocalFile(), data)) {
+      data.fill('\0');
+      showMessage(tr("This image is blocked or unavailable"));
+      return;
+    }
+    showImageOverlayData(data, QByteArray(), bgColor);
+    data.fill('\0');
+    return;
+  }
+
+  // 4. Ordinary remote HTTP(S) image (cancellable, size-bounded, timed out).
+  if (url.isValid() && (url.scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) == 0 ||
+                        url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0)) {
+    if (!m_imageNetwork) {
+      m_imageNetwork = new QNetworkAccessManager(this);
+    }
+    if (!m_imageReplyTimer) {
+      m_imageReplyTimer = new QTimer(this);
+      m_imageReplyTimer->setSingleShot(true);
+      connect(m_imageReplyTimer, &QTimer::timeout, this, [this]() {
+        if (m_imageReply) {
+          m_imageReply->abort();
+        }
+      });
+    }
+    constexpr int c_imageTimeoutMs = 15000;
+    const auto generation = ++m_imageOverlayGeneration;
+    const QString readerDocGen =
+        (p_fromReader && adapter()) ? adapter()->documentGeneration() : QString();
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setMaximumRedirectsAllowed(5);
+    request.setTransferTimeout(c_imageTimeoutMs);
+    QNetworkReply *reply = m_imageNetwork->get(request);
+    reply->setReadBufferSize(64 * 1024);
+    m_imageReply = reply;
+    qApp->installEventFilter(this);
+    m_imageReplyTimer->start(c_imageTimeoutMs);
+    struct Download {
+      ~Download() { bytes.fill('\0'); }
+      QByteArray bytes;
+      bool rejected = false;
+    };
+    const auto download = std::make_shared<Download>();
+    const auto receive = [reply, download]() {
+      if (download->rejected || reply->error() != QNetworkReply::NoError) {
+        return;
+      }
+      const auto length = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+      const auto originalLength =
+          reply->attribute(QNetworkRequest::OriginalContentLengthAttribute).toLongLong();
+      const auto available = reply->bytesAvailable();
+      if (length > c_maxOverlayImageBytes || originalLength > c_maxOverlayImageBytes ||
+          available > c_maxOverlayImageBytes - download->bytes.size()) {
+        download->rejected = true;
+        download->bytes.fill('\0');
+        if (!reply->isFinished()) {
+          reply->abort();
+        }
+        return;
+      }
+      if (available > 0) {
+        const auto previousSize = download->bytes.size();
+        download->bytes.resize(previousSize + available);
+        const auto received = reply->read(download->bytes.data() + previousSize, available);
+        if (received < 0) {
+          download->rejected = true;
+          download->bytes.fill('\0');
+          if (!reply->isFinished()) {
+            reply->abort();
+          }
+          return;
+        }
+        download->bytes.resize(previousSize + received);
+      }
+    };
+    connect(reply, &QNetworkReply::metaDataChanged, this, receive);
+    connect(reply, &QNetworkReply::readyRead, this, receive);
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, download, receive, generation, bgColor, p_fromReader, readerDocGen]() {
+              receive();
+              if (m_imageReply == reply) {
+                m_imageReply.clear();
+                if (m_imageReplyTimer) {
+                  m_imageReplyTimer->stop();
+                }
+                if (!m_presentationRequested) {
+                  qApp->removeEventFilter(this);
+                }
+              }
+              const auto status =
+                  reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+              const bool valid = !download->rejected && reply->error() == QNetworkReply::NoError &&
+                                 status >= 200 && status < 300 && !download->bytes.isEmpty();
+              disconnect(reply, nullptr, this, nullptr);
+              reply->deleteLater();
+              if (generation != m_imageOverlayGeneration || !m_sourceAvailable ||
+                  m_rebindingBuffer || m_readerLifecycleClosing || !isEnabled() || !isVisible()) {
+                download->bytes.fill('\0');
+                return;
+              }
+              if (p_fromReader &&
+                  (!adapter() || !adapter()->isDocumentReady() ||
+                   adapter()->documentGeneration() != readerDocGen || !readerDocumentCurrent())) {
+                download->bytes.fill('\0');
+                return;
+              }
+              if (!valid) {
+                download->bytes.fill('\0');
+                showMessage(tr("This image is blocked or unavailable"));
+                return;
+              }
+              showImageOverlayData(download->bytes, QByteArray(), bgColor);
+              download->bytes.fill('\0');
+            });
+    return;
+  }
+
+  showMessage(tr("This image is blocked or unavailable"));
 }
 
-void MarkdownViewWindow2::handleImageViewStateChanged(quint64 p_id, bool p_opened) {
-  if (!m_editorImageRequest || p_id != m_editorImageRequest) {
+void MarkdownViewWindow2::showImageOverlayData(const QByteArray &p_data, const QByteArray &p_format,
+                                               const QColor &p_background) {
+  if (!m_imageOverlay) {
+    m_imageOverlay = new ImageViewer(getServices(), this, ImageViewer::Mode::Overlay);
+    m_imageOverlay->setObjectName(QStringLiteral("markdownImageViewer"));
+    connect(m_imageOverlay, &ImageViewer::closeRequested, this,
+            [this]() { closeImageOverlay(true); });
+  }
+  updateImageOverlayGeometry();
+  if (!m_imageOverlay->setImageData(p_data, p_format, p_background)) {
+    m_imageOriginalFocus.clear();
+    delete m_imageOverlay;
+    m_imageOverlay.clear();
+    showMessage(tr("This image is blocked or unavailable"));
     return;
   }
-  if (!p_opened) {
-    cancelEditorImageView(true);
-    return;
-  }
-  if (m_mode != ViewWindowMode::Edit || !isVisible() || !isEnabled()) {
-    cancelEditorImageView();
-    return;
-  }
-  m_editorImageOpened = true;
-  if (m_editViewMode == MarkdownEditorConfig::EditViewMode::EditOnly) {
-    // Hide first: showing both panes would briefly resize the prepared image to half width.
-    // Never call setUpdatesEnabled(false) when updates are already disabled by an ancestor
-    // (e.g. QStackedLayout::setCurrentIndex), or WA_ForceUpdatesDisabled stays set permanently.
-    const bool reenableUpdates = m_splitter->updatesEnabled();
-    if (reenableUpdates) {
-      m_splitter->setUpdatesEnabled(false);
-    }
-    m_editor->hide();
-    if (m_splitter->count() > 1) {
-      m_splitter->handle(1)->hide();
-    }
-    m_viewer->show();
-    if (reenableUpdates) {
-      m_splitter->setUpdatesEnabled(true);
-    }
-  }
-  m_viewer->setFocus();
+  m_imageOverlay->show();
+  m_imageOverlay->raise();
+  m_imageOverlay->setFocus();
 }
 
-void MarkdownViewWindow2::cancelEditorImageView(bool p_restoreFocus) {
-  const bool restore = m_editorImageRequest != 0;
-  const auto focus = m_imageOriginalFocus;
-  // Invalidate before calling the adapter: cancellation may synchronously signal back.
-  m_editorImageRequest = 0;
-  m_editorImageOpened = false;
-  m_imageOriginalFocus.clear();
-  if (!m_presentationRequested) {
-    qApp->removeEventFilter(this);
+void MarkdownViewWindow2::updateImageOverlayGeometry() {
+  if (m_imageOverlay && m_splitter) {
+    m_imageOverlay->setGeometry(QRect(m_splitter->mapTo(this, QPoint(0, 0)), m_splitter->size()));
   }
+}
+
+void MarkdownViewWindow2::closeImageOverlay(bool p_restoreFocus) {
+  ++m_imageOverlayGeneration;
   if (adapter()) {
-    adapter()->cancelImageView();
+    adapter()->invalidateImageView();
   }
-  if (restore && m_editor && m_viewer) {
-    // Child visibility may be restored under a hidden tab; never show its parent.
-    // Never call setUpdatesEnabled(false) when updates are already disabled by an ancestor
-    // (e.g. QStackedLayout::setCurrentIndex), or WA_ForceUpdatesDisabled stays set permanently.
-    const bool reenableUpdates = m_splitter->updatesEnabled();
-    if (reenableUpdates) {
-      m_splitter->setUpdatesEnabled(false);
+  if (m_imageReplyTimer) {
+    m_imageReplyTimer->stop();
+  }
+  if (auto reply = std::exchange(m_imageReply, {})) {
+    reply->disconnect(this);
+    reply->abort();
+    reply->deleteLater();
+    if (!m_presentationRequested) {
+      qApp->removeEventFilter(this);
     }
-    if (!m_imageViewerVisible) {
-      m_viewer->hide();
-    }
-    m_editor->setVisible(m_imageEditorVisible);
-    m_viewer->setVisible(m_imageViewerVisible);
-    if (m_splitter->count() > 1) {
-      m_splitter->handle(1)->setVisible(m_imageHandleVisible);
-    }
-    m_splitter->setSizes(m_imageSplitterSizes);
-    if (reenableUpdates) {
-      m_splitter->setUpdatesEnabled(true);
-    }
-    if (p_restoreFocus && isVisible() && isEnabled() && focus && focus->isVisible()) {
+  }
+  const auto focus = m_imageOriginalFocus;
+  m_imageOriginalFocus.clear();
+  if (auto overlay = std::exchange(m_imageOverlay, {})) {
+    overlay->setImage(QImage());
+    overlay->hide();
+    overlay->deleteLater();
+  }
+  if (p_restoreFocus && isVisible() && isEnabled()) {
+    if (focus && focus->isVisible()) {
       focus->setFocus(Qt::OtherFocusReason);
+    } else {
+      focusEditor();
     }
-  }
-  m_imageSplitterSizes.clear();
-  if (p_restoreFocus) {
-    resumeDeferredPreviewUpdate();
-  }
-}
-
-void MarkdownViewWindow2::resumeDeferredPreviewUpdate() {
-  if (m_deferredPreviewUpdate && !m_editorImageRequest && m_editor && m_viewer &&
-      m_syncPreviewTimer && !m_syncPreviewTimer->isActive() && isVisible() && isEnabled() &&
-      m_mode == ViewWindowMode::Edit &&
-      m_editViewMode == MarkdownEditorConfig::EditViewMode::EditPreview) {
-    m_syncPreviewTimer->start();
   }
 }
 
@@ -2892,7 +3098,7 @@ void MarkdownViewWindow2::connectEditorSignals() {
     scheduleNoteLinkHistory();
   });
   connect(m_editor, &MarkdownEditor::imageViewRequested, this,
-          &MarkdownViewWindow2::requestEditorImageView);
+          [this](const QString &p_url) { requestImageView(p_url, QString(), false); });
   // Focus forwarding.
   connect(m_editor, &vte::VTextEditor::focusIn, this, [this]() { emit focused(this); });
   m_outlineDocumentCharacters = m_editor->document()->characterCount();
@@ -3254,7 +3460,7 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
   }
   const QPointer<MarkdownViewWindow2> guard(this);
   const auto generation = getBufferGeneration();
-  cancelEditorImageView();
+  closeImageOverlay();
   if (p_mode == m_mode) {
     if (isVisible() && m_readerResourcesSuspended) {
       resumeInactiveReader();
@@ -3676,11 +3882,10 @@ void MarkdownViewWindow2::handleViewerReady() {
   if (isReadMode()) {
     m_viewer->show();
   }
-  if (m_mode == ViewWindowMode::Edit && !m_editorImageRequest) {
+  if (m_mode == ViewWindowMode::Edit) {
     setEditViewMode(m_editViewMode);
   }
-  if (!m_editorImageRequest && m_protectedView &&
-      !m_protectedView->splitterSizesOnReady.isEmpty()) {
+  if (m_protectedView && !m_protectedView->splitterSizesOnReady.isEmpty()) {
     // Live-preview readiness distributes panes; preserve a theme reload's ratio
     // afterward.
     m_splitter->setSizes(m_protectedView->splitterSizesOnReady);
@@ -3867,6 +4072,7 @@ void MarkdownViewWindow2::onNativeProtectedLockingChanged(bool p_locking) {
     clearHtmlToMarkdownPending();
     invalidateOutlineSourceHistory();
     m_pendingSourcePosition = {};
+    closeImageOverlay();
   }
   emit outlineSourceChanged();
   invalidateNativeRender();
@@ -3879,7 +4085,7 @@ void MarkdownViewWindow2::onNativeProtectedLockingChanged(bool p_locking) {
 // Path 2: Buffer -> Viewer. A live editor remains authoritative during refresh.
 void MarkdownViewWindow2::syncViewerFromBuffer(bool p_syncPositionFromEditMode) {
   NoteOpenTrace perf("markdown.load_viewer");
-  cancelEditorImageView();
+  closeImageOverlay();
   if (!m_preparingPresentation) {
     setPresentationMode(false);
   }
@@ -3924,17 +4130,12 @@ void MarkdownViewWindow2::syncViewerFromBuffer(bool p_syncPositionFromEditMode) 
 
 // Path 4: Editor -> Viewer (debounced preview).
 void MarkdownViewWindow2::syncEditorContentsToPreview() {
-  if (m_editorImageRequest) {
-    m_deferredPreviewUpdate = true;
-    return;
-  }
   if (!m_sourceAvailable || m_readerResourcesSuspended || !m_viewerReady || isReadMode() ||
       m_editViewMode == MarkdownEditorConfig::EditViewMode::EditOnly) {
     return;
   }
   // NOTE: Do NOT update m_viewerBufferRevision here.
   // This is visual preview sync only, not a buffer sync event.
-  m_deferredPreviewUpdate = false;
   requestEditorNativeRender(m_restoreReaderStatePending ? -1 : m_editor->getTopLine());
 }
 
@@ -3949,7 +4150,7 @@ void MarkdownViewWindow2::syncEditorPositionToPreview() {
 // ViewWindow2 pure virtual override.
 void MarkdownViewWindow2::syncEditorFromBuffer() {
   m_pendingPersistentLine = -1;
-  cancelEditorImageView();
+  closeImageOverlay();
   setPresentationMode(false);
   VxCoreError error = VXCORE_OK;
   getBuffer().peekContentRaw(&error);
@@ -4232,7 +4433,7 @@ void MarkdownViewWindow2::handleEditorConfigChange() {
   if (m_readerLifecycleClosing) {
     return;
   }
-  cancelEditorImageView();
+  closeImageOverlay();
   setPresentationMode(false);
   updateEditSectionNumberOptions(false);
   updateSectionNumberOptions();
@@ -4312,7 +4513,7 @@ void MarkdownViewWindow2::handleThemeChanged() {
   if (m_readerLifecycleClosing) {
     return;
   }
-  cancelEditorImageView();
+  closeImageOverlay();
   invalidateWebJobs();
   setPresentationMode(false);
   updateEditSectionNumberOptions(false);
@@ -4496,16 +4697,13 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
     }
     return;
   }
-  if (m_editorImageRequest && p_mode == m_editViewMode) {
-    return;
-  }
-  cancelEditorImageView();
   ++m_navigationGeneration;
   if (m_viewer) {
     m_viewer->invalidateNavigationTargets();
   }
   bool modeChanged = false;
   if (m_editViewMode != p_mode) {
+    closeImageOverlay();
     m_pendingPersistentLine = -1;
     m_editViewMode = p_mode;
     modeChanged = true;
@@ -4581,6 +4779,10 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
   if (modeChanged && !m_switchingMode) {
     m_comments->refresh();
   }
+  if (m_imageOverlay && m_imageOverlay->isVisible()) {
+    updateImageOverlayGeometry();
+    m_imageOverlay->raise();
+  }
 }
 
 // ============ Find and Replace ============
@@ -4647,8 +4849,8 @@ void MarkdownViewWindow2::handleFindAndReplaceWidgetOpened() {
 // ============ Focus ============
 
 void MarkdownViewWindow2::focusEditor() {
-  if (m_editorImageOpened && m_viewer) {
-    m_viewer->setFocus();
+  if (m_imageOverlay && m_imageOverlay->isVisible()) {
+    m_imageOverlay->setFocus();
     return;
   }
   switch (m_mode) {
@@ -4988,33 +5190,14 @@ bool MarkdownViewWindow2::eventFilter(QObject *p_obj, QEvent *p_event) {
       break;
     }
   }
-  if (p_obj == this && (p_event->type() == QEvent::Show ||
-                        (p_event->type() == QEvent::EnabledChange && isEnabled()))) {
-    resumeDeferredPreviewUpdate();
+  if (p_obj == this && p_event->type() == QEvent::Resize) {
+    updateImageOverlayGeometry();
   }
   if (p_obj == this && (p_event->type() == QEvent::Hide || p_event->type() == QEvent::Close ||
                         (p_event->type() == QEvent::EnabledChange && !isEnabled()))) {
-    cancelEditorImageView();
+    closeImageOverlay();
     if (m_printPending) {
       resetPrinter();
-    }
-  }
-  if (m_editorImageRequest &&
-      (p_event->type() == QEvent::KeyPress || p_event->type() == QEvent::ShortcutOverride) &&
-      static_cast<QKeyEvent *>(p_event)->key() == Qt::Key_Escape &&
-      !ButtonPopup::activePopupWidget()) {
-    auto *widget = qobject_cast<QWidget *>(p_obj);
-    auto *focus = QApplication::focusWidget();
-    const bool belongsToView =
-        (widget && (widget == this || isAncestorOf(widget)) && widget->window() == window()) ||
-        (qobject_cast<QWindow *>(p_obj) && focus && (focus == this || isAncestorOf(focus)) &&
-         QApplication::activeWindow() == window());
-    if (belongsToView) {
-      p_event->accept();
-      if (p_event->type() == QEvent::KeyPress) {
-        cancelEditorImageView(true);
-      }
-      return true;
     }
   }
   if (m_presentationRequested && !m_presentationActive) {
@@ -5044,8 +5227,28 @@ bool MarkdownViewWindow2::eventFilter(QObject *p_obj, QEvent *p_event) {
       }
     }
   }
+  if (m_imageReply &&
+      (p_event->type() == QEvent::KeyPress || p_event->type() == QEvent::ShortcutOverride) &&
+      static_cast<QKeyEvent *>(p_event)->key() == Qt::Key_Escape &&
+      !ButtonPopup::activePopupWidget()) {
+    auto *widget = qobject_cast<QWidget *>(p_obj);
+    auto *focus = QApplication::focusWidget();
+    const bool belongsToView =
+        (widget && (widget == this || isAncestorOf(widget)) && widget->window() == window()) ||
+        (qobject_cast<QWindow *>(p_obj) && focus && (focus == this || isAncestorOf(focus)) &&
+         QApplication::activeWindow() == window());
+    if (belongsToView) {
+      p_event->accept();
+      if (p_event->type() == QEvent::KeyPress) {
+        closeImageOverlay(true);
+      }
+      return true;
+    }
+  }
   if (p_obj == m_splitter) {
-    if (p_event->type() == QEvent::FocusIn) {
+    if (p_event->type() == QEvent::Resize || p_event->type() == QEvent::Move) {
+      updateImageOverlayGeometry();
+    } else if (p_event->type() == QEvent::FocusIn) {
       focusEditor();
     }
   }
@@ -5581,7 +5784,7 @@ void MarkdownViewWindow2::applyPendingPersistentLine() {
   if (m_pendingPersistentLine < 0) {
     return;
   }
-  if (!persistentRestoreAllowed() || m_presentationRequested || m_editorImageRequest ||
+  if (!persistentRestoreAllowed() || m_presentationRequested || m_imageOverlay ||
       pendingSourcePositionIsCurrent() || !m_pendingAnchor.isEmpty() ||
       m_inactiveReaderFileOpenSettings) {
     m_pendingPersistentLine = -1;

@@ -585,12 +585,49 @@ void TestAsciiDocViewWindow::readerMenu() {
   invoke(QStringLiteral("img"), QStringLiteral("Copy Image Address"));
   QCOMPARE(clipboard->text(), QStringLiteral("pics/sample.png"));
   invoke(QStringLiteral("img"), QStringLiteral("View Image"));
-  QTRY_VERIFY(window
-                  .evaluate(QStringLiteral(
-                      "vxImageViewer.isViewingImage() && vxImageViewer.naturalWidth === 45"))
-                  .toBool());
-  QTest::keyClick(reader->focusProxy(), Qt::Key_Escape);
-  QTRY_VERIFY(!window.evaluate(QStringLiteral("vxImageViewer.isViewingImage()")).toBool());
+  QTRY_VERIFY(window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer")));
+  QPointer<ImageViewer> readerOverlay =
+      window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer"));
+  QVERIFY(readerOverlay && readerOverlay->isVisible());
+  QTRY_VERIFY(readerOverlay->getCamera().has_value());
+  QTest::keyClick(readerOverlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!readerOverlay);
+  // Strict AsciiDoc reader rejects raw SVG data URLs on the bridge, while double-clicking
+  // an SVG diagram rasterizes it to a passive PNG for the native overlay.
+  auto *adocViewer = window.findChild<RenderedDocumentViewer *>();
+  QVERIFY(adocViewer);
+  adocViewer->adapter()->openImageView(
+      adocViewer->adapter()->documentGeneration(),
+      QStringLiteral("data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org"
+                     "%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%2F%3E"));
+  QVERIFY(!window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer")));
+  // Passive SVG bytes mislabeled with a PNG MIME header must also be rejected.
+  const QByteArray passiveSvgBytes =
+      QByteArrayLiteral("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">"
+                        "<rect width=\"16\" height=\"16\" fill=\"red\"/></svg>");
+  adocViewer->adapter()->openImageView(adocViewer->adapter()->documentGeneration(),
+                                       QStringLiteral("data:image/png;base64,%1")
+                                           .arg(QString::fromLatin1(passiveSvgBytes.toBase64())));
+  QVERIFY(!window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer")));
+  window.evaluate(QStringLiteral(
+      "(() => {"
+      "  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');"
+      "  svg.setAttribute('width', '64'); svg.setAttribute('height', '32');"
+      "  const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');"
+      "  rect.setAttribute('width', '64'); rect.setAttribute('height', '32');"
+      "  rect.setAttribute('fill', '#cc0000'); svg.appendChild(rect);"
+      "  document.body.appendChild(svg);"
+      "  window.vxImageViewer.setupSVGToView(svg);"
+      "  svg.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));"
+      "  return true;"
+      "})()"));
+  QTRY_VERIFY(window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer")));
+  QPointer<ImageViewer> svgOverlay =
+      window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer"));
+  QVERIFY(svgOverlay && svgOverlay->isVisible());
+  QTRY_VERIFY(svgOverlay->getCamera().has_value());
+  QTest::keyClick(svgOverlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!svgOverlay);
   const auto height = [&] {
     return window
         .evaluate(QStringLiteral("document.querySelector('.listingblock pre').clientHeight"))
@@ -1025,8 +1062,9 @@ void TestAsciiDocViewWindow::imageMenu() {
   QVERIFY(previewMenu.contains(QStringLiteral("Resize Image")));
   QVERIFY(!previewMenu.contains(QStringLiteral("Open Link")));
   QTest::mouseClick(edit->viewport(), Qt::LeftButton, Qt::ControlModifier, preview);
-  QTRY_VERIFY(editor->findChild<ImageViewer *>());
-  QPointer<ImageViewer> previewOverlay = editor->findChild<ImageViewer *>();
+  QTRY_VERIFY(window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer")));
+  QPointer<ImageViewer> previewOverlay =
+      window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer"));
   QVERIFY(previewOverlay->isVisible());
   QTest::keyClick(previewOverlay->focusProxy(), Qt::Key_Escape);
   QTRY_VERIFY(!previewOverlay);
@@ -1052,15 +1090,16 @@ void TestAsciiDocViewWindow::imageMenu() {
   QTRY_COMPARE(clipboard->image().size(), image.size());
   QCOMPARE(clipboard->image().pixelColor(0, 0), image.pixelColor(0, 0));
   useEditorMenu(edit, block, QStringLiteral("View Image"));
-  QTRY_VERIFY(editor->findChild<ImageViewer *>());
-  QPointer<ImageViewer> overlay = editor->findChild<ImageViewer *>();
+  QTRY_VERIFY(window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer")));
+  QPointer<ImageViewer> overlay =
+      window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer"));
   QVERIFY(overlay->isVisible());
   QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
   QTRY_VERIFY(!overlay);
   QCOMPARE(editor->getText().toUtf8(), source);
   QTest::mouseClick(edit->viewport(), Qt::LeftButton, Qt::ControlModifier, block);
-  QTRY_VERIFY(editor->findChild<ImageViewer *>());
-  overlay = editor->findChild<ImageViewer *>();
+  QTRY_VERIFY(window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer")));
+  overlay = window.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer"));
   QVERIFY(overlay->isVisible());
   QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
   QTRY_VERIFY(!overlay);

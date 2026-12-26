@@ -12,65 +12,35 @@ class ImageViewer {
         this.top = 0;
         this.viewport = { width: 0, height: 0 };
 
-        this.pendingNativeRequest = null;
-        this.activeNativeId = 0;
-        this.lastNativeId = 0;
         this.nativeAdapter = null;
-        this.viewportHint = null;
-        this.nativeOpenAcknowledged = false;
+        this.nativeRequestId = 0;
+        this.nativeEpoch = 0;
         window.vxcore.on('ready', () => {
             this.setupImageViewBox();
-            this._scheduleNativeOpen();
         });
-        window.vxcore.on('fullMarkdownRendered', () => this._scheduleNativeOpen());
+        window.vxcore.on('fullMarkdownRendered', () => {
+            ++this.nativeRequestId;
+        });
     }
 
     bindAdapter(p_adapter) {
-        if (window.vxOptions.strictDocument || !p_adapter || this.nativeAdapter === p_adapter
-            || !p_adapter.imageViewRequested || !p_adapter.imageViewCancelRequested
-            || !p_adapter.setImageViewState) {
+        if (!p_adapter || this.nativeAdapter === p_adapter || !p_adapter.openImageView) {
             return;
         }
         this.nativeAdapter = p_adapter;
-        p_adapter.imageViewRequested.connect((id, url, width, height) => {
-            if (id <= this.lastNativeId) {
-                return;
-            }
-            this.closeImageViewBox();
-            this.lastNativeId = id;
-            this.pendingNativeRequest = { id, url, width, height };
-            this._scheduleNativeOpen();
-        });
-        p_adapter.imageViewCancelRequested.connect((id) => {
-            this.lastNativeId = Math.max(this.lastNativeId, id);
-            if (this.activeNativeId === id
-                || (this.pendingNativeRequest && this.pendingNativeRequest.id === id)) {
-                this.closeImageViewBox();
-            }
-        });
-    }
-
-    _scheduleNativeOpen() {
-        // finishWorker emits before draining pendingData and other render listeners.
-        // One microtask after that event is sufficient; never poll a busy renderer.
-        Promise.resolve().then(() => this._openPendingNativeImage());
-    }
-
-    _openPendingNativeImage() {
-        const request = this.pendingNativeRequest;
-        const core = window.vxcore;
-        if (!request || !core.initialized || core.numOfOngoingWorkers !== 0
-            || !core.pendingData || core.pendingData.document !== null) {
-            return;
+        if (typeof p_adapter.imageViewEpoch === 'number') {
+            this.nativeEpoch = p_adapter.imageViewEpoch;
         }
-        this.pendingNativeRequest = null;
-        const generation = this._beginLoad('transparent', request);
-        if (generation === null) {
-            this.nativeAdapter.setImageViewState(request.id, false);
-            return;
+        if (p_adapter.imageViewInvalidated && p_adapter.imageViewInvalidated.connect) {
+            p_adapter.imageViewInvalidated.connect((epoch) => {
+                if (typeof epoch === 'number') {
+                    this.nativeEpoch = epoch;
+                } else if (typeof p_adapter.imageViewEpoch === 'number') {
+                    this.nativeEpoch = p_adapter.imageViewEpoch;
+                }
+                ++this.nativeRequestId;
+            });
         }
-        this.activeNativeId = request.id;
-        this._loadImage(request.url, generation);
     }
 
     setupImageViewBox() {
@@ -164,7 +134,7 @@ class ImageViewer {
         window.addEventListener('blur', () => this._endDrag());
         window.addEventListener('resize', () => this._resize());
         window.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && (this.isViewingImage() || this.pendingNativeRequest)) {
+            if (e.key === 'Escape' && this.isViewingImage()) {
                 this.closeImageViewBox();
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -192,12 +162,6 @@ class ImageViewer {
     }
 
     closeImageViewBox() {
-        const id = this.activeNativeId
-            || (this.pendingNativeRequest ? this.pendingNativeRequest.id : 0);
-        this.activeNativeId = 0;
-        this.pendingNativeRequest = null;
-        this.viewportHint = null;
-        this.nativeOpenAcknowledged = false;
         ++this.loadGeneration;
         this._detachLoad();
         this._endDrag();
@@ -207,16 +171,13 @@ class ImageViewer {
         if (this.viewBox) {
             this.viewBox.removeAttribute('src');
         }
-        if (id && this.nativeAdapter) {
-            this.nativeAdapter.setImageViewState(id, false);
-        }
     }
 
     isViewingImage() {
         return !!this.viewBoxContainer && this.viewBoxContainer.style.display === 'block';
     }
 
-    _beginLoad(p_background, p_nativeRequest = null) {
+    _beginLoad(p_background) {
         this.closeImageViewBox();
         if (!this.setupImageViewBox()) {
             return null;
@@ -237,15 +198,7 @@ class ImageViewer {
         const colors = window.getComputedStyle(document.body);
         this.viewBoxContainer.style.setProperty('--vx-image-view-fg', colors.color);
         this.viewBoxContainer.style.setProperty('--vx-image-view-bg', colors.backgroundColor);
-        if (p_nativeRequest && p_nativeRequest.width > 0 && p_nativeRequest.height > 0) {
-            const root = document.documentElement;
-            this.viewportHint = {
-                width: Math.max(0, p_nativeRequest.width - (window.innerWidth - root.clientWidth)),
-                height: Math.max(0, p_nativeRequest.height - (window.innerHeight - root.clientHeight))
-            };
-        }
-        // Prepare native context requests without flashing an empty overlay in live preview.
-        this.viewBoxContainer.style.visibility = p_nativeRequest ? 'hidden' : '';
+        this.viewBoxContainer.style.visibility = '';
         this.viewBoxContainer.style.display = 'block';
         this._resize();
         this._updateControls();
@@ -253,9 +206,7 @@ class ImageViewer {
     }
 
     _loadImage(p_src, p_generation) {
-        const nativeId = this.activeNativeId;
-        const current = () => p_generation === this.loadGeneration && this.isViewingImage()
-            && (!nativeId || nativeId === this.activeNativeId);
+        const current = () => p_generation === this.loadGeneration && this.isViewingImage();
         if (!current()) {
             return;
         }
@@ -273,19 +224,9 @@ class ImageViewer {
             } else {
                 this.naturalWidth = this.viewBox.naturalWidth;
                 this.naturalHeight = this.viewBox.naturalHeight;
-                // Geometry must precede display, including the hidden EditOnly viewport hint.
                 this.resetZoom();
             }
             this.viewBoxContainer.style.visibility = '';
-            if (nativeId) {
-                this.nativeAdapter.setImageViewState(nativeId, true, () => {
-                    if (current()) {
-                        // The native pane swap has returned. Only now trust a positive live size.
-                        this.nativeOpenAcknowledged = true;
-                        this._resize();
-                    }
-                });
-            }
         };
         const finish = (failed) => {
             if (settled || !current()) {
@@ -295,13 +236,6 @@ class ImageViewer {
             this._detachLoad();
             if (failed) {
                 publish(true);
-                return;
-            }
-            if (nativeId && this.viewportHint && this.viewportHint.width > 0
-                && this.viewportHint.height > 0 && document.visibilityState === 'hidden') {
-                // Hidden Qt WebEngine surfaces cannot settle decode() until shown. Prepare the
-                // loaded image now; decoding='sync' includes its pixels in the first paint.
-                publish(false);
                 return;
             }
             // decode() waits for pixels; a rejection alone does not invalidate a loaded SVG.
@@ -320,6 +254,15 @@ class ImageViewer {
     }
 
     viewImage(p_imgSrc, p_background = 'transparent') {
+        if (this.nativeAdapter && this.nativeAdapter.openImageView) {
+            ++this.nativeRequestId;
+            const generation = window.vxcore ? window.vxcore.documentGeneration : null;
+            if (generation && p_imgSrc) {
+                this.nativeAdapter.openImageView(generation, p_imgSrc, p_background || '',
+                    this.nativeEpoch);
+            }
+            return;
+        }
         const generation = this._beginLoad(p_background);
         if (generation !== null) {
             this._loadImage(p_imgSrc, generation);
@@ -403,13 +346,8 @@ class ImageViewer {
             return;
         }
         const previous = this.viewport;
-        const actual = { width: this.viewBoxContainer.clientWidth,
-                         height: this.viewBoxContainer.clientHeight };
-        if (this.nativeOpenAcknowledged && actual.width > 0 && actual.height > 0) {
-            this.viewportHint = null;
-        }
-        // Hidden pages may still report zero or an old split width until native opening finishes.
-        this.viewport = this.viewportHint || actual;
+        this.viewport = { width: this.viewBoxContainer.clientWidth,
+                          height: this.viewBoxContainer.clientHeight };
         this.controls.style.left = Math.max(0, this.viewport.width - this.controls.offsetWidth - 12) + 'px';
         this.controls.style.top = Math.max(0, this.viewport.height - this.controls.offsetHeight - 12) + 'px';
         if (this.fitMode) {
@@ -422,7 +360,7 @@ class ImageViewer {
     }
 
     setupForAllImages(p_container) {
-        // Rebinding rendered images closes an open popup, not an unopened native intent.
+        ++this.nativeRequestId;
         if (this.isViewingImage()) {
             this.closeImageViewBox();
         }
@@ -450,12 +388,14 @@ class ImageViewer {
     };
 
     setupSVGToView(p_node, p_forceBackground = false) {
-        // Do not turn a generated diagram into an unvalidated SVG data URL.
-        if (window.vxOptions.strictDocument) return;
+        // Strict documents disallow raw SVG data URLs in the JS fallback modal;
+        // when a native adapter is bound, SVGs are rasterized to passive PNGs.
+        if (window.vxOptions.strictDocument && !(this.nativeAdapter && this.nativeAdapter.openImageView)) {
+            return;
+        }
         if (!p_node || p_node.nodeName.toLowerCase() != 'svg') {
             return;
         }
-
         let onSVGDoubleClick = function(imageViewer, node, forceBackground, e) {
             e = e || window.event;
             let name = e.target.nodeName.toLowerCase();
@@ -499,6 +439,73 @@ class ImageViewer {
         // XMLSerializer keeps SVG/foreignObject well formed; URI escaping preserves '#'.
         const svg = new XMLSerializer().serializeToString(p_svgNode);
         const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        if (this.nativeAdapter && this.nativeAdapter.openImageView) {
+            const docGeneration = window.vxcore ? window.vxcore.documentGeneration : null;
+            if (!docGeneration) {
+                return;
+            }
+            const reqId = ++this.nativeRequestId;
+            const epoch = this.nativeEpoch;
+            const current = () => reqId === this.nativeRequestId && epoch === this.nativeEpoch &&
+                window.vxcore && window.vxcore.documentGeneration === docGeneration;
+            const sendNative = (url) => {
+                if (!url || !current()) {
+                    return;
+                }
+                this.nativeAdapter.openImageView(docGeneration, url, p_background || '', epoch);
+            };
+            const sendSvgFallback = () => {
+                if (!current() || window.vxOptions.strictDocument) {
+                    return;
+                }
+                if (window.vxOptions.protectedView) {
+                    window.vxMarkdownAdapter.protectedImageUrl(src, sendNative);
+                } else {
+                    sendNative(src);
+                }
+            };
+            // Rasterize via Chromium canvas so Mermaid foreignObject HTML labels render accurately
+            // and strict documents only ever pass passive PNG bytes across the bridge.
+            const rect = p_svgNode.getBoundingClientRect();
+            const cssWidth = rect.width || p_svgNode.viewBox?.baseVal?.width || 0;
+            const cssHeight = rect.height || p_svgNode.viewBox?.baseVal?.height || 0;
+            if (cssWidth > 0 && cssHeight > 0) {
+                const dpr = Math.min(2, window.devicePixelRatio || 1);
+                const maxDim = 4096;
+                const scale = Math.min(dpr, maxDim / cssWidth, maxDim / cssHeight);
+                const w = Math.max(1, Math.round(cssWidth * scale));
+                const h = Math.max(1, Math.round(cssHeight * scale));
+                const img = new Image();
+                img.onload = () => {
+                    if (!current()) {
+                        return;
+                    }
+                    try {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) {
+                            sendSvgFallback();
+                            return;
+                        }
+                        if (p_background && p_background !== 'transparent') {
+                            ctx.fillStyle = p_background;
+                            ctx.fillRect(0, 0, w, h);
+                        }
+                        ctx.drawImage(img, 0, 0, w, h);
+                        sendNative(canvas.toDataURL('image/png'));
+                    } catch (e) {
+                        sendSvgFallback();
+                    }
+                };
+                img.onerror = sendSvgFallback;
+                img.src = src;
+                return;
+            }
+            sendSvgFallback();
+            return;
+        }
         if (window.vxOptions.protectedView) {
             const generation = this._beginLoad(p_background);
             if (generation === null) {
