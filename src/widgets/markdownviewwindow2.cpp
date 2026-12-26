@@ -2814,14 +2814,20 @@ void MarkdownViewWindow2::handleImageViewStateChanged(quint64 p_id, bool p_opene
   m_editorImageOpened = true;
   if (m_editViewMode == MarkdownEditorConfig::EditViewMode::EditOnly) {
     // Hide first: showing both panes would briefly resize the prepared image to half width.
-    const bool updatesEnabled = m_splitter->updatesEnabled();
-    m_splitter->setUpdatesEnabled(false);
+    // Never call setUpdatesEnabled(false) when updates are already disabled by an ancestor
+    // (e.g. QStackedLayout::setCurrentIndex), or WA_ForceUpdatesDisabled stays set permanently.
+    const bool reenableUpdates = m_splitter->updatesEnabled();
+    if (reenableUpdates) {
+      m_splitter->setUpdatesEnabled(false);
+    }
     m_editor->hide();
     if (m_splitter->count() > 1) {
       m_splitter->handle(1)->hide();
     }
     m_viewer->show();
-    m_splitter->setUpdatesEnabled(updatesEnabled);
+    if (reenableUpdates) {
+      m_splitter->setUpdatesEnabled(true);
+    }
   }
   m_viewer->setFocus();
 }
@@ -2841,8 +2847,12 @@ void MarkdownViewWindow2::cancelEditorImageView(bool p_restoreFocus) {
   }
   if (restore && m_editor && m_viewer) {
     // Child visibility may be restored under a hidden tab; never show its parent.
-    const bool updatesEnabled = m_splitter->updatesEnabled();
-    m_splitter->setUpdatesEnabled(false);
+    // Never call setUpdatesEnabled(false) when updates are already disabled by an ancestor
+    // (e.g. QStackedLayout::setCurrentIndex), or WA_ForceUpdatesDisabled stays set permanently.
+    const bool reenableUpdates = m_splitter->updatesEnabled();
+    if (reenableUpdates) {
+      m_splitter->setUpdatesEnabled(false);
+    }
     if (!m_imageViewerVisible) {
       m_viewer->hide();
     }
@@ -2852,7 +2862,9 @@ void MarkdownViewWindow2::cancelEditorImageView(bool p_restoreFocus) {
       m_splitter->handle(1)->setVisible(m_imageHandleVisible);
     }
     m_splitter->setSizes(m_imageSplitterSizes);
-    m_splitter->setUpdatesEnabled(updatesEnabled);
+    if (reenableUpdates) {
+      m_splitter->setUpdatesEnabled(true);
+    }
     if (p_restoreFocus && isVisible() && isEnabled() && focus && focus->isVisible()) {
       focus->setFocus(Qt::OtherFocusReason);
     }

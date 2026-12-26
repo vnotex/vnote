@@ -374,6 +374,8 @@ private slots:
   void concealmentExperiencePrompt_data();
   void concealmentExperiencePrompt();
   void imagePopupCreatesOnlyRequestedSurface();
+  void imagePopupTabSwitchPreservesUpdates_data();
+  void imagePopupTabSwitchPreservesUpdates();
   void tableInsertionRoutes_data();
   void tableInsertionRoutes();
   void printUsesCurrentMode_data();
@@ -2874,6 +2876,76 @@ void TestMarkdownViewWindowLazy::imagePopupCreatesOnlyRequestedSurface() {
   QCOMPARE(editor->size(), size);
   QCOMPARE(editor->getText(), source);
   QCOMPARE(editor->getTextEdit()->document()->availableUndoSteps(), undo);
+}
+
+void TestMarkdownViewWindowLazy::imagePopupTabSwitchPreservesUpdates_data() {
+  QTest::addColumn<bool>("preview");
+  QTest::newRow("EditOnly") << false;
+  QTest::newRow("EditPreview") << true;
+}
+
+void TestMarkdownViewWindowLazy::imagePopupTabSwitchPreservesUpdates() {
+  QFETCH(bool, preview);
+  markdownConfig().setEditViewMode(preview ? MarkdownEditorConfig::EditPreview
+                                           : MarkdownEditorConfig::EditOnly);
+  const auto buffer = openNote(QStringLiteral("tab-image.md"), QByteArrayLiteral("# Tab image\n"));
+  QVERIFY(buffer.isValid());
+  QTabWidget tabs;
+  tabs.resize(1000, 700);
+  auto *other = new QWidget(&tabs);
+  tabs.addTab(other, QStringLiteral("other"));
+  auto *window = new Window(m_services, buffer, &tabs, ViewWindowMode::Edit);
+  tabs.addTab(window, QStringLiteral("tab-image.md"));
+  tabs.setCurrentWidget(window);
+  tabs.show();
+  QCoreApplication::processEvents();
+
+  auto *editor = window->findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  QImage image(48, 24, QImage::Format_ARGB32);
+  image.fill(Qt::red);
+  QByteArray png;
+  QBuffer bytes(&png);
+  QVERIFY(bytes.open(QIODevice::WriteOnly));
+  QVERIFY(image.save(&bytes, "PNG"));
+  const auto url =
+      QStringLiteral("data:image/png;base64,%1").arg(QString::fromLatin1(png.toBase64()));
+
+  MarkdownViewer *viewer = window->findChild<MarkdownViewer *>();
+  if (preview) {
+    QVERIFY(viewer);
+    QTRY_VERIFY_WITH_TIMEOUT(viewer->adapter()->isReady(), 30000);
+    QSignalSpy popup(viewer->adapter(), &MarkdownViewerAdapter::imageViewStateChanged);
+    editor->imageViewRequested(url);
+    QTRY_VERIFY_WITH_TIMEOUT(!popup.isEmpty() && popup.last().at(1).toBool(), 30000);
+  } else {
+    editor->imageViewRequested(url);
+    viewer = window->findChild<MarkdownViewer *>();
+    QVERIFY(viewer);
+    QSignalSpy popup(viewer->adapter(), &MarkdownViewerAdapter::imageViewStateChanged);
+    QTRY_VERIFY_WITH_TIMEOUT(viewer->isVisible() && editor->isHidden(), 30000);
+    QVERIFY(!popup.isEmpty());
+  }
+
+  auto *splitter = qobject_cast<QSplitter *>(viewer->parentWidget());
+  QVERIFY(splitter);
+
+  tabs.setCurrentWidget(other);
+  QCoreApplication::processEvents();
+  tabs.setCurrentWidget(window);
+  QCoreApplication::processEvents();
+
+  QVERIFY(editor->isVisible());
+  QCOMPARE(viewer->isVisible(), preview);
+  QVERIFY(!splitter->testAttribute(Qt::WA_ForceUpdatesDisabled));
+  QVERIFY(splitter->updatesEnabled());
+  QVERIFY(editor->updatesEnabled());
+  QVERIFY(editor->getTextEdit()->updatesEnabled());
+  if (preview) {
+    QVERIFY(viewer->updatesEnabled());
+  } else {
+    QCOMPARE(editor->width(), splitter->contentsRect().width());
+  }
 }
 
 void TestMarkdownViewWindowLazy::printUsesCurrentMode_data() {
