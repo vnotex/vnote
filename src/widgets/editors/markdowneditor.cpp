@@ -1,5 +1,6 @@
 #include "markdowneditor.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QApplication>
 #include <QBuffer>
@@ -17,6 +18,7 @@
 #include <QProgressDialog>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QTemporaryFile>
 #include <QTextLayout>
@@ -1930,7 +1932,7 @@ void MarkdownEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_
       menu->insertSeparator(firstAct);
     }
 
-    insertContextSensitiveMenu(menu, p_event->pos(), firstAct);
+    insertContextSensitiveMenu(menu, p_event, firstAct);
   }
 
   if (pasteAct && pasteAct->isEnabled()) {
@@ -2396,30 +2398,65 @@ void MarkdownEditor::onUploadFinished(int p_token, const ImageHostAsyncResult &p
   }
 }
 
-void MarkdownEditor::insertContextSensitiveMenu(QMenu *p_menu, const QPoint &p_pos,
+void MarkdownEditor::insertContextSensitiveMenu(QMenu *p_menu, QContextMenuEvent *p_event,
                                                 QAction *p_before) {
-  auto cursor = m_textEdit->cursorForPosition(p_pos);
+  const bool keyboard = p_event && p_event->reason() == QContextMenuEvent::Keyboard;
+  auto cursor = keyboard ? m_textEdit->textCursor() : m_textEdit->cursorForPosition(p_event->pos());
   const int pos = cursor.position();
   const auto block = cursor.block();
 
-  bool ret = prependImageMenu(p_menu, p_before, pos, block);
-  if (ret) {
+  const bool hasImage = prependImageMenu(p_menu, p_before, pos, block);
+  const bool hasLink = prependLinkMenu(p_menu, p_before, pos);
+  if (hasImage || hasLink) {
     return;
   }
 
-  ret = prependLinkMenu(p_menu, p_before, pos);
-  if (ret) {
-    return;
-  }
-
-  ret = prependHeaderMenu(p_menu, p_before, pos, block);
-  if (ret) {
+  if (prependHeaderMenu(p_menu, p_before, pos, block)) {
     return;
   }
 
   if (prependInPlacePreviewMenu(p_menu, p_before, pos, block)) {
     p_menu->insertSeparator(p_before);
   }
+}
+
+void MarkdownEditor::viewImage(const QString &p_destination) {
+  if (p_destination.isEmpty()) {
+    return;
+  }
+  if (m_protectedBuffer) {
+    const auto generation = m_protectedResourceGeneration;
+    if (m_protectedResourcesRevoked || generation != m_protectedResourceGeneration) {
+      return;
+    }
+    QByteArray bytes;
+    QByteArray mime;
+    const bool valid = readProtectedImage(p_destination, bytes, &mime);
+    if (!valid || m_protectedResourcesRevoked || generation != m_protectedResourceGeneration) {
+      bytes.fill('\0');
+      bytes.clear();
+      emit statusMessageRequested(tr("This image is blocked or unavailable"));
+      return;
+    }
+    auto base64 = bytes.toBase64();
+    bytes.fill('\0');
+    bytes.clear();
+    const auto url = QStringLiteral("data:%1;base64,%2")
+                         .arg(QString::fromLatin1(mime), QString::fromLatin1(base64));
+    base64.fill('\0');
+    base64.clear();
+    emit imageViewRequested(url);
+    return;
+  }
+
+  const QString imgPath = vte::MarkdownUtils::linkUrlToPath(getBasePath(), p_destination);
+  auto url = PathUtils::pathToUrl(imgPath);
+  if (url.scheme().isEmpty() && !url.host().isEmpty()) {
+    url.setScheme(QStringLiteral("https"));
+  } else if (url.isRelative()) {
+    url = QUrl::fromLocalFile(QDir(getBasePath()).absolutePath() + QLatin1Char('/')).resolved(url);
+  }
+  emit imageViewRequested(url.toString(QUrl::FullyEncoded));
 }
 
 bool MarkdownEditor::prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
@@ -2437,40 +2474,26 @@ bool MarkdownEditor::prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cu
     return false;
   }
 
-  // An image whose construct runs past this block, or one with no destination
-  // at all (a reference-style image, or `![a]()`), is recognised as an image but
-  // offers no actions -- every action below needs a resolvable path.
-  if (hit == ImageLinkLookup::ImageLinkHit::SpansBeyondBlock ||
-      links[index].m_destination.isEmpty()) {
+  // An image with no destination at all (a reference-style image, or `![a]()`)
+  // is recognised as an image but offers no actions -- every action below needs
+  // a resolvable path. Multiline images (SpansBeyondBlock) can still be viewed
+  // and copied, while Resize Image stays restricted to single-block spans.
+  if (index < 0 || links[index].m_destination.isEmpty()) {
     return true;
   }
-
+  const bool singleBlock = hit != ImageLinkLookup::ImageLinkHit::SpansBeyondBlock &&
+                           links[index].m_region.m_startPos >= p_block.position() &&
+                           links[index].m_region.m_endPos <= p_block.position() + text.size();
+  const bool canResize = !isReadOnly() && singleBlock;
   if (m_protectedBuffer) {
     const auto resource = links[index].m_destination;
     const auto generation = m_protectedResourceGeneration;
     {
       auto *viewAction = new QAction(tr("&View Image"), p_menu);
       connect(viewAction, &QAction::triggered, this, [this, resource, generation]() {
-        if (m_protectedResourcesRevoked || generation != m_protectedResourceGeneration) {
-          return;
+        if (!m_protectedResourcesRevoked && generation == m_protectedResourceGeneration) {
+          viewImage(resource);
         }
-        QByteArray bytes;
-        QByteArray mime;
-        const bool valid = readProtectedImage(resource, bytes, &mime);
-        if (!valid || m_protectedResourcesRevoked || generation != m_protectedResourceGeneration) {
-          bytes.fill('\0');
-          bytes.clear();
-          emit statusMessageRequested(tr("This image is blocked or unavailable"));
-          return;
-        }
-        auto base64 = bytes.toBase64();
-        bytes.fill('\0');
-        bytes.clear();
-        const auto url = QStringLiteral("data:%1;base64,%2")
-                             .arg(QString::fromLatin1(mime), QString::fromLatin1(base64));
-        base64.fill('\0');
-        base64.clear();
-        emit imageViewRequested(url);
       });
       p_menu->insertAction(p_before, viewAction);
     }
@@ -2493,9 +2516,11 @@ bool MarkdownEditor::prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cu
       });
       p_menu->insertAction(p_before, copyAction);
     }
-    auto *importAction = new QAction(tr("Import Image..."), p_menu);
-    connect(importAction, &QAction::triggered, this, &MarkdownEditor::typeImage);
-    p_menu->insertAction(p_before, importAction);
+    if (!isReadOnly()) {
+      auto *importAction = new QAction(tr("Import Image..."), p_menu);
+      connect(importAction, &QAction::triggered, this, &MarkdownEditor::typeImage);
+      p_menu->insertAction(p_before, importAction);
+    }
     auto *copyAddress = new QAction(tr("Copy Image Address"), p_menu);
     connect(copyAddress, &QAction::triggered, this, [this, resource, generation]() {
       if (!m_protectedResourcesRevoked && generation == m_protectedResourceGeneration) {
@@ -2503,14 +2528,16 @@ bool MarkdownEditor::prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cu
       }
     });
     p_menu->insertAction(p_before, copyAddress);
-    const auto link = links[index];
-    auto *size = new QAction(tr("Resize Image"), p_menu);
-    connect(size, &QAction::triggered, this, [this, link, generation]() {
-      if (!m_protectedResourcesRevoked && generation == m_protectedResourceGeneration) {
-        setImageSize(link);
-      }
-    });
-    p_menu->insertAction(p_before, size);
+    if (canResize) {
+      const auto link = links[index];
+      auto *size = new QAction(tr("Resize Image"), p_menu);
+      connect(size, &QAction::triggered, this, [this, link, generation]() {
+        if (!m_protectedResourcesRevoked && generation == m_protectedResourceGeneration) {
+          setImageSize(link);
+        }
+      });
+      p_menu->insertAction(p_before, size);
+    }
     p_menu->insertSeparator(p_before);
     return true;
   }
@@ -2519,17 +2546,9 @@ bool MarkdownEditor::prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cu
       vte::MarkdownUtils::linkUrlToPath(getBasePath(), links[index].m_destination);
 
   {
+    const QString destination = links[index].m_destination;
     auto act = new QAction(tr("&View Image"), p_menu);
-    connect(act, &QAction::triggered, this, [this, imgPath]() {
-      auto url = PathUtils::pathToUrl(imgPath);
-      if (url.scheme().isEmpty() && !url.host().isEmpty()) {
-        url.setScheme(QStringLiteral("https"));
-      } else if (url.isRelative()) {
-        url = QUrl::fromLocalFile(QDir(getBasePath()).absolutePath() + QLatin1Char('/'))
-                  .resolved(url);
-      }
-      emit imageViewRequested(url.toString(QUrl::FullyEncoded));
-    });
+    connect(act, &QAction::triggered, this, [this, destination]() { viewImage(destination); });
     p_menu->insertAction(p_before, act);
   }
 
@@ -2565,7 +2584,7 @@ bool MarkdownEditor::prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cu
     p_menu->insertAction(p_before, act);
   }
 
-  {
+  if (canResize) {
     // Enabled for BOTH syntaxes: setting a size on a Markdown image converts it
     // to HTML, clearing it on an HTML image may convert it back.
     const auto link = links[index];
@@ -2606,8 +2625,25 @@ bool markdownRoundTrips(const QString &p_candidate, const QString &p_basePath, c
 } // namespace
 
 void MarkdownEditor::setImageSize(const vte::md::ImageLinkInfo &p_link) {
+  if (isReadOnly()) {
+    return;
+  }
+  const quint64 generation = m_protectedResourceGeneration;
   const int regionStart = p_link.m_region.m_startPos;
   const int regionEnd = p_link.m_region.m_endPos;
+  bool stillCurrent = false;
+  for (const auto &live : getHighlighter()->getImageLinks()) {
+    if (live.m_region.m_startPos == regionStart && live.m_region.m_endPos == regionEnd &&
+        live.m_destination == p_link.m_destination && live.m_syntax == p_link.m_syntax &&
+        live.m_alt == p_link.m_alt && live.m_title == p_link.m_title &&
+        live.m_width == p_link.m_width && live.m_height == p_link.m_height) {
+      stillCurrent = true;
+      break;
+    }
+  }
+  if (!stillCurrent) {
+    return;
+  }
   const QString content = m_textEdit->document()->toPlainText();
   if (regionStart < 0 || regionEnd > content.size() || regionEnd <= regionStart) {
     return;
@@ -2658,6 +2694,15 @@ void MarkdownEditor::setImageSize(const vte::md::ImageLinkInfo &p_link) {
 
   ImageSizeDialog dialog(tr("Resize Image"), p_link.m_width, p_link.m_height, imageSize, this);
   if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  if (isReadOnly() || (m_protectedBuffer && (m_protectedResourcesRevoked ||
+                                             generation != m_protectedResourceGeneration))) {
+    return;
+  }
+  const QString currentContent = m_textEdit->document()->toPlainText();
+  if (regionEnd > currentContent.size() ||
+      currentContent.mid(regionStart, regionEnd - regionStart) != region) {
     return;
   }
 
@@ -3068,6 +3113,52 @@ void MarkdownEditor::handleMouseReleased(QMouseEvent *p_event) {
   }
 
   auto cursor = m_textEdit->cursorForPosition(p_event->pos());
+  const auto block = cursor.block();
+  const bool atBlockEnd = cursor.position() == block.position() + block.text().size();
+  if (atBlockEnd) {
+    const QPoint docPos(p_event->pos().x() + m_textEdit->horizontalScrollBar()->value(),
+                        p_event->pos().y() + m_textEdit->verticalScrollBar()->value());
+    const QRectF blockRect = m_textEdit->document()->documentLayout()->blockBoundingRect(block);
+    if (!blockRect.contains(docPos)) {
+      return;
+    }
+  }
+  const auto &imageLinks = getHighlighter()->getImageLinks();
+  int imageIndex = -1;
+  const auto imageHit = ImageLinkLookup::imageLinkAt(
+      imageLinks, cursor.position(), block.position(), block.text().size(), &imageIndex);
+  if (imageHit != ImageLinkLookup::ImageLinkHit::None && imageIndex >= 0 &&
+      !imageLinks[imageIndex].m_destination.isEmpty()) {
+    viewImage(imageLinks[imageIndex].m_destination);
+    p_event->accept();
+    return;
+  }
+  // Clicking a block in-place image preview maps to block end even with trailing spaces.
+  if (atBlockEnd) {
+    const QString blockText = block.text();
+    const auto data = vte::TextBlockData::get(block);
+    const auto previews = data ? data->getBlockPreviewData() : nullptr;
+    if (previews) {
+      for (const auto &preview : previews->getPreviewData()) {
+        const auto *image = preview->getImageData();
+        if (preview->source() == vte::PreviewData::ImageLink && image && !image->m_inline &&
+            image->m_endPos >= 0 && image->m_endPos <= blockText.size() &&
+            QStringView(blockText).mid(image->m_endPos).trimmed().isEmpty()) {
+          const int start = block.position() + image->m_startPos;
+          const int end = block.position() + image->m_endPos;
+          for (const auto &link : imageLinks) {
+            if (link.m_region.m_startPos <= start && link.m_region.m_endPos == end &&
+                !link.m_destination.isEmpty()) {
+              viewImage(link.m_destination);
+              p_event->accept();
+              return;
+            }
+          }
+        }
+      }
+    }
+  }
+
   const QString linkUrl = resolveLinkUrlAt(cursor.position());
   if (linkUrl.isEmpty()) {
     return;

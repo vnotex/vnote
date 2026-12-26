@@ -310,8 +310,9 @@ private:
 
   void clearPendingImageUploads(bool p_tableOnly = false);
 
-  void insertContextSensitiveMenu(QMenu *p_menu, const QPoint &p_pos, QAction *p_before);
+  void insertContextSensitiveMenu(QMenu *p_menu, QContextMenuEvent *p_event, QAction *p_before);
 
+  void viewImage(const QString &p_destination);
   bool prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
                         const QTextBlock &p_block);
 

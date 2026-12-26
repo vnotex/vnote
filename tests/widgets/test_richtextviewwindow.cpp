@@ -1,3 +1,4 @@
+#include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -51,10 +52,12 @@
 #include <utils/clipboardutils.h>
 #include <vxcore/vxcore.h>
 #include <widgets/dialogs/imageinsertdialog.h>
+#include <widgets/dialogs/imagesizedialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/dialogs/selectdialog.h>
 #include <widgets/editors/richtexteditor.h>
 #include <widgets/editors/statusbar.h>
+#include <widgets/imageviewer.h>
 #include <widgets/outlinepopup.h>
 #include <widgets/outlineprovider.h>
 #include <widgets/propertydefs.h>
@@ -95,6 +98,7 @@ private slots:
   void testPasteAsPlainText();
   void testToolBarCodeBlockDisablesCustomStyling();
   void testToolBarThemeSwitchRecoversStaleButtonSizeHints();
+  void testAlignedImageContextMenuAndCtrlClick();
 };
 
 struct TestEnv {
@@ -2751,6 +2755,118 @@ void TestRichTextViewWindow::testInsertSelfHeadingLinkUsesStrippedHeadingTitle()
   QVERIFY(handled);
   QCOMPARE(observedText, QStringLiteral("Target Section"));
   QCOMPARE(observedUrl, QStringLiteral("#target-section"));
+}
+
+void TestRichTextViewWindow::testAlignedImageContextMenuAndCtrlClick() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString fileId =
+      env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("img_align.vhtml"));
+  QVERIFY(!fileId.isEmpty());
+  Buffer2 buf =
+      env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, QStringLiteral("img_align.vhtml")});
+  QVERIFY(buf.isValid());
+
+  const QString imgFile = QDir(buf.getResourceBasePath()).filePath(QStringLiteral("sample.png"));
+  QImage sample(40, 20, QImage::Format_ARGB32);
+  sample.fill(Qt::blue);
+  QVERIFY(sample.save(imgFile, "PNG"));
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  auto *edit = editor->getTextEdit();
+  QVERIFY(edit != nullptr);
+
+  editor->setHtml(QStringLiteral("<p><a href=\"https://example.org/\"><img src=\"sample.png\" "
+                                 "width=\"60\" height=\"30\" /></a></p>"));
+  QCoreApplication::processEvents();
+
+  const QTextBlock blk = editor->document()->firstBlock();
+  const QRectF br = editor->document()->documentLayout()->blockBoundingRect(blk);
+  const QPoint imgPt(qRound(br.left() + 20), qRound(br.center().y()));
+
+  // Context menu on linked image: top-level image actions (no submenu) above link actions.
+  QScopedPointer<QMenu> menu;
+  bool handled = false;
+  QContextMenuEvent ctxEvent(QContextMenuEvent::Mouse, imgPt, edit->viewport()->mapToGlobal(imgPt));
+  emit edit->contextMenuEventRequested(&ctxEvent, &handled, &menu);
+  QVERIFY(handled && menu != nullptr);
+  QVERIFY(menu->findChild<QMenu *>(QStringLiteral("vteRichTextImageMenu")) == nullptr);
+
+  QStringList topNames;
+  for (int i = 0; i < 7 && i < menu->actions().size(); ++i) {
+    topNames.append(menu->actions()[i]->isSeparator() ? QStringLiteral("---")
+                                                      : menu->actions()[i]->objectName());
+  }
+  QCOMPARE(topNames, (QStringList{QStringLiteral("ViewImage"), QStringLiteral("CopyImage"),
+                                  QStringLiteral("CopyImageAddress"), QStringLiteral("ResizeImage"),
+                                  QStringLiteral("ResetImageSize"), QStringLiteral("DeleteImage"),
+                                  QStringLiteral("---")}));
+  QVERIFY(menu->findChild<QAction *>(QStringLiteral("CopyLink")) != nullptr);
+
+  // Copy Image Address resolves relative path to file:// URL.
+  QApplication::clipboard()->clear();
+  menu->findChild<QAction *>(QStringLiteral("CopyImageAddress"))->trigger();
+  QCOMPARE(QFileInfo(QUrl(QApplication::clipboard()->text()).toLocalFile()).canonicalFilePath(),
+           QFileInfo(imgFile).canonicalFilePath());
+
+  // View Image opens ImageViewer overlay and Escape closes it.
+  menu->findChild<QAction *>(QStringLiteral("ViewImage"))->trigger();
+  QTRY_VERIFY(editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer")) != nullptr);
+  QPointer<ImageViewer> overlay =
+      editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer"));
+  QVERIFY(overlay->isVisible());
+  QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(overlay.isNull());
+
+  // Ctrl+Click on the linked image (including bottom-right resize handle area) opens View Image.
+  const QPoint cornerPt(qRound(br.left() + 58), qRound(br.bottom() - 2));
+  QTest::mouseMove(edit->viewport(), cornerPt);
+  QTest::mouseClick(edit->viewport(), Qt::LeftButton, Qt::ControlModifier, cornerPt);
+  QTRY_VERIFY(editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer")) != nullptr);
+  overlay = editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer"));
+  QVERIFY(overlay->isVisible());
+  QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(overlay.isNull());
+
+  // Resize Image uses shared ImageSizeDialog, applies one-axis resize and single-step undo.
+  QTimer::singleShot(0, editor, [&]() {
+    auto *dlg = editor->findChild<ImageSizeDialog *>();
+    QVERIFY(dlg != nullptr);
+    QCOMPARE(dlg->getImageWidth(), 60);
+    QCOMPARE(dlg->getImageHeight(), 30);
+    dlg->findChild<QLineEdit *>(QStringLiteral("imageSizeWidthEdit"))
+        ->setText(QStringLiteral("100"));
+    dlg->findChild<QLineEdit *>(QStringLiteral("imageSizeHeightEdit"))->clear();
+    dlg->accept();
+  });
+  menu->findChild<QAction *>(QStringLiteral("ResizeImage"))->trigger();
+  QCoreApplication::processEvents();
+  edit->setTextCursor(QTextCursor(editor->document()->firstBlock()));
+  QCOMPARE(editor->imageAtCursor().m_width, 100);
+  QCOMPARE(editor->imageAtCursor().m_height, 0);
+  edit->undo();
+  QCOMPARE(editor->imageAtCursor().m_width, 60);
+  QCOMPARE(editor->imageAtCursor().m_height, 30);
+
+  // Read-only mode hides ResizeImage and DeleteImage while keeping View/Copy actions.
+  editor->setReadOnly(true);
+  QScopedPointer<QMenu> roMenu;
+  handled = false;
+  emit edit->contextMenuEventRequested(&ctxEvent, &handled, &roMenu);
+  QVERIFY(handled && roMenu != nullptr);
+  QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("ViewImage")) != nullptr);
+  QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("CopyImage")) != nullptr);
+  QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("CopyImageAddress")) != nullptr);
+  QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("ResizeImage")) == nullptr);
+  QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("ResetImageSize")) == nullptr);
+  QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("DeleteImage")) == nullptr);
 }
 
 } // namespace tests

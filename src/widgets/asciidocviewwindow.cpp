@@ -518,6 +518,8 @@ void AsciiDocViewWindow::ensureEditor() {
   connect(m_editor, &vte::VTextEditor::topLineChanged, this, &AsciiDocViewWindow::syncScroll);
   connect(m_editor, &vte::VAsciiDocEditor::linkActivated, this,
           [this](const QString &p_target) { openLink(p_target, false); });
+  connect(m_editor, &vte::VAsciiDocEditor::imageActivated, this,
+          &AsciiDocViewWindow::viewImageTarget);
   edit->viewport()->installEventFilter(this);
   connect(edit, &vte::VTextEdit::canInsertFromMimeDataRequested, this,
           [this](const QMimeData *p_data, bool *p_handled, bool *p_allowed) {
@@ -653,7 +655,7 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
             }
           });
     };
-    add(tr("&View Image"), [imageAction] { imageAction(true); });
+    add(tr("&View Image"), [this, target] { viewImageTarget(target); });
     add(tr("Copy Ima&ge"), [imageAction] { imageAction(false); });
     add(tr("Copy Image Address"), [this, target] { copyDestination(getBuffer(), target); });
     if (writable()) {
@@ -689,8 +691,10 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
         });
       }
     }
+    p_menu->insertSeparator(first);
+    return;
   }
-  if (!target.isEmpty()) {
+  if (kind != Kind::Image && !target.isEmpty()) {
     const bool local = kind == Kind::Attribute ||
                        (kind != Kind::Image && target.startsWith(u'#')) ||
                        (kind == Kind::Xref && !target.contains(u'#'));
@@ -729,6 +733,26 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
     });
     p_menu->insertSeparator(first);
   }
+}
+
+void AsciiDocViewWindow::viewImageTarget(const QString &p_target) {
+  if (p_target.isEmpty() || !m_sourceAvailable || m_mode != ViewWindowMode::Edit || m_suspended ||
+      !isEnabled() || !m_editor || m_imageViewer || m_resizeDialog) {
+    return;
+  }
+  const auto epoch = m_sourceEpoch;
+  m_resources->requestImage(p_target, [this, epoch](const QByteArray &p_bytes, const QString &) {
+    if (epoch != m_sourceEpoch || !m_sourceAvailable || m_mode != ViewWindowMode::Edit ||
+        m_suspended || !isEnabled() || !m_editor || m_imageViewer || m_resizeDialog) {
+      return;
+    }
+    const auto image = QImage::fromData(p_bytes);
+    if (image.isNull()) {
+      showMessage(tr("This image is blocked or unavailable"));
+    } else {
+      showImage(image);
+    }
+  });
 }
 
 void AsciiDocViewWindow::showImage(const QImage &p_image) {

@@ -1023,6 +1023,13 @@ void TestAsciiDocViewWindow::imageMenu() {
   clipboard->setText(QStringLiteral("not an image"));
   const auto previewMenu = useEditorMenu(edit, preview, QStringLiteral("Copy In-Place Preview"));
   QVERIFY(previewMenu.contains(QStringLiteral("Resize Image")));
+  QVERIFY(!previewMenu.contains(QStringLiteral("Open Link")));
+  QTest::mouseClick(edit->viewport(), Qt::LeftButton, Qt::ControlModifier, preview);
+  QTRY_VERIFY(editor->findChild<ImageViewer *>());
+  QPointer<ImageViewer> previewOverlay = editor->findChild<ImageViewer *>();
+  QVERIFY(previewOverlay->isVisible());
+  QTest::keyClick(previewOverlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!previewOverlay);
   QCOMPARE(clipboard->image().size(), image.size());
   clipboard->setText(QStringLiteral("source"));
   const auto sourcePoint =
@@ -1051,6 +1058,12 @@ void TestAsciiDocViewWindow::imageMenu() {
   QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
   QTRY_VERIFY(!overlay);
   QCOMPARE(editor->getText().toUtf8(), source);
+  QTest::mouseClick(edit->viewport(), Qt::LeftButton, Qt::ControlModifier, block);
+  QTRY_VERIFY(editor->findChild<ImageViewer *>());
+  overlay = editor->findChild<ImageViewer *>();
+  QVERIFY(overlay->isVisible());
+  QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(!overlay);
   useEditorMenu(edit, block, resize);
   QPointer<ImageSizeDialog> dialog = window.findChild<ImageSizeDialog *>();
   QVERIFY(dialog && dialog->isVisible());

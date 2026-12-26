@@ -356,6 +356,7 @@ private slots:
   void sourcePositionRejectsStaleDeferred();
   void sourceLinkContextMenu_data();
   void sourceLinkContextMenu();
+  void sourceImageContextMenuAndCtrlClick();
   void sourceLinksDiscardStaleTargets();
   void noteLinkOpeningReview_data();
   void noteLinkOpeningReview();
@@ -5209,6 +5210,100 @@ void TestMarkdownViewWindowLazy::editModeFirstOpenAnchorJumpWaitsForHeadings() {
   // Once headings are published, the editor must jump to "# Section 20" (not stay at line 0).
   QTRY_VERIFY_WITH_TIMEOUT(
       textEdit->textCursor().block().text().contains(QStringLiteral("Section 20")), 10000);
+}
+
+void TestMarkdownViewWindowLazy::sourceImageContextMenuAndCtrlClick() {
+  markdownConfig().setInplacePreviewSources(MarkdownEditorConfig::NoInplacePreview);
+  const QString content = QStringLiteral("[![Dot](dot.png)](https://example.org/)\n");
+  const auto buffer = openNote(QStringLiteral("img_ctx.md"), content.toUtf8());
+  QVERIFY(buffer.isValid());
+  QImage dot(10, 10, QImage::Format_ARGB32);
+  dot.fill(Qt::red);
+  QVERIFY(dot.save(QDir(buffer.getResourceBasePath()).filePath(QStringLiteral("dot.png")), "PNG"));
+
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  auto *textEdit = editor->getTextEdit();
+  QSignalSpy highlighted(editor->getHighlighter(), &vte::MarkdownHighlighter::highlightCompleted);
+  editor->getHighlighter()->updateHighlight();
+  QTRY_VERIFY(!highlighted.isEmpty());
+  QTRY_VERIFY(!editor->getHighlighter()->getImageLinks().isEmpty());
+  disconnect(editor, &MarkdownEditor::openFileRequested, &window, nullptr);
+  disconnect(editor, &MarkdownEditor::imageViewRequested, &window, nullptr);
+
+  QTextCursor cursor(textEdit->document());
+  cursor.setPosition(content.indexOf(QStringLiteral("dot.png")) + 2);
+  const QPoint point = textEdit->cursorRect(cursor).center();
+
+  auto inspectMenu = [&](QContextMenuEvent::Reason p_reason, const QPoint &p_pos,
+                         QStringList &p_texts) {
+    p_texts.clear();
+    bool inspected = false;
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, &window, [&]() {
+      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+      if (!menu) {
+        return;
+      }
+      driver.stop();
+      inspected = true;
+      for (auto *action : menu->actions()) {
+        if (!action->isSeparator()) {
+          p_texts.append(action->text().remove(QLatin1Char('&')));
+        }
+      }
+      menu->close();
+    });
+    driver.start(10);
+    auto *viewport = textEdit->viewport();
+    QContextMenuEvent event(p_reason, p_pos, viewport->mapToGlobal(p_pos));
+    QCoreApplication::sendEvent(viewport, &event);
+    QVERIFY(inspected);
+  };
+
+  // Linked image offers both image actions and enclosing link actions at top level.
+  QStringList linkedMenu;
+  inspectMenu(QContextMenuEvent::Mouse, point, linkedMenu);
+  QVERIFY(linkedMenu.contains(QStringLiteral("View Image")));
+  QVERIFY(linkedMenu.contains(QStringLiteral("Copy Image")));
+  QVERIFY(linkedMenu.contains(QStringLiteral("Copy Image Address")));
+  QVERIFY(linkedMenu.contains(QStringLiteral("Resize Image")));
+  QVERIFY(linkedMenu.contains(QStringLiteral("Open Link")));
+  QVERIFY(linkedMenu.contains(QStringLiteral("Copy Link")));
+
+  // Keyboard context menu uses the caret position instead of event pos.
+  textEdit->setTextCursor(cursor);
+  QStringList kbMenu;
+  inspectMenu(QContextMenuEvent::Keyboard, QPoint(0, 0), kbMenu);
+  QVERIFY(kbMenu.contains(QStringLiteral("View Image")));
+  QVERIFY(kbMenu.contains(QStringLiteral("Resize Image")));
+
+  // Read-only mode hides Resize Image.
+  editor->setReadOnly(true);
+  QStringList roMenu;
+  inspectMenu(QContextMenuEvent::Mouse, point, roMenu);
+  QVERIFY(roMenu.contains(QStringLiteral("View Image")));
+  QVERIFY(!roMenu.contains(QStringLiteral("Resize Image")));
+  editor->setReadOnly(false);
+
+  // Ctrl+Click on the linked image triggers View Image rather than opening the enclosing link.
+  QSignalSpy viewed(editor, &MarkdownEditor::imageViewRequested);
+  QSignalSpy opened(editor, &MarkdownEditor::openFileRequested);
+  QTest::mouseClick(textEdit->viewport(), Qt::LeftButton, Qt::ControlModifier, point);
+  QCOMPARE(viewed.size(), 1);
+  QCOMPARE(opened.size(), 0);
+
+  // Ctrl+Click in empty viewport space below a final image block does not trigger View Image.
+  editor->setText(QStringLiteral("![Dot](dot.png)"));
+  highlighted.clear();
+  editor->getHighlighter()->updateHighlight();
+  QTRY_VERIFY(!highlighted.isEmpty());
+  const QPoint belowDoc(20, textEdit->viewport()->height() - 10);
+  QTest::mouseClick(textEdit->viewport(), Qt::LeftButton, Qt::ControlModifier, belowDoc);
+  QCOMPARE(viewed.size(), 1);
+  QCOMPARE(opened.size(), 0);
 }
 
 } // namespace tests

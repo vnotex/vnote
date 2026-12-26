@@ -66,6 +66,7 @@
 #include "editors/editorstatusbarbinder.h"
 #include "editors/linkinsertutils.h"
 #include "editors/richtexteditor.h"
+#include "imageviewer.h"
 #include "outlinepopup.h"
 #include "outlineprovider.h"
 #include "presentationtoolbareffect.h"
@@ -212,7 +213,10 @@ RichTextViewWindow::RichTextViewWindow(ServiceLocator &p_services, const Buffer2
   setupUI();
 }
 
-RichTextViewWindow::~RichTextViewWindow() { setViewFullScreen(false); }
+RichTextViewWindow::~RichTextViewWindow() {
+  closeImage();
+  setViewFullScreen(false);
+}
 
 void RichTextViewWindow::setupUI() {
   auto *configMgr = getServices().get<ConfigMgr2>();
@@ -230,6 +234,7 @@ void RichTextViewWindow::setupUI() {
                                     getEditorMaxContentWidth()),
                                 this);
   setCentralWidget(m_editor);
+  m_editor->installEventFilter(this);
   if (m_editor->getTextEdit() && m_editor->getTextEdit()->viewport()) {
     m_editor->getTextEdit()->viewport()->installEventFilter(this);
   }
@@ -503,7 +508,16 @@ void RichTextViewWindow::connectEditorSignals() {
   connect(m_editor->document(), &QTextDocument::undoCommandAdded, this,
           [this]() { m_sectionNumbersUndone = false; });
   connect(m_editor->getTextEdit(), &vte::VTextEdit::contextMenuEventRequested, this,
-          [this](QContextMenuEvent *p_event, bool *, QScopedPointer<QMenu> *p_menu) {
+          [this](QContextMenuEvent *p_event, bool *p_handled, QScopedPointer<QMenu> *p_menu) {
+            if (m_imageViewer) {
+              if (p_handled) {
+                *p_handled = true;
+              }
+              if (p_menu) {
+                p_menu->reset();
+              }
+              return;
+            }
             if (p_menu && *p_menu) {
               addHeadingLinkAction(p_event, p_menu->data());
               addPastePlainTextAction(p_menu->data());
@@ -581,6 +595,22 @@ void RichTextViewWindow::connectEditorSignals() {
           RichTextViewWindowController::formatLinkHoverText(p_href, basePath));
     }
   });
+  connect(m_editor, &RichTextEditor::viewImageRequested, this, &RichTextViewWindow::showImage);
+  connect(m_editor, &vte::VRichTextEditor::imageActivated, this,
+          [this](const QImage &p_image, const QString &) { showImage(p_image); });
+  connect(m_editor, &RichTextEditor::copyImageAddressRequested, this, [this](const QString &p_src) {
+    if (p_src.isEmpty()) {
+      return;
+    }
+    QUrl url(p_src);
+    if (url.isRelative() && url.authority().isEmpty() && !p_src.startsWith(QLatin1Char('#'))) {
+      const QString base = getBuffer().isValid() ? getBuffer().getResourceBasePath() : QString();
+      if (!base.isEmpty()) {
+        url = QUrl::fromLocalFile(base + QLatin1Char('/')).resolved(url);
+      }
+    }
+    ClipboardUtils::setLinkToClipboard(url.toString(QUrl::FullyEncoded));
+  });
   connect(m_editor, &RichTextEditor::editLinkRequested, this, &RichTextViewWindow::handleTypeLink);
   connect(m_editor, &RichTextEditor::applySnippetRequested, this,
           QOverload<>::of(&RichTextViewWindow::applySnippet));
@@ -603,6 +633,7 @@ void RichTextViewWindow::rebindResourceLoader() {
 
 void RichTextViewWindow::syncEditorFromBuffer() {
   ++m_operationEpoch;
+  closeImage();
   const bool old = m_propagateEditorToBuffer;
   m_propagateEditorToBuffer = false;
 
@@ -1241,6 +1272,14 @@ void RichTextViewWindow::handleInsertFromMimeData(const QMimeData *p_source, boo
 }
 
 bool RichTextViewWindow::eventFilter(QObject *p_watched, QEvent *p_event) {
+  if (p_watched == m_editor && m_imageViewer) {
+    if (p_event->type() == QEvent::Resize) {
+      m_imageViewer->setGeometry(m_editor->rect());
+    } else if (p_event->type() == QEvent::Hide ||
+               (p_event->type() == QEvent::EnabledChange && !m_editor->isEnabled())) {
+      closeImage();
+    }
+  }
   if (!m_editor || !m_editor->getTextEdit() || p_watched != m_editor->getTextEdit()->viewport() ||
       (p_event->type() != QEvent::DragEnter && p_event->type() != QEvent::DragMove &&
        p_event->type() != QEvent::Drop)) {
@@ -1878,6 +1917,33 @@ void RichTextViewWindow::pastePlainText(quint64 p_epoch) {
   cursor.insertText(text);
   cursor.endEditBlock();
   edit->setTextCursor(cursor);
+}
+
+void RichTextViewWindow::showImage(const QImage &p_image) {
+  if (p_image.isNull() || !m_sourceAvailable || !isEnabled() || !m_editor) {
+    return;
+  }
+  closeImage();
+  m_imageViewer = new ImageViewer(getServices(), m_editor, ImageViewer::Mode::Overlay);
+  m_imageViewer->setObjectName(QStringLiteral("richTextImageViewer"));
+  m_imageViewer->setGeometry(m_editor->rect());
+  m_imageViewer->setImage(p_image);
+  connect(m_imageViewer, &ImageViewer::closeRequested, this, [this]() {
+    closeImage();
+    if (m_editor && m_editor->getTextEdit()) {
+      m_editor->getTextEdit()->setFocus();
+    }
+  });
+  m_imageViewer->show();
+  m_imageViewer->raise();
+  m_imageViewer->setFocus();
+}
+
+void RichTextViewWindow::closeImage() {
+  if (auto viewer = std::exchange(m_imageViewer, {})) {
+    viewer->hide();
+    viewer->deleteLater();
+  }
 }
 
 void RichTextViewWindow::handleLinkActivated(const QString &p_href, bool p_fromContextMenu) {
@@ -2924,6 +2990,7 @@ bool RichTextViewWindow::aboutToClose(bool p_force) {
 }
 
 void RichTextViewWindow::releaseBufferResources() {
+  closeImage();
   finalizeBufferNoteLinks();
   ViewWindow2::releaseBufferResources();
 }

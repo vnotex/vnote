@@ -1,16 +1,20 @@
 #include "richtexteditor.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QMenu>
+#include <QPointer>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextFragment>
+#include <QTextImageFormat>
 
 #include <vtextedit/vtextedit.h>
 
+#include <utils/clipboardutils.h>
 #include <utils/widgetutils.h>
-
+#include <widgets/dialogs/imagesizedialog.h>
 using namespace vnotex;
 
 RichTextEditor::RichTextEditor(const QSharedPointer<vte::RichTextEditorConfig> &p_config,
@@ -32,7 +36,6 @@ void RichTextEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_
   auto *menu = p_menu->data();
 
   prependTableMenu(p_event, menu);
-  prependImageMenu(p_event, menu);
   const bool hasLinkMenu = prependLinkMenu(p_event, menu);
   if (hasLinkMenu) {
     const bool isKeyboard = p_event->reason() == QContextMenuEvent::Keyboard;
@@ -126,6 +129,7 @@ void RichTextEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_
       }
     }
   }
+  prependAlignedImageMenu(p_event, menu);
   appendSpellCheckMenu(p_event, menu);
 
   if (!isReadOnly()) {
@@ -136,4 +140,111 @@ void RichTextEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_
       WidgetUtils::addActionShortcutText(snippetAct, m_applySnippetShortcut);
     }
   }
+}
+
+bool RichTextEditor::prependAlignedImageMenu(QContextMenuEvent *p_event, QMenu *p_menu) {
+  if (!p_event || !p_menu) {
+    return false;
+  }
+  const QTextCursor imgCursor = findImageCursorAtContextMenuEvent(p_event);
+  if (imgCursor.isNull()) {
+    return false;
+  }
+
+  const QTextImageFormat imgFmt = imgCursor.charFormat().toImageFormat();
+  const QString src = imgFmt.name();
+  const QImage resolvedImg = resolveImageForFormat(imgFmt);
+  const int declaredW = (imgFmt.hasProperty(QTextFormat::ImageWidth) && imgFmt.width() > 0.0)
+                            ? qRound(imgFmt.width())
+                            : 0;
+  const int declaredH = (imgFmt.hasProperty(QTextFormat::ImageHeight) && imgFmt.height() > 0.0)
+                            ? qRound(imgFmt.height())
+                            : 0;
+
+  QTextCursor trackedSpan(document());
+  trackedSpan.setPosition(imgCursor.selectionStart());
+  trackedSpan.setPosition(imgCursor.selectionEnd(), QTextCursor::KeepAnchor);
+
+  const QList<QAction *> existing = p_menu->actions();
+  QAction *firstAct = existing.isEmpty() ? nullptr : existing.first();
+
+  auto *viewAct = new QAction(tr("&View Image"), p_menu);
+  viewAct->setObjectName(QStringLiteral("ViewImage"));
+  viewAct->setEnabled(!resolvedImg.isNull());
+  connect(viewAct, &QAction::triggered, this, [this, resolvedImg]() {
+    if (!resolvedImg.isNull()) {
+      emit viewImageRequested(resolvedImg);
+    }
+  });
+  p_menu->insertAction(firstAct, viewAct);
+
+  auto *copyImg = new QAction(tr("Copy Ima&ge"), p_menu);
+  copyImg->setObjectName(QStringLiteral("CopyImage"));
+  copyImg->setEnabled(!resolvedImg.isNull());
+  connect(copyImg, &QAction::triggered, this, [resolvedImg]() {
+    if (!resolvedImg.isNull()) {
+      ClipboardUtils::setImageToClipboard(QApplication::clipboard(), resolvedImg);
+    }
+  });
+  p_menu->insertAction(firstAct, copyImg);
+
+  auto *copyAddr = new QAction(tr("Copy Image Address"), p_menu);
+  copyAddr->setObjectName(QStringLiteral("CopyImageAddress"));
+  copyAddr->setEnabled(!src.isEmpty());
+  connect(copyAddr, &QAction::triggered, this, [this, src]() {
+    if (!src.isEmpty()) {
+      emit copyImageAddressRequested(src);
+    }
+  });
+  p_menu->insertAction(firstAct, copyAddr);
+
+  if (!isReadOnly()) {
+    auto *resizeAct = new QAction(tr("Resize Image"), p_menu);
+    resizeAct->setObjectName(QStringLiteral("ResizeImage"));
+    connect(resizeAct, &QAction::triggered, this,
+            [this, trackedSpan, src, declaredW, declaredH, naturalSize = resolvedImg.size()]() {
+              if (isReadOnly() || revalidateTrackedImage(trackedSpan, src).isNull()) {
+                return;
+              }
+              QPointer<RichTextEditor> selfGuard(this);
+              QPointer<ImageSizeDialog> dlg(
+                  new ImageSizeDialog(tr("Resize Image"), declaredW, declaredH, naturalSize, this));
+              dlg->setAttribute(Qt::WA_DeleteOnClose);
+              int newW = declaredW;
+              int newH = declaredH;
+              connect(dlg, &QDialog::accepted, dlg, [&newW, &newH, dlg]() {
+                if (dlg) {
+                  newW = dlg->getImageWidth();
+                  newH = dlg->getImageHeight();
+                }
+              });
+              const int rc = dlg->exec();
+              if (!selfGuard || rc != QDialog::Accepted || isReadOnly()) {
+                return;
+              }
+              if (newW == declaredW && newH == declaredH) {
+                return;
+              }
+              applyTrackedImageSize(trackedSpan, src, newW, newH);
+            });
+    p_menu->insertAction(firstAct, resizeAct);
+
+    auto *resetSizeAct = new QAction(tr("Reset Image Size"), p_menu);
+    resetSizeAct->setObjectName(QStringLiteral("ResetImageSize"));
+    resetSizeAct->setEnabled(declaredW > 0 || declaredH > 0);
+    connect(resetSizeAct, &QAction::triggered, this,
+            [this, trackedSpan, src]() { applyTrackedImageSize(trackedSpan, src, 0, 0); });
+    p_menu->insertAction(firstAct, resetSizeAct);
+
+    auto *delAct = new QAction(tr("Delete Image"), p_menu);
+    delAct->setObjectName(QStringLiteral("DeleteImage"));
+    connect(delAct, &QAction::triggered, this,
+            [this, trackedSpan, src]() { deleteTrackedImage(trackedSpan, src); });
+    p_menu->insertAction(firstAct, delAct);
+  }
+
+  if (firstAct) {
+    p_menu->insertSeparator(firstAct);
+  }
+  return true;
 }

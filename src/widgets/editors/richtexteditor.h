@@ -23,12 +23,16 @@ signals:
   void applySnippetRequested();
   void editLinkRequested();
   void openLinkFromContextMenuRequested(const QString &p_href);
+  void viewImageRequested(const QImage &p_image);
+  void copyImageAddressRequested(const QString &p_src);
   void copyLinkRequested(const QString &p_href);
 private slots:
   void handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_handled,
                               QScopedPointer<QMenu> *p_menu);
 
 private:
+  bool prependAlignedImageMenu(QContextMenuEvent *p_event, QMenu *p_menu);
+
   QString m_applySnippetShortcut;
 };
 

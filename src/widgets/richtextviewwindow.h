@@ -4,6 +4,7 @@
 #include "viewwindow2.h"
 
 #include <QColor>
+#include <QPointer>
 #include <QSharedPointer>
 #include <QVector>
 
@@ -18,6 +19,7 @@ namespace vnotex {
 
 class EditorStatusBarBinder;
 class ImageInsertDialog;
+class ImageViewer;
 class PresentationToolBarEffect;
 class RichTextEditor;
 class RichTextViewWindowController;
@@ -148,6 +150,8 @@ private:
   void addHeadingLinkAction(QContextMenuEvent *p_event, QMenu *p_menu);
   void addPastePlainTextAction(QMenu *p_menu);
   void pastePlainText(quint64 p_epoch);
+  void showImage(const QImage &p_image);
+  void closeImage();
   void updateOutline();
   void updateCurrentOutlineHeading();
   bool navigateToOutlineHeading(int p_index, bool p_focus);
@@ -207,6 +211,7 @@ private:
   RichTextViewWindowController *m_controller = nullptr;
   RichTextEditor *m_editor = nullptr;
   EditorStatusBarBinder *m_statusBinder = nullptr;
+  QPointer<ImageViewer> m_imageViewer;
   QSharedPointer<OutlineProvider> m_outlineProvider;
   QVector<RichTextViewWindowController::OutlineHeading> m_outlineHeadings;
   QTimer *m_outlineTimer = nullptr;

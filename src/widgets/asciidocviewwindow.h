@@ -109,6 +109,7 @@ private:
   void ensureEditor();
   void extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_event);
   void pastePlainText();
+  void viewImageTarget(const QString &p_target);
   void showImage(const QImage &p_image);
   void closeImage();
   bool ensureViewer();
