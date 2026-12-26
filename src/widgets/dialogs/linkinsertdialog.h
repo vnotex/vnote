@@ -32,6 +32,7 @@ public:
   void setResourceCreatedCallback(
       std::function<void(const LocationCreatedResource &p_resource)> p_callback);
   void setBrowseType(LocationInputWithBrowseButton::BrowseTypes p_type);
+  void setCurrentBufferOutlineOverride(const QVector<FileOutlineItem> &p_items);
 
 public slots:
   void accept() Q_DECL_OVERRIDE;

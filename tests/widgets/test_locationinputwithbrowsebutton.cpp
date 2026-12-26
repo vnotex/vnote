@@ -18,6 +18,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QtConcurrent>
 #include <QtTest>
 
 #include <QMessageBox>
@@ -273,6 +274,9 @@ private slots:
   void testFileOutlineExtractorMarkdownAndMindMap();
   void testFileOutlineExtractorAsciiDoc();
   void testHeadingSearchUnopenedAsciiDoc();
+  void testFileOutlineExtractorRichText();
+  void testHeadingSearchRichTextCurrentBufferAndUnopenedFile();
+  void testLinkInsertDialogRichTextBareHeadingUnicode();
   void testHeadingSearchBareCurrentBufferAndUnsavedWriter();
   void testHeadingSearchFileAndAttachmentEnterAndTabPaths();
   void testHeadingSearchFilenameWithHashAmbiguity();
@@ -2893,6 +2897,245 @@ void TestLocationInputWithBrowseButton::testHeadingSearchUnopenedAsciiDoc() {
       FileOutlineExtractor::extractFromFile(path, FileOutlineExtractor::Format::AsciiDoc, &error)
           .isEmpty());
   QVERIFY(!error.isEmpty());
+}
+
+void TestLocationInputWithBrowseButton::testFileOutlineExtractorRichText() {
+  using Format = FileOutlineExtractor::Format;
+  QCOMPARE(FileOutlineExtractor::detectFormat({}, nullptr, QStringLiteral("rIcHtExT")),
+           Format::RichText);
+  QCOMPARE(FileOutlineExtractor::detectFormat(QStringLiteral("note.VHTML")), Format::RichText);
+  QCOMPARE(FileOutlineExtractor::detectFormat(QStringLiteral("page.html")), Format::Unsupported);
+  // An available registry that has no association wins over all suffix fallbacks.
+  FileTypeCoreService noMappings(nullptr, QStringLiteral("en_US"));
+  QCOMPARE(FileOutlineExtractor::detectFormat(QStringLiteral("note.vhtml"), &noMappings),
+           Format::Unsupported);
+
+  const QByteArray html = QStringLiteral("<!DOCTYPE HTML><html><body>"
+                                         "<h1>Caf\u00e9</h1>"
+                                         "<h2>   </h2>"
+                                         "<h2>1. Same Title</h2>"
+                                         "<h3>2. Same<br/>Title</h3>"
+                                         "<h4>!!!</h4>"
+                                         "<pre><h1>Not a heading</h1></pre>"
+                                         "<p>Paragraph</p>"
+                                         "<h6>Deepest</h6>"
+                                         "</body></html>")
+                              .toUtf8();
+
+  QString error;
+  const auto items = FileOutlineExtractor::extractFromBytes(Format::RichText, html, &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(items.size(), 5);
+  QCOMPARE(items[0].title, QStringLiteral("Caf\u00e9"));
+  QCOMPARE(items[0].anchor, QStringLiteral("caf\u00e9"));
+  QCOMPARE(items[0].level, 1);
+  QCOMPARE(items[1].title, QStringLiteral("1. Same Title"));
+  QCOMPARE(items[1].anchor, QStringLiteral("same-title"));
+  QCOMPARE(items[1].level, 2);
+  QCOMPARE(items[2].title, QStringLiteral("2. Same Title"));
+  QCOMPARE(items[2].anchor, QStringLiteral("same-title-1"));
+  QCOMPARE(items[2].level, 3);
+  QCOMPARE(items[3].title, QStringLiteral("!!!"));
+  QCOMPARE(items[3].anchor, QStringLiteral("!!!"));
+  QCOMPARE(items[3].level, 4);
+  QCOMPARE(items[4].title, QStringLiteral("Deepest"));
+  QCOMPARE(items[4].anchor, QStringLiteral("deepest"));
+  QCOMPARE(items[4].level, 6);
+
+  // Worker-thread extraction actually runs off the GUI thread and matches GUI-thread output.
+  const Qt::HANDLE mainThreadId = QThread::currentThreadId();
+  struct WorkerOutput {
+    QVector<FileOutlineItem> items;
+    QString error;
+    Qt::HANDLE threadId = nullptr;
+  };
+  QFutureWatcher<WorkerOutput> watcher;
+  bool finished = false;
+  QObject::connect(&watcher, &QFutureWatcher<WorkerOutput>::finished, &watcher,
+                   [&finished]() { finished = true; });
+  watcher.setFuture(QtConcurrent::run([html]() {
+    WorkerOutput out;
+    out.threadId = QThread::currentThreadId();
+    out.items = FileOutlineExtractor::extractFromBytes(Format::RichText, html, &out.error);
+    return out;
+  }));
+  QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
+  const WorkerOutput workerResult = watcher.result();
+  QVERIFY(workerResult.threadId != mainThreadId);
+  QVERIFY2(workerResult.error.isEmpty(), qPrintable(workerResult.error));
+  QCOMPARE(workerResult.items, items);
+
+  // Malformed HTML is parsed tolerantly to match RichTextViewWindow loading.
+  const auto malformed = FileOutlineExtractor::extractFromBytes(
+      Format::RichText, QByteArray("<h1>Unclosed Heading"), &error);
+  QVERIFY2(error.isEmpty(), qPrintable(error));
+  QCOMPARE(malformed.size(), 1);
+  QCOMPARE(malformed[0].title, QStringLiteral("Unclosed Heading"));
+  QCOMPARE(malformed[0].anchor, QStringLiteral("unclosed-heading"));
+
+  // Empty / whitespace-only returns empty without error; NUL bytes fail closed.
+  QVERIFY(FileOutlineExtractor::extractFromBytes(Format::RichText, {}, &error).isEmpty());
+  QVERIFY(error.isEmpty());
+  QVERIFY(FileOutlineExtractor::extractFromBytes(Format::RichText, QByteArray("   \n\t "), &error)
+              .isEmpty());
+  QVERIFY(error.isEmpty());
+  QByteArray withNul("<h1>Bad</h1>");
+  withNul.append('\0');
+  QVERIFY(FileOutlineExtractor::extractFromBytes(Format::RichText, withNul, &error).isEmpty());
+  QVERIFY(!error.isEmpty());
+}
+
+void TestLocationInputWithBrowseButton::testHeadingSearchRichTextCurrentBufferAndUnopenedFile() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<HookManager>(&hookMgr);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  const QString noteAbsPath =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/rich.vhtml"));
+  {
+    QFile f(noteAbsPath);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("<html><body><h1>Saved Rich Heading</h1></body></html>");
+  }
+
+  Buffer2 buf = bufferSvc.openBuffer({fixture.nb1Id, QStringLiteral("docs/rich.vhtml")});
+  QVERIFY(buf.isValid());
+
+  // 1. Bare '#' reads unsaved active writer content for the open RichText buffer.
+  QString unsavedHtml =
+      QStringLiteral("<html><body><h1>Saved Rich Heading</h1><h2>Unsaved Rich Section</h2>"
+                     "<pre><h2>Code Not Heading</h2></pre></body></html>");
+  bool captureOk = true;
+  constexpr quintptr kWriterKey = 77;
+  bufferSvc.registerActiveWriter(buf.id(), kWriterKey, [&unsavedHtml, &captureOk]() -> QString {
+    if (!captureOk) {
+      throw std::runtime_error("capture failed");
+    }
+    return unsavedHtml;
+  });
+
+  LocationInputSearchController controller;
+  controller.setContext(&fixture.services, fixture.nb1Id, buf.id());
+
+  QVector<LocationSearchCandidate> lastCandidates;
+  QObject::connect(&controller, &LocationInputSearchController::candidatesReady,
+                   [&](const QVector<LocationSearchCandidate> &p_c) { lastCandidates = p_c; });
+
+  controller.requestCandidates(QStringLiteral("#"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(lastCandidates.size(), 2);
+  QCOMPARE(lastCandidates[0].headingTitle, QStringLiteral("Saved Rich Heading"));
+  QCOMPARE(lastCandidates[0].headingAnchor, QStringLiteral("saved-rich-heading"));
+  QCOMPARE(lastCandidates[1].headingTitle, QStringLiteral("Unsaved Rich Section"));
+  QCOMPARE(lastCandidates[1].headingAnchor, QStringLiteral("unsaved-rich-section"));
+
+  const auto confirmed = controller.confirmCandidate(lastCandidates[1]);
+  QVERIFY(confirmed.accepted);
+  QCOMPARE(confirmed.updatedInputText, QStringLiteral("#unsaved-rich-section"));
+
+  // 2. Active writer capture failure fails closed (does not fall back to stale core bytes).
+  captureOk = false;
+  lastCandidates.clear();
+  controller.requestCandidates(QStringLiteral("#"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty(), 3000);
+  QCOMPARE(lastCandidates.first().kind, LocationSearchCandidate::Kind::Message);
+  bufferSvc.unregisterActiveWriter(buf.id(), kWriterKey);
+
+  // 3. Unopened .vhtml file target extracts headings from disk.
+  const QString diskPath = fixture.tempDir.filePath(QStringLiteral("external.vhtml"));
+  {
+    QFile f(diskPath);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("<html><body><h1>External Title</h1><h2>Setup Steps</h2></body></html>");
+  }
+  lastCandidates.clear();
+  controller.requestCandidates(diskPath + QStringLiteral("#setup"), true);
+  QTRY_VERIFY_WITH_TIMEOUT(!lastCandidates.isEmpty() && lastCandidates.first().kind ==
+                                                            LocationSearchCandidate::Kind::Heading,
+                           3000);
+  QCOMPARE(lastCandidates.size(), 1);
+  QCOMPARE(lastCandidates[0].headingTitle, QStringLiteral("Setup Steps"));
+  QCOMPARE(lastCandidates[0].headingAnchor, QStringLiteral("setup-steps"));
+  const auto diskConfirmed = controller.confirmCandidate(lastCandidates[0]);
+  QVERIFY(diskConfirmed.accepted);
+  QCOMPARE(diskConfirmed.updatedInputText, diskPath + QStringLiteral("#setup-steps"));
+
+  // 4. Oversized .vhtml file fails closed.
+  {
+    QFile f(diskPath);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(f.resize(FileOutlineExtractor::kMaxFileSizeBytes + 1));
+  }
+  QString sizeError;
+  QVERIFY(FileOutlineExtractor::extractFromFile(diskPath, FileOutlineExtractor::Format::RichText,
+                                                &sizeError)
+              .isEmpty());
+  QVERIFY(!sizeError.isEmpty());
+}
+
+void TestLocationInputWithBrowseButton::testLinkInsertDialogRichTextBareHeadingUnicode() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<HookManager>(&hookMgr);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  const QString docsDir = QDir(fixture.nb1Root).filePath(QStringLiteral("docs"));
+  const QString richNoteAbs =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/unicode.vhtml"));
+  {
+    QFile f(richNoteAbs);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(QStringLiteral("<html><body><h1>Caf\u00e9 Menu</h1><h2>Section Two</h2></body></html>")
+                .toUtf8());
+  }
+
+  Buffer2 buf = bufferSvc.openBuffer({fixture.nb1Id, QStringLiteral("docs/unicode.vhtml")});
+  QVERIFY(buf.isValid());
+
+  LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+  dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, false, buf.id());
+  auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+  auto *lineEdit = urlInput->findChild<QLineEdit *>();
+  auto *box = dialog.findChild<QDialogButtonBox *>();
+  QPushButton *okBtn = box->button(QDialogButtonBox::Ok);
+
+  QTimer::singleShot(30, &dialog, [&]() {
+    const auto rejectIfStillOpen = qScopeGuard([&dialog]() {
+      if (dialog.isVisible()) {
+        dialog.reject();
+      }
+    });
+    lineEdit->setFocus();
+    lineEdit->setText(QStringLiteral("#"));
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<QListWidget *>() &&
+                                 dialog.findChild<QListWidget *>()->isVisible() &&
+                                 dialog.findChild<QListWidget *>()->count() == 2 &&
+                                 dialog.findChild<QListWidget *>()->item(0)->text().contains(
+                                     QStringLiteral("Caf\u00e9 Menu")),
+                             3000);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QApplication::processEvents();
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("Caf\u00e9 Menu"));
+    okBtn->click();
+  });
+  QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+  QCOMPARE(dialog.getLinkText(), QStringLiteral("Caf\u00e9 Menu"));
+  QCOMPARE(dialog.getLinkUrl(), QStringLiteral("#caf%C3%A9-menu"));
 }
 
 void TestLocationInputWithBrowseButton::testHeadingSearchBareCurrentBufferAndUnsavedWriter() {

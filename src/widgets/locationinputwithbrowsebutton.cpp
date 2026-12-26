@@ -172,6 +172,11 @@ void LocationInputWithBrowseButton::setResourceCreatedCallback(
   m_searchController->setResourceCreatedCallback(std::move(p_callback));
 }
 
+void LocationInputWithBrowseButton::setCurrentBufferOutlineOverride(
+    const QVector<FileOutlineItem> &p_items) {
+  m_searchController->setCurrentBufferOutlineOverride(p_items);
+}
+
 QString LocationInputWithBrowseButton::selectedCandidateNotebookId() const {
   return m_searchController->selectedCandidateNotebookId();
 }

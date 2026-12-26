@@ -83,6 +83,10 @@ void LinkInsertDialog::setResourceCreatedCallback(
   m_linkUrlEdit->setResourceCreatedCallback(std::move(p_callback));
 }
 
+void LinkInsertDialog::setCurrentBufferOutlineOverride(const QVector<FileOutlineItem> &p_items) {
+  m_linkUrlEdit->setCurrentBufferOutlineOverride(p_items);
+}
+
 void LinkInsertDialog::setBrowseType(LocationInputWithBrowseButton::BrowseTypes p_type) {
   QString title;
   if (p_type.testFlag(LocationInputWithBrowseButton::File) &&

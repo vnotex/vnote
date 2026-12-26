@@ -90,6 +90,7 @@ private slots:
   void testDragAndDropExternalInternalAndReadOnly();
   void testViewDestructionDuringModalLinkAndImageDialogs();
   void testWideImagePreviewParityLinkThemeOwnershipAndHookInvalidation();
+  void testInsertLinkHeadingSearchIncludesListItemHeadingAndMatchesNavigation();
   void testPasteAsPlainText();
   void testToolBarCodeBlockDisablesCustomStyling();
   void testToolBarThemeSwitchRecoversStaleButtonSizeHints();
@@ -2580,6 +2581,121 @@ void TestRichTextViewWindow::testToolBarThemeSwitchRecoversStaleButtonSizeHints(
                           .arg(probeBtn->sizeHint().width())
                           .arg(probeBtn->sizeHint().height())));
   QCOMPARE(probeBtn->size(), probeBtn->sizeHint());
+}
+
+void TestRichTextViewWindow::
+    testInsertLinkHeadingSearchIncludesListItemHeadingAndMatchesNavigation() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString path = QStringLiteral("list_headings.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.isValid());
+  QVERIFY(buf.setContentRaw(QByteArray("<ul><li>Topic</li></ul><h2>Topic</h2><p>Body</p>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(900, 500);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor);
+  auto *edit = editor->getTextEdit();
+  auto *doc = edit->document();
+
+  // Promote the list item (block 0) to H2; Qt's toHtml() drops headingLevel on <li>,
+  // but the live document outline and navigateToAnchor() include it as "topic" and the
+  // ordinary heading (block 1) as "topic-1".
+  QTextCursor listCur(doc->findBlockByNumber(0));
+  edit->setTextCursor(listCur);
+  editor->setHeadingLevel(2);
+  QCOMPARE(doc->findBlockByNumber(0).blockFormat().headingLevel(), 2);
+  QCOMPARE(doc->findBlockByNumber(1).blockFormat().headingLevel(), 2);
+
+  // Move cursor to the body paragraph (block 2) before opening Insert Link.
+  QTextCursor bodyCur(doc->findBlockByNumber(2));
+  bodyCur.movePosition(QTextCursor::EndOfBlock);
+  edit->setTextCursor(bodyCur);
+
+  QAction *linkAct = nullptr;
+  for (QToolBar *tb : win.findChildren<QToolBar *>()) {
+    for (QAction *act : tb->actions()) {
+      if (act->objectName() == QLatin1String("richTextLinkAction") ||
+          act->text().contains(QStringLiteral("Link"))) {
+        linkAct = act;
+        break;
+      }
+    }
+    if (linkAct) {
+      break;
+    }
+  }
+  QVERIFY(linkAct);
+
+  int observedCandidateCount = 0;
+  QString observedUrl;
+  int observedExplicitCount = 0;
+  QString observedExplicitUrl;
+  QTimer::singleShot(30, &win, [&]() {
+    auto *dlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+    if (!dlg) {
+      return;
+    }
+    const auto rejectIfStillOpen = qScopeGuard([dlg]() {
+      if (dlg->isVisible()) {
+        dlg->reject();
+      }
+    });
+    auto *urlInput = dlg->findChild<LocationInputWithBrowseButton *>();
+    QVERIFY(urlInput);
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    QVERIFY(lineEdit);
+    lineEdit->setFocus();
+
+    // 1. Explicit file path targeting the same open .vhtml buffer must also use the live outline.
+    lineEdit->setText(buf.resolvedPath() + QStringLiteral("#"));
+    QTRY_VERIFY_WITH_TIMEOUT(dlg->findChild<QListWidget *>() &&
+                                 dlg->findChild<QListWidget *>()->isVisible() &&
+                                 dlg->findChild<QListWidget *>()->count() == 2,
+                             3000);
+    auto *list = dlg->findChild<QListWidget *>();
+    observedExplicitCount = list->count();
+    list->setCurrentRow(1);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QApplication::processEvents();
+    observedExplicitUrl = dlg->getLinkUrl();
+
+    // 2. Bare '#' targeting the current buffer.
+    lineEdit->setText(QStringLiteral("#"));
+    QTRY_VERIFY_WITH_TIMEOUT(dlg->findChild<QListWidget *>() &&
+                                 dlg->findChild<QListWidget *>()->isVisible() &&
+                                 dlg->findChild<QListWidget *>()->count() == 2,
+                             3000);
+    list = dlg->findChild<QListWidget *>();
+    observedCandidateCount = list->count();
+    // Select the second candidate (the ordinary H2 "Topic" -> #topic-1).
+    list->setCurrentRow(1);
+    QTest::keyClick(lineEdit, Qt::Key_Return);
+    QApplication::processEvents();
+    observedUrl = dlg->getLinkUrl();
+    dlg->accept();
+  });
+  linkAct->trigger();
+
+  QCOMPARE(observedExplicitCount, 2);
+  QCOMPARE(observedExplicitUrl, QStringLiteral("list_headings.vhtml#topic-1"));
+  QCOMPARE(observedCandidateCount, 2);
+  QCOMPARE(observedUrl, QStringLiteral("#topic-1"));
+
+  // Navigating either anchor form must land on block 1 (ordinary H2), not block 0 (list item).
+  emit editor->linkActivated(observedExplicitUrl);
+  QCOMPARE(edit->textCursor().blockNumber(), 1);
+  emit editor->linkActivated(QStringLiteral("#topic"));
+  QCOMPARE(edit->textCursor().blockNumber(), 0);
+  emit editor->linkActivated(observedUrl);
+  QCOMPARE(edit->textCursor().blockNumber(), 1);
 }
 
 } // namespace tests

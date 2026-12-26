@@ -22,7 +22,7 @@ struct FileOutlineItem {
 // Stateless, worker-safe outline extraction and type detection. Typst needs its own compiler.
 class FileOutlineExtractor {
 public:
-  enum class Format { Unsupported, Markdown, MindMap, Typst, AsciiDoc };
+  enum class Format { Unsupported, Markdown, MindMap, Typst, AsciiDoc, RichText };
 
   static constexpr qint64 kMaxFileSizeBytes = 16 * 1024 * 1024;
 
@@ -36,8 +36,9 @@ public:
 
   static Format formatFromTypeName(const QString &p_typeName);
 
-  // Extract outline from UTF-8 bytes for synchronous formats (Markdown, MindMap, AsciiDoc).
-  // Typst requires asynchronous evaluated compilation via vte::TypstCompiler::compileHeadings().
+  // Extract outline from UTF-8 bytes for synchronous formats (Markdown, MindMap, AsciiDoc,
+  // RichText). Typst requires asynchronous evaluated compilation via
+  // vte::TypstCompiler::compileHeadings().
   static QVector<FileOutlineItem> extractFromBytes(Format p_format, const QByteArray &p_utf8,
                                                    QString *p_error = nullptr);
 

@@ -61,6 +61,7 @@ public:
 
   void setResourceCreatedCallback(
       std::function<void(const LocationCreatedResource &p_resource)> p_callback);
+  void setCurrentBufferOutlineOverride(const QVector<FileOutlineItem> &p_items);
 
   QString selectedCandidateNotebookId() const;
 

@@ -54,6 +54,7 @@
 #include <gui/utils/printutils.h>
 #include <gui/utils/widgetutils.h>
 #include <utils/clipboardutils.h>
+#include <utils/fileoutlineextractor.h>
 #include <utils/fileutils2.h>
 #include <utils/headingslugger.h>
 #include <utils/pathutils.h>
@@ -179,6 +180,25 @@ headingAnchors(const QVector<RichTextViewWindowController::OutlineHeading> &p_he
     anchors.append(slug.isEmpty() ? heading.name : slug);
   }
   return anchors;
+}
+
+QVector<FileOutlineItem>
+extractLiveOutlineItems(const QVector<RichTextViewWindowController::OutlineHeading> &p_headings) {
+  const QStringList anchors = headingAnchors(p_headings);
+  QVector<FileOutlineItem> items;
+  items.reserve(p_headings.size());
+  for (int i = 0; i < p_headings.size(); ++i) {
+    const QString &anchor = anchors.at(i);
+    if (anchor.isEmpty()) {
+      continue;
+    }
+    FileOutlineItem item;
+    item.title = p_headings.at(i).name;
+    item.anchor = anchor;
+    item.level = p_headings.at(i).level;
+    items.append(std::move(item));
+  }
+  return items;
 }
 } // namespace
 
@@ -817,6 +837,13 @@ bool RichTextViewWindow::openLinkInsertDialog(
   dialog->setLocationSearchContext(services, p_op.nodeId.notebookId,
                                    p_allowRelativeBaseDir ? p_op.resourceBasePath : QString(),
                                    false, p_op.bufferId);
+  if (m_sourceAvailable && m_editor && m_editor->document() && !getBuffer().isEncrypted()) {
+    const auto liveHeadings =
+        m_outlinePublishedGeneration == m_outlineContentGeneration
+            ? m_outlineHeadings
+            : RichTextViewWindowController::extractOutlineHeadings(m_editor->document());
+    dialog->setCurrentBufferOutlineOverride(extractLiveOutlineItems(liveHeadings));
+  }
   QVector<LocationCreatedResource> createdResources;
   dialog->setResourceCreatedCallback(
       [&createdResources](const LocationCreatedResource &p_resource) {

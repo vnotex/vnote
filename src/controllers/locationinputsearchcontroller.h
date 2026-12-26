@@ -99,6 +99,7 @@ public:
 
   void setResourceCreatedCallback(
       std::function<void(const LocationCreatedResource &p_resource)> p_callback);
+  void setCurrentBufferOutlineOverride(const QVector<FileOutlineItem> &p_items);
 
   void requestCandidates(const QString &p_text, bool p_immediate);
 
@@ -186,6 +187,8 @@ private:
     QString filePath; // Disk path when !hasInMemoryBytes or for Typst project context.
     // Typst project context:
     bool typstMemoryOnly = false;
+    bool hasPrecomputedItems = false;
+    QVector<FileOutlineItem> precomputedItems;
     QString typstProjectRoot;
     QString typstMainFile;
   };
@@ -294,6 +297,8 @@ private:
   QHash<QString, CachedOutline> m_outlineCache;
   QStringList m_outlineCacheOrder;
   SyncOutlineWorkerFn m_syncOutlineWorker;
+  bool m_hasCurrentBufferOutlineOverride = false;
+  QVector<FileOutlineItem> m_currentBufferOutlineOverride;
 };
 
 } // namespace vnotex

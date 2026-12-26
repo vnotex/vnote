@@ -248,6 +248,8 @@ void LocationInputSearchController::setContext(ServiceLocator *p_services,
   m_services = p_services;
   m_currentNotebookId = p_currentNotebookId;
   m_currentBufferId = p_currentBufferId;
+  m_hasCurrentBufferOutlineOverride = false;
+  m_currentBufferOutlineOverride.clear();
 
   if (m_services) {
     if (auto *searchSvc = m_services->get<SearchService>()) {
@@ -271,6 +273,12 @@ void LocationInputSearchController::setBrowsePermissions(bool p_allowFiles, bool
 void LocationInputSearchController::setResourceCreatedCallback(
     std::function<void(const LocationCreatedResource &p_resource)> p_callback) {
   m_resourceCreatedCallback = std::move(p_callback);
+}
+
+void LocationInputSearchController::setCurrentBufferOutlineOverride(
+    const QVector<FileOutlineItem> &p_items) {
+  m_hasCurrentBufferOutlineOverride = true;
+  m_currentBufferOutlineOverride = p_items;
 }
 
 void LocationInputSearchController::cancelHeadingDelivery() {
@@ -1687,6 +1695,13 @@ LocationInputSearchController::HeadingSource LocationInputSearchController::reso
       out.errorMessage = tr("Headings are not supported for this file type");
       return out;
     }
+    if (m_hasCurrentBufferOutlineOverride && !m_currentBufferId.isEmpty() &&
+        p_buf.id() == m_currentBufferId) {
+      out.hasPrecomputedItems = true;
+      out.precomputedItems = m_currentBufferOutlineOverride;
+      out.valid = true;
+      return out;
+    }
 
     // Capture authoritative editor content when an active writer exists; never fall back to
     // stale core bytes on capture failure.
@@ -1882,6 +1897,13 @@ void LocationInputSearchController::handleHeadingSearch(const QString &p_targetT
   m_activeHeadingTargetNotebookId = source.targetNotebookId;
   m_activeHeadingIsCurrentBuffer = source.isCurrentBuffer;
 
+  if (source.hasPrecomputedItems) {
+    cancelHeadingDelivery();
+    ++m_searchRequestId;
+    emit candidatesReady(buildHeadingCandidates(source.precomputedItems, p_filter));
+    return;
+  }
+
   // 1. Cache hit (checking Typst dependency freshness).
   auto cacheIt = m_outlineCache.find(source.cacheKey);
   if (cacheIt != m_outlineCache.end()) {
@@ -2023,7 +2045,7 @@ void LocationInputSearchController::startHeadingJob(HeadingJob p_job) {
     return;
   }
 
-  // Markdown / MindMap: immutable worker inputs + self-cleaning QFutureWatcher.
+  // Markdown / MindMap / AsciiDoc / RichText: immutable worker inputs + QFutureWatcher.
   const auto format = p_job.source.format;
   const QString filePath = p_job.source.filePath;
   const QByteArray utf8Bytes = p_job.source.utf8Bytes;

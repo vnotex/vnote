@@ -3,17 +3,22 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTextBlock>
+#include <QTextDocument>
 
 #include <memory>
 #include <string>
 
 #include <m3/m3.h>
 #include <vtextedit/asciidocdocument.h>
+#include <vtextedit/vrichtexteditor.h>
 
 #include <core/services/filetypecoreservice.h>
+#include <utils/headingslugger.h>
 #include <utils/markdownhtmlrenderer.h>
 
 using namespace vnotex;
@@ -162,6 +167,62 @@ QVector<FileOutlineItem> extractMindMapOutline(const QByteArray &p_utf8, QString
   return items;
 }
 
+QVector<FileOutlineItem> extractRichTextOutline(const QByteArray &p_utf8, QString *p_error) {
+  if (p_utf8.isEmpty() || isWhitespaceOnly(p_utf8)) {
+    return {};
+  }
+  if (p_utf8.contains('\0')) {
+    if (p_error) {
+      *p_error = QCoreApplication::translate("FileOutlineExtractor",
+                                             "Rich Text document contains NUL bytes.");
+    }
+    return {};
+  }
+  if (!qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+    if (p_error) {
+      *p_error = QCoreApplication::translate(
+          "FileOutlineExtractor", "Rich Text outline extraction requires a GUI application.");
+    }
+    return {};
+  }
+
+  const auto document = vte::VRichTextEditor::documentFromHtml(QString::fromUtf8(p_utf8));
+  if (!document) {
+    if (p_error) {
+      *p_error = QCoreApplication::translate("FileOutlineExtractor",
+                                             "Failed to extract Rich Text headings.");
+    }
+    return {};
+  }
+
+  QVector<FileOutlineItem> items;
+  HeadingSlugger slugger;
+  for (QTextBlock b = document->firstBlock(); b.isValid(); b = b.next()) {
+    const QTextBlockFormat bfmt = b.blockFormat();
+    if (vte::VRichTextEditor::isCodeBlockFormat(bfmt)) {
+      continue;
+    }
+    const int level = bfmt.headingLevel();
+    if (level < 1 || level > 6) {
+      continue;
+    }
+    QString name = b.text();
+    name.replace(QChar::LineSeparator, QLatin1Char(' '));
+    name = name.trimmed();
+    const QString slug = name.isEmpty() ? QString() : slugger.slug(name);
+    const QString anchor = slug.isEmpty() ? name : slug;
+    if (anchor.isEmpty()) {
+      continue;
+    }
+    FileOutlineItem item;
+    item.title = name;
+    item.anchor = anchor;
+    item.level = level;
+    items.append(std::move(item));
+  }
+  return items;
+}
+
 } // namespace
 
 FileOutlineExtractor::Format FileOutlineExtractor::formatFromTypeName(const QString &p_typeName) {
@@ -176,6 +237,9 @@ FileOutlineExtractor::Format FileOutlineExtractor::formatFromTypeName(const QStr
   }
   if (p_typeName.compare(QStringLiteral("Typst"), Qt::CaseInsensitive) == 0) {
     return Format::Typst;
+  }
+  if (p_typeName.compare(QStringLiteral("RichText"), Qt::CaseInsensitive) == 0) {
+    return Format::RichText;
   }
   return Format::Unsupported;
 }
@@ -216,6 +280,9 @@ FileOutlineExtractor::detectFormat(const QString &p_filePath,
   if (suffix == QLatin1String("typ") || suffix == QLatin1String("typst")) {
     return Format::Typst;
   }
+  if (suffix == QLatin1String("vhtml")) {
+    return Format::RichText;
+  }
   return Format::Unsupported;
 }
 
@@ -239,6 +306,8 @@ QVector<FileOutlineItem> FileOutlineExtractor::extractFromBytes(Format p_format,
     return extractAsciiDocOutline(p_utf8, p_error);
   case Format::MindMap:
     return extractMindMapOutline(p_utf8, p_error);
+  case Format::RichText:
+    return extractRichTextOutline(p_utf8, p_error);
   case Format::Typst:
   case Format::Unsupported:
   default:
@@ -251,7 +320,8 @@ QVector<FileOutlineItem> FileOutlineExtractor::extractFromFile(const QString &p_
   if (p_error) {
     p_error->clear();
   }
-  if (p_format != Format::Markdown && p_format != Format::MindMap && p_format != Format::AsciiDoc) {
+  if (p_format != Format::Markdown && p_format != Format::MindMap && p_format != Format::AsciiDoc &&
+      p_format != Format::RichText) {
     return {};
   }
   const QFileInfo fi(p_filePath);
