@@ -49,6 +49,8 @@ protected:
   void zoom(bool p_zoomIn) override;
   void resetZoom() override;
   QString selectedText() const override;
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
 
 private:
   enum class BannerKind { None, Action, UnavailableSummary, UnavailableAction };

@@ -272,6 +272,7 @@ void RenderedDocumentAdapter::publish(QString p_generation, const QString &p_htm
   m_settledGeneration.clear();
   m_installedGeneration.clear();
   m_topLineNumber = -1;
+  m_activeHistoryReplayId = 0;
   m_pendingHtml = p_html;
   m_pendingPosition = Position(p_lineNumber, {});
   m_hasPendingHtml = true;
@@ -369,8 +370,34 @@ void RenderedDocumentAdapter::dispatchPosition(const Position &p_position) {
 }
 
 void RenderedDocumentAdapter::setTopLineNumber(int p_lineNumber, const QString &p_generation) {
-  if (isInstalled(p_generation) && p_lineNumber >= 0 && p_lineNumber <= m_sourceLength)
+  if (isInstalled(p_generation) && p_lineNumber >= 0 && p_lineNumber <= m_sourceLength) {
+    const bool changed = (m_topLineNumber != p_lineNumber);
     m_topLineNumber = p_lineNumber;
+    if (changed && m_activeHistoryReplayId == 0) {
+      emit topLineNumberChanged(m_topLineNumber);
+    }
+  }
+}
+
+quint64 RenderedDocumentAdapter::replayHistoryLine(int p_lineNumber) {
+  if (p_lineNumber < 0 || !isDocumentReady()) {
+    return 0;
+  }
+  m_activeHistoryReplayId = ++m_historyReplaySequence;
+  emit historyReplayRequested(m_generation, m_activeHistoryReplayId, p_lineNumber);
+  return m_activeHistoryReplayId;
+}
+
+void RenderedDocumentAdapter::acknowledgeHistoryReplay(const QString &p_generation,
+                                                       quint64 p_requestId, int p_lineNumber) {
+  if (!isInstalled(p_generation) || p_requestId == 0 || p_requestId != m_activeHistoryReplayId) {
+    return;
+  }
+  m_activeHistoryReplayId = 0;
+  if (p_lineNumber >= 0 && p_lineNumber <= m_sourceLength) {
+    m_topLineNumber = p_lineNumber;
+  }
+  emit historyReplayCompleted(p_requestId, m_topLineNumber);
 }
 
 void RenderedDocumentAdapter::restorePersistentLine(int p_lineNumber) {
@@ -499,6 +526,7 @@ void RenderedDocumentAdapter::setSavedContent(const QString &p_generation,
 void RenderedDocumentAdapter::onPdfRenderReady() { emit pdfRenderReady(); }
 
 void RenderedDocumentAdapter::clearDocument() {
+  m_activeHistoryReplayId = 0;
   m_generation.clear();
   m_finishedGeneration.clear();
   m_settledGeneration.clear();
@@ -534,6 +562,7 @@ void RenderedDocumentAdapter::invalidateDocument() {
 }
 
 void RenderedDocumentAdapter::pageReset() {
+  m_activeHistoryReplayId = 0;
   m_previewScope.clear();
   m_previewBody.clear();
 }

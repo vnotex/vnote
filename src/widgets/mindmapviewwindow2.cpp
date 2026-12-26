@@ -228,6 +228,48 @@ void MindMapViewWindow2::restorePersistentViewStates(const QJsonObject &p_states
   schedulePendingAnchor();
 }
 
+ViewPositionHistory::Entry MindMapViewWindow2::captureHistoryPosition() const {
+  if (!m_contentLoaded || !m_editor) {
+    return {};
+  }
+  const QString nodeId = m_editor->selectedNodeId();
+  const auto center = m_editor->cameraCenter();
+  if (nodeId.isEmpty() && !center) {
+    return {};
+  }
+  QJsonObject state;
+  if (!nodeId.isEmpty()) {
+    state.insert(QStringLiteral("nodeId"), nodeId);
+  }
+  if (center) {
+    state.insert(QStringLiteral("centerX"), center->x());
+    state.insert(QStringLiteral("centerY"), center->y());
+  }
+  ViewPositionHistory::Entry entry;
+  entry.m_mode = m_mode;
+  entry.m_anchorKey = nodeId;
+  entry.m_customState = state;
+  return entry;
+}
+
+bool MindMapViewWindow2::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  if (!m_contentLoaded || !m_editor || !p_entry.hasCustomState()) {
+    return false;
+  }
+  cancelPendingCameraRestore();
+  const QString nodeId = p_entry.m_customState.value(QStringLiteral("nodeId")).toString();
+  if (!nodeId.isEmpty() && m_editor->focusNode(nodeId)) {
+    return true;
+  }
+  const auto x = p_entry.m_customState.value(QStringLiteral("centerX"));
+  const auto y = p_entry.m_customState.value(QStringLiteral("centerY"));
+  if (x.isDouble() && y.isDouble() && qIsFinite(x.toDouble()) && qIsFinite(y.toDouble())) {
+    m_editor->setCameraCenter(QPointF(x.toDouble(), y.toDouble()));
+    return true;
+  }
+  return false;
+}
+
 void MindMapViewWindow2::clearPendingAnchor() { m_pendingAnchor.reset(); }
 
 void MindMapViewWindow2::cancelPendingCameraRestore() {
@@ -384,6 +426,9 @@ void MindMapViewWindow2::connectEditorSignals() {
           [this](const QString &, const QString &) {
             cancelPendingCameraRestore();
             updateCurrentHeading();
+            if (m_contentLoaded) {
+              recordPositionHistory();
+            }
           });
   connect(m_editor, &MindMapEditor::insertionAvailabilityChanged, this,
           &MindMapViewWindow2::syncInsertionActions);
@@ -795,6 +840,7 @@ void MindMapViewWindow2::syncEditorFromBuffer() {
   if (m_contentLoaded) {
     m_loadErrorBanner->hide();
     refreshOutline();
+    recordPositionHistory();
   } else {
     const auto message =
         m_lastEditorError.isEmpty() ? tr("Unable to load the mind map.") : m_lastEditorError;
@@ -1058,10 +1104,12 @@ void MindMapViewWindow2::setupOutlineProvider() {
     if (!m_contentLoaded || p_index < 0 || p_index >= m_outlineNodeIds.size()) {
       return;
     }
+    recordJumpOrigin();
     cancelPendingCameraRestore();
     // Copy across revealNode(): committing a draft can synchronously rebuild the outline.
     const QString nodeId = m_outlineNodeIds.at(p_index);
     m_editor->revealNode(nodeId);
+    recordPositionHistory(true);
   });
 }
 

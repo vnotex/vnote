@@ -178,6 +178,7 @@ target_sources(vnote PRIVATE
     detachedwindow.cpp detachedwindow.h
     viewarea2.cpp viewarea2.h
     viewsplit2.cpp viewsplit2.h
+    viewpositionhistory.h
     viewwindow2.cpp viewwindow2.h
     viewwindowtoolbarhelper2.cpp viewwindowtoolbarhelper2.h
     viewwindowtoolbarhelper2actions.cpp

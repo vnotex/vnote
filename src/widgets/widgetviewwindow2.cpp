@@ -138,11 +138,77 @@ void WidgetViewWindow2::scrollUp() { scroll(true); }
 
 void WidgetViewWindow2::scrollDown() { scroll(false); }
 
+ViewPositionHistory::Entry WidgetViewWindow2::captureHistoryPosition() const {
+  QWidget *root = m_content ? m_content->contentWidget() : nullptr;
+  if (!root) {
+    return {};
+  }
+  auto captureFrom = [this, root](QAbstractScrollArea *p_area) -> ViewPositionHistory::Entry {
+    if (!p_area || !p_area->isVisible() || (p_area != root && !root->isAncestorOf(p_area))) {
+      return {};
+    }
+    auto *vbar = p_area->verticalScrollBar();
+    if (!vbar || vbar->minimum() == vbar->maximum()) {
+      return {};
+    }
+    ViewPositionHistory::Entry entry;
+    entry.m_mode = m_mode;
+    entry.m_widget = p_area;
+    entry.m_anchorKey =
+        QStringLiteral("widget:%1:%2").arg(reinterpret_cast<quintptr>(p_area)).arg(vbar->value());
+    entry.m_customState = QJsonObject{{QStringLiteral("scrollValue"), vbar->value()},
+                                      {QStringLiteral("scrollMax"), vbar->maximum()}};
+    return entry;
+  };
+  for (auto *widget = QApplication::focusWidget(); widget && widget != root->parentWidget();
+       widget = widget->parentWidget()) {
+    if (auto entry = captureFrom(qobject_cast<QAbstractScrollArea *>(widget)); entry.isValid()) {
+      return entry;
+    }
+  }
+  for (auto *area : root->findChildren<QAbstractScrollArea *>()) {
+    if (auto entry = captureFrom(area); entry.isValid()) {
+      return entry;
+    }
+  }
+  return {};
+}
+
+bool WidgetViewWindow2::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  QWidget *root = m_content ? m_content->contentWidget() : nullptr;
+  if (!root || !p_entry.hasCustomState()) {
+    return false;
+  }
+  auto *targetArea = qobject_cast<QAbstractScrollArea *>(p_entry.m_widget.data());
+  if (!targetArea || !targetArea->isVisible() ||
+      (targetArea != root && !root->isAncestorOf(targetArea))) {
+    return false;
+  }
+  const int scrollValue = p_entry.m_customState.value(QStringLiteral("scrollValue")).toInt(-1);
+  const int scrollMax = p_entry.m_customState.value(QStringLiteral("scrollMax")).toInt(-1);
+  if (scrollValue < 0) {
+    return false;
+  }
+  auto *vbar = targetArea->verticalScrollBar();
+  if (!vbar || vbar->minimum() == vbar->maximum()) {
+    return false;
+  }
+  const int target =
+      scrollMax > 0 ? qRound(qreal(scrollValue) * vbar->maximum() / scrollMax) : scrollValue;
+  vbar->setValue(target);
+  return true;
+}
+
 void WidgetViewWindow2::scroll(bool p_up) {
+  QWidget *root = m_content ? m_content->contentWidget() : nullptr;
+  if (!root) {
+    return;
+  }
+  recordJumpOrigin();
   const auto action =
       p_up ? QAbstractSlider::SliderSingleStepSub : QAbstractSlider::SliderSingleStepAdd;
-  auto tryScroll = [action](QAbstractScrollArea *p_area) {
-    if (!p_area || !p_area->isVisible()) {
+  auto tryScroll = [action, root](QAbstractScrollArea *p_area) {
+    if (!p_area || !p_area->isVisible() || (p_area != root && !root->isAncestorOf(p_area))) {
       return false;
     }
     auto *vbar = p_area->verticalScrollBar();
@@ -152,14 +218,16 @@ void WidgetViewWindow2::scroll(bool p_up) {
     vbar->triggerAction(action);
     return true;
   };
-  for (auto *widget = QApplication::focusWidget(); widget && widget != this;
+  for (auto *widget = QApplication::focusWidget(); widget && widget != root->parentWidget();
        widget = widget->parentWidget()) {
     if (tryScroll(qobject_cast<QAbstractScrollArea *>(widget))) {
+      recordPositionHistory();
       return;
     }
   }
-  for (auto *area : findChildren<QAbstractScrollArea *>()) {
+  for (auto *area : root->findChildren<QAbstractScrollArea *>()) {
     if (tryScroll(area)) {
+      recordPositionHistory();
       return;
     }
   }

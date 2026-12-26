@@ -180,6 +180,8 @@ protected:
   QPoint getFloatingWidgetPosition() Q_DECL_OVERRIDE;
 
   void applyReadableWidth() Q_DECL_OVERRIDE;
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
 
 private:
   void confirmMarkdownEditorConcealment();
@@ -463,6 +465,8 @@ private:
   // Lazily created, this-parented.
   LegacyImageMigrationController *m_legacyImageController = nullptr;
   QVector<LegacyImageRewrite> m_pendingLegacyMigration;
+  quint64 m_activeHistoryReplayId = 0;
+  bool m_recordNextTopLineAsJump = false;
 };
 
 } // namespace vnotex

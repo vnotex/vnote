@@ -605,6 +605,8 @@ void MarkdownViewWindow2::retireReader() {
 }
 
 void MarkdownViewWindow2::releaseBufferResources() {
+  m_activeHistoryReplayId = 0;
+  m_recordNextTopLineAsJump = false;
   m_rebindingBuffer = true;
   clearHtmlToMarkdownPending();
   m_comments->unbind();
@@ -1368,6 +1370,7 @@ void MarkdownViewWindow2::setupTextEditor() {
   connectEditorSignals();
   TextViewWindowHelper::connectUndoRedoActions(this, m_editor->getTextEdit(), m_undoAction,
                                                m_redoAction);
+  attachTextEditPositionHistory(m_editor->getTextEdit());
 
   // Bind the editor to the status bar columns.
   if (m_statusBinder && statusBar()) {
@@ -1895,6 +1898,29 @@ void MarkdownViewWindow2::connectViewerSignals() {
       m_outlineProvider->setCurrentHeadingIndex(adapter()->getCurrentHeadingIndex());
     }
   });
+  connect(adapterObj, &RenderedDocumentAdapter::topLineNumberChanged, this,
+          [this, current](int p_line) {
+            if (!current() || !m_viewerReady || !isReadMode() || m_rebindingBuffer) {
+              return;
+            }
+            ViewPositionHistory::Entry entry;
+            entry.m_mode = ViewWindowMode::Read;
+            entry.m_topLineNumber = p_line;
+            const bool forceNew = std::exchange(m_recordNextTopLineAsJump, false);
+            recordPositionHistoryEntry(entry, forceNew);
+          });
+  connect(adapterObj, &RenderedDocumentAdapter::historyReplayCompleted, this,
+          [this, current](quint64 p_requestId, int p_line) {
+            if (!current() || !m_viewerReady || p_requestId == 0 ||
+                p_requestId != m_activeHistoryReplayId) {
+              return;
+            }
+            m_activeHistoryReplayId = 0;
+            ViewPositionHistory::Entry entry;
+            entry.m_mode = ViewWindowMode::Read;
+            entry.m_topLineNumber = p_line;
+            adoptAsyncRestoredPosition(entry);
+          });
 
   // Read-mode link interception: open internal files via BufferService with anchor.
   connect(m_viewer, &WebViewer::localFileOpenRequested, this, [this, current](const QUrl &p_url) {
@@ -2219,12 +2245,15 @@ void MarkdownViewWindow2::setupOutlineProvider() {
     switch (m_mode) {
     case ViewWindowMode::Read:
       if (adapter()) {
+        m_activeHistoryReplayId = 0;
+        recordJumpOrigin();
+        m_recordNextTopLineAsJump = true;
         adapter()->scrollToHeading(p_idx);
       }
       break;
     case ViewWindowMode::Edit:
       if (m_editor) {
-        m_editor->scrollToHeading(p_idx);
+        performExplicitJump([this, p_idx]() { m_editor->scrollToHeading(p_idx); });
       }
       break;
     default:
@@ -5431,6 +5460,43 @@ void MarkdownViewWindow2::restorePositionState(const ViewPositionState &p_state)
       }
     }
   }
+}
+
+ViewPositionHistory::Entry MarkdownViewWindow2::captureHistoryPosition() const {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    return captureTextEditHistoryPosition(m_editor->getTextEdit(), ViewWindowMode::Edit);
+  }
+  ViewPositionHistory::Entry entry;
+  if (m_mode == ViewWindowMode::Read) {
+    entry.m_mode = ViewWindowMode::Read;
+    entry.m_topLineNumber =
+        adapter() ? adapter()->getTopLineNumber() : m_inactiveReaderState.m_topLineNumber;
+  }
+  return entry;
+}
+
+bool MarkdownViewWindow2::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  m_pendingPersistentLine = -1;
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    return applyTextEditHistoryPosition(m_editor->getTextEdit(), p_entry);
+  }
+  if (m_mode == ViewWindowMode::Read) {
+    const int targetLine =
+        p_entry.hasTopLine() ? p_entry.m_topLineNumber : p_entry.effectiveCursorLine();
+    if (targetLine < 0) {
+      return false;
+    }
+    m_inactiveReaderState.m_topLineNumber = targetLine;
+    if (auto *a = adapter()) {
+      const quint64 requestId = a->replayHistoryLine(targetLine);
+      if (requestId == 0) {
+        return false;
+      }
+      m_activeHistoryReplayId = requestId;
+      return true;
+    }
+  }
+  return false;
 }
 
 bool MarkdownViewWindow2::readerDocumentCurrent() const {

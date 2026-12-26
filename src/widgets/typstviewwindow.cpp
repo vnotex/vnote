@@ -1934,6 +1934,7 @@ void TypstViewWindow::connectEditorSignals() {
   });
   connect(m_editor->getTextEdit(), &QTextEdit::cursorPositionChanged, this,
           &TypstViewWindow::updateCurrentHeading);
+  attachTextEditPositionHistory(m_editor->getTextEdit());
   connect(m_typstEditor, &vte::VTypstEditor::headingsUpdated, this,
           [this](const QVector<vte::TypstHeadingInfo> &p_headings) {
             const QPointer<TypstViewWindow> guard(this);
@@ -2003,6 +2004,12 @@ void TypstViewWindow::connectEditorSignals() {
           &TypstViewWindow::updatePresentationActions);
   connect(m_typstEditor, &vte::VTypstEditor::pdfNavigationChanged, this,
           &TypstViewWindow::applyPendingPreviewPosition);
+  connect(m_typstEditor, &vte::VTypstEditor::pdfNavigationChanged, this, [this]() {
+    if (m_mode == ViewWindowMode::Read && m_sourceAvailable &&
+        m_pendingPreview.position.m_page < 0) {
+      recordPositionHistory();
+    }
+  });
   connect(m_typstEditor, &vte::VTypstEditor::pdfZoomChanged, this,
           [this](qreal p_zoom, vte::VTypstEditor::PdfZoomMode p_mode) {
             using ZoomMode = vte::VTypstEditor::PdfZoomMode;
@@ -2335,8 +2342,9 @@ void TypstViewWindow::setupOutlineProvider() {
   m_outlineProvider->setAutoSectionNumberAllowed(false);
   connect(m_outlineProvider.data(), &OutlineProvider::moveRequested, this,
           &TypstViewWindow::reorderOutline);
-  connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this,
-          [this](int p_index) { navigateToHeading(p_index, true); });
+  connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this, [this](int p_index) {
+    performExplicitJump([this, p_index]() { navigateToHeading(p_index, true); });
+  });
 }
 
 void TypstViewWindow::clearOutline() {
@@ -2959,6 +2967,50 @@ void TypstViewWindow::restorePositionState(const ViewPositionState &p_state) {
   if (m_editor) {
     applyEditorPositionState(m_editor->getTextEdit(), p_state);
   }
+}
+
+ViewPositionHistory::Entry TypstViewWindow::captureHistoryPosition() const {
+  if (!m_sourceAvailable) {
+    return {};
+  }
+  if (m_mode == ViewWindowMode::Read && m_typstEditor) {
+    const auto preview = m_typstEditor->pdfPosition();
+    if (preview.m_page < 0) {
+      return {};
+    }
+    ViewPositionHistory::Entry entry;
+    entry.m_mode = ViewWindowMode::Read;
+    entry.m_anchorKey = QStringLiteral("typst.pdf:%1").arg(preview.m_page);
+    entry.m_customState = QJsonObject{{QStringLiteral("page"), preview.m_page},
+                                      {QStringLiteral("x"), preview.m_center.x()},
+                                      {QStringLiteral("y"), preview.m_center.y()}};
+    return entry;
+  }
+  return m_editor ? captureTextEditHistoryPosition(m_editor->getTextEdit(), m_mode)
+                  : ViewPositionHistory::Entry{};
+}
+
+bool TypstViewWindow::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  if (!m_sourceAvailable) {
+    return false;
+  }
+  if (m_mode == ViewWindowMode::Read && m_typstEditor) {
+    if (p_entry.hasCustomState() && p_entry.m_customState.contains(QStringLiteral("page"))) {
+      if (m_typstEditor->pdfPosition().m_page < 0) {
+        return false;
+      }
+      const int page = p_entry.m_customState.value(QStringLiteral("page")).toInt(-1);
+      const double x = p_entry.m_customState.value(QStringLiteral("x")).toDouble(-1);
+      const double y = p_entry.m_customState.value(QStringLiteral("y")).toDouble(-1);
+      if (page < 0 || x < 0 || x > 1 || y < 0 || y > 1) {
+        return false;
+      }
+      m_typstEditor->restorePdfPosition({page, QPointF(x, y)});
+      return true;
+    }
+    return false;
+  }
+  return m_editor && applyTextEditHistoryPosition(m_editor->getTextEdit(), p_entry);
 }
 
 QJsonObject TypstViewWindow::capturePersistentViewStates() const {

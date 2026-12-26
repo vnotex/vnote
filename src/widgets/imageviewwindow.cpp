@@ -14,7 +14,11 @@ ImageViewWindow::ImageViewWindow(ServiceLocator &p_services, const Buffer2 &p_bu
     : ViewWindow2(p_services, p_buffer, p_parent) {
   setLayoutMode(ViewWindowLayoutMode::FullWidth);
   m_viewer = new ImageViewer(p_services, this);
-  connect(m_viewer, &ImageViewer::cameraReady, this, &ImageViewWindow::applyPendingCamera);
+  connect(m_viewer, &ImageViewer::cameraReady, this, [this]() {
+    applyPendingCamera();
+    recordPositionHistory();
+  });
+  connect(m_viewer, &ImageViewer::cameraChanged, this, [this]() { recordPositionHistory(true); });
   setCentralWidget(m_viewer);
   setFocusProxy(m_viewer);
   auto *toolBar = createToolBar(this);
@@ -76,6 +80,54 @@ void ImageViewWindow::applyPendingCamera() {
       (!persistentRestoreAllowed() || m_viewer->restoreCamera(*m_pendingCamera))) {
     m_pendingCamera.reset();
   }
+}
+
+ViewPositionHistory::Entry ImageViewWindow::captureHistoryPosition() const {
+  if (!m_viewer) {
+    return {};
+  }
+  const auto camera = m_viewer->getCamera();
+  if (!camera) {
+    return {};
+  }
+  QJsonObject state{{QStringLiteral("fit"), camera->fit}};
+  if (!camera->fit) {
+    state.insert(QStringLiteral("scale"), camera->scale);
+    state.insert(QStringLiteral("centerX"), camera->center.x());
+    state.insert(QStringLiteral("centerY"), camera->center.y());
+  }
+  ViewPositionHistory::Entry entry;
+  entry.m_mode = m_mode;
+  entry.m_anchorKey = camera->fit ? QStringLiteral("fit")
+                                  : QStringLiteral("%1:%2:%3")
+                                        .arg(qRound(camera->scale * 100))
+                                        .arg(qRound(camera->center.x() * 100))
+                                        .arg(qRound(camera->center.y() * 100));
+  entry.m_customState = state;
+  return entry;
+}
+
+bool ImageViewWindow::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  if (!m_viewer || !p_entry.hasCustomState()) {
+    return false;
+  }
+  const auto fit = p_entry.m_customState.value(QStringLiteral("fit"));
+  if (!fit.isBool()) {
+    return false;
+  }
+  ImageViewer::Camera camera;
+  camera.fit = fit.toBool();
+  if (!camera.fit) {
+    camera.scale = p_entry.m_customState.value(QStringLiteral("scale")).toDouble(-1);
+    const auto x = p_entry.m_customState.value(QStringLiteral("centerX")).toDouble(-1);
+    const auto y = p_entry.m_customState.value(QStringLiteral("centerY")).toDouble(-1);
+    if (!qIsFinite(camera.scale) || camera.scale <= 0 || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
+      return false;
+    }
+    camera.center = QPointF(x, y);
+  }
+  m_pendingCamera.reset();
+  return m_viewer->restoreCamera(camera);
 }
 
 void ImageViewWindow::releaseBufferResources() { m_pendingCamera.reset(); }

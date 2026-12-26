@@ -76,6 +76,8 @@ public:
     TypeTextColor,
     TypeBackgroundColor,
     LinksGraph,
+    NavigateBack,
+    NavigateForward,
     MaxShortcut
   };
   Q_ENUM(Shortcut)

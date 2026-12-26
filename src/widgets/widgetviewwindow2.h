@@ -41,6 +41,8 @@ protected:
   void scrollUp() override;
   void scrollDown() override;
   void zoom(bool p_zoomIn) override;
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
 
 private slots:
   void onContentChanged();

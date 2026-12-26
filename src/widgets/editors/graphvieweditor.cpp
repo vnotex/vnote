@@ -89,6 +89,11 @@ protected:
       case Qt::Key_Down:
       case Qt::Key_Left:
       case Qt::Key_Right:
+        if (key->modifiers() & Qt::AltModifier) {
+          break;
+        }
+        p_event->accept();
+        return true;
       case Qt::Key_Home:
       case Qt::Key_End:
       case Qt::Key_PageUp:

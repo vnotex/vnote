@@ -75,6 +75,8 @@ protected:
   void showEvent(QShowEvent *p_event) override;
   void hideEvent(QHideEvent *p_event) override;
   void changeEvent(QEvent *p_event) override;
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
 
 private slots:
   void handleBufferPublicationChanged(const QString &p_bufferId);

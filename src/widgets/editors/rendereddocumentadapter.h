@@ -52,6 +52,7 @@ public:
   void scrollToPosition(const Position &p_pos);
   int getTopLineNumber() const;
   void restorePersistentLine(int p_lineNumber);
+  quint64 replayHistoryLine(int p_lineNumber);
   void scroll(bool p_up);
   void saveContent();
 
@@ -67,6 +68,7 @@ public slots:
   void setWorkFailed(const QString &p_generation, const QString &p_error);
   void setWorkCancelled(const QString &p_generation);
   void setTopLineNumber(int p_lineNumber, const QString &p_generation);
+  void acknowledgeHistoryReplay(const QString &p_generation, quint64 p_requestId, int p_lineNumber);
   void requestDocumentPlantUml(const QString &p_generation, const QString &p_id,
                                const QString &p_language, const QString &p_body);
   void setDocumentHeading(const QString &p_generation, const QString &p_anchor);
@@ -127,6 +129,9 @@ signals:
   void commentSelectionReady(const QString &p_generation, int p_start, int p_end,
                              const QString &p_reattachId);
   void commentActivated(const QString &p_generation, const QString &p_id);
+  void topLineNumberChanged(int p_lineNumber);
+  void historyReplayRequested(const QString &p_generation, quint64 p_requestId, int p_lineNumber);
+  void historyReplayCompleted(quint64 p_requestId, int p_lineNumber);
 
 protected:
   explicit RenderedDocumentAdapter(ServiceLocator *p_services, QObject *p_parent = nullptr);
@@ -231,6 +236,8 @@ private:
   QString m_commentRequest;
   QString m_commentReattachId;
   bool m_commentCaptureEnabled = false;
+  quint64 m_historyReplaySequence = 0;
+  quint64 m_activeHistoryReplayId = 0;
 };
 } // namespace vnotex
 

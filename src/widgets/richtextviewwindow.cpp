@@ -526,6 +526,7 @@ void RichTextViewWindow::connectEditorSignals() {
 
   connect(m_editor->getTextEdit(), &QTextEdit::cursorPositionChanged, this,
           &RichTextViewWindow::updateCurrentOutlineHeading);
+  attachTextEditPositionHistory(m_editor->getTextEdit());
 
   connect(m_editor, &vte::VRichTextEditor::formatStateChanged, this,
           &RichTextViewWindow::syncToolBarState);
@@ -1911,8 +1912,9 @@ void RichTextViewWindow::setupOutlineProvider() {
   m_sectionNumberTimer->setSingleShot(true);
   m_sectionNumberTimer->setInterval(500);
   connect(m_sectionNumberTimer, &QTimer::timeout, this, [this]() { applySectionNumbers(); });
-  connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this,
-          [this](int p_idx) { navigateToOutlineHeading(p_idx, true); });
+  connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this, [this](int p_idx) {
+    performExplicitJump([this, p_idx]() { navigateToOutlineHeading(p_idx, true); });
+  });
   connect(m_outlineProvider.data(), &OutlineProvider::moveRequested, this,
           [this](const OutlineMove &p_move) {
             const auto snapshot = outlineSourceSnapshot();
@@ -2591,6 +2593,15 @@ void RichTextViewWindow::restorePositionState(const ViewPositionState &p_state) 
     return;
   }
   applyEditorPositionState(m_editor->getTextEdit(), p_state);
+}
+
+ViewPositionHistory::Entry RichTextViewWindow::captureHistoryPosition() const {
+  return m_editor ? captureTextEditHistoryPosition(m_editor->getTextEdit(), m_mode)
+                  : ViewPositionHistory::Entry{};
+}
+
+bool RichTextViewWindow::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  return m_editor && applyTextEditHistoryPosition(m_editor->getTextEdit(), p_entry);
 }
 
 QJsonObject RichTextViewWindow::capturePersistentViewStates() const {

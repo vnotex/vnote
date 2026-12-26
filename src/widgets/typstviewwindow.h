@@ -96,6 +96,8 @@ protected:
   void zoom(bool p_zoomIn) override;
   void resetZoom() override;
   QPoint getFloatingWidgetPosition() override;
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
   QString selectedText() const override;
   void
   fetchWordCountInfo(const std::function<void(const WordCountInfo &)> &p_callback) const override;

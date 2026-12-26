@@ -104,6 +104,9 @@ protected slots:
   void handleFindAndReplaceWidgetClosed() override;
 
 protected:
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
+
   std::optional<QStringList> getAttachmentScanExcludedPaths() const override;
 
   void addAdditionalRightToolBarActions(QToolBar *p_toolBar) override;

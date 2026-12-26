@@ -321,6 +321,8 @@ const QStringList &EditorConfig::defaultShortcuts() {
     shortcuts[Shortcut::PresentationMode] = QStringLiteral("F9");
     shortcuts[Shortcut::MindMap] = QStringLiteral("Ctrl+G, F");
     shortcuts[Shortcut::LinksGraph] = QStringLiteral("");
+    shortcuts[Shortcut::NavigateBack] = QStringLiteral("Alt+Left");
+    shortcuts[Shortcut::NavigateForward] = QStringLiteral("Alt+Right");
     return shortcuts;
   }();
   return c_defaults;

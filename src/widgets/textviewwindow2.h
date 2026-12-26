@@ -76,6 +76,9 @@ protected slots:
   void handleFindAndReplaceWidgetClosed() Q_DECL_OVERRIDE;
 
 protected:
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
+
   void addAdditionalViewToolBarActions(QToolBar *p_toolBar) override;
 
   void paintEvent(QPaintEvent *p_event) override;

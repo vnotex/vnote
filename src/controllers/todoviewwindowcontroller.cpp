@@ -1003,6 +1003,129 @@ bool TodoViewWindowController::restoreViewPosition(const QJsonObject &p_position
   return true;
 }
 
+QJsonObject TodoViewWindowController::captureNavigationSnapshot() const {
+  if (!m_snapshot.isValid()) {
+    return {};
+  }
+  QJsonObject snapshot;
+  snapshot.insert(QStringLiteral("view"), static_cast<int>(m_projection.m_view));
+  if (!m_projection.m_listKey.isEmpty()) {
+    snapshot.insert(QStringLiteral("listKey"), m_projection.m_listKey);
+  }
+  if (!m_projection.m_groupKey.isEmpty()) {
+    snapshot.insert(QStringLiteral("groupKey"), m_projection.m_groupKey);
+  }
+  if (!m_projection.m_search.isEmpty()) {
+    snapshot.insert(QStringLiteral("search"), m_projection.m_search);
+  }
+  if (!m_projection.m_tag.isEmpty()) {
+    snapshot.insert(QStringLiteral("tag"), m_projection.m_tag);
+  }
+  if (m_projection.m_dueDate.isValid()) {
+    snapshot.insert(QStringLiteral("dueDate"), m_projection.m_dueDate.toString(Qt::ISODate));
+  }
+  snapshot.insert(QStringLiteral("snapshotRevision"), m_revision);
+  if (!m_selectedItemKey.isEmpty()) {
+    snapshot.insert(QStringLiteral("selectedItemKey"), m_selectedItemKey);
+  }
+  snapshot.insert(QStringLiteral("unfilteredSelection"), m_unfilteredSelection);
+  return snapshot;
+}
+
+bool TodoViewWindowController::restoreNavigationSnapshot(const QJsonObject &p_snapshot) {
+  if (!snapshotIsCurrent() || !m_snapshot.isValid() ||
+      !p_snapshot.contains(QStringLiteral("view"))) {
+    return false;
+  }
+  const bool sameRevision =
+      (p_snapshot.value(QStringLiteral("snapshotRevision")).toInt(-1) == m_revision);
+  auto isStaleSynthetic = [sameRevision](const QString &p_key) {
+    return !sameRevision && p_key.startsWith(QLatin1String("source:"));
+  };
+
+  const auto view = static_cast<TodoViewKind>(p_snapshot.value(QStringLiteral("view")).toInt(-1));
+  const QString listKey = p_snapshot.value(QStringLiteral("listKey")).toString();
+  if (isStaleSynthetic(listKey) || (view == TodoViewKind::List && !m_snapshot.findList(listKey))) {
+    return false;
+  }
+  const QString groupKey = p_snapshot.value(QStringLiteral("groupKey")).toString();
+  if (isStaleSynthetic(groupKey) || (!groupKey.isEmpty() && !m_snapshot.findGroup(groupKey))) {
+    return false;
+  }
+  const QString targetKey = p_snapshot.value(QStringLiteral("selectedItemKey")).toString();
+  if (isStaleSynthetic(targetKey)) {
+    return false;
+  }
+
+  const QString search = p_snapshot.value(QStringLiteral("search")).toString();
+  const QString tag = p_snapshot.value(QStringLiteral("tag")).toString();
+  const bool targetFiltered = !search.isEmpty() || !tag.isEmpty();
+  const QString dueStr = p_snapshot.value(QStringLiteral("dueDate")).toString();
+
+  // Probe candidate projection on a scratch model before mutating live models or UI state.
+  TodoProjection candidate = m_projection;
+  candidate.m_view = view;
+  candidate.m_listKey = (view == TodoViewKind::List) ? listKey : QString();
+  candidate.m_groupKey = groupKey;
+  candidate.m_search = search;
+  candidate.m_tag = tag;
+  candidate.m_dueDate = dueStr.isEmpty() ? QDate() : QDate::fromString(dueStr, Qt::ISODate);
+
+  bool expandCompleted = false;
+  int expandReportSection = -1;
+  if (!targetKey.isEmpty()) {
+    const auto *item = m_snapshot.findItem(targetKey);
+    if (!item) {
+      return false;
+    }
+    TodoTaskModel probeModel(m_services);
+    probeModel.setSnapshot(m_snapshot, candidate, false, m_revision);
+    if (probeModel.rowForKey(targetKey) < 0) {
+      if (view == TodoViewKind::Report) {
+        const int section = probeModel.reportSectionForKey(targetKey);
+        if (section >= 0) {
+          expandReportSection = section;
+          probeModel.setReportSectionExpanded(static_cast<TodoTaskModel::ReportSection>(section),
+                                              true);
+        }
+      } else if (item->m_fields.m_checked) {
+        expandCompleted = true;
+        probeModel.setCompletedExpanded(true);
+      }
+    }
+    if (probeModel.rowForKey(targetKey) < 0) {
+      return false;
+    }
+  }
+
+  endCoalescing();
+  const QString prevSelection = m_selectedItemKey;
+  m_projection = candidate;
+  if (targetFiltered) {
+    if (p_snapshot.contains(QStringLiteral("unfilteredSelection"))) {
+      const QString savedUnfiltered =
+          p_snapshot.value(QStringLiteral("unfilteredSelection")).toString();
+      m_unfilteredSelection = isStaleSynthetic(savedUnfiltered) ? QString() : savedUnfiltered;
+    }
+  } else {
+    m_unfilteredSelection = targetKey;
+  }
+
+  refreshModels();
+  if (expandReportSection >= 0) {
+    setReportSectionExpanded(static_cast<TodoTaskModel::ReportSection>(expandReportSection), true);
+  } else if (expandCompleted) {
+    setCompletedExpanded(true);
+  }
+  if (!targetKey.isEmpty()) {
+    m_selectedItemKey = targetKey;
+  }
+  if (prevSelection != m_selectedItemKey) {
+    emit selectionChanged();
+  }
+  return true;
+}
+
 void TodoViewWindowController::setView(TodoViewKind p_view, const QString &p_listKey) {
   const auto *defaultList = m_snapshot.defaultTaskList();
   const auto *list = p_view == TodoViewKind::Tasks  ? defaultList

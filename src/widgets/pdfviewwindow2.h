@@ -107,6 +107,8 @@ protected:
   // A pdf.js viewer cannot be printed reliably; see the comment on the
   // override in the .cpp.
   bool isPrintSupported() const Q_DECL_OVERRIDE;
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
 
 private:
   void setupUI();
@@ -255,6 +257,8 @@ private:
   // Owns the sidebar / page / zoom / overflow controls that replace pdf.js's
   // built-in toolbar strip. Managed by QObject parent (this).
   PdfViewerToolBar *m_viewerToolBar = nullptr;
+  bool m_suppressNextPositionChange = false;
+  bool m_recordNextPositionAsJump = false;
 };
 } // namespace vnotex
 

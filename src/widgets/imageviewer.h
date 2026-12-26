@@ -49,6 +49,7 @@ public:
 signals:
   void closeRequested();
   void cameraReady();
+  void cameraChanged();
 
 protected:
   bool eventFilter(QObject *p_obj, QEvent *p_event) override;
@@ -77,6 +78,7 @@ private:
   qreal m_scale = 1.0;
   bool m_fitMode = true;
   bool m_fitPending = false;
+  bool m_restoringCamera = false;
 };
 
 } // namespace vnotex

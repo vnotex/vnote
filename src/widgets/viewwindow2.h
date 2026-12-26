@@ -24,6 +24,7 @@
 #include "editors/statusbar.h"
 #include "navigationmode.h"
 #include "outlineprovider.h"
+#include "viewpositionhistory.h"
 #include "viewwindowtoolbarhelper2.h"
 #include "wordcountpanel.h"
 
@@ -250,6 +251,14 @@ public:
   // Restore a previously captured caret + scroll position after a reload.
   // Default is a no-op; subclasses override to apply the policy.
   virtual void restorePositionState(const ViewPositionState &p_state);
+  // ============ Position History ============
+
+  // Navigate backward/forward through per-window recorded cursor/view positions.
+  bool navigateBack();
+  bool navigateForward();
+  bool canNavigateBack() const { return m_positionHistory.canGoBack(); }
+  bool canNavigateForward() const { return m_positionHistory.canGoForward(); }
+  void clearPositionHistory() { m_positionHistory.clear(); }
 
   // Persistent positions are keyed by surface, not by widget or tab. Views return only
   // loaded surfaces; an absent surface must not reset an earlier position.
@@ -732,6 +741,45 @@ protected:
   // stay authoritative. When only the caret was captured, that implicit
   // ensure-visible is the intended fallback.
   static void applyEditorPositionState(QTextEdit *p_edit, const ViewPositionState &p_state);
+  // ============ Position History Hooks ============
+
+  // Capture the current interactive navigation position for back/forward history.
+  // Default adapts capturePositionState() + m_mode.
+  virtual ViewPositionHistory::Entry captureHistoryPosition() const;
+
+  // Restore a history entry interactively (independent of persistentRestoreAllowed()).
+  // Return false if the target is unavailable so history does not commit a dead step.
+  virtual bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry);
+
+  // Connect QTextEdit::cursorPositionChanged to per-window position history.
+  void attachTextEditPositionHistory(QTextEdit *p_edit);
+
+  static ViewPositionHistory::Entry captureTextEditHistoryPosition(const QTextEdit *p_edit,
+                                                                   ViewWindowMode p_mode);
+
+  static bool applyTextEditHistoryPosition(QTextEdit *p_edit,
+                                           const ViewPositionHistory::Entry &p_entry);
+
+  void recordPositionHistory(bool p_forceNew = false);
+  void recordPositionHistoryEntry(const ViewPositionHistory::Entry &p_entry,
+                                  bool p_forceNew = false);
+  void recordJumpOrigin();
+  void invalidatePositionHistoryCursors() { m_positionHistory.invalidateTextCursors(); }
+  bool isNavigatingHistory() const { return m_positionHistory.isNavigating(); }
+  ViewPositionHistory::ScopedNavigation scopedHistoryNavigation() {
+    return ViewPositionHistory::ScopedNavigation(m_positionHistory);
+  }
+  void adoptAsyncRestoredPosition(const ViewPositionHistory::Entry &p_actual) {
+    m_positionHistory.adoptRestoredPosition(p_actual);
+  }
+  template <typename Fn> void performExplicitJump(Fn &&p_jump) {
+    recordJumpOrigin();
+    {
+      const auto navGuard = scopedHistoryNavigation();
+      p_jump();
+    }
+    recordPositionHistory(true);
+  }
 
   // Set the editor's modification indicator (visual marker in UI).
   // @p_modified: true to mark as modified, false to clear modification flag.
@@ -830,6 +878,8 @@ private:
   void updateContentMargins();
 
   // Update EditReadDiscardAction state based on current view mode.
+  void setupNavigationShortcuts();
+
   void updateEditReadDiscardActionState();
 
   // Discard unsaved changes and switch to Read mode.
@@ -944,6 +994,8 @@ private:
 
   // Last find info for findNextOnLastFind().
   FindInfo m_findInfo;
+  // Per-window back/forward cursor and jump history.
+  ViewPositionHistory m_positionHistory;
 
   bool m_detached = false;
   bool m_pinned = false;

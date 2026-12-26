@@ -530,7 +530,7 @@ class PdfViewerCore extends VXCore {
         // a cancelled replay so native capture resumes at the user's location.
         this.applyingReplay = true;
         try {
-            if (!this.viewerInteracted) {
+            if (!this.viewerInteracted || p_state.interactive) {
                 const page = Math.max(1, Math.min(this.viewerApp.pagesCount, p_state.page));
                 viewer.pagesRotation = p_state.rotation;
                 viewer.scrollMode = p_state.scrollMode;

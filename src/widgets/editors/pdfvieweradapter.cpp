@@ -540,6 +540,20 @@ void PdfViewerAdapter::restorePersistentViewState(const QJsonObject &p_state) {
   replayViewerState(true);
 }
 
+bool PdfViewerAdapter::navigateToPosition(const QJsonObject &p_state) {
+  if (!isReady() || !m_viewerState.m_valid) {
+    return false;
+  }
+  auto state = m_viewerState;
+  if (!readPosition(state, p_state)) {
+    return false;
+  }
+  m_replay = state;
+  m_replayPending = false;
+  replayViewerState(true, true);
+  return true;
+}
+
 void PdfViewerAdapter::clearViewerState() {
   // DOCUMENT-dependent state only. The replay values survive on purpose: this
   // runs on every reload, and a theme switch is a reload.
@@ -685,6 +699,10 @@ void PdfViewerAdapter::setViewerState(const QJsonObject &p_state) {
 
   // updateviewarea runs for every scroll frame. Updating the checkpoint must
   // not also rebuild the native toolbar when only the in-page offset changed.
+  const bool posChanged = !m_viewerState.m_valid || state.m_page != m_viewerState.m_page ||
+                          state.m_viewportPage != m_viewerState.m_viewportPage ||
+                          !qFuzzyCompare(1.0 + state.m_offsetX, 1.0 + m_viewerState.m_offsetX) ||
+                          !qFuzzyCompare(1.0 + state.m_offsetY, 1.0 + m_viewerState.m_offsetY);
   const bool repaint =
       !m_viewerState.m_valid || m_awaitingReplay || state.m_page != m_viewerState.m_page ||
       state.m_pageCount != m_viewerState.m_pageCount || state.m_scale != m_viewerState.m_scale ||
@@ -715,9 +733,12 @@ void PdfViewerAdapter::setViewerState(const QJsonObject &p_state) {
   if (repaint) {
     emit viewerStateChanged();
   }
+  if (posChanged) {
+    emit positionChanged();
+  }
 }
 
-void PdfViewerAdapter::replayViewerState(bool p_persistent) {
+void PdfViewerAdapter::replayViewerState(bool p_persistent, bool p_interactive) {
   if (!isReady()) {
     return;
   }
@@ -729,6 +750,9 @@ void PdfViewerAdapter::replayViewerState(bool p_persistent) {
   request.insert(QStringLiteral("documentToken"), m_viewerDocumentToken);
   if (!p_persistent) {
     request.insert(QStringLiteral("cursorTool"), m_replay.m_cursorTool);
+  }
+  if (p_interactive) {
+    request.insert(QStringLiteral("interactive"), true);
   }
   emit viewerReplayRequested(request);
 }

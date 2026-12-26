@@ -2194,6 +2194,14 @@ if(WIN32)
   set_property(TEST test_richtextviewwindow APPEND PROPERTY ENVIRONMENT "PATH=${_markdown_job_path}")
 endif()
 
+add_qt_test(test_viewpositionhistory
+  SOURCES
+    test_viewpositionhistory.cpp
+  LINKS
+    core_configs
+    core_services
+)
+
 if(WIN32)
   # Every widget executable uses this directory. Serialize the two DLL copies,
   # and refresh them even when building one already-linked test target.

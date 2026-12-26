@@ -44,6 +44,9 @@ public:
   bool revealTask(const QString &p_anchor);
   QJsonObject captureViewPosition() const;
   bool restoreViewPosition(const QJsonObject &p_position);
+  // Live interactive back/forward snapshot preserving active filters and selection.
+  QJsonObject captureNavigationSnapshot() const;
+  bool restoreNavigationSnapshot(const QJsonObject &p_snapshot);
   const TodoProjection &getProjection() const { return m_projection; }
   int getSnapshotRevision() const { return m_revision; }
   void setView(TodoViewKind p_view, const QString &p_listKey = {});

@@ -215,6 +215,7 @@ bool ImageViewer::restoreCamera(const Camera &p_camera) {
       m_view->viewport()->size().isEmpty()) {
     return false;
   }
+  m_restoringCamera = true;
   if (p_camera.fit) {
     if (!m_fitMode) {
       m_fitMode = true;
@@ -224,6 +225,7 @@ bool ImageViewer::restoreCamera(const Camera &p_camera) {
     setScale(p_camera.scale, {p_camera.center.x() * m_imageSize.width(),
                               p_camera.center.y() * m_imageSize.height()});
   }
+  m_restoringCamera = false;
   return true;
 }
 
@@ -278,6 +280,9 @@ void ImageViewer::setScale(qreal p_scale, const QPointF &p_center) {
   // The scene rectangle bounds the hidden scrollbars; undersized axes stay centered.
   m_view->centerOn(p_center);
   updateControls();
+  if (!m_restoringCamera) {
+    emit cameraChanged();
+  }
 }
 
 void ImageViewer::resetZoom() {
@@ -285,6 +290,9 @@ void ImageViewer::resetZoom() {
   m_fitMode = true;
   fitImage();
   scheduleFit();
+  if (!m_restoringCamera) {
+    emit cameraChanged();
+  }
 }
 
 void ImageViewer::updateControls() {

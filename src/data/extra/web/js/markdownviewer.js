@@ -646,6 +646,12 @@ new QWebChannel(qt.webChannelTransport,
                 window.vxcore.restorePersistentLine(p_generation, p_lineNumber);
             });
         }
+        if (adapter.historyReplayRequested) {
+            adapter.historyReplayRequested.connect(function(p_generation, p_requestId, p_lineNumber) {
+                window.vxcore.replayHistoryLine(p_generation, p_requestId, p_lineNumber);
+            });
+        }
+
 
         connect(adapter.anchorScrollRequested, function(p_anchor) {
             window.vxcore.scrollToAnchor(p_anchor);

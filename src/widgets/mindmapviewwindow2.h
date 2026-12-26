@@ -87,6 +87,8 @@ protected:
   void printDocument(const QSharedPointer<QPrinter> &p_printer);
   void addAdditionalRightToolBarActions(QToolBar *p_toolBar) override;
   void addAdditionalViewToolBarActions(QToolBar *p_toolBar) override;
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
 
 private:
   void setupUI();

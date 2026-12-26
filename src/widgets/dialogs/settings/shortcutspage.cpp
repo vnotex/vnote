@@ -217,6 +217,8 @@ ShortcutsPage::ShortcutsPage(ServiceLocator &p_services, QWidget *p_parent)
   editor(EditorConfig::LinksGraph,
          QCoreApplication::translate("vnotex::ViewWindow2", "Links Graph"));
   editor(EditorConfig::MindMap, tr("Mind Map"));
+  editor(EditorConfig::NavigateBack, tr("Navigate Back"));
+  editor(EditorConfig::NavigateForward, tr("Navigate Forward"));
 
   const auto defaults = MindMapShortcut::defaultShortcuts();
   for (const auto &command : c_mindMapShortcuts) {

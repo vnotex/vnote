@@ -30,6 +30,8 @@ protected:
   void zoom(bool p_zoomIn) override;
   void resetZoom() override;
   bool isPrintSupported() const override { return false; }
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
 
 private:
   void applyPendingCamera();

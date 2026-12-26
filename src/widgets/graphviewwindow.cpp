@@ -95,8 +95,12 @@ GraphViewWindow::GraphViewWindow(ServiceLocator &p_services, const Buffer2 &p_bu
       m_controller->expandNode(p_id);
   });
   connect(m_editor, &m3::qt::MindMapEditor::selectionChanged, this, [this]() {
-    if (!m_loading)
+    if (!m_loading) {
       syncOccurrenceSelection();
+      if (m_contentLoaded) {
+        recordPositionHistory();
+      }
+    }
   });
   connect(m_editor, &GraphViewEditor::occurrenceSelected, this, [this](const QString &p_id) {
     if (getBuffer().isValid() && !m_loading && m_editor->isEnabled())
@@ -110,6 +114,47 @@ GraphViewWindow::GraphViewWindow(ServiceLocator &p_services, const Buffer2 &p_bu
   connect(m_resumeAction, &QAction::triggered, m_controller,
           &GraphViewWindowController::resumeMove);
   updateActions();
+}
+
+ViewPositionHistory::Entry GraphViewWindow::captureHistoryPosition() const {
+  if (!m_contentLoaded || m_loading || !m_editor) {
+    return {};
+  }
+  const QString nodeId = m_editor->selectedNodeId();
+  const auto center = m_editor->cameraCenter();
+  if (nodeId.isEmpty() && !center) {
+    return {};
+  }
+  QJsonObject state;
+  if (!nodeId.isEmpty()) {
+    state.insert(QStringLiteral("nodeId"), nodeId);
+  }
+  if (center) {
+    state.insert(QStringLiteral("centerX"), center->x());
+    state.insert(QStringLiteral("centerY"), center->y());
+  }
+  ViewPositionHistory::Entry entry;
+  entry.m_mode = m_mode;
+  entry.m_anchorKey = nodeId;
+  entry.m_customState = state;
+  return entry;
+}
+
+bool GraphViewWindow::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  if (!m_contentLoaded || m_loading || !m_editor || !p_entry.hasCustomState()) {
+    return false;
+  }
+  const QString nodeId = p_entry.m_customState.value(QStringLiteral("nodeId")).toString();
+  if (!nodeId.isEmpty() && m_editor->focusNode(nodeId)) {
+    return true;
+  }
+  const auto x = p_entry.m_customState.value(QStringLiteral("centerX"));
+  const auto y = p_entry.m_customState.value(QStringLiteral("centerY"));
+  if (x.isDouble() && y.isDouble() && qIsFinite(x.toDouble()) && qIsFinite(y.toDouble())) {
+    m_editor->setCameraCenter(QPointF(x.toDouble(), y.toDouble()));
+    return true;
+  }
+  return false;
 }
 
 void GraphViewWindow::setupToolBar() {
@@ -211,6 +256,9 @@ void GraphViewWindow::applyGraph() {
   m_queryError->setVisible(!m_queryError->text().isEmpty());
   syncUnavailableTargetsBanner();
   syncOccurrenceSelection();
+  if (m_contentLoaded) {
+    recordPositionHistory();
+  }
   if (guard)
     emit nameChanged();
 }

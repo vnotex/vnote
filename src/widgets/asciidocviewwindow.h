@@ -96,6 +96,8 @@ protected:
   void showEvent(QShowEvent *p_event) override;
   void hideEvent(QHideEvent *p_event) override;
   bool eventFilter(QObject *p_watched, QEvent *p_event) override;
+  ViewPositionHistory::Entry captureHistoryPosition() const override;
+  bool restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) override;
 
 private slots:
   void onBufferPublicationChanged(const QString &p_id);
@@ -171,6 +173,8 @@ private:
   QString m_pendingAnchor;
   SearchHighlightContext m_pendingFind;
   QSharedPointer<QPrinter> m_pendingPrinter;
+  quint64 m_activeHistoryReplayId = 0;
+  bool m_recordNextTopLineAsJump = false;
 };
 } // namespace vnotex
 

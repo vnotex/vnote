@@ -110,8 +110,17 @@ TodoViewWindow::TodoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
       updateEditability();
     }
   });
-  connect(m_controller, &TodoViewWindowController::selectionChanged, this,
-          [this]() { m_pendingTaskScroll = {}; });
+  connect(m_controller, &TodoViewWindowController::selectionChanged, this, [this]() {
+    m_pendingTaskScroll = {};
+    if (!m_loading && !m_waitingForSource) {
+      recordPositionHistory();
+    }
+  });
+  connect(m_controller, &TodoViewWindowController::projectionChanged, this, [this]() {
+    if (!m_loading && !m_waitingForSource) {
+      recordPositionHistory();
+    }
+  });
   connect(m_controller, &TodoViewWindowController::operationRejected, this,
           [this](const QString &p_message) { showMessage(p_message); });
   connect(m_controller, &TodoViewWindowController::archiveAssetsCommitted, this,
@@ -642,6 +651,50 @@ void TodoViewWindow::restorePositionState(const ViewPositionState &p_state) {
             : p_state.m_scrollValue;
     bar->setValue(value);
   }
+}
+
+ViewPositionHistory::Entry TodoViewWindow::captureHistoryPosition() const {
+  if (m_loading || m_waitingForSource || !m_controller) {
+    return {};
+  }
+  auto snapshot = m_controller->captureNavigationSnapshot();
+  if (snapshot.isEmpty()) {
+    return {};
+  }
+  if (m_todoEditor && m_todoEditor->getTaskView()) {
+    const auto *bar = m_todoEditor->getTaskView()->verticalScrollBar();
+    snapshot.insert(QStringLiteral("scrollValue"), bar->value());
+    snapshot.insert(QStringLiteral("scrollMax"), bar->maximum());
+  }
+  ViewPositionHistory::Entry entry;
+  entry.m_mode = m_mode;
+  entry.m_anchorKey = QStringLiteral("%1|%2|%3|%4|%5|%6")
+                          .arg(snapshot.value(QStringLiteral("view")).toInt())
+                          .arg(snapshot.value(QStringLiteral("listKey")).toString(),
+                               snapshot.value(QStringLiteral("selectedItemKey")).toString(),
+                               snapshot.value(QStringLiteral("search")).toString(),
+                               snapshot.value(QStringLiteral("tag")).toString(),
+                               snapshot.value(QStringLiteral("dueDate")).toString());
+  entry.m_customState = snapshot;
+  return entry;
+}
+
+bool TodoViewWindow::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  if (m_loading || m_waitingForSource || !m_controller || !p_entry.hasCustomState()) {
+    return false;
+  }
+  if (!m_controller->restoreNavigationSnapshot(p_entry.m_customState)) {
+    return false;
+  }
+  const int scrollValue = p_entry.m_customState.value(QStringLiteral("scrollValue")).toInt(-1);
+  const int scrollMax = p_entry.m_customState.value(QStringLiteral("scrollMax")).toInt(-1);
+  if (scrollValue >= 0 && m_todoEditor && m_todoEditor->getTaskView()) {
+    auto *bar = m_todoEditor->getTaskView()->verticalScrollBar();
+    const int value =
+        scrollMax > 0 ? qRound(qreal(scrollValue) * bar->maximum() / scrollMax) : scrollValue;
+    bar->setValue(value);
+  }
+  return true;
 }
 
 QJsonObject TodoViewWindow::capturePersistentViewStates() const {

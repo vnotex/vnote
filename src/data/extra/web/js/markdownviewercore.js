@@ -486,6 +486,22 @@ class MarkdownViewerCore extends VXCore {
         this.nodeLineMapper.updateTopLineNumber();
     }
 
+    replayHistoryLine(p_generation, p_requestId, p_lineNumber) {
+        if (!this.initialized || !p_generation || p_generation !== this.documentGeneration
+            || !Number.isInteger(p_lineNumber) || p_lineNumber < 0) {
+            return;
+        }
+        this.nodeLineMapper.scrollToLine(p_lineNumber, false);
+        const topLine = this.nodeLineMapper.updateTopLineNumber();
+        if (window.vxMarkdownAdapter &&
+            typeof window.vxMarkdownAdapter.acknowledgeHistoryReplay === 'function') {
+            window.vxMarkdownAdapter.acknowledgeHistoryReplay(
+                p_generation,
+                p_requestId,
+                Number.isInteger(topLine) && topLine >= 0 ? topLine : p_lineNumber);
+        }
+    }
+
     scrollToLine(p_lineNumber) {
         if (p_lineNumber < 0) {
             return;

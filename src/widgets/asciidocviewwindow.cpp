@@ -154,8 +154,11 @@ AsciiDocViewWindow::AsciiDocViewWindow(ServiceLocator &p_services, const Buffer2
       return;
     }
     if (m_mode == ViewWindowMode::Edit && m_editor->currentDocument()) {
-      m_editor->scrollToLine(line, true);
+      performExplicitJump([this, line]() { m_editor->scrollToLine(line, true); });
     } else if (readerCurrent()) {
+      m_activeHistoryReplayId = 0;
+      recordJumpOrigin();
+      m_recordNextTopLineAsJump = true;
       scrollReader(line, m_headingIds.value(p_index));
     }
   });
@@ -218,6 +221,8 @@ void AsciiDocViewWindow::bindBufferResources() {
 }
 
 void AsciiDocViewWindow::releaseBufferResources() {
+  m_activeHistoryReplayId = 0;
+  m_recordNextTopLineAsJump = false;
   const bool syncLinks = m_sourceAvailable;
   clearBufferResources();
   if (syncLinks) {
@@ -431,6 +436,7 @@ void AsciiDocViewWindow::ensureEditor() {
   edit->installEventFilter(this);
   m_statusBinder->attach(m_editor, statusBar());
   TextViewWindowHelper::connectUndoRedoActions(this, edit, m_undo, m_redo);
+  attachTextEditPositionHistory(edit);
   connect(m_editor, &vte::VTextEditor::focusIn, this, [this]() { emit focused(this); });
   connect(m_editor, &vte::VAsciiDocEditor::pendingEditsChanged, this, [this](bool p_pending) {
     if (!p_pending && m_editorConfigPending) {
@@ -776,6 +782,28 @@ bool AsciiDocViewWindow::ensureViewer() {
   });
   connect(adapter, &RenderedDocumentAdapter::currentHeadingChanged, this,
           &AsciiDocViewWindow::updateCurrentHeading);
+  connect(adapter, &RenderedDocumentAdapter::topLineNumberChanged, this, [this](int p_line) {
+    if (m_mode != ViewWindowMode::Read || !readerCurrent() || m_loading) {
+      return;
+    }
+    ViewPositionHistory::Entry entry;
+    entry.m_mode = ViewWindowMode::Read;
+    entry.m_topLineNumber = p_line;
+    const bool forceNew = std::exchange(m_recordNextTopLineAsJump, false);
+    recordPositionHistoryEntry(entry, forceNew);
+  });
+  connect(adapter, &RenderedDocumentAdapter::historyReplayCompleted, this,
+          [this](quint64 p_requestId, int p_line) {
+            if (!readerCurrent() || m_loading || p_requestId == 0 ||
+                p_requestId != m_activeHistoryReplayId) {
+              return;
+            }
+            m_activeHistoryReplayId = 0;
+            ViewPositionHistory::Entry entry;
+            entry.m_mode = ViewWindowMode::Read;
+            entry.m_topLineNumber = p_line;
+            adoptAsyncRestoredPosition(entry);
+          });
   connect(adapter, &WebViewAdapter::findTextReady, this, &AsciiDocViewWindow::showFindResult);
   const auto open = [this](const QString &p_link) {
     if (readerCurrent()) {
@@ -1574,6 +1602,40 @@ void AsciiDocViewWindow::restorePositionState(const ViewPositionState &p_state) 
   } else if (p_state.m_topLineNumber >= 0) {
     scrollReader(p_state.m_topLineNumber);
   }
+}
+
+ViewPositionHistory::Entry AsciiDocViewWindow::captureHistoryPosition() const {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    return captureTextEditHistoryPosition(m_editor->getTextEdit(), ViewWindowMode::Edit);
+  }
+  ViewPositionHistory::Entry entry;
+  entry.m_mode = ViewWindowMode::Read;
+  entry.m_topLineNumber = getScrollPosition();
+  return entry;
+}
+
+bool AsciiDocViewWindow::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  if (m_mode == ViewWindowMode::Edit && m_editor) {
+    if (applyTextEditHistoryPosition(m_editor->getTextEdit(), p_entry)) {
+      syncScroll();
+      return true;
+    }
+    return false;
+  }
+  const int targetLine =
+      p_entry.hasTopLine() ? p_entry.m_topLineNumber : p_entry.effectiveCursorLine();
+  if (targetLine < 0) {
+    return false;
+  }
+  if (!readerCurrent() || !m_viewer) {
+    return false;
+  }
+  const quint64 requestId = m_viewer->adapter()->replayHistoryLine(targetLine);
+  if (requestId == 0) {
+    return false;
+  }
+  m_activeHistoryReplayId = requestId;
+  return true;
 }
 
 QJsonObject AsciiDocViewWindow::capturePersistentViewStates() const {

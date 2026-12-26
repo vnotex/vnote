@@ -102,6 +102,8 @@ void TextViewWindow2::setupUI() {
   m_propagateEditorToBuffer = false;
   syncEditorFromBuffer();
   m_propagateEditorToBuffer = true;
+  attachTextEditPositionHistory(m_editor->getTextEdit());
+  recordPositionHistory();
 
   setupShortcuts();
 }
@@ -273,6 +275,15 @@ void TextViewWindow2::restorePositionState(const ViewPositionState &p_state) {
     return;
   }
   applyEditorPositionState(m_editor->getTextEdit(), p_state);
+}
+
+ViewPositionHistory::Entry TextViewWindow2::captureHistoryPosition() const {
+  return m_editor ? captureTextEditHistoryPosition(m_editor->getTextEdit(), m_mode)
+                  : ViewPositionHistory::Entry{};
+}
+
+bool TextViewWindow2::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  return m_editor && applyTextEditHistoryPosition(m_editor->getTextEdit(), p_entry);
 }
 
 QJsonObject TextViewWindow2::capturePersistentViewStates() const {

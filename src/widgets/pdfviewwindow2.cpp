@@ -457,6 +457,8 @@ void PdfViewWindow2::setupOutlineProvider() {
 
   connect(m_outlineProvider.data(), &OutlineProvider::headingClicked, this, [this](int p_idx) {
     if (adapter()) {
+      recordJumpOrigin();
+      m_recordNextPositionAsJump = true;
       adapter()->scrollToOutlineItem(p_idx);
     }
   });
@@ -503,6 +505,8 @@ void PdfViewWindow2::setupComments() {
           [this, pdfAdapter](const QString &p_id) {
             m_commentProvider->setSelectedId(p_id);
             if (pdfAdapter && !p_id.isEmpty()) {
+              recordJumpOrigin();
+              m_recordNextPositionAsJump = true;
               pdfAdapter->scrollToComment(p_id);
             }
           });
@@ -759,6 +763,17 @@ void PdfViewWindow2::setupViewer() {
   connect(pdfAdapter, &PdfViewerAdapter::viewerStateChanged, this,
           &PdfViewWindow2::tryRestorePosition);
   connect(pdfAdapter, &PdfViewerAdapter::ready, this, &PdfViewWindow2::tryRestorePosition);
+  connect(pdfAdapter, &PdfViewerAdapter::positionChanged, this, [this]() {
+    if (m_documentResetPending || m_documentToken.isEmpty() || !m_pendingPosition.isEmpty()) {
+      return;
+    }
+    if (m_suppressNextPositionChange) {
+      m_suppressNextPositionChange = false;
+      return;
+    }
+    const bool forceNew = std::exchange(m_recordNextPositionAsJump, false);
+    recordPositionHistory(forceNew);
+  });
   connect(m_viewer, &WebViewer::localFileOpenRequested, this, [this](const QUrl &p_url) {
     if (getBuffer().isFileBacked()) {
       QDesktopServices::openUrl(QUrl::fromLocalFile(p_url.toLocalFile()));
@@ -831,6 +846,35 @@ void PdfViewWindow2::restorePersistentViewStates(const QJsonObject &p_states) {
   tryRestorePosition();
 }
 
+ViewPositionHistory::Entry PdfViewWindow2::captureHistoryPosition() const {
+  auto *a = adapter();
+  if (!a || m_documentResetPending || m_documentToken.isEmpty()) {
+    return {};
+  }
+  const auto state = a->capturePersistentViewState();
+  if (state.isEmpty()) {
+    return {};
+  }
+  ViewPositionHistory::Entry entry;
+  entry.m_mode = ViewWindowMode::Read;
+  entry.m_anchorKey = QStringLiteral("pdf:%1").arg(state.value(QStringLiteral("page")).toInt());
+  entry.m_customState = state;
+  return entry;
+}
+
+bool PdfViewWindow2::restoreHistoryPosition(const ViewPositionHistory::Entry &p_entry) {
+  auto *a = adapter();
+  if (!a || m_documentResetPending || m_documentToken.isEmpty() || !p_entry.hasCustomState()) {
+    return false;
+  }
+  m_suppressNextPositionChange = true;
+  if (!a->navigateToPosition(p_entry.m_customState)) {
+    m_suppressNextPositionChange = false;
+    return false;
+  }
+  return true;
+}
+
 void PdfViewWindow2::tryRestorePosition() {
   if (m_pendingPosition.isEmpty() || m_documentResetPending) {
     return;
@@ -901,6 +945,8 @@ void PdfViewWindow2::handleThemeChanged() {
 void PdfViewWindow2::setModified(bool p_modified) { Q_UNUSED(p_modified); }
 
 void PdfViewWindow2::releaseBufferResources() {
+  m_suppressNextPositionChange = false;
+  m_recordNextPositionAsJump = false;
   m_pendingPosition = {};
   setPresentationMode(false);
   m_presentationFitTimer.stop();
@@ -1186,6 +1232,8 @@ void PdfViewWindow2::handleFindTextChanged(const QString &p_text, FindOptions p_
 
 void PdfViewWindow2::handleFindNext(const QStringList &p_texts, FindOptions p_options) {
   if (auto *a = adapter()) {
+    recordJumpOrigin();
+    m_recordNextPositionAsJump = true;
     a->findText(p_texts, p_options);
   }
 }
