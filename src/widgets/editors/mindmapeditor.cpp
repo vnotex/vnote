@@ -48,6 +48,7 @@
 #include <widgets/dialogs/imagesizedialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/dialogs/selectdialog.h>
+#include <widgets/editors/linkinsertutils.h>
 #include <widgets/imageviewer.h>
 #include <widgets/plaintextedit.h>
 #include <widgets/viewwindow2.h>
@@ -1509,6 +1510,18 @@ void MindMapEditor::insertFromMimeData(const QString &p_nodeId, const QMimeData 
         return;
       }
       if (batch) {
+        if (url.isLocalFile() && url.hasFragment() && !m_buffer.resolvedPath().isEmpty() &&
+            PathUtils::areSamePaths(m_buffer.resolvedPath(), url.toLocalFile())) {
+          const QString nodeId = url.fragment(QUrl::FullyDecoded);
+          QString topic;
+          const QByteArray rawNode = nodeJson(nodeId);
+          if (!rawNode.isEmpty()) {
+            topic =
+                QJsonDocument::fromJson(rawNode).object().value(QStringLiteral("topic")).toString();
+          }
+          record.insert(QStringLiteral("topic"), LinkInsertUtils::resolveSelfHeadingLinkText(
+                                                     topic, nodeId, sourceTopic(url)));
+        }
         record.insert(QStringLiteral("hyperLink"), prepared);
       } else if (!prepareLink(*operation, prepared, false, record,
                               kind == InsertionKind::RelativeLink)) {

@@ -123,6 +123,10 @@ public:
   QString selectedHeadingAnchor() const;
 
   QString selectedHeadingTitle() const;
+  // Resolve the heading title in the current buffer matching @p_decodedAnchor (empty if none).
+  // Uses the live outline override when installed, else extracts from the current buffer for
+  // synchronous formats (Markdown, MindMap, AsciiDoc, RichText).
+  QString resolveCurrentBufferHeadingTitle(const QString &p_decodedAnchor) const;
 
   // Test seam: override synchronous Markdown/MindMap extraction worker (default uses
   // FileOutlineExtractor).

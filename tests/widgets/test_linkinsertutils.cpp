@@ -31,6 +31,10 @@ private slots:
 
   void testComposeMatchesAppendWhenNotCurrentFile_data();
   void testComposeMatchesAppendWhenNotCurrentFile();
+  void testStripHeadingSectionNumber_data();
+  void testStripHeadingSectionNumber();
+
+  void testResolveSelfHeadingLinkText();
 };
 
 void TestLinkInsertUtils::testAppendFragment_data() {
@@ -46,10 +50,8 @@ void TestLinkInsertUtils::testAppendFragment_data() {
       << "../sub/FileName.md" << "Section-1" << "../sub/FileName.md#Section-1";
   QTest::newRow("already-encoded fragment preserved verbatim")
       << "File.md" << "My%20Heading" << "File.md#My%20Heading";
-  QTest::newRow("empty link with fragment")
-      << "" << "Anchor" << "#Anchor";
-  QTest::newRow("link with spaces encoded, fragment kept")
-      << "a%20b.md" << "H2" << "a%20b.md#H2";
+  QTest::newRow("empty link with fragment") << "" << "Anchor" << "#Anchor";
+  QTest::newRow("link with spaces encoded, fragment kept") << "a%20b.md" << "H2" << "a%20b.md#H2";
 }
 
 void TestLinkInsertUtils::testAppendFragment() {
@@ -111,6 +113,42 @@ void TestLinkInsertUtils::testComposeMatchesAppendWhenNotCurrentFile() {
   // current file it has to behave exactly like appendFragmentToLink.
   QCOMPARE(LinkInsertUtils::composeRelativeLink(link, fragment, false),
            LinkInsertUtils::appendFragmentToLink(link, fragment));
+}
+
+void TestLinkInsertUtils::testStripHeadingSectionNumber_data() {
+  QTest::addColumn<QString>("input");
+  QTest::addColumn<QString>("expected");
+
+  QTest::newRow("plain title") << "Overview" << "Overview";
+  QTest::newRow("dotted 1. Title") << "1. Overview" << "Overview";
+  QTest::newRow("multi-level 1.2.3 Title") << "1.2.3 Deep Dive" << "Deep Dive";
+  QTest::newRow("paren 1) Title") << "1) Setup" << "Setup";
+  QTest::newRow("multi-level paren 1.2) Title") << "1.2) Setup" << "Setup";
+  QTest::newRow("leading whitespace") << "  1.2. Title" << "Title";
+  QTest::newRow("unicode whitespace")
+      << QStringLiteral("1.2.\u00A0Title") << QStringLiteral("Title");
+  QTest::newRow("four digit year preserved") << "2026 Roadmap" << "2026 Roadmap";
+  QTest::newRow("section number only preserved") << "1.2." << "1.2.";
+  QTest::newRow("section number and spaces preserved") << "1.2.   " << "1.2.   ";
+}
+
+void TestLinkInsertUtils::testStripHeadingSectionNumber() {
+  QFETCH(QString, input);
+  QFETCH(QString, expected);
+  QCOMPARE(LinkInsertUtils::stripHeadingSectionNumber(input), expected);
+}
+
+void TestLinkInsertUtils::testResolveSelfHeadingLinkText() {
+  QCOMPARE(LinkInsertUtils::resolveSelfHeadingLinkText(QStringLiteral("1.2. Introduction"),
+                                                       QStringLiteral("introduction"),
+                                                       QStringLiteral("note.md")),
+           QStringLiteral("Introduction"));
+  QCOMPARE(LinkInsertUtils::resolveSelfHeadingLinkText(QString(), QStringLiteral("1.2. Fallback"),
+                                                       QStringLiteral("note.md")),
+           QStringLiteral("Fallback"));
+  QCOMPARE(
+      LinkInsertUtils::resolveSelfHeadingLinkText(QString(), QString(), QStringLiteral("note.md")),
+      QStringLiteral("note.md"));
 }
 
 } // namespace tests

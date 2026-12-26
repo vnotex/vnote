@@ -91,6 +91,7 @@ private slots:
   void testViewDestructionDuringModalLinkAndImageDialogs();
   void testWideImagePreviewParityLinkThemeOwnershipAndHookInvalidation();
   void testInsertLinkHeadingSearchIncludesListItemHeadingAndMatchesNavigation();
+  void testInsertSelfHeadingLinkUsesStrippedHeadingTitle();
   void testPasteAsPlainText();
   void testToolBarCodeBlockDisablesCustomStyling();
   void testToolBarThemeSwitchRecoversStaleButtonSizeHints();
@@ -2696,6 +2697,60 @@ void TestRichTextViewWindow::
   QCOMPARE(edit->textCursor().blockNumber(), 0);
   emit editor->linkActivated(observedUrl);
   QCOMPARE(edit->textCursor().blockNumber(), 1);
+}
+
+void TestRichTextViewWindow::testInsertSelfHeadingLinkUsesStrippedHeadingTitle() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString path = QStringLiteral("self_heading.vhtml");
+  QVERIFY(!env.notebookSvc->createFile(env.notebookId, QString(), path).isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, path});
+  QVERIFY(buf.isValid());
+  QVERIFY(buf.setContentRaw(QByteArray("<h1>1.2. Target Section</h1><p>Body</p>")));
+  QVERIFY(buf.save());
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(800, 500);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor);
+  auto *edit = editor->getTextEdit();
+  QTextCursor cur(edit->document()->findBlockByNumber(1));
+  cur.movePosition(QTextCursor::EndOfBlock);
+  edit->setTextCursor(cur);
+
+  QUrl selfHeadingUrl = QUrl::fromLocalFile(buf.resolvedPath());
+  selfHeadingUrl.setFragment(QStringLiteral("target-section"), QUrl::DecodedMode);
+
+  QMimeData mime;
+  mime.setUrls({selfHeadingUrl});
+  QString observedText;
+  QString observedUrl;
+  QTimer::singleShot(0, &win, [&]() {
+    auto *selDlg = qobject_cast<SelectDialog *>(QApplication::activeModalWidget());
+    chooseSelectDialogItem(selDlg, QStringLiteral("Insert As Relative Link"));
+    QTimer::singleShot(0, &win, [&]() {
+      auto *dlg = qobject_cast<LinkInsertDialog *>(QApplication::activeModalWidget());
+      if (!dlg) {
+        return;
+      }
+      const auto rejectIfStillOpen = qScopeGuard([dlg]() {
+        if (dlg->isVisible()) {
+          dlg->reject();
+        }
+      });
+      observedText = dlg->getLinkText();
+      observedUrl = dlg->getLinkUrl();
+      dlg->accept();
+    });
+  });
+  bool handled = false;
+  emit editor->insertFromMimeDataRequested(&mime, &handled);
+  QVERIFY(handled);
+  QCOMPARE(observedText, QStringLiteral("Target Section"));
+  QCOMPARE(observedUrl, QStringLiteral("#target-section"));
 }
 
 } // namespace tests

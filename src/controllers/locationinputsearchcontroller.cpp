@@ -350,6 +350,67 @@ QString LocationInputSearchController::selectedHeadingTitle() const {
   return m_selectedHeadingTitle;
 }
 
+QString LocationInputSearchController::resolveCurrentBufferHeadingTitle(
+    const QString &p_decodedAnchor) const {
+  if (p_decodedAnchor.isEmpty()) {
+    return QString();
+  }
+  auto findInItems = [&](const QVector<FileOutlineItem> &p_items) -> QString {
+    for (const auto &item : p_items) {
+      if (item.anchor == p_decodedAnchor) {
+        return item.title;
+      }
+    }
+    for (const auto &item : p_items) {
+      if (item.title.compare(p_decodedAnchor, Qt::CaseInsensitive) == 0) {
+        return item.title;
+      }
+    }
+    return QString();
+  };
+  if (m_hasCurrentBufferOutlineOverride) {
+    return findInItems(m_currentBufferOutlineOverride);
+  }
+  const HeadingSource source = resolveHeadingSource(QString(), true, QString(), QString());
+  if (!source.valid) {
+    return QString();
+  }
+  if (source.hasPrecomputedItems) {
+    return findInItems(source.precomputedItems);
+  }
+  auto cacheIt = m_outlineCache.constFind(source.cacheKey);
+  if (cacheIt != m_outlineCache.constEnd() && isCacheEntryFresh(cacheIt.value())) {
+    return findInItems(cacheIt.value().items);
+  }
+  if (source.format == FileOutlineExtractor::Format::Typst) {
+    return QString();
+  }
+  // Populate the outline cache so repeated keystrokes reuse the parsed outline instead of
+  // reparsing the document on every edit.
+  QString err;
+  QVector<FileOutlineItem> items =
+      source.hasInMemoryBytes
+          ? FileOutlineExtractor::extractFromBytes(source.format, source.utf8Bytes, &err)
+          : FileOutlineExtractor::extractFromFile(source.filePath, source.format, &err);
+  if (!err.isEmpty()) {
+    return QString();
+  }
+  if (!source.cacheKey.isEmpty()) {
+    auto *self = const_cast<LocationInputSearchController *>(this);
+    if (!self->m_outlineCache.contains(source.cacheKey)) {
+      while (self->m_outlineCacheOrder.size() >= kMaxCachedOutlines) {
+        const QString oldest = self->m_outlineCacheOrder.takeFirst();
+        self->m_outlineCache.remove(oldest);
+      }
+      self->m_outlineCacheOrder.append(source.cacheKey);
+    }
+    CachedOutline entry;
+    entry.items = items;
+    self->m_outlineCache.insert(source.cacheKey, std::move(entry));
+  }
+  return findInItems(items);
+}
+
 void LocationInputSearchController::setSyncOutlineWorkerForTesting(SyncOutlineWorkerFn p_worker) {
   m_syncOutlineWorker = std::move(p_worker);
 }

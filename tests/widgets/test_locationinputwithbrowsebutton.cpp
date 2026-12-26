@@ -277,6 +277,7 @@ private slots:
   void testFileOutlineExtractorRichText();
   void testHeadingSearchRichTextCurrentBufferAndUnopenedFile();
   void testLinkInsertDialogRichTextBareHeadingUnicode();
+  void testLinkInsertDialogSelfHeadingTitleStripsSectionNumberAndExactAnchor();
   void testHeadingSearchBareCurrentBufferAndUnsavedWriter();
   void testHeadingSearchFileAndAttachmentEnterAndTabPaths();
   void testHeadingSearchFilenameWithHashAmbiguity();
@@ -3136,6 +3137,148 @@ void TestLocationInputWithBrowseButton::testLinkInsertDialogRichTextBareHeadingU
   QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
   QCOMPARE(dialog.getLinkText(), QStringLiteral("Caf\u00e9 Menu"));
   QCOMPARE(dialog.getLinkUrl(), QStringLiteral("#caf%C3%A9-menu"));
+}
+
+void TestLocationInputWithBrowseButton::
+    testLinkInsertDialogSelfHeadingTitleStripsSectionNumberAndExactAnchor() {
+  SearchTestFixture fixture;
+  QVERIFY(fixture.init());
+
+  HookManager hookMgr;
+  NotebookIoGate ioGate;
+  BufferService bufferSvc(fixture.ctx, &hookMgr, &ioGate, AutoSavePolicy::None);
+  FileTypeCoreService fileTypeSvc(fixture.ctx, QStringLiteral("en_US"));
+  fixture.services.registerService<HookManager>(&hookMgr);
+  fixture.services.registerService<BufferService>(&bufferSvc);
+  fixture.services.registerService<FileTypeCoreService>(&fileTypeSvc);
+
+  const QString docsDir = QDir(fixture.nb1Root).filePath(QStringLiteral("docs"));
+  const QString currentAbs =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/current.md"));
+  const QString otherAbs =
+      fixture.notebookSvc->buildAbsolutePath(fixture.nb1Id, QStringLiteral("docs/other.md"));
+  {
+    QFile f(currentAbs);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# 1.2. Deep Dive\n\n## 2026 Roadmap\n");
+  }
+  {
+    QFile f(otherAbs);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# 3.1. Remote Section\n");
+  }
+  Buffer2 curBuf = bufferSvc.openBuffer({fixture.nb1Id, QStringLiteral("docs/current.md")});
+  QVERIFY(curBuf.isValid());
+
+  // 1. Direct clipboard-style file:// URL pointing to current file heading resolves heading text
+  //    without section number once search context is installed, while leaving URL intact.
+  {
+    QUrl selfUrl = QUrl::fromLocalFile(currentAbs);
+    selfUrl.setFragment(QStringLiteral("deep-dive"), QUrl::DecodedMode);
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(),
+                            selfUrl.toString(QUrl::FullyEncoded), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, false, curBuf.id());
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("Deep Dive"));
+  }
+
+  // 2. Explicit user-provided link text is never overwritten.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QStringLiteral("Custom Label"),
+                            QStringLiteral("#deep-dive"), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, false, curBuf.id());
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("Custom Label"));
+  }
+
+  // 3. Typing an exact anchor ('#deep-dive') and confirming with Enter/Tab refreshes heading text
+  //    with section number stripped, and selecting an other-file numbered heading strips it too.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), QString(), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, false, curBuf.id());
+    auto *urlInput = dialog.findChild<LocationInputWithBrowseButton *>();
+    auto *lineEdit = urlInput->findChild<QLineEdit *>();
+    QTimer::singleShot(30, &dialog, [&]() {
+      const auto rejectIfStillOpen = qScopeGuard([&dialog]() {
+        if (dialog.isVisible()) {
+          dialog.reject();
+        }
+      });
+      lineEdit->setFocus();
+      lineEdit->setText(QStringLiteral("#deep-dive"));
+      QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<QListWidget *>() &&
+                                   dialog.findChild<QListWidget *>()->isVisible() &&
+                                   dialog.findChild<QListWidget *>()->count() == 1,
+                               3000);
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      QApplication::processEvents();
+      QCOMPARE(dialog.getLinkText(), QStringLiteral("Deep Dive"));
+
+      // Other-file heading selection also strips leading section numbers.
+      lineEdit->setText(otherAbs + QStringLiteral("#remote"));
+      QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<QListWidget *>() &&
+                                   dialog.findChild<QListWidget *>()->isVisible() &&
+                                   dialog.findChild<QListWidget *>()->count() == 1,
+                               3000);
+      QTest::keyClick(lineEdit, Qt::Key_Return);
+      QApplication::processEvents();
+      QCOMPARE(dialog.getLinkText(), QStringLiteral("Remote Section"));
+
+      // Exact-anchor Tab completion also refreshes heading text.
+      lineEdit->setText(QStringLiteral("#deep-dive"));
+      QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<QListWidget *>() &&
+                                   dialog.findChild<QListWidget *>()->isVisible() &&
+                                   dialog.findChild<QListWidget *>()->count() == 1,
+                               3000);
+      QTest::keyClick(lineEdit, Qt::Key_Tab);
+      QApplication::processEvents();
+      QCOMPARE(dialog.getLinkText(), QStringLiteral("Deep Dive"));
+      dialog.accept();
+    });
+    QCOMPARE(dialog.exec(), static_cast<int>(QDialog::Accepted));
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("Deep Dive"));
+  }
+
+  // 4. Relative self-file URLs resolve via setSelfLinkBaseDir even when relativeBaseDir is empty
+  //    (Typst-style), and auto-generated initial labels refresh when URL changes.
+  {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QStringLiteral("current.md"),
+                            QStringLiteral("current.md#deep-dive"), false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, QString(), false,
+                                    curBuf.id());
+    dialog.setSelfLinkBaseDir(docsDir);
+    dialog.setInitialLinkTextAutoGenerated();
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("Deep Dive"));
+    auto *lineEdit = dialog.findChild<LocationInputWithBrowseButton *>()->findChild<QLineEdit *>();
+    lineEdit->setText(QStringLiteral("./current.md#2026-roadmap"));
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("2026 Roadmap"));
+  }
+
+  // 5. Literal filename containing '#' (e.g. "current.md#notes.md") must NOT be misclassified
+  //    as a heading in "current.md".
+  {
+    const QString literalHashFile = fixture.notebookSvc->buildAbsolutePath(
+        fixture.nb1Id, QStringLiteral("docs/current.md#notes.md"));
+    QFile f(literalHashFile);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("# Notes\n");
+    f.close();
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), QString(), literalHashFile, false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, false, curBuf.id());
+    QCOMPARE(dialog.getLinkText(), QStringLiteral("current.md#notes.md"));
+  }
+
+  // 6. Auto-generated non-heading labels ("other.md", "other.md#section", "my note.md") must
+  //    stay intact when setInitialLinkTextAutoGenerated() is called (and keep OK enabled).
+  for (const auto &pair : QVector<QPair<QString, QString>>{
+           {QStringLiteral("other.md"), QStringLiteral("other.md")},
+           {QStringLiteral("other.md#remote-section"), QStringLiteral("other.md")},
+           {QStringLiteral("my%20note.md"), QStringLiteral("my note.md")}}) {
+    LinkInsertDialog dialog(QStringLiteral("Insert Link"), pair.second, pair.first, false);
+    dialog.setLocationSearchContext(&fixture.services, fixture.nb1Id, docsDir, false, curBuf.id());
+    dialog.setInitialLinkTextAutoGenerated();
+    QCOMPARE(dialog.getLinkText(), pair.second);
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(box->button(QDialogButtonBox::Ok)->isEnabled());
+  }
 }
 
 void TestLocationInputWithBrowseButton::testHeadingSearchBareCurrentBufferAndUnsavedWriter() {

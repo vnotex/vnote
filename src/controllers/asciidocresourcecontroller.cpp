@@ -33,6 +33,7 @@
 #include <vtextedit/vtextedit.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/selectdialog.h>
+#include <widgets/editors/linkinsertutils.h>
 
 using namespace vnotex;
 
@@ -237,17 +238,21 @@ bool safeHttps(const QUrl &p_url) {
          !p_url.toEncoded().contains("%00");
 }
 
-QString localFile(const QUrl &p_url) {
+QString localFileWithOptionalFragment(const QUrl &p_url, bool p_allowFragment) {
   if (!p_url.isValid() || !p_url.isLocalFile() || !p_url.authority().isEmpty() ||
-      p_url.hasQuery() || p_url.hasFragment()) {
+      p_url.hasQuery() || (!p_allowFragment && p_url.hasFragment())) {
     return {};
   }
   const auto path = p_url.toLocalFile();
   return localPath(path) && QFileInfo(path).isFile() ? path : QString();
 }
 
+QString localFile(const QUrl &p_url) { return localFileWithOptionalFragment(p_url, false); }
+
+QString localLinkFile(const QUrl &p_url) { return localFileWithOptionalFragment(p_url, true); }
+
 bool linkAllowed(const QUrl &p_url) {
-  return !localFile(p_url).isEmpty() ||
+  return !localLinkFile(p_url).isEmpty() ||
          (p_url.isValid() && !p_url.authority().contains(u'@') &&
           !p_url.toEncoded().contains("%00") &&
           ((p_url.scheme() == QLatin1String("mailto") && !p_url.path().isEmpty()) ||
@@ -562,6 +567,8 @@ struct AsciiDocResourceController::State {
   void imageDialog(const Target &p_target, const QString &p_source, const QImage &p_pixels,
                    const QByteArray &p_encoded = {});
   void prepare(const Target &p_target, Choice p_choice, const QList<QUrl> &p_urls);
+  void prepareWithDocument(const Target &p_target, Choice p_choice, const QList<QUrl> &p_urls,
+                           const vte::AsciiDocDocumentPtr &p_doc, bool p_docAttempted);
   void apply(const Target &p_target, Choice p_choice, QList<Item> p_items);
 };
 
@@ -813,10 +820,13 @@ void AsciiDocResourceController::State::choose(const Target &p_target, const QLi
                                                const QString &p_text) {
   bool images = true;
   bool files = true;
+  bool linkFiles = true;
   bool links = true;
   for (const auto &url : p_urls) {
     const bool file = !localFile(url).isEmpty();
+    const bool linkFile = !localLinkFile(url).isEmpty();
     files = files && file;
+    linkFiles = linkFiles && linkFile;
     images = images && ((file || safeHttps(url)) && PathUtils::isImageUrl(url.path()));
     links = links && linkAllowed(url);
   }
@@ -837,11 +847,11 @@ void AsciiDocResourceController::State::choose(const Target &p_target, const QLi
   if (links) {
     picker->addSelection(tr("Insert As Link"), Link);
   }
-  if (files && !location.base.isEmpty()) {
+  if (linkFiles && !location.base.isEmpty()) {
     picker->addSelection(tr("Insert As Relative Link"), RelativeLink);
-    if (buffer.isAttachmentSupported()) {
-      picker->addSelection(tr("Attach And Insert Link"), Attach);
-    }
+  }
+  if (files && !location.base.isEmpty() && buffer.isAttachmentSupported()) {
+    picker->addSelection(tr("Attach And Insert Link"), Attach);
   }
   if (!p_target.inWidget) {
     picker->addSelection(tr("Insert As Text"), Text);
@@ -953,16 +963,68 @@ void AsciiDocResourceController::State::imageDialog(const Target &p_target, cons
 
 void AsciiDocResourceController::State::prepare(const Target &p_target, Choice p_choice,
                                                 const QList<QUrl> &p_urls) {
+  prepareWithDocument(p_target, p_choice, p_urls, nullptr, false);
+}
+
+void AsciiDocResourceController::State::prepareWithDocument(const Target &p_target, Choice p_choice,
+                                                            const QList<QUrl> &p_urls,
+                                                            const vte::AsciiDocDocumentPtr &p_doc,
+                                                            bool p_docAttempted) {
+  const bool linkChoice = (p_choice == Link || p_choice == RelativeLink);
+  bool needsSelfHeadingDoc = false;
+  if (linkChoice && !sourcePath.isEmpty()) {
+    for (const auto &url : p_urls) {
+      const QString path = localLinkFile(url);
+      if (!path.isEmpty() && url.hasFragment() && PathUtils::areSamePaths(sourcePath, path)) {
+        needsSelfHeadingDoc = true;
+        break;
+      }
+    }
+  }
+  const auto currentDoc =
+      p_doc ? p_doc : (p_target.editor ? p_target.editor->currentDocument() : nullptr);
+  if (!p_docAttempted && needsSelfHeadingDoc && p_target.editor && !currentDoc) {
+    QObject::connect(
+        p_target.editor, &vte::VAsciiDocEditor::documentReady, owner,
+        [this, p_target, p_choice, p_urls](const vte::AsciiDocDocumentPtr &p_readyDoc, quint64) {
+          if (current(p_target)) {
+            prepareWithDocument(p_target, p_choice, p_urls, p_readyDoc, true);
+          }
+        },
+        Qt::SingleShotConnection);
+    p_target.editor->requestDocument();
+    return;
+  }
   QList<Item> items;
   items.reserve(p_urls.size());
+  const auto doc = currentDoc;
+  const auto docIds = doc ? doc->effectiveHeadingIds() : QStringList{};
   for (const auto &url : p_urls) {
     Item item;
-    item.path = localFile(url);
+    item.path = linkChoice ? localLinkFile(url) : localFile(url);
     item.label = item.path.isEmpty() ? url.toDisplayString() : QFileInfo(item.path).fileName();
+    const bool sameFile = linkChoice && !item.path.isEmpty() && !sourcePath.isEmpty() &&
+                          PathUtils::areSamePaths(sourcePath, item.path);
+    const QString encodedFragment = url.fragment(QUrl::FullyEncoded);
+    if (sameFile && !encodedFragment.isEmpty()) {
+      const QString decodedFrag = url.fragment(QUrl::FullyDecoded);
+      QString headingTitle;
+      if (doc) {
+        const int idx = docIds.indexOf(decodedFrag);
+        if (idx >= 0 && idx < doc->headings().size()) {
+          headingTitle = doc->headings().at(idx).m_title;
+        }
+      }
+      item.label =
+          LinkInsertUtils::resolveSelfHeadingLinkText(headingTitle, decodedFrag, item.label);
+    }
     if (p_choice == Link && linkAllowed(url)) {
       item.destination = url.toString(QUrl::FullyEncoded);
     } else if (p_choice == RelativeLink) {
-      item.destination = relativeTarget(location.base, item.path);
+      const QString rel = relativeTarget(location.base, item.path);
+      item.destination = rel.isEmpty()
+                             ? QString()
+                             : LinkInsertUtils::composeRelativeLink(rel, encodedFragment, sameFile);
     } else if (p_choice == CopyImage || p_choice == ReferenceImage) {
       item.label.clear();
     }

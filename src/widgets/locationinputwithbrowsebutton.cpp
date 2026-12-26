@@ -193,6 +193,11 @@ QString LocationInputWithBrowseButton::selectedHeadingTitle() const {
   return m_searchController->selectedHeadingTitle();
 }
 
+QString LocationInputWithBrowseButton::resolveCurrentBufferHeadingTitle(
+    const QString &p_decodedAnchor) const {
+  return m_searchController->resolveCurrentBufferHeadingTitle(p_decodedAnchor);
+}
+
 bool LocationInputWithBrowseButton::hasPendingCreation() const {
   return m_searchController->hasPendingCreation();
 }
@@ -596,9 +601,13 @@ bool LocationInputWithBrowseButton::confirmCandidateItem(QListWidgetItem *p_item
   }
 
   dismissPopup();
+  const bool unchanged = (m_lineEdit->text() == result.updatedInputText);
   m_suppressSearch = true;
   setText(result.updatedInputText);
   m_suppressSearch = false;
+  if (unchanged && candidate.kind == LocationSearchCandidate::Kind::Heading) {
+    emit textChanged(result.updatedInputText);
+  }
   return true;
 }
 
@@ -632,9 +641,13 @@ bool LocationInputWithBrowseButton::completeCandidateItem(QListWidgetItem *p_ite
   }
 
   dismissPopup();
+  const bool unchanged = (m_lineEdit->text() == result.updatedInputText);
   m_suppressSearch = true;
   setText(result.updatedInputText);
   m_suppressSearch = false;
+  if (unchanged && candidate.kind == LocationSearchCandidate::Kind::Heading) {
+    emit textChanged(result.updatedInputText);
+  }
   return true;
 }
 

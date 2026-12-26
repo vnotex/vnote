@@ -23,6 +23,17 @@ QString appendFragmentToLink(const QString &p_relativeLink, const QString &p_fra
 // @p_fragment must NOT include the leading '#'.
 QString composeRelativeLink(const QString &p_relativeLink, const QString &p_fragment,
                             bool p_targetIsCurrentFile);
+
+// Strip a leading section number prefix (e.g. "1. ", "1.2.3 ", "1.2) ") from a heading title
+// used as link text so links stay stable if section numbers change. Preserves 4+ digit prefixes
+// (e.g. "2026 Roadmap") and returns the original text when stripping would leave nothing.
+QString stripHeadingSectionNumber(const QString &p_headingText);
+
+// Choose link text for a link pointing to a heading in the current file:
+// prefers @p_headingTitle (with section number stripped), falls back to @p_decodedFragment
+// (with section number stripped), and finally @p_fallbackText.
+QString resolveSelfHeadingLinkText(const QString &p_headingTitle, const QString &p_decodedFragment,
+                                   const QString &p_fallbackText);
 } // namespace LinkInsertUtils
 } // namespace vnotex
 

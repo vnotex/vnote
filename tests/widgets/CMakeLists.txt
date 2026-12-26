@@ -53,6 +53,7 @@ add_qt_test(test_simplemarkdowneditor
     ${CMAKE_SOURCE_DIR}/src/widgets/editors/markdowntable.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/imageinsertdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/editors/linkinsertutils.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/updatedialog.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/docsutils.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/locationinputwithbrowsebutton.cpp
@@ -127,6 +128,7 @@ add_qt_test(test_locationinputwithbrowsebutton
     ${CMAKE_SOURCE_DIR}/src/utils/markdownhtmlrenderer.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/headingslugger.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/linkinsertdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/editors/linkinsertutils.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/scrolldialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/dialogs/dialog.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/widgetsfactory.cpp

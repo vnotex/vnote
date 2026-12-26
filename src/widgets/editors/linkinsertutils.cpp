@@ -1,5 +1,7 @@
 #include "linkinsertutils.h"
 
+#include <QRegularExpression>
+
 namespace vnotex {
 namespace LinkInsertUtils {
 
@@ -19,6 +21,28 @@ QString composeRelativeLink(const QString &p_relativeLink, const QString &p_frag
   }
 
   return appendFragmentToLink(p_relativeLink, p_fragment);
+}
+
+QString stripHeadingSectionNumber(const QString &p_headingText) {
+  static const QRegularExpression prefixRe(QStringLiteral("^\\s*[0-9]{1,3}(?:\\.[0-9]+)*[.)]?\\s+"),
+                                           QRegularExpression::UseUnicodePropertiesOption);
+  const auto match = prefixRe.match(p_headingText);
+  if (!match.hasMatch()) {
+    return p_headingText;
+  }
+  const QString remainder = p_headingText.mid(match.capturedLength()).trimmed();
+  return remainder.isEmpty() ? p_headingText : remainder;
+}
+
+QString resolveSelfHeadingLinkText(const QString &p_headingTitle, const QString &p_decodedFragment,
+                                   const QString &p_fallbackText) {
+  if (!p_headingTitle.isEmpty()) {
+    return stripHeadingSectionNumber(p_headingTitle);
+  }
+  if (!p_decodedFragment.isEmpty()) {
+    return stripHeadingSectionNumber(p_decodedFragment);
+  }
+  return p_fallbackText;
 }
 
 } // namespace LinkInsertUtils

@@ -70,6 +70,7 @@ public:
   QString selectedHeadingAnchor() const;
 
   QString selectedHeadingTitle() const;
+  QString resolveCurrentBufferHeadingTitle(const QString &p_decodedAnchor) const;
 
   bool hasPendingCreation() const;
 
