@@ -1221,6 +1221,15 @@ void TypstViewWindow::handleContextImageData(quint64 p_request, const QByteArray
     return;
   }
   QString error;
+  if (action == ImageResourceAction::View &&
+      (p_mime == QLatin1String("image/gif") || p_mime == QLatin1String("image/webp"))) {
+    if (!m_controller->canViewImage(&error)) {
+      showMessage(error);
+      return;
+    }
+    showImageViewer(QImage(), p_data);
+    return;
+  }
   const auto image = m_controller->decodeImageForViewing(p_data, &error);
   if (image.isNull()) {
     showMessage(error);
@@ -1308,12 +1317,14 @@ void TypstViewWindow::invalidateContextResources(bool p_closeImage) {
   }
 }
 
-void TypstViewWindow::showImageViewer(const QImage &p_image) {
-  if (p_image.isNull() || !canViewResources()) {
+void TypstViewWindow::showImageViewer(const QImage &p_image, const QByteArray &p_data) {
+  const bool useData = !p_data.isEmpty();
+  if ((!useData && p_image.isNull()) || !canViewResources()) {
     return;
   }
   const QPointer<TypstViewWindow> owner(this);
-  if (!m_imageOverlay) {
+  const bool created = !m_imageOverlay;
+  if (created) {
     m_imageOriginalFocus = QApplication::focusWidget();
     m_imageOverlay = new ImageViewer(getServices(), m_typstEditor, ImageViewer::Mode::Overlay);
     m_imageOverlay->setObjectName(QStringLiteral("typstImageViewer"));
@@ -1321,7 +1332,17 @@ void TypstViewWindow::showImageViewer(const QImage &p_image) {
   }
   const auto overlay = m_imageOverlay;
   overlay->setGeometry(m_typstEditor->rect());
-  overlay->setImage(p_image);
+  if (useData) {
+    if (!overlay->setImageData(p_data)) {
+      if (created) {
+        closeImageViewer(false);
+      }
+      showMessage(tr("Unable to view image: unsupported, invalid or larger than 32 MiB"));
+      return;
+    }
+  } else {
+    overlay->setImage(p_image);
+  }
   overlay->show();
   if (owner && overlay) {
     overlay->raise();

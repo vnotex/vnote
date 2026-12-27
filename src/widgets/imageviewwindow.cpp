@@ -130,7 +130,12 @@ bool ImageViewWindow::restoreHistoryPosition(const ViewPositionHistory::Entry &p
   return m_viewer->restoreCamera(camera);
 }
 
-void ImageViewWindow::releaseBufferResources() { m_pendingCamera.reset(); }
+void ImageViewWindow::releaseBufferResources() {
+  m_pendingCamera.reset();
+  if (m_viewer) {
+    m_viewer->setImage(QImage());
+  }
+}
 
 void ImageViewWindow::syncEditorFromBuffer() {
   m_pendingCamera.reset();
@@ -149,7 +154,20 @@ void ImageViewWindow::syncEditorFromBuffer() {
   QBuffer device(&bytes);
   device.open(QIODevice::ReadOnly);
   QImageReader reader(&device);
+  reader.setDecideFormatFromContent(true);
   reader.setAutoTransform(true);
+  if (reader.supportsAnimation() && (reader.imageCount() > 1 || reader.imageCount() == 0)) {
+    device.close();
+    if (m_viewer->setImageData(bytes)) {
+      return;
+    }
+    if (!device.open(QIODevice::ReadOnly)) {
+      return;
+    }
+    reader.setDevice(&device);
+    reader.setDecideFormatFromContent(true);
+    reader.setAutoTransform(true);
+  }
   m_viewer->setImage(reader.read());
 }
 

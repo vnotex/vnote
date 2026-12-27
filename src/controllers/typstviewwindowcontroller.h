@@ -45,6 +45,7 @@ public:
 
   // Read-only context actions decode the compiler's captured bytes, never a live-file
   // replacement. File addresses are resolved separately and stay inside the project.
+  bool canViewImage(QString *p_error = nullptr) const;
   QImage decodeImageForViewing(const QByteArray &p_data, QString *p_error = nullptr) const;
   QString imageResourcePath(const QString &p_projectPath, QString *p_error = nullptr) const;
 

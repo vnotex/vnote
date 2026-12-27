@@ -12,6 +12,8 @@
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QGraphicsPixmapItem>
+#include <QGraphicsView>
 #include <QHBoxLayout>
 #include <QInputMethodEvent>
 #include <QJsonArray>
@@ -21,6 +23,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMovie>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPdfDocument>
@@ -1103,6 +1106,50 @@ void TestAsciiDocViewWindow::imageMenu() {
   QVERIFY(overlay->isVisible());
   QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
   QTRY_VERIFY(!overlay);
+  {
+    const QByteArray animGif =
+        QByteArray::fromHex("47494638396101000100800000ff00000000ff"
+                            "21ff0b4e45545343415045322e300301000000"
+                            "21f90404050000002c0000000001000100000202440100"
+                            "21f90404050000002c00000000010001000002024c01003b");
+    QFile gifFile(path(QStringLiteral("pics/anim.gif")));
+    QVERIFY(gifFile.open(QIODevice::WriteOnly));
+    QCOMPARE(gifFile.write(animGif), animGif.size());
+    gifFile.close();
+    const QByteArray gifSource("= Guide\n:imagesdir: pics\n\nimage::anim.gif[Anim]\n");
+    const auto gifBuffer = openNote(gifSource, QStringLiteral("anim.adoc"));
+    QVERIFY(gifBuffer.isValid());
+    Window gifWindow(m_services, gifBuffer, nullptr, ViewWindowMode::Edit);
+    expose(gifWindow);
+    auto *gifEditor = gifWindow.editor();
+    auto *gifEdit = gifEditor->getTextEdit();
+    QTRY_VERIFY(gifEditor->currentDocument());
+    const auto animPoint =
+        gifEdit->cursorRect(gifEdit->document()->find(QStringLiteral("Anim"))).center();
+    useEditorMenu(gifEdit, animPoint, QStringLiteral("View Image"));
+    QTRY_VERIFY(gifWindow.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer")));
+    QPointer<ImageViewer> gifOverlay =
+        gifWindow.findChild<ImageViewer *>(QStringLiteral("asciiDocImageViewer"));
+    QVERIFY(gifOverlay->isVisible());
+    auto *gifMovie = gifOverlay->findChild<QMovie *>();
+    QVERIFY(gifMovie);
+    QCOMPARE(gifMovie->state(), QMovie::Running);
+    auto *gifCanvas = gifOverlay->findChild<QGraphicsView *>();
+    QVERIFY(gifCanvas);
+    const auto gifPixel = [gifCanvas] {
+      for (auto *item : gifCanvas->scene()->items()) {
+        if (auto *pixmap = qgraphicsitem_cast<QGraphicsPixmapItem *>(item);
+            pixmap && !pixmap->pixmap().isNull()) {
+          return pixmap->pixmap().toImage().pixelColor(0, 0);
+        }
+      }
+      return QColor();
+    };
+    QTRY_COMPARE(gifPixel(), QColor(Qt::blue));
+    QTRY_COMPARE(gifPixel(), QColor(Qt::red));
+    QTest::keyClick(gifOverlay->focusProxy(), Qt::Key_Escape);
+    QTRY_VERIFY(!gifOverlay);
+  }
   useEditorMenu(edit, block, resize);
   QPointer<ImageSizeDialog> dialog = window.findChild<ImageSizeDialog *>();
   QVERIFY(dialog && dialog->isVisible());

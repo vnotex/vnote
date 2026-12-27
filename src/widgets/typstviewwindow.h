@@ -133,7 +133,7 @@ private:
                               const QString &p_error);
   void resizeContextImage(const vte::TypstResourceContext &p_context, quint64 p_generation);
   void invalidateContextResources(bool p_closeImage = true);
-  void showImageViewer(const QImage &p_image);
+  void showImageViewer(const QImage &p_image, const QByteArray &p_data = QByteArray());
   void closeImageViewer(bool p_restoreFocus = false);
 
   InsertionResult insertFromMimeData(const QMimeData *p_source, InsertionOrigin p_origin,

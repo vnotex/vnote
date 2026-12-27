@@ -46,6 +46,7 @@
 #include <QMetaMethod>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QMovie>
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
@@ -2870,6 +2871,40 @@ void TestTypstViewWindowInsertion::resourceOverlayCamera() {
   QCOMPARE(m_edit->toPlainText(), source);
   QCOMPARE(readBytes(path), png());
   QVERIFY(!m_window->isModified());
+  // Animated GIF viewing animates via QMovie in the native overlay.
+  const QByteArray animGif =
+      QByteArray::fromHex("47494638396101000100800000ff00000000ff"
+                          "21ff0b4e45545343415045322e300301000000"
+                          "21f90404050000002c0000000001000100000202440100"
+                          "21f90404050000002c00000000010001000002024c01003b");
+  const auto gifPath = m_notebooks->buildAbsolutePath(m_notebookId, QStringLiteral("anim.gif"));
+  QVERIFY(writeBytes(gifPath, animGif));
+  const auto gifSource = QStringLiteral("#image(\"anim.gif\", width: 72pt)\n");
+  show(openNote(QStringLiteral("anim.typst"), gifSource));
+  QVERIFY(ready());
+  const auto gifTarget = resourceTarget(QStringLiteral("source"), QStringLiteral("anim.gif"));
+  QVERIFY(gifTarget.first);
+  QVERIFY(
+      resourceMenu(gifTarget.first, gifTarget.second, QStringLiteral("typstViewImage")).clicked);
+  QVERIFY(QTest::qWaitFor([&] { return overlay() && overlay()->isVisible(); }, 5000));
+  auto *gifMovie = overlay()->findChild<QMovie *>();
+  QVERIFY(gifMovie);
+  QCOMPARE(gifMovie->state(), QMovie::Running);
+  auto *gifCanvas = overlay()->findChild<QGraphicsView *>();
+  QVERIFY(gifCanvas);
+  const auto gifPixel = [gifCanvas] {
+    for (auto *item : gifCanvas->scene()->items()) {
+      if (auto *pixmap = qgraphicsitem_cast<QGraphicsPixmapItem *>(item);
+          pixmap && !pixmap->pixmap().isNull()) {
+        return pixmap->pixmap().toImage().pixelColor(0, 0);
+      }
+    }
+    return QColor();
+  };
+  QTRY_COMPARE(gifPixel(), QColor(Qt::blue));
+  QTRY_COMPARE(gifPixel(), QColor(Qt::red));
+  QTest::keyClick(overlay(), Qt::Key_Escape);
+  QVERIFY(QTest::qWaitFor([&] { return !overlay() || !overlay()->isVisible(); }, 1000));
 }
 
 bool TestTypstViewWindowInsertion::retireResource(const QString &change) {

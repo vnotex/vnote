@@ -1416,11 +1416,16 @@ the quit-specific buffer-close path.
 
 #### Image viewers
 
-`ImageViewWindow` is a read-only `ViewWindow2`: it decodes the first oriented frame directly
-from the protected-validated borrowed buffer bytes, never from text or a separately opened
-file. Image MIME inference applies only after the saved suffix registry returns `Others`;
-explicit mappings (including standalone SVG as Text) and external programs keep precedence.
-Decoder failure clears the previous image and disables all camera controls until a good reload.
+`ImageViewWindow` is a read-only `ViewWindow2`: it decodes static images directly from the
+borrowed buffer bytes with EXIF auto-transform and plays animated GIF/WebP via
+`ImageViewer::setImageData()` (subject to `ImageUtils::protectedImageData()` limits and decoder
+availability, falling back to first-frame static decode if unsupported), never from text or a
+separately opened file. `releaseBufferResources()` clears the viewer on buffer replacement and
+`ImageViewer::~ImageViewer()` clears the movie on destruction, so movie bytes are wiped when
+replaced or closed. Image MIME inference applies only after the saved suffix registry
+returns `Others`; explicit mappings (including standalone SVG as Text) and external programs keep
+precedence. Decoder failure clears the previous image and disables all camera controls until a good
+reload.
 
 `FileTypeCoreService` exposes an application-level **Image** built-in when the saved registry
 has none. Installed Qt decoder aliases supply its suffixes, excluding existing assignments.

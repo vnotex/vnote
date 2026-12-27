@@ -257,7 +257,8 @@ bool ImageViewer::setImageData(const QByteArray &p_data, const QByteArray &p_for
     if (m_movieBuffer->open(QIODevice::ReadOnly)) {
       m_movie = new QMovie(m_movieBuffer, detectedFormat, this);
       m_movie->setCacheMode(QMovie::CacheNone);
-      if (m_movie->isValid() && m_movie->jumpToFrame(0)) {
+      if (m_movie->isValid()) {
+        m_movie->start();
         QImage first = m_movie->currentImage();
         if (!first.isNull()) {
           first.setDevicePixelRatio(1.0);
@@ -272,7 +273,9 @@ bool ImageViewer::setImageData(const QByteArray &p_data, const QByteArray &p_for
                 m_image->setPixmap(QPixmap::fromImage(std::move(frame)));
               }
             });
-            m_movie->start();
+            if (!isVisible() && m_movie->state() == QMovie::Running) {
+              m_movie->setPaused(true);
+            }
             return true;
           }
         }
@@ -555,6 +558,14 @@ bool ImageViewer::eventFilter(QObject *p_obj, QEvent *p_event) {
   }
   switch (p_event->type()) {
   case QEvent::Show:
+    if (p_obj == this && m_movie && m_movie->state() == QMovie::Paused) {
+      m_movie->setPaused(false);
+    }
+    if (p_obj == m_view->viewport()) {
+      positionOverlay();
+      scheduleFit();
+    }
+    break;
   case QEvent::Resize:
     if (p_obj == m_view->viewport()) {
       positionOverlay();
@@ -562,6 +573,11 @@ bool ImageViewer::eventFilter(QObject *p_obj, QEvent *p_event) {
     }
     break;
   case QEvent::Hide:
+    if (p_obj == this && m_movie && m_movie->state() == QMovie::Running) {
+      m_movie->setPaused(true);
+    }
+    cancelDrag();
+    break;
   case QEvent::WindowDeactivate:
   case QEvent::FocusOut:
     cancelDrag();

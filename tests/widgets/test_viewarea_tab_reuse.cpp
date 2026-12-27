@@ -35,6 +35,7 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QMovie>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QPlainTextEdit>
@@ -12142,6 +12143,56 @@ void TestViewAreaTabReuse::imageAndPdfDocuments() {
   QTRY_COMPARE(canvas->transform().m11(), oldCamera.m11());
   QVERIFY(f->open(QStringLiteral("bad.png")).isValid());
   QCOMPARE(f->current(), window);
+  QVERIFY(!pixel().isValid());
+  const auto animatedGifBytes = [](bool p_loop, quint8 p_delayCentisec) {
+    QByteArray data = QByteArray::fromHex("47494638396101000100800000ff00000000ff");
+    if (p_loop) {
+      data.append(QByteArray::fromHex("21ff0b4e45545343415045322e300301000000"));
+    }
+    auto appendFrame = [&data, p_delayCentisec](const char *p_lzwHex) {
+      data.append(QByteArray::fromHex("21f90404"));
+      data.append(static_cast<char>(p_delayCentisec));
+      data.append('\0');
+      data.append(QByteArray::fromHex("00002c0000000001000100000202"));
+      data.append(QByteArray::fromHex(p_lzwHex));
+      data.append('\0');
+    };
+    appendFrame("4401");
+    appendFrame("4c01");
+    data.append('\x3b');
+    return data;
+  };
+  QVERIFY(f->create(QStringLiteral("anim.gif"), animatedGifBytes(true, 5)));
+  QVERIFY(f->create(QStringLiteral("once.gif"), animatedGifBytes(false, 15)));
+  QVERIFY(f->create(QStringLiteral("bad.gif"), "GIF89a-corrupt"));
+  QVERIFY(f->open(QStringLiteral("anim.gif")).isValid());
+  QCOMPARE(f->current(), window);
+  auto *movie = image->findChild<QMovie *>();
+  QVERIFY(movie);
+  QCOMPARE(movie->state(), QMovie::Running);
+  QTRY_COMPARE(pixel(), QColor(Qt::blue));
+  QTRY_COMPARE(pixel(), QColor(Qt::red));
+  image->zoom(true);
+  const auto gifZoom = canvas->transform().m11();
+  QTRY_COMPARE(pixel(), QColor(Qt::blue));
+  QCOMPARE(canvas->transform().m11(), gifZoom);
+  image->hide();
+  QCOMPARE(movie->state(), QMovie::Paused);
+  image->show();
+  QCOMPARE(movie->state(), QMovie::Running);
+  QVERIFY(f->open(QStringLiteral("once.gif")).isValid());
+  QCOMPARE(f->current(), window);
+  movie = image->findChild<QMovie *>();
+  QVERIFY(movie);
+  QCOMPARE(pixel(), QColor(Qt::red));
+  QTRY_COMPARE(pixel(), QColor(Qt::blue));
+  QTRY_COMPARE(movie->state(), QMovie::NotRunning);
+  image->hide();
+  image->show();
+  QCOMPARE(movie->state(), QMovie::NotRunning);
+  QVERIFY(f->open(QStringLiteral("bad.gif")).isValid());
+  QCOMPARE(f->current(), window);
+  QVERIFY(!image->findChild<QMovie *>());
   QVERIFY(!pixel().isValid());
   QVERIFY(f->create(QStringLiteral("a.pdf"), pdfBytes(QStringLiteral("PDF alpha"))));
   QVERIFY(f->create(QStringLiteral("b.pdf"), pdfBytes(QStringLiteral("PDF beta"))));

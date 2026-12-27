@@ -6,7 +6,7 @@
 
 namespace vnotex {
 
-// Read-only, first-frame image viewer. The camera never modifies the buffer.
+// Read-only image viewer (static and animated). The camera never modifies the buffer.
 class ImageViewWindow : public ViewWindow2 {
   Q_OBJECT
 

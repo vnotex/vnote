@@ -645,24 +645,22 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
   const auto kind = reference.m_kind;
   const auto &target = reference.m_target;
   if (kind == Kind::Image && !target.isEmpty()) {
-    const auto imageAction = [this, target, current](bool p_view) {
+    const auto copyImageAction = [this, target, current] {
       m_resources->requestImage(
-          target, [this, current, p_view](const QByteArray &p_bytes, const QString &) {
+          target, [this, current](const QByteArray &p_bytes, const QString &) {
             if (!current()) {
               return;
             }
             const auto image = QImage::fromData(p_bytes);
             if (image.isNull()) {
               showMessage(tr("This image is blocked or unavailable"));
-            } else if (p_view) {
-              showImage(image);
             } else {
               ClipboardUtils::setImageToClipboard(QApplication::clipboard(), image);
             }
           });
     };
     add(tr("&View Image"), [this, target] { viewImageTarget(target); });
-    add(tr("Copy Ima&ge"), [imageAction] { imageAction(false); });
+    add(tr("Copy Ima&ge"), copyImageAction);
     add(tr("Copy Image Address"), [this, target] { copyDestination(getBuffer(), target); });
     if (writable()) {
       const auto size = AsciiDocViewWindowController::imageSizeEdit(
@@ -755,12 +753,7 @@ void AsciiDocViewWindow::viewImageTarget(const QString &p_target) {
         m_suspended || !isEnabled() || !m_editor || m_imageViewer || m_resizeDialog) {
       return;
     }
-    const auto image = QImage::fromData(p_bytes);
-    if (image.isNull()) {
-      showMessage(tr("This image is blocked or unavailable"));
-    } else {
-      showImage(image);
-    }
+    showImageData(p_bytes, QColor(), false);
   });
 }
 
@@ -825,14 +818,6 @@ void AsciiDocViewWindow::ensureImageViewer(bool p_fromReader) {
       m_editor->getTextEdit()->setFocus();
     }
   });
-}
-
-void AsciiDocViewWindow::showImage(const QImage &p_image) {
-  ensureImageViewer(false);
-  m_imageViewer->setImage(p_image);
-  m_imageViewer->show();
-  m_imageViewer->raise();
-  m_imageViewer->setFocus();
 }
 
 void AsciiDocViewWindow::showImageData(const QByteArray &p_data, const QColor &p_background,

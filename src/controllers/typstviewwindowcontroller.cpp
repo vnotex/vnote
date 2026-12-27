@@ -792,10 +792,23 @@ bool TypstViewWindowController::insertionAvailable() const {
          (m_buffer.isMemoryBacked() || resourceAvailable());
 }
 
-QImage TypstViewWindowController::decodeImageForViewing(const QByteArray &p_data,
-                                                        QString *p_error) const {
+bool TypstViewWindowController::canViewImage(QString *p_error) const {
   if (p_error) {
     p_error->clear();
+  }
+  if (!(m_buffer.isMemoryBacked() ? bufferAvailable() : resourceAvailable())) {
+    if (p_error) {
+      *p_error = tr("The note is not available for image viewing");
+    }
+    return false;
+  }
+  return true;
+}
+
+QImage TypstViewWindowController::decodeImageForViewing(const QByteArray &p_data,
+                                                        QString *p_error) const {
+  if (!canViewImage(p_error)) {
+    return QImage();
   }
   const auto fail = [p_error](const QString &p_message) {
     if (p_error) {
@@ -803,9 +816,6 @@ QImage TypstViewWindowController::decodeImageForViewing(const QByteArray &p_data
     }
     return QImage();
   };
-  if (!(m_buffer.isMemoryBacked() ? bufferAvailable() : resourceAvailable())) {
-    return fail(tr("The note is not available for image viewing"));
-  }
   QByteArray validated;
   QByteArray mime;
   if (!ImageUtils::protectedImageData(p_data, validated, mime)) {

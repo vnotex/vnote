@@ -112,7 +112,6 @@ private:
   void viewImageTarget(const QString &p_target);
   void viewReaderImage(const QString &p_url, const QString &p_background);
   void ensureImageViewer(bool p_fromReader);
-  void showImage(const QImage &p_image);
   void showImageData(const QByteArray &p_data, const QColor &p_background, bool p_fromReader);
   void updateImageOverlayGeometry();
   void closeImage();
