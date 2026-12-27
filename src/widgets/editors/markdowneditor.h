@@ -248,6 +248,8 @@ private:
                        const QString &p_destImagePath, bool p_insertText = true,
                        QString *p_urlInLink = nullptr, int p_width = 0, int p_height = 0,
                        quint64 p_requestId = 0);
+  QString formatTableImageSource(quint64 p_requestId, const QString &p_title, const QString &p_url,
+                                 const QString &p_altText, int p_width = 0, int p_height = 0) const;
 
   // Ask for a new declared size for the image reference @p_link and apply it.
   //
@@ -256,6 +258,9 @@ private:
   // and anything else the user wrote survive. Converting HTML back to Markdown
   // is gated on a verified round trip, not on a character blacklist.
   void setImageSize(const vte::md::ImageLinkInfo &p_link);
+  void setTableImageSize(const vte::TableImageContext &p_context);
+  QSize resolveImageSize(const vte::md::ImageLinkInfo &p_link,
+                         const QSize &p_fallbackPreviewSize) const;
 
   // Return true if it is processed.
   bool processHtmlFromMimeData(const QMimeData *p_source);
@@ -315,6 +320,13 @@ private:
   void viewImage(const QString &p_destination);
   bool prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
                         const QTextBlock &p_block);
+  void handleTableImageContextMenu(QMenu *p_menu, QAction *p_before,
+                                   const vte::TableImageContext &p_context);
+  void
+  populateImageMenuActions(QMenu *p_menu, QAction *p_before, const vte::md::ImageLinkInfo &p_link,
+                           bool p_canResize, const std::function<void()> &p_resizeCallback,
+                           const std::function<void()> &p_importCallback,
+                           const std::function<void(QMenu *, QAction *)> &p_inPlacePreviewFallback);
 
   bool prependInPlacePreviewMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
                                  const QTextBlock &p_block);

@@ -19,6 +19,7 @@
 #include <QInputMethodEvent>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
@@ -362,6 +363,7 @@ private slots:
   void sourceLinkContextMenu_data();
   void sourceLinkContextMenu();
   void sourceImageContextMenuAndCtrlClick();
+  void tableCellImageContextMenuAndResize();
   void sourceLinksDiscardStaleTargets();
   void noteLinkOpeningReview_data();
   void noteLinkOpeningReview();
@@ -5484,6 +5486,225 @@ void TestMarkdownViewWindowLazy::sourceImageContextMenuAndCtrlClick() {
   QTest::mouseClick(textEdit->viewport(), Qt::LeftButton, Qt::ControlModifier, belowDoc);
   QCOMPARE(viewed.size(), 1);
   QCOMPARE(opened.size(), 0);
+}
+
+void TestMarkdownViewWindowLazy::tableCellImageContextMenuAndResize() {
+  markdownConfig().setInplacePreviewSources(MarkdownEditorConfig::Table);
+  const QString content = QStringLiteral("| Col1 | Col2 |\n"
+                                         "| --- | --- |\n"
+                                         "| before ![Dot](dot.png) after | plain |\n"
+                                         "\n"
+                                         "<table>\n"
+                                         "<tr><td><img src=\"dot.png\" width=\"20\"></td></tr>\n"
+                                         "</table>\n");
+  const auto buffer = openNote(QStringLiteral("table_img_ctx.md"), content.toUtf8());
+  QVERIFY(buffer.isValid());
+  QImage dot(10, 10, QImage::Format_ARGB32);
+  dot.fill(Qt::red);
+  QVERIFY(dot.save(QDir(buffer.getResourceBasePath()).filePath(QStringLiteral("dot.png")), "PNG"));
+
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  auto *textEdit = editor->getTextEdit();
+  disconnect(editor, &MarkdownEditor::openFileRequested, &window, nullptr);
+  disconnect(editor, &MarkdownEditor::imageViewRequested, &window, nullptr);
+
+  QList<vte::VTextEdit *> sheets;
+  QTRY_VERIFY_WITH_TIMEOUT(
+      [&]() {
+        sheets = textEdit->viewport()->findChildren<vte::VTextEdit *>();
+        return sheets.size() >= 2;
+      }(),
+      3000);
+  std::sort(sheets.begin(), sheets.end(), [](const vte::VTextEdit *a, const vte::VTextEdit *b) {
+    return a->mapTo(a->parentWidget(), QPoint(0, 0)).y() <
+           b->mapTo(b->parentWidget(), QPoint(0, 0)).y();
+  });
+  vte::VTextEdit *mdSheet = sheets.at(0);
+  vte::VTextEdit *htmlSheet = sheets.at(1);
+
+  auto pointInSheetText = [](vte::VTextEdit *p_sheet, const QString &p_needle) -> QPoint {
+    const QString text = p_sheet->document()->toPlainText();
+    const int idx = text.indexOf(p_needle);
+    if (idx < 0) {
+      return QPoint(-1, -1);
+    }
+    QTextCursor cur(p_sheet->document());
+    cur.setPosition(idx + 2);
+    return p_sheet->cursorRect(cur).center();
+  };
+
+  auto runSheetMenu = [&](vte::VTextEdit *p_sheet, const QPoint &p_pos,
+                          const QString &p_triggerText, QStringList *p_textsOut) {
+    if (p_textsOut) {
+      p_textsOut->clear();
+    }
+    bool inspected = false;
+    QAction *toTrigger = nullptr;
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, &window, [&]() {
+      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+      if (!menu) {
+        return;
+      }
+      driver.stop();
+      inspected = true;
+      for (auto *action : menu->actions()) {
+        if (!action->isSeparator()) {
+          const QString label = action->text().remove(QLatin1Char('&'));
+          if (p_textsOut) {
+            p_textsOut->append(label);
+          }
+          if (!p_triggerText.isEmpty() && label == p_triggerText) {
+            toTrigger = action;
+          }
+        }
+      }
+      if (toTrigger) {
+        toTrigger->trigger();
+      }
+      menu->close();
+    });
+    driver.start(10);
+    QContextMenuEvent ev(QContextMenuEvent::Mouse, p_pos, p_sheet->viewport()->mapToGlobal(p_pos));
+    QCoreApplication::sendEvent(p_sheet->viewport(), &ev);
+    QVERIFY(inspected);
+  };
+
+  const QPoint imgPos = pointInSheetText(mdSheet, QStringLiteral("dot.png"));
+  QVERIFY(imgPos.x() >= 0);
+
+  // 1. Image actions appear before Table submenu.
+  QStringList actions;
+  runSheetMenu(mdSheet, imgPos, QString(), &actions);
+  QVERIFY(actions.contains(QStringLiteral("View Image")));
+  QVERIFY(actions.contains(QStringLiteral("Copy Image")));
+  QVERIFY(actions.contains(QStringLiteral("Copy Image Address")));
+  QVERIFY(actions.contains(QStringLiteral("Resize Image")));
+  const int viewIdx = actions.indexOf(QStringLiteral("View Image"));
+  const int tableIdx = actions.indexOf(QStringLiteral("Table"));
+  QVERIFY(viewIdx >= 0);
+  QVERIFY(tableIdx > viewIdx);
+
+  // 2. Read-only mode hides Resize Image while keeping View/Copy actions.
+  editor->setReadOnly(true);
+  QStringList roActions;
+  runSheetMenu(mdSheet, imgPos, QString(), &roActions);
+  QVERIFY(roActions.contains(QStringLiteral("View Image")));
+  QVERIFY(!roActions.contains(QStringLiteral("Resize Image")));
+  editor->setReadOnly(false);
+
+  // 3. View Image emits imageViewRequested.
+  QSignalSpy viewed(editor, &MarkdownEditor::imageViewRequested);
+  runSheetMenu(mdSheet, imgPos, QStringLiteral("View Image"), nullptr);
+  QCOMPARE(viewed.size(), 1);
+  QVERIFY(viewed.first().first().toString().contains(QStringLiteral("dot.png")));
+
+  // 4. Resize Image updates the cell (preserving surrounding text) and writes back to source.
+  {
+    bool resizedDialog = false;
+    QTimer dialogDriver;
+    connect(&dialogDriver, &QTimer::timeout, &window, [&]() {
+      auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      if (!dlg) {
+        return;
+      }
+      dialogDriver.stop();
+      const auto edits = dlg->findChildren<QLineEdit *>();
+      if (!edits.isEmpty()) {
+        edits.first()->setText(QStringLiteral("64"));
+      }
+      resizedDialog = true;
+      dlg->accept();
+    });
+    dialogDriver.start(15);
+    runSheetMenu(mdSheet, imgPos, QStringLiteral("Resize Image"), nullptr);
+    QVERIFY(resizedDialog);
+  }
+  QTRY_VERIFY_WITH_TIMEOUT(editor->getText().contains(QStringLiteral(
+                               "before <img src=\"dot.png\" alt=\"Dot\" width=\"64\"")),
+                           3000);
+  QVERIFY(editor->getText().contains(QStringLiteral(" after |")));
+
+  // Undo restores original Markdown image inside the table cell.
+  mdSheet->setFocus();
+  QTest::keyClick(mdSheet, Qt::Key_Z, Qt::ControlModifier);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      editor->getText().contains(QStringLiteral("before ![Dot](dot.png) after")), 3000);
+
+  // 5. Clearing dimensions on an HTML-only table <img> keeps HTML syntax (no Markdown conversion).
+  const QPoint htmlImgPos = pointInSheetText(htmlSheet, QStringLiteral("dot.png"));
+  QVERIFY(htmlImgPos.x() >= 0);
+  {
+    bool clearedDialog = false;
+    QTimer dialogDriver;
+    connect(&dialogDriver, &QTimer::timeout, &window, [&]() {
+      auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      if (!dlg) {
+        return;
+      }
+      dialogDriver.stop();
+      const auto edits = dlg->findChildren<QLineEdit *>();
+      for (auto *edit : edits) {
+        edit->clear();
+      }
+      clearedDialog = true;
+      dlg->accept();
+    });
+    dialogDriver.start(15);
+    runSheetMenu(htmlSheet, htmlImgPos, QStringLiteral("Resize Image"), nullptr);
+    QVERIFY(clearedDialog);
+  }
+  QTRY_VERIFY_WITH_TIMEOUT(
+      editor->getText().contains(QStringLiteral("<td><img src=\"dot.png\"></td>")), 3000);
+
+  // 6. Protected HTML-only table: Import Image... with default Base64 option replaces <img>
+  //    with a valid HTML <img src="data:image/png;base64,..."> tag.
+  {
+    const auto protectedBuf = openProtectedNote(
+        QByteArrayLiteral("<table>\n<tr><td><img src=\"old.png\"></td></tr>\n</table>\n"));
+    QVERIFY(protectedBuf.isValid());
+    Window pWindow(m_services, protectedBuf, nullptr, ViewWindowMode::Edit);
+    showWindow(pWindow);
+    auto *pEditor = pWindow.findChild<MarkdownEditor *>();
+    QVERIFY(pEditor);
+    auto *pTextEdit = pEditor->getTextEdit();
+
+    vte::VTextEdit *pSheet = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&]() {
+          pSheet = pTextEdit->viewport()->findChild<vte::VTextEdit *>();
+          return pSheet != nullptr;
+        }(),
+        3000);
+
+    QImage clipImg(8, 8, QImage::Format_ARGB32);
+    clipImg.fill(Qt::blue);
+    QApplication::clipboard()->setImage(clipImg);
+
+    const QPoint pImgPos = pointInSheetText(pSheet, QStringLiteral("old.png"));
+    QVERIFY(pImgPos.x() >= 0);
+
+    bool importedDialog = false;
+    QTimer dialogDriver;
+    connect(&dialogDriver, &QTimer::timeout, &pWindow, [&]() {
+      auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      if (!dlg) {
+        return;
+      }
+      dialogDriver.stop();
+      importedDialog = true;
+      dlg->accept();
+    });
+    dialogDriver.start(15);
+    runSheetMenu(pSheet, pImgPos, QStringLiteral("Import Image..."), nullptr);
+    QVERIFY(importedDialog);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        pEditor->getText().contains(QStringLiteral("<td><img src=\"data:image/png;base64,")), 3000);
+    QVERIFY(!pEditor->getText().contains(QStringLiteral("old.png")));
+  }
 }
 
 } // namespace tests
