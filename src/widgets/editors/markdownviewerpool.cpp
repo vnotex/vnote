@@ -182,11 +182,11 @@ void MarkdownViewerPool::warmUpNow() {
   viewer->setAttribute(Qt::WA_DontShowOnScreen, true);
   viewer->setAttribute(Qt::WA_ShowWithoutActivating, true);
   viewer->setFocusPolicy(Qt::NoFocus);
-  // Keep the off-screen surface small: its backing cost scales with physical pixels.
-  // The owning splitter sizes the viewer when a tab takes it.
-  viewer->resize(64, 48);
-  // Even the empty template overflows this tiny viewport. Its last frame can be visible
-  // during adoption, before Chromium paints the reader at its new size.
+  // Keep the off-screen surface small (its backing cost scales with physical pixels),
+  // while leaving enough room for theme body padding (e.g. latex themes' 7.5em vertical
+  // padding plus zoom) so the empty template does not overflow during adoption before
+  // Chromium paints at the splitter's viewport size.
+  viewer->resize(256, 256);
   viewer->settings()->setAttribute(QWebEngineSettings::ShowScrollBars, false);
 
   auto *rawViewer = viewer.get();
