@@ -1,22 +1,19 @@
-## v4.21.0
-This release adds Markdown tag suggestions, a command-line client and custom theme installation on top of VNote 4.20.0:
+## v4.22.0
+This release introduces the Aurora themes as the new default, faster and leaner Markdown reading, unified image viewing with animated GIF support, and smoother navigation across editors on top of VNote 4.21.0:
 
-* **Markdown tags**
-    * Inline `#tags` stand out in Edit and Read modes. Find notes by inline tags, nested `#project/topic` paths or YAML `tags` in the Tags explorer and tag search
-    * See where each tag comes from in the toolbar and batch tag pickers. Edit inline and YAML tags in the note, or apply tags from other notes as manual tags
-    * Type `#` to see matching notebook tags in the `Ctrl+N` popup. Press Enter or Tab to insert a tag, or Esc to keep typing. Turn off **Suggest tags when typing #** in Markdown Editor settings to keep only manual completion
-* **Command line**
-    * Use `vnote-cli` to browse, search and edit notes, manage notebooks, folders and tags, and move notes to or from the recycle bin
-    * Work with the running desktop or access saved notes while VNote is closed. API clients need separate permissions for offline reads and writes, and VNote must exit normally before offline access
-* **Themes**
-    * Install themes from a local folder or a GitHub or Gitee repository. Update the selected remote theme or delete custom themes in Settings
-* **Tables and editing**
-    * Move, copy, cut and paste rows and columns, or resize the whole table in Markdown and AsciiDoc previews and the Rich Text editor
-    * Insert a line break with `Alt+Enter` in a table preview. Editing a tall table now keeps your scroll position
-    * Keep merged cells as HTML when pasting into Markdown, and paste as plain text in Rich Text notes
-    * See matching text highlighted across the editor and previews when you select text in either one
-* **Highlights, Vi and tasks**
-    * Add highlight comments to AsciiDoc notes. Right-click selected text in Markdown or AsciiDoc to highlight it in Edit or Read mode
-    * Replace text with `:s` in Vi mode, jump back with double backticks or `''`, and select paragraphs and sentences more reliably in Visual mode
-    * Tasks added with Quick Add in the Planned view now default to today
+* **Themes and appearance**
+    * Introduce **Aurora Light** and **Aurora Dark** themes with refined typography, indicator icons, pill-styled outlines and dock headers, and set **Aurora Light** as the new default theme (existing profiles using `pure` are migrated automatically)
+    * Improve WCAG contrast, focus rings and reader CSS for the `pure` and `moonlight` themes
+    * Refresh toolbar button sizes and layouts cleanly on live theme switches, and skip redundant remote theme downloads when the installed commit is already up to date
+* **Markdown reading and pasting**
+    * Keep Markdown content visible across Edit/Read mode switches, reuse settled readers, keep the two most recent hidden readers warm, release Qt Quick scene graphs when hidden, and eliminate the initial scrollbar flash
+    * Convert Microsoft Word OMML formulas to TeX, merge adjacent inline formatting runs, and show a status bar indicator during **Parse to Markdown and Paste**
+    * Enable native VB.NET and VBA syntax highlighting for fenced code blocks
+* **Image viewing and context menus**
+    * Unify Markdown and AsciiDoc image previews onto the native `ImageViewer` overlay, add animated GIF playback in image viewers, and fix the Markdown editor getting stuck blank when switching tabs during **View Image**
+    * Align link and image context menus and `Ctrl+Click` image viewing across Markdown, AsciiDoc, Rich Text and Typst editors, including image actions inside Markdown table cells
+* **Rich Text and navigation**
+    * Support `#` heading search in the **Insert Link** dialog for Rich Text notes, and strip section numbers from generated self-file heading link titles
+    * Normalize pasted HTML font sizes so pasted tables zoom properly, keep multiline pasted text inside code blocks, disallow custom text styling inside code blocks, and fix selection formatting state and text-color selection collapse
+    * Add per-window position history navigation (`Alt+Left` / `Alt+Right`), support `Ctrl+Up` / `Ctrl+Down` scrolling across all views, and add a **Collapse All** button to the Notebook Explorer title bar
 * **Translations**: Updated the Simplified Chinese (zh_CN), Japanese (ja) and Korean (ko) catalogs for VNote and VTextEdit. The bundled m3 catalogs are unchanged

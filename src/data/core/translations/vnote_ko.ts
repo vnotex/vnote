@@ -181,9 +181,24 @@
 <context>
     <name>FileOutlineExtractor</name>
     <message>
-        <location filename="../../../utils/fileoutlineextractor.cpp" line="+69"/>
+        <location filename="../../../utils/fileoutlineextractor.cpp" line="+74"/>
         <source>Failed to extract AsciiDoc headings.</source>
         <translation>AsciiDoc 제목을 추출하지 못했습니다.</translation>
+    </message>
+    <message>
+        <location line="+102"/>
+        <source>Rich Text document contains NUL bytes.</source>
+        <translation>서식 있는 텍스트 문서에 NUL 바이트가 포함되어 있습니다.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Rich Text outline extraction requires a GUI application.</source>
+        <translation>서식 있는 텍스트 개요를 추출하려면 GUI 애플리케이션이 필요합니다.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Failed to extract Rich Text headings.</source>
+        <translation>서식 있는 텍스트 제목을 추출하지 못했습니다.</translation>
     </message>
 </context>
 <context>
@@ -310,13 +325,13 @@ Trust is remembered until you close this notebook.</source>
     <name>QObject</name>
     <message>
         <location filename="../../../controllers/markdownviewwindowcontroller.cpp" line="+31"/>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="+1050"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="+1092"/>
         <source>&amp;Edit</source>
         <translation>편집(&amp;E)</translation>
     </message>
     <message>
         <location line="+6"/>
-        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="+392"/>
+        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="+437"/>
         <location filename="../../../widgets/typstviewwindow.cpp" line="+10"/>
         <source>E&amp;xport</source>
         <translation>내보내기(&amp;x)</translation>
@@ -809,7 +824,7 @@ Trust is remembered until you close this notebook.</source>
         <translation> (편집)</translation>
     </message>
     <message>
-        <location filename="../../../widgets/viewwindowtoolbarhelper2.cpp" line="+74"/>
+        <location filename="../../../widgets/viewwindowtoolbarhelper2.cpp" line="+79"/>
         <source>Save</source>
         <translation>저장</translation>
     </message>
@@ -1027,7 +1042,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>다시 실행</translation>
     </message>
     <message>
-        <location filename="../../../widgets/viewwindow2.cpp" line="+132"/>
+        <location filename="../../../widgets/viewwindow2.cpp" line="+133"/>
         <source>Discard Changes</source>
         <translation>변경 사항 버리기</translation>
     </message>
@@ -1127,7 +1142,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>QPlatformTheme</name>
     <message>
-        <location filename="../../../widgets/imageviewer.cpp" line="+126"/>
+        <location filename="../../../widgets/imageviewer.cpp" line="+131"/>
         <source>Close</source>
         <translation>닫기</translation>
     </message>
@@ -1307,7 +1322,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>m3::qt::NodePropertiesPanel</name>
     <message>
-        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="-318"/>
+        <location filename="../../../widgets/mindmapviewwindow2.cpp" line="-363"/>
         <source>Node Properties</source>
         <translation>노드 속성</translation>
     </message>
@@ -1489,7 +1504,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::AsciiDocResourceController</name>
     <message>
-        <location filename="../../../controllers/asciidocresourcecontroller.cpp" line="+581"/>
+        <location filename="../../../controllers/asciidocresourcecontroller.cpp" line="+588"/>
         <source>Remote Images</source>
         <translation>원격 이미지</translation>
     </message>
@@ -1506,7 +1521,7 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+13"/>
         <location line="+6"/>
-        <location line="+185"/>
+        <location line="+188"/>
         <source>Unable to read the clipboard image</source>
         <translation>클립보드 이미지를 읽을 수 없습니다</translation>
     </message>
@@ -1536,12 +1551,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>상대 링크로 삽입</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+3"/>
         <source>Attach And Insert Link</source>
         <translation>첨부 후 링크 삽입</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
         <source>Insert As Text</source>
         <translation>텍스트로 삽입</translation>
     </message>
@@ -1553,17 +1568,17 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+22"/>
         <location line="+20"/>
-        <location line="+65"/>
+        <location line="+117"/>
         <source>The image is unavailable, unsafe or too large.</source>
         <translation>이미지를 사용할 수 없거나 안전하지 않거나 너무 큽니다.</translation>
     </message>
     <message>
-        <location line="-54"/>
+        <location line="-106"/>
         <source>Image dimensions exceed the supported limit</source>
         <translation>이미지 크기가 지원 한도를 초과했습니다</translation>
     </message>
     <message>
-        <location line="+87"/>
+        <location line="+139"/>
         <source>Unable to resolve the document&apos;s image directory</source>
         <translation>문서의 이미지 디렉터리를 확인할 수 없습니다</translation>
     </message>
@@ -1604,14 +1619,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::AsciiDocViewWindow</name>
     <message>
-        <location filename="../../../widgets/asciidocviewwindow.cpp" line="+208"/>
-        <location line="+294"/>
-        <location line="+273"/>
+        <location filename="../../../widgets/asciidocviewwindow.cpp" line="+217"/>
+        <location line="+297"/>
+        <location line="+369"/>
         <source>Unable to render AsciiDoc</source>
         <translation>AsciiDoc을 렌더링할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-461"/>
+        <location line="-558"/>
         <source>Unable to read the AsciiDoc source</source>
         <translation>AsciiDoc 원본을 읽을 수 없습니다</translation>
     </message>
@@ -1621,12 +1636,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>계속하려면 현재 편집을 완료하세요</translation>
     </message>
     <message>
-        <location line="+398"/>
+        <location line="+495"/>
         <source>Unable to load the AsciiDoc reader</source>
         <translation>AsciiDoc 뷰어를 불러올 수 없습니다</translation>
     </message>
     <message>
-        <location line="-472"/>
+        <location line="-569"/>
         <source>Relative links and images were preserved, not rewritten</source>
         <translation>상대 링크와 이미지를 변경하지 않고 유지했습니다</translation>
     </message>
@@ -1636,7 +1651,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>표 편집 내용을 원본에 적용할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+195"/>
+        <location line="+198"/>
         <source>Paste as Plain Text</source>
         <translation>일반 텍스트로 붙여넣기</translation>
     </message>
@@ -1657,11 +1672,15 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+25"/>
+        <location line="+113"/>
+        <location line="+6"/>
+        <location line="+13"/>
+        <location line="+42"/>
         <source>This image is blocked or unavailable</source>
         <translation>이 이미지는 차단되었거나 사용할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="-168"/>
         <source>&amp;View Image</source>
         <translation>이미지 보기(&amp;V)</translation>
     </message>
@@ -1682,7 +1701,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>이미지 크기 조정</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+33"/>
         <source>Open Link</source>
         <translation>링크 열기</translation>
     </message>
@@ -1693,7 +1712,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>링크 복사</translation>
     </message>
     <message>
-        <location line="+407"/>
+        <location line="+533"/>
         <location line="+4"/>
         <source>Document Title</source>
         <translation>문서 제목</translation>
@@ -4392,7 +4411,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>항목을 선택하세요. 두 번 클릭하거나 Enter 키를 눌러 열 수 있습니다</translation>
     </message>
     <message>
-        <location line="+136"/>
+        <location line="+141"/>
         <source>Select a note to reveal its direct links
 ○ Untraversed   ● Traversed</source>
         <translation>직접 링크를 보려면 노트를 선택하세요
@@ -4412,7 +4431,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>닫기</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+102"/>
         <source>Refresh Link Metadata</source>
         <translation>링크 메타데이터 새로 고침</translation>
     </message>
@@ -4432,7 +4451,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>그래프</translation>
     </message>
     <message numerus="yes">
-        <location line="+69"/>
+        <location line="+72"/>
         <source>%n link target(s) unavailable (missing or closed notebook)</source>
         <translation>
             <numerusform>링크 대상 %n개를 사용할 수 없음(누락되었거나 닫힌 노트북)</numerusform>
@@ -5632,18 +5651,18 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::LinkInsertDialog</name>
     <message>
-        <location filename="../../../widgets/dialogs/linkinsertdialog.cpp" line="+40"/>
-        <location line="+50"/>
+        <location filename="../../../widgets/dialogs/linkinsertdialog.cpp" line="+43"/>
+        <location line="+144"/>
         <source>Select File or Folder</source>
         <translation>파일 또는 폴더 선택</translation>
     </message>
     <message>
-        <location line="-43"/>
+        <location line="-137"/>
         <source>&amp;Text</source>
         <translation>텍스트(&amp;T)</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+139"/>
         <source>Select File</source>
         <translation>파일 선택</translation>
     </message>
@@ -5653,12 +5672,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>폴더 선택</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+124"/>
         <source>Failed to create target file.</source>
         <translation>대상 파일을 만들지 못했습니다.</translation>
     </message>
     <message>
-        <location line="-182"/>
+        <location line="-271"/>
         <source>&amp;Url</source>
         <translation>URL(&amp;U)</translation>
     </message>
@@ -5690,7 +5709,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>제목 불러오는 중...</translation>
     </message>
     <message>
-        <location line="+249"/>
+        <location line="+318"/>
         <source>No current notebook. Type @ to select a notebook</source>
         <translation>현재 노트북이 없습니다. @를 입력하여 노트북을 선택하세요</translation>
     </message>
@@ -5906,18 +5925,18 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+196"/>
-        <location line="+86"/>
+        <location line="+93"/>
         <source>Headings are not available for the current note</source>
         <translation>현재 노트에서는 제목을 사용할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-82"/>
+        <location line="-89"/>
         <source>Headings are not available for protected notes</source>
         <translation>보호된 노트에서는 제목을 사용할 수 없습니다</translation>
     </message>
     <message>
         <location line="+6"/>
-        <location line="+132"/>
+        <location line="+139"/>
         <source>Headings are not supported for this file type</source>
         <translation>이 파일 형식은 제목을 지원하지 않습니다</translation>
     </message>
@@ -5934,12 +5953,12 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+13"/>
         <location line="+96"/>
-        <location line="+134"/>
+        <location line="+141"/>
         <source>File is too large to extract headings</source>
         <translation>파일이 너무 커서 제목을 추출할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-185"/>
+        <location line="-192"/>
         <source>Create the file first to search its headings</source>
         <translation>제목을 검색하려면 먼저 파일을 만드세요</translation>
     </message>
@@ -5954,7 +5973,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>제목을 사용할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="+72"/>
         <source>Typst runtime is unavailable</source>
         <translation>Typst 런타임을 사용할 수 없습니다</translation>
     </message>
@@ -5987,7 +6006,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>찾아보기</translation>
     </message>
     <message>
-        <location line="+274"/>
+        <location line="+284"/>
         <source>File</source>
         <translation>파일</translation>
     </message>
@@ -6018,7 +6037,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MainWindow2</name>
     <message>
-        <location filename="../../../widgets/mainwindow2.cpp" line="+151"/>
+        <location filename="../../../widgets/mainwindow2.cpp" line="+150"/>
         <location line="+25"/>
         <source>Unlock Protected Notes</source>
         <translation>보호된 노트 잠금 해제</translation>
@@ -6106,7 +6125,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>스타일시트 적용 중...</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+12"/>
         <source>Refreshing UI...</source>
         <translation>사용자 인터페이스 새로 고치는 중...</translation>
     </message>
@@ -6370,13 +6389,13 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownEditor</name>
     <message>
-        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+282"/>
-        <location line="+1157"/>
+        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+286"/>
+        <location line="+1177"/>
         <source>Insert Link</source>
         <translation>링크 삽입</translation>
     </message>
     <message>
-        <location line="-1072"/>
+        <location line="-1092"/>
         <source>Insert Image</source>
         <translation>이미지 삽입</translation>
     </message>
@@ -6417,7 +6436,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>이미지를 포함할 수 없습니다: 지원되지 않거나 유효하지 않은 이미지 데이터입니다</translation>
     </message>
     <message>
-        <location line="+120"/>
+        <location line="+128"/>
         <source>For advanced paste, try the &quot;Rich Paste&quot; and &quot;Parse to Markdown and Paste&quot; on the editor&apos;s context menu</source>
         <translation>고급 붙여넣기 기능을 사용하려면 편집기의 상황에 맞는 메뉴에서 &quot;서식 있는 붙여넣기&quot;와 &quot;Markdown으로 변환하여 붙여넣기&quot;를 사용해 보세요</translation>
     </message>
@@ -6429,12 +6448,12 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+953"/>
+        <location line="+969"/>
         <source>Paste as Plain Text</source>
         <translation>일반 텍스트로 붙여넣기</translation>
     </message>
     <message>
-        <location line="-890"/>
+        <location line="-906"/>
         <source>Could not safely update the pasted image links</source>
         <translation>붙여넣은 이미지 링크를 안전하게 업데이트할 수 없습니다</translation>
     </message>
@@ -6477,13 +6496,13 @@ Trust is remembered until you close this notebook.</source>
         <location line="+8"/>
         <location line="+113"/>
         <location line="+8"/>
-        <location line="+276"/>
+        <location line="+292"/>
         <location line="+4"/>
         <source>Insert as Base64</source>
         <translation>Base64로 삽입</translation>
     </message>
     <message>
-        <location line="-482"/>
+        <location line="-498"/>
         <source>Insert From URL</source>
         <translation>URL에서 삽입</translation>
     </message>
@@ -6502,12 +6521,12 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="-120"/>
         <location line="+119"/>
-        <location line="+284"/>
+        <location line="+300"/>
         <source>Insert As Image</source>
         <translation>이미지로 삽입</translation>
     </message>
     <message>
-        <location line="-402"/>
+        <location line="-418"/>
         <location line="+139"/>
         <source>Insert As Text</source>
         <translation>텍스트로 삽입</translation>
@@ -6529,17 +6548,17 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+274"/>
+        <location line="+290"/>
         <source>Attach And Insert Link</source>
         <translation>첨부 후 링크 삽입</translation>
     </message>
     <message>
-        <location line="-268"/>
+        <location line="-284"/>
         <source>Insert File Content</source>
         <translation>파일 내용 삽입</translation>
     </message>
     <message numerus="yes">
-        <location line="+251"/>
+        <location line="+267"/>
         <source>Insert From Clipboard (%n items)</source>
         <translation>
             <numerusform>클립보드에서 삽입 (항목 %n개)</numerusform>
@@ -6606,44 +6625,46 @@ Trust is remembered until you close this notebook.</source>
         <translation>이미지 가져오는 중 (%1)</translation>
     </message>
     <message>
-        <location line="+347"/>
-        <location line="+60"/>
+        <location line="+442"/>
+        <location line="+54"/>
         <source>Copy Ima&amp;ge</source>
         <translation>이미지 복사(&amp;g)</translation>
     </message>
     <message>
-        <location line="-75"/>
-        <location line="+22"/>
+        <location line="-191"/>
+        <location line="+144"/>
         <source>This image is blocked or unavailable</source>
         <translation>이 이미지는 차단되었거나 사용할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Import Image...</source>
         <translation>이미지 가져오기...</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <location line="+63"/>
+        <location line="+4"/>
+        <location line="+55"/>
         <source>Copy Image Address</source>
         <translation>이미지 주소 복사</translation>
     </message>
     <message>
-        <location line="-55"/>
-        <location line="+65"/>
-        <location line="+87"/>
-        <location filename="../../../widgets/editors/mindmapeditor.cpp" line="+563"/>
+        <location line="-47"/>
+        <location line="+56"/>
+        <location line="+145"/>
+        <location line="+81"/>
+        <location filename="../../../widgets/editors/mindmapeditor.cpp" line="+568"/>
         <source>Resize Image</source>
         <translation>이미지 크기 조정</translation>
     </message>
     <message>
-        <location line="-207"/>
-        <location line="+70"/>
+        <location line="-322"/>
+        <location line="+56"/>
         <source>&amp;View Image</source>
         <translation>이미지 보기(&amp;V)</translation>
     </message>
     <message>
-        <location line="+253"/>
+        <location line="-84"/>
+        <location line="+417"/>
         <source>Copy In-Place Preview</source>
         <translation>본문 내 미리 보기 복사</translation>
     </message>
@@ -6687,12 +6708,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>안 함</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>Unload inactive web view after</source>
         <translation>비활성 웹 뷰 해제 대기 시간</translation>
     </message>
     <message>
-        <location line="-3"/>
+        <location line="-4"/>
         <source>Unload hidden Markdown readers after this many minutes. Only the two most recently hidden unencrypted readers stay loaded until then. Never disables both limits. Unsaved text and undo history are preserved</source>
         <translation>지정한 시간이 지나면 숨겨진 Markdown 읽기 뷰를 해제합니다. 암호화되지 않은 읽기 뷰 중 가장 최근에 숨긴 두 개만 그때까지 유지됩니다. ‘안 함’을 선택하면 두 제한이 모두 해제됩니다. 저장하지 않은 텍스트와 실행 취소 기록은 유지됩니다</translation>
     </message>
@@ -6763,12 +6784,12 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+180"/>
+        <location line="+181"/>
         <source>Auto Section Number</source>
         <translation>섹션 번호 자동 매기기</translation>
     </message>
     <message>
-        <location line="-177"/>
+        <location line="-178"/>
         <source>Automatically number headings in read mode unless the document is already numbered</source>
         <translation>문서에 이미 번호가 매겨져 있지 않으면 읽기 모드에서 제목에 자동으로 번호 매기기</translation>
     </message>
@@ -6833,7 +6854,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>읽기 모드에서 코드 블록의 긴 줄을 줄바꿈</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+42"/>
         <source>Customize global styles</source>
         <translation>전역 스타일 사용자 지정</translation>
     </message>
@@ -7158,7 +7179,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewWindow2</name>
     <message>
-        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1124"/>
+        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1157"/>
         <source>None</source>
         <translation>없음</translation>
     </message>
@@ -7198,7 +7219,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>지원되는 Markdown 마커와 링크 구문을 숨기고 긴 이미지 및 참조 URL을 줄여 표시하며, 커서가 들어가면 링크 구문을 표시</translation>
     </message>
     <message>
-        <location line="-735"/>
+        <location line="-750"/>
         <source>Choose Markdown Editing Experience</source>
         <translation>Markdown 편집 환경 선택</translation>
     </message>
@@ -7289,34 +7310,39 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+44"/>
-        <location line="+4686"/>
+        <location line="+5108"/>
         <source>The Markdown destination changed; no repair was applied</source>
         <translation>Markdown 대상이 변경되어 복구가 적용되지 않았습니다</translation>
     </message>
     <message>
-        <location line="-4150"/>
+        <location line="-4709"/>
+        <source>Converting HTML to Markdown...</source>
+        <translation>HTML을 Markdown으로 변환하는 중...</translation>
+    </message>
+    <message>
+        <location line="+150"/>
         <source>Presentation Mode</source>
         <translation>프레젠테이션 모드</translation>
     </message>
     <message>
         <location line="+99"/>
         <location line="+37"/>
-        <location line="+715"/>
+        <location line="+740"/>
         <source>Unable to start presentation</source>
         <translation>프레젠테이션을 시작할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-542"/>
+        <location line="-565"/>
         <source>Printing encrypted notes is not supported</source>
         <translation>암호화된 노트는 인쇄할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+207"/>
+        <location line="+209"/>
         <source>Unable to parse Markdown</source>
         <translation>Markdown을 구문 분석할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+63"/>
         <source>Unable to resolve heading link</source>
         <translation>제목 링크를 확인할 수 없습니다</translation>
     </message>
@@ -7326,45 +7352,61 @@ Trust is remembered until you close this notebook.</source>
         <translation>보호된 미리 보기를 열 수 없습니다</translation>
     </message>
     <message>
-        <location line="+212"/>
+        <location line="+210"/>
         <source>Preview renderer stopped</source>
         <translation>미리 보기 렌더러가 중지되었습니다</translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+20"/>
+        <location line="+3"/>
+        <location line="+19"/>
         <source>Unable to prepare note for printing</source>
         <translation>노트를 인쇄할 준비를 할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-4"/>
-        <location line="+2649"/>
+        <location line="-3"/>
+        <location line="+3029"/>
         <location line="+17"/>
-        <location line="+84"/>
+        <location line="+76"/>
         <location line="+14"/>
         <source>Unable to load preview</source>
         <translation>미리 보기를 불러올 수 없습니다</translation>
     </message>
     <message>
-        <location line="-1560"/>
+        <location line="-2085"/>
+        <location line="+5"/>
+        <location line="+23"/>
+        <location line="+5"/>
+        <location line="+18"/>
+        <location line="+12"/>
+        <location line="+7"/>
+        <location line="+9"/>
+        <location line="+13"/>
+        <location line="+108"/>
+        <location line="+9"/>
+        <location line="+16"/>
+        <source>This image is blocked or unavailable</source>
+        <translation>이 이미지는 차단되었거나 사용할 수 없습니다</translation>
+    </message>
+    <message>
+        <location line="+236"/>
         <location line="+15"/>
         <source>Protected note links can open only indexed notebook notes</source>
         <translation>보호된 노트의 링크로는 색인에 등록된 노트북 노트만 열 수 있습니다</translation>
     </message>
     <message>
         <location line="+66"/>
-        <location line="+675"/>
-        <location line="+774"/>
+        <location line="+743"/>
+        <location line="+770"/>
         <source>Unable to load note content</source>
         <translation>노트 내용을 불러올 수 없습니다</translation>
     </message>
     <message>
-        <location line="-1310"/>
+        <location line="-1369"/>
         <source>Unable to read the editor content</source>
         <translation>편집기 내용을 읽을 수 없습니다</translation>
     </message>
     <message>
-        <location line="+172"/>
+        <location line="+212"/>
         <source>Unable to open preview</source>
         <translation>미리 보기를 열 수 없습니다</translation>
     </message>
@@ -7374,7 +7416,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>미리 보기를 열 수 없지만 편집기는 계속 사용할 수 있습니다</translation>
     </message>
     <message>
-        <location line="+1519"/>
+        <location line="+1549"/>
         <source>Printing completed</source>
         <translation>인쇄가 완료되었습니다</translation>
     </message>
@@ -7384,25 +7426,25 @@ Trust is remembered until you close this notebook.</source>
         <translation>인쇄하지 못했습니다</translation>
     </message>
     <message>
-        <location line="-440"/>
+        <location line="-443"/>
         <location line="+9"/>
         <source>Replace is not supported in read mode</source>
         <translation>읽기 모드에서는 바꾸기를 사용할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-4239"/>
-        <location line="+1588"/>
+        <location line="-4668"/>
+        <location line="+1637"/>
         <source>Unable to render Markdown</source>
         <translation>Markdown을 렌더링할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+2754"/>
+        <location line="+3126"/>
         <location line="+8"/>
         <source>Snippet insertion is not supported in read mode</source>
         <translation>읽기 모드에서는 스니펫을 삽입할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+455"/>
+        <location line="+466"/>
         <source>Failed to save the preference.</source>
         <translation>환경 설정을 저장하지 못했습니다.</translation>
     </message>
@@ -7419,17 +7461,17 @@ Trust is remembered until you close this notebook.</source>
         </translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+29"/>
         <source>This note is read-only.</source>
         <translation>이 노트는 읽기 전용입니다.</translation>
     </message>
     <message>
-        <location line="+231"/>
+        <location line="+281"/>
         <source>Local</source>
         <translation>로컬</translation>
     </message>
     <message>
-        <location line="-1390"/>
+        <location line="-1447"/>
         <source>Section numbers could not be restored now. Auto section numbering remains off. Make this note current and editable, then turn Allow Auto Section Number on and off to retry.</source>
         <translation>지금은 섹션 번호를 복원할 수 없습니다. 자동 섹션 번호 매기기는 꺼진 상태로 유지됩니다. 이 노트를 현재 노트로 선택하고 편집 가능한 상태로 만든 다음, 자동 섹션 번호 허용을 켰다가 꺼서 다시 시도하세요.</translation>
     </message>
@@ -7437,7 +7479,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewer</name>
     <message>
-        <location filename="../../../widgets/editors/markdownviewer.cpp" line="+201"/>
+        <location filename="../../../widgets/editors/markdownviewer.cpp" line="+224"/>
         <source>Expand</source>
         <translation>펼치기</translation>
     </message>
@@ -7625,12 +7667,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>링크를 확인할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+46"/>
         <source>Unable to read the selected file</source>
         <translation>선택한 파일을 읽을 수 없습니다</translation>
     </message>
     <message>
-        <location line="-404"/>
+        <location line="-416"/>
         <source>Insert Image</source>
         <translation>이미지 삽입</translation>
     </message>
@@ -7877,7 +7919,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>주제 편집 내용을 원본에 적용할 수 없습니다. 이 초안만 버리시겠습니까? 원본에 이미 적용된 변경 사항은 유지됩니다.</translation>
     </message>
     <message>
-        <location line="+320"/>
+        <location line="+365"/>
         <location line="+33"/>
         <source>Insert Link</source>
         <translation>링크 삽입</translation>
@@ -7924,7 +7966,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>마인드맵을 읽을 수 없습니다: %1</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+16"/>
         <source>Unable to load the mind map.</source>
         <translation>마인드맵을 불러올 수 없습니다.</translation>
     </message>
@@ -7946,7 +7988,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>인쇄가 완료되었습니다</translation>
     </message>
     <message>
-        <location line="+305"/>
+        <location line="+307"/>
         <source>Unable to read the mind map outline.</source>
         <translation>마인드맵 개요를 읽을 수 없습니다.</translation>
     </message>
@@ -9338,12 +9380,12 @@ Images and attachments stored as separate files are NOT encrypted. Comments also
     </message>
     <message>
         <location line="+6"/>
-        <location line="+2288"/>
+        <location line="+2303"/>
         <source>%1: %2</source>
         <translation>%1: %2</translation>
     </message>
     <message>
-        <location line="-2266"/>
+        <location line="-2281"/>
         <source>The note encryption services are unavailable.</source>
         <translation>노트 암호화 서비스를 사용할 수 없습니다.</translation>
     </message>
@@ -9528,17 +9570,22 @@ Notebook: %1
         <translation>동기화</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+25"/>
         <source>Manage Notebooks</source>
         <translation>노트북 관리</translation>
     </message>
     <message>
-        <location line="-16"/>
+        <location line="-31"/>
         <source>Open Folder as Raw Notebook</source>
         <translation>폴더를 일반 노트북으로 열기</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+12"/>
+        <source>Collapse All</source>
+        <translation>모두 접기</translation>
+    </message>
+    <message>
+        <location line="+25"/>
         <source>Sync Info</source>
         <translation>동기화 정보</translation>
     </message>
@@ -11887,7 +11934,7 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::PdfViewWindow2</name>
     <message>
-        <location filename="../../../widgets/pdfviewwindow2.cpp" line="+968"/>
+        <location filename="../../../widgets/pdfviewwindow2.cpp" line="+1014"/>
         <source>Unable to load PDF document</source>
         <translation>PDF 문서를 불러올 수 없습니다</translation>
     </message>
@@ -12177,27 +12224,27 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::RenderedDocumentAdapter</name>
     <message>
-        <location filename="../../../widgets/editors/rendereddocumentadapter.cpp" line="+144"/>
+        <location filename="../../../widgets/editors/rendereddocumentadapter.cpp" line="+148"/>
         <source>AsciiDoc rendering failed.</source>
         <translation>AsciiDoc 렌더링에 실패했습니다.</translation>
     </message>
     <message>
-        <location line="+318"/>
+        <location line="+356"/>
         <source>Document rendering failed.</source>
         <translation>문서 렌더링에 실패했습니다.</translation>
     </message>
     <message>
-        <location line="+109"/>
+        <location line="+111"/>
         <source>The document viewer is unavailable.</source>
         <translation>문서 뷰어를 사용할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="-478"/>
+        <location line="-522"/>
         <source>Typst returned an invalid result.</source>
         <translation>Typst가 잘못된 결과를 반환했습니다.</translation>
     </message>
     <message>
-        <location line="+620"/>
+        <location line="+664"/>
         <location line="+18"/>
         <source>Typst is unavailable in this view.</source>
         <translation>이 보기에서는 Typst를 사용할 수 없습니다.</translation>
@@ -12298,14 +12345,45 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::RichTextEditor</name>
     <message>
-        <location filename="../../../widgets/editors/richtexteditor.cpp" line="+62"/>
+        <location filename="../../../widgets/editors/richtexteditor.cpp" line="+65"/>
         <source>Edit Link</source>
         <translation>링크 편집</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+73"/>
         <source>Insert Snippet</source>
         <translation>스니펫 삽입</translation>
+    </message>
+    <message>
+        <location line="+33"/>
+        <source>&amp;View Image</source>
+        <translation>이미지 보기(&amp;V)</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Copy Ima&amp;ge</source>
+        <translation>이미지 복사(&amp;G)</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Copy Image Address</source>
+        <translation>이미지 주소 복사</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <location line="+9"/>
+        <source>Resize Image</source>
+        <translation>이미지 크기 조정</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Reset Image Size</source>
+        <translation>이미지 크기 초기화</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Delete Image</source>
+        <translation>이미지 삭제</translation>
     </message>
 </context>
 <context>
@@ -12493,13 +12571,13 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::RichTextViewWindow</name>
     <message>
-        <location filename="../../../widgets/richtextviewwindow.cpp" line="+303"/>
-        <location line="+393"/>
+        <location filename="../../../widgets/richtextviewwindow.cpp" line="+328"/>
+        <location line="+425"/>
         <source>Fonts</source>
         <translation>글꼴</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-399"/>
         <source>Clear background color</source>
         <translation>배경색 지우기</translation>
     </message>
@@ -12509,7 +12587,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>텍스트 색상 지우기</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+34"/>
         <source>Text Color</source>
         <translation>텍스트 색상</translation>
     </message>
@@ -12529,7 +12607,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>프레젠테이션 모드</translation>
     </message>
     <message>
-        <location line="+398"/>
+        <location line="+434"/>
         <source>Unable to clean up uncommitted resource.</source>
         <translation>저장되지 않은 리소스를 정리할 수 없습니다.</translation>
     </message>
@@ -12540,12 +12618,12 @@ The legacy notebook would be kept for data backup.</source>
     </message>
     <message>
         <location line="+0"/>
-        <location line="+534"/>
+        <location line="+562"/>
         <source>Insert Link</source>
         <translation>링크 삽입</translation>
     </message>
     <message>
-        <location line="-491"/>
+        <location line="-519"/>
         <location line="+158"/>
         <source>Unable to clean up uncommitted image asset.</source>
         <translation>저장되지 않은 이미지 자산을 정리할 수 없습니다.</translation>
@@ -12566,7 +12644,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>URL에서 이미지 삽입</translation>
     </message>
     <message>
-        <location line="+156"/>
+        <location line="+164"/>
         <location line="+28"/>
         <location line="+53"/>
         <source>Insert From Drop</source>
@@ -12593,49 +12671,49 @@ The legacy notebook would be kept for data backup.</source>
         <location line="+1"/>
         <location line="+28"/>
         <location line="+53"/>
-        <location line="+152"/>
+        <location line="+172"/>
         <source>Insert as Base64</source>
         <translation>Base64로 삽입</translation>
     </message>
     <message>
-        <location line="-207"/>
+        <location line="-227"/>
         <location line="+54"/>
-        <location line="+152"/>
+        <location line="+172"/>
         <source>Insert As Image</source>
         <translation>이미지로 삽입</translation>
     </message>
     <message>
-        <location line="-205"/>
+        <location line="-225"/>
         <location line="+63"/>
         <source>Insert As Text</source>
         <translation>텍스트로 삽입</translation>
     </message>
     <message>
         <location line="-7"/>
-        <location line="+155"/>
+        <location line="+175"/>
         <source>Insert As Link</source>
         <translation>링크로 삽입</translation>
     </message>
     <message>
-        <location line="-153"/>
-        <location line="+155"/>
+        <location line="-173"/>
+        <location line="+175"/>
         <source>Insert As Relative Link</source>
         <translation>상대 경로 링크로 삽입</translation>
     </message>
     <message>
-        <location line="-153"/>
-        <location line="+149"/>
+        <location line="-173"/>
+        <location line="+169"/>
         <source>Attach And Insert Link</source>
         <translation>첨부 후 링크 삽입</translation>
     </message>
     <message>
-        <location line="-144"/>
+        <location line="-164"/>
         <source>Insert File Content</source>
         <translation>파일 내용 삽입</translation>
     </message>
     <message>
         <location line="+30"/>
-        <location line="+43"/>
+        <location line="+63"/>
         <location line="+143"/>
         <source>Unable to clean up uncommitted attachment.</source>
         <translation>저장되지 않은 첨부 파일을 정리할 수 없습니다.</translation>
@@ -12660,7 +12738,7 @@ The legacy notebook would be kept for data backup.</source>
         </translation>
     </message>
     <message>
-        <location line="+149"/>
+        <location line="+192"/>
         <source>Insert Table</source>
         <translation>표 삽입</translation>
     </message>
@@ -12675,7 +12753,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>일반 텍스트로 붙여넣기</translation>
     </message>
     <message>
-        <location line="+68"/>
+        <location line="+95"/>
         <source>Protected Note</source>
         <translation>보호된 노트</translation>
     </message>
@@ -13192,12 +13270,12 @@ The legacy notebook would be kept for data backup.</source>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+156"/>
+        <location line="+158"/>
         <source>Keyboard Shortcuts</source>
         <translation>키보드 단축키</translation>
     </message>
     <message>
-        <location line="-154"/>
+        <location line="-156"/>
         <source>Double-click an action to record a shortcut. Custom bindings are bold. Apply your changes and restart VNote to use them.</source>
         <translation>동작을 두 번 클릭하여 단축키를 기록하세요. 사용자 지정 단축키는 굵게 표시됩니다. 변경 사항을 적용하고 VNote를 다시 시작하면 사용할 수 있습니다.</translation>
     </message>
@@ -13243,18 +13321,18 @@ The legacy notebook would be kept for data backup.</source>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+113"/>
+        <location line="+115"/>
         <source>Global</source>
         <translation>전역</translation>
     </message>
     <message>
-        <location line="-113"/>
-        <location line="+113"/>
+        <location line="-115"/>
+        <location line="+115"/>
         <source>General</source>
         <translation>일반</translation>
     </message>
     <message>
-        <location line="-110"/>
+        <location line="-112"/>
         <source>Full Screen</source>
         <translation>전체 화면</translation>
     </message>
@@ -13495,12 +13573,12 @@ The legacy notebook would be kept for data backup.</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+56"/>
+        <location line="+58"/>
         <source>Editor</source>
         <translation>편집기</translation>
     </message>
     <message>
-        <location line="-53"/>
+        <location line="-55"/>
         <source>Save</source>
         <translation>저장</translation>
     </message>
@@ -13526,7 +13604,7 @@ The legacy notebook would be kept for data backup.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location filename="../../../widgets/editors/mindmapshortcuts.h" line="+55"/>
+        <location filename="../../../widgets/editors/mindmapshortcuts.h" line="+75"/>
         <source>Bold</source>
         <translation>굵게</translation>
     </message>
@@ -13708,13 +13786,23 @@ The legacy notebook would be kept for data backup.</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+5"/>
+        <location line="+7"/>
         <location line="+3"/>
         <source>Mind Map</source>
         <translation>마인드맵</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="-9"/>
+        <source>Navigate Back</source>
+        <translation>뒤로 이동</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Navigate Forward</source>
+        <translation>앞으로 이동</translation>
+    </message>
+    <message>
+        <location line="+23"/>
         <source>Shortcuts</source>
         <translation>단축키</translation>
     </message>
@@ -13724,12 +13812,30 @@ The legacy notebook would be kept for data backup.</source>
         <translation>일치하는 동작이 없습니다</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+11"/>
+        <location line="+3"/>
+        <location line="+13"/>
         <source>%1 (%2)</source>
         <translation>%1 (%2)</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="-16"/>
+        <source>Scroll Up</source>
+        <translation>위로 스크롤</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+3"/>
+        <source>View</source>
+        <translation>보기</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Scroll Down</source>
+        <translation>아래로 스크롤</translation>
+    </message>
+    <message>
+        <location line="+23"/>
         <source>Possible shortcut conflict with: %1</source>
         <translation>다음 동작과 단축키가 충돌할 수 있습니다: %1</translation>
     </message>
@@ -14910,7 +15016,7 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::TextViewWindow2</name>
     <message>
-        <location filename="../../../widgets/textviewwindow2.cpp" line="+122"/>
+        <location filename="../../../widgets/textviewwindow2.cpp" line="+124"/>
         <source>Presentation Mode</source>
         <translation>프레젠테이션 모드</translation>
     </message>
@@ -14928,7 +15034,7 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::ThemeController</name>
     <message>
-        <location filename="../../../controllers/themecontroller.cpp" line="+142"/>
+        <location filename="../../../controllers/themecontroller.cpp" line="+143"/>
         <source>Please specify a local theme folder.</source>
         <translation>로컬 테마 폴더를 지정하세요.</translation>
     </message>
@@ -14943,16 +15049,16 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>유효한 저장소를 &quot;user/repo&quot; 형식으로 입력하세요.</translation>
     </message>
     <message>
-        <location line="+158"/>
+        <location line="+173"/>
         <location line="+57"/>
         <location line="+100"/>
-        <location line="+247"/>
+        <location line="+249"/>
         <location line="+32"/>
         <source>Theme package service is not available.</source>
         <translation>테마 패키지 서비스를 사용할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="-390"/>
+        <location line="-392"/>
         <source>The pending theme installation is no longer available.</source>
         <translation>대기 중인 테마 설치를 더 이상 진행할 수 없습니다.</translation>
     </message>
@@ -15010,7 +15116,7 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>현재 테마를 삭제하기 전에 기본 테마 &quot;%1&quot;(으)로 전환하지 못했습니다.</translation>
     </message>
     <message>
-        <location line="+143"/>
+        <location line="+145"/>
         <location line="+282"/>
         <source>Cannot update themes: bundled theme protection list is unavailable.</source>
         <translation>테마를 업데이트할 수 없습니다. 기본 제공 테마 보호 목록을 사용할 수 없습니다.</translation>
@@ -15018,12 +15124,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="-271"/>
         <location line="+51"/>
-        <location line="+238"/>
+        <location line="+240"/>
         <source>A previous theme download is still cancelling. Please try again in a moment.</source>
         <translation>이전 테마 다운로드를 취소하는 중입니다. 잠시 후 다시 시도하세요.</translation>
     </message>
     <message>
-        <location line="-246"/>
+        <location line="-248"/>
         <source>Cannot install theme: bundled theme protection list is unavailable.</source>
         <translation>테마를 설치할 수 없습니다. 기본 제공 테마 보호 목록을 사용할 수 없습니다.</translation>
     </message>
@@ -15035,7 +15141,7 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="+59"/>
         <location line="+39"/>
-        <location line="+172"/>
+        <location line="+178"/>
         <source>Theme &quot;%1&quot; is already managed by remote repository &quot;%2&quot;.</source>
         <translation>테마 &quot;%1&quot;은(는) 이미 원격 저장소 &quot;%2&quot;에서 관리하고 있습니다.</translation>
     </message>
@@ -15160,12 +15266,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+769"/>
+        <location line="+803"/>
         <source>Failed to create parent directory for %1</source>
         <translation>%1의 상위 디렉터리를 만들지 못했습니다</translation>
     </message>
     <message>
-        <location line="-764"/>
+        <location line="-798"/>
         <source>Failed to write extracted file: %1</source>
         <translation>압축을 푼 파일을 기록하지 못했습니다: %1</translation>
     </message>
@@ -15175,14 +15281,14 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>압축을 푼 파일을 끝까지 기록하지 못했습니다: %1</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+37"/>
         <location line="+94"/>
-        <location line="+653"/>
+        <location line="+686"/>
         <source>Cannot install theme: bundled theme protection list is unavailable.</source>
         <translation>테마를 설치할 수 없습니다. 기본 제공 테마 보호 목록을 사용할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="-741"/>
+        <location line="-774"/>
         <source>Please specify a local theme folder.</source>
         <translation>로컬 테마 폴더를 지정하세요.</translation>
     </message>
@@ -15215,18 +15321,18 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="+13"/>
         <location line="+74"/>
-        <location line="+730"/>
+        <location line="+800"/>
         <source>Cannot overwrite built-in theme &quot;%1&quot;.</source>
         <translation>기본 제공 테마 &quot;%1&quot;을(를) 덮어쓸 수 없습니다.</translation>
     </message>
     <message>
-        <location line="-795"/>
-        <location line="+759"/>
+        <location line="-865"/>
+        <location line="+830"/>
         <source>Failed to create staging directory in themes folder.</source>
         <translation>테마 폴더에 임시 작업 디렉터리를 만들지 못했습니다.</translation>
     </message>
     <message>
-        <location line="-742"/>
+        <location line="-813"/>
         <source>Staged theme &quot;%1&quot; is missing a valid palette.json.</source>
         <translation>임시 저장된 테마 &quot;%1&quot;에 유효한 palette.json이 없습니다.</translation>
     </message>
@@ -15324,15 +15430,16 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>테마 &quot;%1&quot;을(를) 제거하지 못했습니다.</translation>
     </message>
     <message>
-        <location line="+120"/>
+        <location line="+121"/>
         <location line="+28"/>
-        <location line="+189"/>
-        <location line="+106"/>
+        <location line="+221"/>
+        <location line="+116"/>
+        <location line="+28"/>
         <source>Cancelled.</source>
         <translation>취소되었습니다.</translation>
     </message>
     <message>
-        <location line="-319"/>
+        <location line="-389"/>
         <source>Refusing to contact unexpected host: %1</source>
         <translation>예상하지 않은 호스트에 대한 연결을 거부했습니다: %1</translation>
     </message>
@@ -15359,7 +15466,7 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>서버가 HTTP %1을(를) 반환했습니다.</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+64"/>
         <source>Invalid repository metadata response from Gitee.</source>
         <translation>Gitee에서 반환한 저장소 메타데이터가 잘못되었습니다.</translation>
     </message>
@@ -15434,7 +15541,7 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>다운로드한 파일을 끝까지 기록하지 못했습니다: %1</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+24"/>
         <source>Invalid repository format &quot;%1&quot;. Expected &quot;user/repo&quot;.</source>
         <translation>저장소 형식 &quot;%1&quot;이(가) 잘못되었습니다. &quot;user/repo&quot; 형식을 사용하세요.</translation>
     </message>
@@ -15444,17 +15551,17 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>테마 디렉터리를 준비하지 못했습니다.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+53"/>
         <source>Downloading archive from GitHub (%1)...</source>
         <translation>GitHub에서 압축 파일을 다운로드하는 중(%1)...</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="-44"/>
         <source>Resolving repository on Gitee (%1)...</source>
         <translation>Gitee 저장소를 확인하는 중(%1)...</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+47"/>
         <source>Downloading archive from Gitee (%1)...</source>
         <translation>Gitee에서 압축 파일을 다운로드하는 중(%1)...</translation>
     </message>
@@ -15478,13 +15585,13 @@ This removes the file and any sub-tasks it contains: %2</source>
     <name>vnotex::ThemePage</name>
     <message>
         <location filename="../../../widgets/dialogs/settings/themepage.cpp" line="+62"/>
-        <location line="+72"/>
+        <location line="+77"/>
         <source>Overwrite existing theme(s) from &quot;%1&quot;?</source>
         <translation>&quot;%1&quot;에서 가져온 기존 테마를 덮어쓰시겠습니까?</translation>
     </message>
     <message>
-        <location line="-71"/>
-        <location line="+72"/>
+        <location line="-76"/>
+        <location line="+77"/>
         <location line="+223"/>
         <source>The following custom theme(s) already exist and will be replaced:
 %1</source>
@@ -15492,38 +15599,43 @@ This removes the file and any sub-tasks it contains: %2</source>
 %1</translation>
     </message>
     <message>
-        <location line="-286"/>
-        <location line="+320"/>
+        <location line="-291"/>
+        <location line="+325"/>
         <source>Update Themes</source>
         <translation>테마 업데이트</translation>
     </message>
     <message>
-        <location line="-320"/>
-        <location line="+320"/>
+        <location line="-325"/>
+        <location line="+325"/>
         <source>Updating remote themes...</source>
         <translation>원격 테마 업데이트 중...</translation>
     </message>
     <message>
-        <location line="-306"/>
+        <location line="-311"/>
         <source>Theme installed successfully.</source>
         <translation>테마를 설치했습니다.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+291"/>
+        <location line="+296"/>
         <source>Installed theme(s): %1</source>
         <translation>설치된 테마: %1</translation>
     </message>
     <message>
-        <location line="-285"/>
-        <location line="+288"/>
+        <location line="-290"/>
+        <location line="+293"/>
         <source>Failed to add theme.</source>
         <translation>테마를 추가하지 못했습니다.</translation>
     </message>
     <message>
-        <location line="-280"/>
+        <location line="-285"/>
         <source>No remote themes are configured.</source>
         <translation>설정된 원격 테마가 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Remote themes are already up to date.</source>
+        <translation>원격 테마가 이미 최신 상태입니다.</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -17000,7 +17112,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>할 일 소스 진단</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+38"/>
         <source>Completed tasks archived to %1</source>
         <translation>완료된 작업을 %1에 보관했습니다</translation>
     </message>
@@ -17036,7 +17148,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>이 문서를 변경하려면 작업 필드를 편집하세요.</translation>
     </message>
     <message>
-        <location line="+449"/>
+        <location line="+493"/>
         <source>The linked file does not exist</source>
         <translation>링크된 파일이 존재하지 않습니다</translation>
     </message>
@@ -17049,20 +17161,20 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>%1행: %2</translation>
     </message>
     <message>
-        <location line="+1035"/>
+        <location line="+1158"/>
         <location line="+12"/>
         <location line="+758"/>
         <source>Untitled list</source>
         <translation>제목 없는 목록</translation>
     </message>
     <message>
-        <location line="-1682"/>
-        <location line="+1947"/>
+        <location line="-1805"/>
+        <location line="+2070"/>
         <source>Untitled task</source>
         <translation>제목 없는 작업</translation>
     </message>
     <message>
-        <location line="-1922"/>
+        <location line="-2045"/>
         <source>Untitled step</source>
         <translation>제목 없는 단계</translation>
     </message>
@@ -17070,14 +17182,14 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <location line="+219"/>
         <location line="+12"/>
         <location line="+15"/>
-        <location line="+1544"/>
+        <location line="+1667"/>
         <location line="+106"/>
         <location line="+19"/>
         <source>The task no longer exists.</source>
         <translation>작업이 더 이상 존재하지 않습니다.</translation>
     </message>
     <message>
-        <location line="-1591"/>
+        <location line="-1714"/>
         <source>There are no completed tasks to archive.</source>
         <translation>보관할 완료된 작업이 없습니다.</translation>
     </message>
@@ -17144,7 +17256,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>이 행이 오래되었습니다. 다시 시도하세요.</translation>
     </message>
     <message>
-        <location line="+421"/>
+        <location line="+544"/>
         <source>Search results</source>
         <translation>검색 결과</translation>
     </message>
@@ -17393,13 +17505,13 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::TypstViewWindow</name>
     <message>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="-746"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="-784"/>
         <location line="+12"/>
         <source>Unable to clean up an uncommitted Typst resource</source>
         <translation>확정되지 않은 Typst 리소스를 정리할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+105"/>
+        <location line="+106"/>
         <location line="+42"/>
         <source>Image dimensions exceed the supported limit</source>
         <translation>이미지 크기가 지원 한도를 초과합니다</translation>
@@ -17415,7 +17527,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>링크 삽입</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+58"/>
         <source>Unable to read the clipboard image</source>
         <translation>클립보드 이미지를 읽을 수 없습니다</translation>
     </message>
@@ -17483,7 +17595,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>파일 내용 삽입</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+126"/>
         <source>The selected file cannot be attached to this note</source>
         <translation>선택한 파일을 이 노트에 첨부할 수 없습니다</translation>
     </message>
@@ -17514,28 +17626,33 @@ Referenced attachments and images will move with the tasks. Shared files stay he
     </message>
     <message>
         <location line="+18"/>
-        <location line="+110"/>
+        <location line="+119"/>
         <source>Resize Image</source>
         <translation>이미지 크기 조정</translation>
     </message>
     <message>
-        <location line="-98"/>
+        <location line="-107"/>
         <source>Open Link</source>
         <translation>링크 열기</translation>
     </message>
     <message>
         <location line="+11"/>
-        <location line="+689"/>
+        <location line="+710"/>
         <source>Copy Link</source>
         <translation>링크 복사</translation>
     </message>
     <message>
-        <location line="-581"/>
+        <location line="-593"/>
         <source>The image source changed or cannot be resized safely</source>
         <translation>이미지 원본이 변경되었거나 안전하게 크기를 조정할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+242"/>
+        <location line="+45"/>
+        <source>Unable to view image: unsupported, invalid or larger than 32 MiB</source>
+        <translation>이미지를 볼 수 없습니다: 지원되지 않거나, 유효하지 않거나, 32 MiB보다 큽니다</translation>
+    </message>
+    <message>
+        <location line="+209"/>
         <source>Paste as Plain Text</source>
         <translation>일반 텍스트로 붙여넣기</translation>
     </message>
@@ -17575,12 +17692,12 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>스니펫 삽입</translation>
     </message>
     <message>
-        <location line="+224"/>
+        <location line="+231"/>
         <source>Unable to read the Typst source: %1</source>
         <translation>Typst 소스를 읽을 수 없습니다: %1</translation>
     </message>
     <message>
-        <location line="+769"/>
+        <location line="+770"/>
         <location line="+8"/>
         <source>Unable to locate the Typst heading in preview</source>
         <translation>미리보기에서 Typst 제목의 위치를 찾을 수 없습니다</translation>
@@ -17592,12 +17709,12 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>Typst 소스 위치를 열 수 없습니다</translation>
     </message>
     <message>
-        <location line="+202"/>
+        <location line="+246"/>
         <source>Presentation Mode</source>
         <translation>프레젠테이션 모드</translation>
     </message>
     <message>
-        <location line="+130"/>
+        <location line="+139"/>
         <source>Typst source is unavailable</source>
         <translation>Typst 소스를 사용할 수 없습니다</translation>
     </message>
@@ -17653,12 +17770,12 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>링크를 열 수 없습니다</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="+34"/>
         <source>The note is not available for image viewing</source>
         <translation>이 노트에서는 이미지를 볼 수 없습니다</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+21"/>
         <source>Unable to view image: unsupported, invalid or larger than 32 MiB</source>
         <translation>이미지를 볼 수 없습니다: 지원되지 않거나, 유효하지 않거나, 32 MiB보다 큽니다</translation>
     </message>
@@ -18763,7 +18880,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>스니펫 선택</translation>
     </message>
     <message>
-        <location filename="../../../widgets/viewwindow2.cpp" line="+694"/>
+        <location filename="../../../widgets/viewwindow2.cpp" line="+928"/>
         <source>Your changes will be lost if you don&apos;t save them.</source>
         <translation>저장하지 않으면 변경 사항이 사라집니다.</translation>
     </message>
@@ -18803,10 +18920,10 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>편집기 내용을 읽을 수 없습니다</translation>
     </message>
     <message>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="-1164"/>
-        <location filename="../../../widgets/viewwindow2.cpp" line="-1237"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="-1218"/>
+        <location filename="../../../widgets/viewwindow2.cpp" line="-1416"/>
         <location line="+5"/>
-        <location line="+733"/>
+        <location line="+912"/>
         <location line="+55"/>
         <location line="+134"/>
         <location line="+27"/>
@@ -18814,13 +18931,13 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>읽기 전용 — 편집할 수 없음</translation>
     </message>
     <message>
-        <location filename="../../../widgets/viewwindow2.cpp" line="-1052"/>
+        <location filename="../../../widgets/viewwindow2.cpp" line="-1233"/>
         <location line="+23"/>
         <source>Unable to open another note: comments could not be saved</source>
         <translation>다른 노트를 열 수 없습니다: 주석을 저장하지 못했습니다</translation>
     </message>
     <message>
-        <location line="+454"/>
+        <location line="+635"/>
         <source>Close note (%1) with unsaved changes?</source>
         <translation>저장하지 않은 변경 사항이 있는 노트(%1)를 닫으시겠습니까?</translation>
     </message>
@@ -18830,7 +18947,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>이 버퍼에는 저장 위치가 없습니다. 닫으면 변경 사항이 사라집니다.</translation>
     </message>
     <message>
-        <location filename="../../../widgets/dialogs/settings/shortcutspage.cpp" line="-220"/>
+        <location filename="../../../widgets/dialogs/settings/shortcutspage.cpp" line="-233"/>
         <location filename="../../../widgets/viewwindowtoolbarhelper2.cpp" line="-147"/>
         <source>Links Graph</source>
         <translation>링크 그래프</translation>
@@ -18871,12 +18988,12 @@ Continue?</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+714"/>
+        <location line="+741"/>
         <source>Note path (%1).</source>
         <translation>노트 경로(%1).</translation>
     </message>
     <message>
-        <location line="-592"/>
+        <location line="-619"/>
         <source>This file is read-only (%1). Changes cannot be saved.</source>
         <translation>이 파일은 읽기 전용입니다(%1). 변경 사항을 저장할 수 없습니다.</translation>
     </message>
@@ -18958,7 +19075,7 @@ Continue?</source>
         <translation>확대/축소: %1%2</translation>
     </message>
     <message>
-        <location line="+228"/>
+        <location line="+255"/>
         <source>Discard changes to note (%1)?</source>
         <translation>노트(%1)의 변경 사항을 버리시겠습니까?</translation>
     </message>
@@ -18970,7 +19087,7 @@ Continue?</source>
         </translation>
     </message>
     <message>
-        <location filename="../../../widgets/viewwindow2.h" line="+190"/>
+        <location filename="../../../widgets/viewwindow2.h" line="+192"/>
         <source>Tools</source>
         <translation>도구</translation>
     </message>
@@ -19059,7 +19176,7 @@ Continue?</source>
 <context>
     <name>vnotex::WidgetViewWindow2</name>
     <message>
-        <location filename="../../../widgets/widgetviewwindow2.cpp" line="+50"/>
+        <location filename="../../../widgets/widgetviewwindow2.cpp" line="+53"/>
         <source>Do you want to save changes to &quot;%1&quot;?</source>
         <translation>&quot;%1&quot;의 변경 사항을 저장하시겠습니까?</translation>
     </message>
