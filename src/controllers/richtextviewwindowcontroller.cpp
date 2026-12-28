@@ -221,6 +221,81 @@ QImage decodeBoundedImage(const QByteArray &p_bytes, QByteArray *p_detectedForma
   }
   return img;
 }
+
+bool isValidBoundedPassiveRaster(const QByteArray &p_bytes) {
+  if (p_bytes.isEmpty() || p_bytes.size() > c_maxImageFileBytes) {
+    return false;
+  }
+  QBuffer buf;
+  buf.setData(p_bytes);
+  if (!buf.open(QIODevice::ReadOnly)) {
+    return false;
+  }
+  QImageReader reader(&buf);
+  // Probe format BEFORE size() so Qt's SVG handler is never invoked.
+  const QByteArray format = reader.format();
+  if (!isAllowedPassiveRasterFormat(format)) {
+    return false;
+  }
+  const QSize sz = reader.size();
+  return sz.isValid() && sz.width() > 0 && sz.height() > 0 && sz.width() <= c_maxImageDimension &&
+         sz.height() <= c_maxImageDimension;
+}
+
+bool readContainedResourceBytes(const QString &p_resourceBasePath, const QUrl &p_url,
+                                QByteArray &p_outBytes) {
+  p_outBytes.clear();
+  if (p_resourceBasePath.isEmpty() || !p_url.isValid()) {
+    return false;
+  }
+
+  // Accept ONLY opaque note-relative URLs: "vxnote://note/<relpath>".
+  const QUrl base = vte::VRichTextEditor::opaqueResourceBaseUrl();
+  if (p_url.scheme().compare(base.scheme(), Qt::CaseInsensitive) != 0 ||
+      p_url.host().compare(base.host(), Qt::CaseInsensitive) != 0) {
+    return false;
+  }
+
+  QString relPath = p_url.path(QUrl::FullyDecoded);
+  if (relPath.startsWith(QLatin1Char('/'))) {
+    relPath.remove(0, 1);
+  }
+  if (hasUnsafeRelativeSegments(relPath)) {
+    return false;
+  }
+
+  const QString canonicalBase = QFileInfo(p_resourceBasePath).canonicalFilePath();
+  if (canonicalBase.isEmpty()) {
+    return false;
+  }
+
+  const QString candidatePath = QDir(canonicalBase).filePath(relPath);
+  const QFileInfo candidateInfo(candidatePath);
+  if (!candidateInfo.exists() || !candidateInfo.isFile()) {
+    return false;
+  }
+
+  const QString canonicalCandidate = candidateInfo.canonicalFilePath();
+  if (!isPathStrictlyInside(canonicalBase, canonicalCandidate)) {
+    return false;
+  }
+
+  if (candidateInfo.size() <= 0 || candidateInfo.size() > c_maxImageFileBytes) {
+    return false;
+  }
+
+  QFile file(canonicalCandidate);
+  if (!file.open(QIODevice::ReadOnly)) {
+    return false;
+  }
+  const QByteArray bytes = file.read(c_maxImageFileBytes + 1);
+  if (file.error() != QFileDevice::NoError || bytes.isEmpty() ||
+      bytes.size() > c_maxImageFileBytes) {
+    return false;
+  }
+  p_outBytes = bytes;
+  return true;
+}
 } // namespace
 
 RichTextViewWindowController::RichTextViewWindowController(ServiceLocator &p_services,
@@ -843,55 +918,13 @@ QString RichTextViewWindowController::buildImageDataUriFromFile(const QString &p
 QVariant RichTextViewWindowController::loadImageResource(const QString &p_resourceBasePath,
                                                          bool p_encrypted, int p_type,
                                                          const QUrl &p_url) {
-  if (p_encrypted || p_type != QTextDocument::ImageResource || p_resourceBasePath.isEmpty() ||
-      !p_url.isValid()) {
+  if (p_encrypted || p_type != QTextDocument::ImageResource) {
     return QVariant();
   }
-
-  // Accept ONLY opaque note-relative URLs: "vxnote://note/<relpath>".
-  const QUrl base = vte::VRichTextEditor::opaqueResourceBaseUrl();
-  if (p_url.scheme().compare(base.scheme(), Qt::CaseInsensitive) != 0 ||
-      p_url.host().compare(base.host(), Qt::CaseInsensitive) != 0) {
+  QByteArray bytes;
+  if (!readContainedResourceBytes(p_resourceBasePath, p_url, bytes)) {
     return QVariant();
   }
-
-  QString relPath = p_url.path(QUrl::FullyDecoded);
-  if (relPath.startsWith(QLatin1Char('/'))) {
-    relPath.remove(0, 1);
-  }
-  if (hasUnsafeRelativeSegments(relPath)) {
-    return QVariant();
-  }
-
-  const QString canonicalBase = QFileInfo(p_resourceBasePath).canonicalFilePath();
-  if (canonicalBase.isEmpty()) {
-    return QVariant();
-  }
-
-  const QString candidatePath = QDir(canonicalBase).filePath(relPath);
-  const QFileInfo candidateInfo(candidatePath);
-  if (!candidateInfo.exists() || !candidateInfo.isFile()) {
-    return QVariant();
-  }
-
-  const QString canonicalCandidate = candidateInfo.canonicalFilePath();
-  if (!isPathStrictlyInside(canonicalBase, canonicalCandidate)) {
-    return QVariant();
-  }
-
-  if (candidateInfo.size() <= 0 || candidateInfo.size() > c_maxImageFileBytes) {
-    return QVariant();
-  }
-
-  QFile file(canonicalCandidate);
-  if (!file.open(QIODevice::ReadOnly)) {
-    return QVariant();
-  }
-  const QByteArray bytes = file.read(c_maxImageFileBytes + 1);
-  if (bytes.size() > c_maxImageFileBytes) {
-    return QVariant();
-  }
-
   const QImage img = decodeBoundedImage(bytes);
   return img.isNull() ? QVariant() : QVariant::fromValue(img);
 }
@@ -905,6 +938,56 @@ QVariant RichTextViewWindowController::loadImageResource(const Buffer2 &p_buffer
   // canonical containment and pre-read 32 MiB size check (never notebook-root
   // resolution or unbounded reads).
   return loadImageResource(p_buffer.getResourceBasePath(), p_buffer.isEncrypted(), p_type, p_url);
+}
+
+bool RichTextViewWindowController::loadImageResourceBytes(const QString &p_resourceBasePath,
+                                                          bool p_encrypted, const QString &p_src,
+                                                          QByteArray &p_outBytes) {
+  p_outBytes.clear();
+  const QString trimmed = p_src.trimmed();
+  if (p_encrypted || trimmed.isEmpty() || trimmed.contains(QChar::Null)) {
+    return false;
+  }
+
+  QByteArray raw;
+  if (trimmed.startsWith(QLatin1String("data:image/"), Qt::CaseInsensitive)) {
+    if (!decodeDataImageUriBytes(trimmed, raw)) {
+      return false;
+    }
+  } else {
+    const QUrl srcUrl(trimmed);
+    if (!srcUrl.isValid() || !srcUrl.isRelative() || !srcUrl.authority().isEmpty() ||
+        srcUrl.hasQuery() || srcUrl.hasFragment()) {
+      return false;
+    }
+    // Validate the original decoded relative path BEFORE QUrl::resolved() can normalize "..".
+    const QString rawRelPath = srcUrl.path(QUrl::FullyDecoded);
+    if (hasUnsafeRelativeSegments(rawRelPath)) {
+      return false;
+    }
+    const QUrl resolved = vte::VRichTextEditor::opaqueResourceBaseUrl().resolved(srcUrl);
+    if (!readContainedResourceBytes(p_resourceBasePath, resolved, raw)) {
+      return false;
+    }
+  }
+
+  if (!isValidBoundedPassiveRaster(raw)) {
+    raw.fill('\0');
+    return false;
+  }
+  p_outBytes = std::move(raw);
+  return true;
+}
+
+bool RichTextViewWindowController::loadImageResourceBytes(const Buffer2 &p_buffer,
+                                                          const QString &p_src,
+                                                          QByteArray &p_outBytes) {
+  p_outBytes.clear();
+  if (!p_buffer.isValid() || p_buffer.isEncrypted()) {
+    return false;
+  }
+  return loadImageResourceBytes(p_buffer.getResourceBasePath(), p_buffer.isEncrypted(), p_src,
+                                p_outBytes);
 }
 
 QString RichTextViewWindowController::assetUrlForBuffer(const Buffer2 &p_buffer,

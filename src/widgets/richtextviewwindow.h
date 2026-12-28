@@ -150,7 +150,7 @@ private:
   void addHeadingLinkAction(QContextMenuEvent *p_event, QMenu *p_menu);
   void addPastePlainTextAction(QMenu *p_menu);
   void pastePlainText(quint64 p_epoch);
-  void showImage(const QImage &p_image);
+  void showImage(const QImage &p_image, const QString &p_src = QString());
   void closeImage();
   void updateOutline();
   void updateCurrentOutlineHeading();

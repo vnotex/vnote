@@ -23,7 +23,7 @@ signals:
   void applySnippetRequested();
   void editLinkRequested();
   void openLinkFromContextMenuRequested(const QString &p_href);
-  void viewImageRequested(const QImage &p_image);
+  void viewImageRequested(const QImage &p_image, const QString &p_src);
   void copyImageAddressRequested(const QString &p_src);
   void copyLinkRequested(const QString &p_href);
 private slots:

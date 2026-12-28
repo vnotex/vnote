@@ -39,6 +39,7 @@ private slots:
   void testPrepareBufferStateNormalizesUtf8();
   void testImportAndRollbackImageAssets();
   void testLoadImageResourceContainmentAndDenial();
+  void testLoadImageResourceBytesContainmentAndDataUri();
   void testOutlineSourceEditRenameInsertMoveAndGuards();
   void testExtractOutlineHeadingsAndCurrentHeading();
   void testResolveLinkClassification();
@@ -277,6 +278,111 @@ void TestRichTextViewWindowController::testLoadImageResourceContainmentAndDenial
       RichTextViewWindowController::buildImageDataUriFromFile(insidePath, &dataErr);
   QVERIFY(pngDataUri.startsWith(QStringLiteral("data:image/png;base64,")));
   QVERIFY(RichTextViewWindowController::buildImageDataUriFromFile(svgPath, &dataErr).isEmpty());
+}
+
+void TestRichTextViewWindowController::testLoadImageResourceBytesContainmentAndDataUri() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+
+  const QString baseDir = tempDir.filePath(QStringLiteral("note_dir"));
+  const QString assetsDir = QDir(baseDir).filePath(QStringLiteral("vx_images"));
+  QVERIFY(QDir().mkpath(assetsDir));
+
+  const QByteArray animGif =
+      QByteArray::fromHex("47494638396101000100800000ff00000000ff"
+                          "21ff0b4e45545343415045322e300301000000"
+                          "21f90404050000002c0000000001000100000202440100"
+                          "21f90404050000002c00000000010001000002024c01003b");
+  const QString gifInBase = QDir(baseDir).filePath(QStringLiteral("anim.gif"));
+  const QString gifInAssets = QDir(assetsDir).filePath(QStringLiteral("anim.gif"));
+  const QString gifOutside = tempDir.filePath(QStringLiteral("outside.gif"));
+  for (const QString &p : {gifInBase, gifInAssets, gifOutside}) {
+    QFile f(p);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    QCOMPARE(f.write(animGif), animGif.size());
+    f.close();
+  }
+
+  // Valid relative asset preserves exact animated GIF bytes.
+  QByteArray out("stale");
+  QVERIFY(RichTextViewWindowController::loadImageResourceBytes(
+      baseDir, false, QStringLiteral("vx_images/anim.gif"), out));
+  QCOMPARE(out, animGif);
+
+  // Valid data:image/gif;base64 URI preserves exact animated GIF bytes.
+  const QString dataUri =
+      QStringLiteral("data:image/gif;base64,") + QString::fromLatin1(animGif.toBase64());
+  out = QByteArray("stale");
+  QVERIFY(RichTextViewWindowController::loadImageResourceBytes(baseDir, false, dataUri, out));
+  QCOMPARE(out, animGif);
+
+  // Traversal must be rejected even when a same-named file exists inside baseDir,
+  // and failed calls must leave p_outBytes empty.
+  out = QByteArray("stale");
+  QVERIFY(!RichTextViewWindowController::loadImageResourceBytes(
+      baseDir, false, QStringLiteral("../anim.gif"), out));
+  QVERIFY(out.isEmpty());
+
+  out = QByteArray("stale");
+  QVERIFY(!RichTextViewWindowController::loadImageResourceBytes(
+      baseDir, false, QStringLiteral("vx_images/../anim.gif"), out));
+  QVERIFY(out.isEmpty());
+
+  out = QByteArray("stale");
+  QVERIFY(!RichTextViewWindowController::loadImageResourceBytes(
+      baseDir, false, QStringLiteral("../outside.gif"), out));
+  QVERIFY(out.isEmpty());
+
+  // Encrypted buffer must be refused.
+  out = QByteArray("stale");
+  QVERIFY(!RichTextViewWindowController::loadImageResourceBytes(
+      baseDir, true, QStringLiteral("vx_images/anim.gif"), out));
+  QVERIFY(out.isEmpty());
+
+  out = QByteArray("stale");
+  QVERIFY(!RichTextViewWindowController::loadImageResourceBytes(baseDir, true, dataUri, out));
+  QVERIFY(out.isEmpty());
+
+  // Non-relative URLs (file://, https://, absolute path, query/fragment) must be refused.
+  for (const QString &bad :
+       {QUrl::fromLocalFile(gifInAssets).toString(), QStringLiteral("https://example.com/a.gif"),
+        gifInAssets, QStringLiteral("vx_images/anim.gif?v=1"),
+        QStringLiteral("vx_images/anim.gif#top")}) {
+    out = QByteArray("stale");
+    QVERIFY2(!RichTextViewWindowController::loadImageResourceBytes(baseDir, false, bad, out),
+             qPrintable(bad));
+    QVERIFY(out.isEmpty());
+  }
+
+  // Inline loadImageResource preserves path-only resolution for query/fragment URLs,
+  // while loadImageResourceBytes strictly refuses them.
+  QVERIFY(RichTextViewWindowController::loadImageResource(
+              baseDir, false, QTextDocument::ImageResource,
+              QUrl(QStringLiteral("vxnote://note/vx_images/anim.gif?v=1")))
+              .isValid());
+  QVERIFY(RichTextViewWindowController::loadImageResource(
+              baseDir, false, QTextDocument::ImageResource,
+              QUrl(QStringLiteral("vxnote://note/vx_images/anim.gif#top")))
+              .isValid());
+
+  // SVG inside permitted directory and SVG data URI must be refused.
+  const QString svgPath = QDir(assetsDir).filePath(QStringLiteral("bad.svg"));
+  {
+    QFile svgFile(svgPath);
+    QVERIFY(svgFile.open(QIODevice::WriteOnly));
+    svgFile.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"/>");
+    svgFile.close();
+  }
+  out = QByteArray("stale");
+  QVERIFY(!RichTextViewWindowController::loadImageResourceBytes(
+      baseDir, false, QStringLiteral("vx_images/bad.svg"), out));
+  QVERIFY(out.isEmpty());
+
+  const QString svgDataUri = QStringLiteral(
+      "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=");
+  out = QByteArray("stale");
+  QVERIFY(!RichTextViewWindowController::loadImageResourceBytes(baseDir, false, svgDataUri, out));
+  QVERIFY(out.isEmpty());
 }
 
 void TestRichTextViewWindowController::testResolveLinkClassification() {

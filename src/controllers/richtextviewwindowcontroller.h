@@ -218,6 +218,14 @@ public:
   // Convenience overload bound to a Buffer2 snapshot.
   static QVariant loadImageResource(const Buffer2 &p_buffer, int p_type, const QUrl &p_url);
 
+  // Authoritative fail-closed raw image byte loader for animated overlay viewing.
+  // Accepts passive raster data:image/ URIs or note-relative paths strictly contained
+  // inside p_resourceBasePath (<= 32 MiB, <= 16384x16384, no SVG/SVGZ).
+  static bool loadImageResourceBytes(const QString &p_resourceBasePath, bool p_encrypted,
+                                     const QString &p_src, QByteArray &p_outBytes);
+  static bool loadImageResourceBytes(const Buffer2 &p_buffer, const QString &p_src,
+                                     QByteArray &p_outBytes);
+
   // Convert a raw Buffer2::insertAsset/insertAssetRaw return value into the note-relative image
   // URL to store in <img src="..."> (handles subfolder notes whose insertAssetRaw returns a
   // notebook-root-relative path such as "sub/vx_assets/<uuid>/file.png").

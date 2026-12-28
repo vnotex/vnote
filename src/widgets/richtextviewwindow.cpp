@@ -596,8 +596,7 @@ void RichTextViewWindow::connectEditorSignals() {
     }
   });
   connect(m_editor, &RichTextEditor::viewImageRequested, this, &RichTextViewWindow::showImage);
-  connect(m_editor, &vte::VRichTextEditor::imageActivated, this,
-          [this](const QImage &p_image, const QString &) { showImage(p_image); });
+  connect(m_editor, &vte::VRichTextEditor::imageActivated, this, &RichTextViewWindow::showImage);
   connect(m_editor, &RichTextEditor::copyImageAddressRequested, this, [this](const QString &p_src) {
     if (p_src.isEmpty()) {
       return;
@@ -1919,7 +1918,7 @@ void RichTextViewWindow::pastePlainText(quint64 p_epoch) {
   edit->setTextCursor(cursor);
 }
 
-void RichTextViewWindow::showImage(const QImage &p_image) {
+void RichTextViewWindow::showImage(const QImage &p_image, const QString &p_src) {
   if (p_image.isNull() || !m_sourceAvailable || !isEnabled() || !m_editor) {
     return;
   }
@@ -1927,7 +1926,16 @@ void RichTextViewWindow::showImage(const QImage &p_image) {
   m_imageViewer = new ImageViewer(getServices(), m_editor, ImageViewer::Mode::Overlay);
   m_imageViewer->setObjectName(QStringLiteral("richTextImageViewer"));
   m_imageViewer->setGeometry(m_editor->rect());
-  m_imageViewer->setImage(p_image);
+  QByteArray rawBytes;
+  bool loaded = false;
+  if (!p_src.isEmpty() &&
+      RichTextViewWindowController::loadImageResourceBytes(getBuffer(), p_src, rawBytes)) {
+    loaded = m_imageViewer->setImageData(rawBytes);
+    rawBytes.fill('\0');
+  }
+  if (!loaded) {
+    m_imageViewer->setImage(p_image);
+  }
   connect(m_imageViewer, &ImageViewer::closeRequested, this, [this]() {
     closeImage();
     if (m_editor && m_editor->getTextEdit()) {

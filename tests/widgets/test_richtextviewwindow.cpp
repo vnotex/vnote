@@ -9,12 +9,15 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QFontDialog>
+#include <QGraphicsPixmapItem>
+#include <QGraphicsView>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
+#include <QMovie>
 #include <QPdfWriter>
 #include <QPixmap>
 #include <QScopeGuard>
@@ -99,6 +102,7 @@ private slots:
   void testToolBarCodeBlockDisablesCustomStyling();
   void testToolBarThemeSwitchRecoversStaleButtonSizeHints();
   void testAlignedImageContextMenuAndCtrlClick();
+  void testAnimatedGifPreviewInImageViewerOverlay();
 };
 
 struct TestEnv {
@@ -2867,6 +2871,133 @@ void TestRichTextViewWindow::testAlignedImageContextMenuAndCtrlClick() {
   QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("ResizeImage")) == nullptr);
   QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("ResetImageSize")) == nullptr);
   QVERIFY(roMenu->findChild<QAction *>(QStringLiteral("DeleteImage")) == nullptr);
+}
+
+void TestRichTextViewWindow::testAnimatedGifPreviewInImageViewerOverlay() {
+  TestEnv env;
+  QVERIFY(env.init());
+
+  const QString notePath =
+      env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("gif_preview.vhtml"));
+  QVERIFY(!notePath.isEmpty());
+  Buffer2 buf = env.bufferSvc->openBuffer(
+      NodeIdentifier{env.notebookId, QStringLiteral("gif_preview.vhtml")});
+  QVERIFY(buf.isValid());
+
+  const QByteArray animGif =
+      QByteArray::fromHex("47494638396101000100800000ff00000000ff"
+                          "21ff0b4e45545343415045322e300301000000"
+                          "21f90404050000002c0000000001000100000202440100"
+                          "21f90404050000002c00000000010001000002024c01003b");
+  const QString gifFilePath = QDir(buf.getResourceBasePath()).filePath(QStringLiteral("anim.gif"));
+  {
+    QFile f(gifFilePath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    QCOMPARE(f.write(animGif), animGif.size());
+    f.close();
+  }
+
+  RichTextViewWindow win(env.services, buf);
+  win.resize(640, 480);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *editor = win.findChild<RichTextEditor *>();
+  QVERIFY(editor != nullptr);
+  auto *edit = editor->getTextEdit();
+  QVERIFY(edit != nullptr);
+
+  const auto overlayPixel = [](ImageViewer *p_overlay) -> QColor {
+    auto *canvas = p_overlay ? p_overlay->findChild<QGraphicsView *>() : nullptr;
+    if (!canvas || !canvas->scene()) {
+      return QColor();
+    }
+    for (auto *item : canvas->scene()->items()) {
+      if (auto *pixmap = qgraphicsitem_cast<QGraphicsPixmapItem *>(item);
+          pixmap && !pixmap->pixmap().isNull()) {
+        return pixmap->pixmap().toImage().pixelColor(0, 0);
+      }
+    }
+    return QColor();
+  };
+
+  // 1. Relative GIF file opened via context menu "View Image" animates through both frames.
+  editor->setHtml(QStringLiteral("<p><img src=\"anim.gif\" width=\"40\" height=\"40\" /></p>"));
+  QCoreApplication::processEvents();
+
+  const QTextBlock blk = editor->document()->firstBlock();
+  const QRectF br = editor->document()->documentLayout()->blockBoundingRect(blk);
+  const QPoint imgPt(qRound(br.left() + 20), qRound(br.center().y()));
+
+  QScopedPointer<QMenu> menu;
+  bool handled = false;
+  QContextMenuEvent ctxEvent(QContextMenuEvent::Mouse, imgPt, edit->viewport()->mapToGlobal(imgPt));
+  emit edit->contextMenuEventRequested(&ctxEvent, &handled, &menu);
+  QVERIFY(handled && menu != nullptr);
+  QAction *viewAct = menu->findChild<QAction *>(QStringLiteral("ViewImage"));
+  QVERIFY(viewAct != nullptr && viewAct->isEnabled());
+  viewAct->trigger();
+
+  QTRY_VERIFY(editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer")) != nullptr);
+  QPointer<ImageViewer> overlay =
+      editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer"));
+  QVERIFY(overlay->isVisible());
+  auto *movie = overlay->findChild<QMovie *>();
+  QVERIFY(movie != nullptr);
+  QCOMPARE(movie->state(), QMovie::Running);
+  QTRY_COMPARE(overlayPixel(overlay), QColor(Qt::blue));
+  QTRY_COMPARE(overlayPixel(overlay), QColor(Qt::red));
+  QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(overlay.isNull());
+
+  // 2. Fallback to decoded QImage when the underlying asset disappears after load.
+  QVERIFY(QFile::remove(gifFilePath));
+  QTest::mouseMove(edit->viewport(), imgPt);
+  QTest::mouseClick(edit->viewport(), Qt::LeftButton, Qt::ControlModifier, imgPt);
+  QTRY_VERIFY(editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer")) != nullptr);
+  overlay = editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer"));
+  QVERIFY(overlay->isVisible());
+  QVERIFY(overlay->findChild<QMovie *>() == nullptr);
+  QCOMPARE(overlayPixel(overlay), QColor(Qt::red));
+  QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(overlay.isNull());
+
+  // 3. Stale context menu action from before buffer replacement must not preview another note's
+  // asset.
+  QVERIFY(win.save());
+  const QString note2Path =
+      env.notebookSvc->createFile(env.notebookId, QString(), QStringLiteral("other_note.vhtml"));
+  QVERIFY(!note2Path.isEmpty());
+  Buffer2 buf2 =
+      env.bufferSvc->openBuffer(NodeIdentifier{env.notebookId, QStringLiteral("other_note.vhtml")});
+  QVERIFY(buf2.isValid());
+  QVERIFY(win.replaceBuffer(buf2, FileOpenSettings()));
+  QCoreApplication::processEvents();
+  viewAct->trigger();
+  QCoreApplication::processEvents();
+  QVERIFY(editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer")) == nullptr);
+
+  // 4. Data-URI animated GIF opened via Ctrl+Click animates through both frames.
+  const QString dataUri =
+      QStringLiteral("data:image/gif;base64,") + QString::fromLatin1(animGif.toBase64());
+  editor->setHtml(
+      QStringLiteral("<p><img src=\"%1\" width=\"40\" height=\"40\" /></p>").arg(dataUri));
+  QCoreApplication::processEvents();
+  const QRectF br2 =
+      editor->document()->documentLayout()->blockBoundingRect(editor->document()->firstBlock());
+  const QPoint imgPt2(qRound(br2.left() + 20), qRound(br2.center().y()));
+  QTest::mouseMove(edit->viewport(), imgPt2);
+  QTest::mouseClick(edit->viewport(), Qt::LeftButton, Qt::ControlModifier, imgPt2);
+  QTRY_VERIFY(editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer")) != nullptr);
+  overlay = editor->findChild<ImageViewer *>(QStringLiteral("richTextImageViewer"));
+  QVERIFY(overlay->isVisible());
+  auto *dataMovie = overlay->findChild<QMovie *>();
+  QVERIFY(dataMovie != nullptr);
+  QCOMPARE(dataMovie->state(), QMovie::Running);
+  QTRY_COMPARE(overlayPixel(overlay), QColor(Qt::blue));
+  QTRY_COMPARE(overlayPixel(overlay), QColor(Qt::red));
+  QTest::keyClick(overlay->focusProxy(), Qt::Key_Escape);
+  QTRY_VERIFY(overlay.isNull());
 }
 
 } // namespace tests

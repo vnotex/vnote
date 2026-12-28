@@ -171,9 +171,9 @@ bool RichTextEditor::prependAlignedImageMenu(QContextMenuEvent *p_event, QMenu *
   auto *viewAct = new QAction(tr("&View Image"), p_menu);
   viewAct->setObjectName(QStringLiteral("ViewImage"));
   viewAct->setEnabled(!resolvedImg.isNull());
-  connect(viewAct, &QAction::triggered, this, [this, resolvedImg]() {
-    if (!resolvedImg.isNull()) {
-      emit viewImageRequested(resolvedImg);
+  connect(viewAct, &QAction::triggered, this, [this, trackedSpan, src, resolvedImg]() {
+    if (!resolvedImg.isNull() && !revalidateTrackedImage(trackedSpan, src).isNull()) {
+      emit viewImageRequested(resolvedImg, src);
     }
   });
   p_menu->insertAction(firstAct, viewAct);
