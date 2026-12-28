@@ -76,7 +76,6 @@ vnotex--ToolBox QToolButton[ToolBoxTitleButton="true"]:checked {
 /* TitleBar */
 /* The height should be large enough regarding to the action buttons. */
 vnotex--TitleBar QLabel[TitleBarTitle="true"] {
-    font-weight: 600;
     padding: 5px 2px;
     margin: 0px;
 }
@@ -97,7 +96,6 @@ QDockWidget::title {
     text-align: center left;
     border: none;
     border-radius: 8px;
-    font-weight: 600;
     margin: 2px 4px;
     padding: 5px 10px;
 }
@@ -160,7 +158,6 @@ QTabBar::tab:hover {
 QTabBar::tab:selected {
     color: @widgets#qtabbar#tab#selected#fg;
     background-color: @widgets#qtabbar#tab#selected#bg;
-    font-weight: 600;
 }
 QTabBar::tab:top:selected, QTabBar::tab:bottom:selected {
     border: 1px solid @base#normal#border;
