@@ -3,6 +3,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QFont>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -126,13 +127,27 @@ void MomoViewWindow::setupUi() {
   columnLayout->setContentsMargins(0, 0, 0, 0);
   columnLayout->setSpacing(8);
 
+  columnLayout->addStretch(1);
+
+  auto *sloganLabel = new QLabel(tr("Capture a thought, idea, or moment"), centerColumn);
+  sloganLabel->setObjectName(QStringLiteral("momoSloganLabel"));
+  sloganLabel->setAlignment(Qt::AlignCenter);
+  sloganLabel->setWordWrap(true);
+  sloganLabel->setProperty("MutedText", true);
+  QFont sloganFont = sloganLabel->font();
+  if (sloganFont.pointSize() > 0) {
+    sloganFont.setPointSize(sloganFont.pointSize() + 3);
+  }
+  sloganFont.setWeight(QFont::Medium);
+  sloganLabel->setFont(sloganFont);
+  columnLayout->addWidget(sloganLabel);
+  columnLayout->addSpacing(8);
+
   m_editor = new SimpleMarkdownEditor(getServices(), centerColumn,
                                       SimpleMarkdownEditor::SourcePolicy::Concealed);
   m_editor->setObjectName(QStringLiteral("momoComposerEditor"));
   m_editor->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-  columnLayout->addStretch(1);
   columnLayout->addWidget(m_editor, 4);
-
   auto *footerLayout = new QHBoxLayout();
   footerLayout->setContentsMargins(0, 0, 0, 0);
   footerLayout->setSpacing(8);
