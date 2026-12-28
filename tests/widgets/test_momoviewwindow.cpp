@@ -576,6 +576,7 @@ void TestMomoViewWindow::browseLazyParseCtrlFAndFiltering() {
 
   // Icon-only sort button menu actions + TreeChildCountDelegate count badges + no scope scrollbar.
   QCOMPARE(win.getBrowseWidget()->sortButton()->toolButtonStyle(), Qt::ToolButtonIconOnly);
+  QCOMPARE(win.getBrowseWidget()->sortButton()->toolTip(), QStringLiteral("Sort By"));
   QCOMPARE(win.getBrowseWidget()->scopeList()->verticalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
   QCOMPARE(win.getBrowseWidget()->scopeList()->item(0)->text(), QStringLiteral("All Memos"));
   QCOMPARE(win.getBrowseWidget()->scopeList()->item(0)->data(Qt::UserRole + 1).toInt(), 3);
@@ -631,14 +632,15 @@ void TestMomoViewWindow::browseInlineEditDeleteAndDraftPreservation() {
   auto *browse = win.getBrowseWidget();
   QVERIFY(browse != nullptr);
   QCOMPARE(browse->inlineEditContainer()->parentWidget(), browse->streamView()->viewport());
+  QVERIFY(browse->inlineSaveButton()->toolTip().isEmpty());
   browse->startInlineEdit(QStringLiteral("k1"));
   QVERIFY(browse->isInlineEditing());
   browse->inlineEditor()->setPlainText(QStringLiteral("Updated memo #updated"));
   QVERIFY(browse->hasUnsavedInlineEdit());
-  browse->inlineSaveButton()->click();
+  browse->inlineEditor()->getTextEdit()->setFocus();
+  QTest::keyClick(browse->inlineEditor()->getTextEdit(), Qt::Key_Return, Qt::ControlModifier);
 
   QVERIFY(!browse->isInlineEditing());
-  // Live composer draft must be preserved untouched.
   QCOMPARE(win.getComposerEditor()->toPlainText(), QStringLiteral("Live composer draft #draft"));
 
   // Delete d1 via browse signal.

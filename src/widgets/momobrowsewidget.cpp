@@ -8,6 +8,7 @@
 #include <QDate>
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -424,8 +425,8 @@ void MomoBrowseWidget::setupUi() {
   sortGroup->addAction(m_sortOldestAction);
   m_sortButton->setMenu(sortMenu);
   searchRow->addWidget(m_sortButton);
+  m_sortButton->setToolTip(tr("Sort By"));
   refreshThemeIcons();
-  updateSortButtonToolTip();
   if (auto *theme = m_services.get<ThemeService>()) {
     connect(theme, &ThemeService::themeChanged, this, &MomoBrowseWidget::refreshThemeIcons);
   }
@@ -493,7 +494,6 @@ void MomoBrowseWidget::setupUi() {
   m_inlineCancelButton->setObjectName(QStringLiteral("momoInlineCancelButton"));
   m_inlineSaveButton = new QPushButton(tr("Save"), m_inlineEditContainer);
   m_inlineSaveButton->setObjectName(QStringLiteral("momoInlineSaveButton"));
-  m_inlineSaveButton->setToolTip(tr("Save memo changes (Ctrl+Enter)"));
   editBtnRow->addWidget(m_inlineCancelButton);
   editBtnRow->addWidget(m_inlineSaveButton);
   editLayout->addLayout(editBtnRow);
@@ -522,14 +522,10 @@ void MomoBrowseWidget::setupUi() {
     updateFilterHeader();
   });
 
-  connect(m_sortNewestAction, &QAction::triggered, this, [this]() {
-    m_proxyModel->setNewestFirst(true);
-    updateSortButtonToolTip();
-  });
-  connect(m_sortOldestAction, &QAction::triggered, this, [this]() {
-    m_proxyModel->setNewestFirst(false);
-    updateSortButtonToolTip();
-  });
+  connect(m_sortNewestAction, &QAction::triggered, this,
+          [this]() { m_proxyModel->setNewestFirst(true); });
+  connect(m_sortOldestAction, &QAction::triggered, this,
+          [this]() { m_proxyModel->setNewestFirst(false); });
 
   connect(m_scopeList, &QListWidget::currentRowChanged, this, [this](int p_row) {
     if (m_updatingSidebar || p_row < 0) {
@@ -613,14 +609,9 @@ void MomoBrowseWidget::setupUi() {
                                p_type == SimpleMarkdownEditor::LinkActivationType::ContextMenu);
           });
 
-  auto *saveRet = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), m_inlineEditor);
-  saveRet->setContext(Qt::WidgetWithChildrenShortcut);
-  connect(saveRet, &QShortcut::activated, this, &MomoBrowseWidget::commitInlineEdit);
-
-  auto *saveEnt = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Enter), m_inlineEditor);
-  saveEnt->setContext(Qt::WidgetWithChildrenShortcut);
-  connect(saveEnt, &QShortcut::activated, this, &MomoBrowseWidget::commitInlineEdit);
-
+  if (auto *textEdit = m_inlineEditor->getTextEdit()) {
+    textEdit->installEventFilter(this);
+  }
   auto *cancelEsc = new QShortcut(QKeySequence(Qt::Key_Escape), m_inlineEditContainer);
   cancelEsc->setContext(Qt::WidgetWithChildrenShortcut);
   connect(cancelEsc, &QShortcut::activated, this, &MomoBrowseWidget::cancelInlineEdit);
@@ -648,7 +639,6 @@ void MomoBrowseWidget::resetForDocumentSwitch() {
     if (m_sortNewestAction) {
       m_sortNewestAction->setChecked(true);
     }
-    updateSortButtonToolTip();
     if (m_proxyModel) {
       m_proxyModel->setScope(MomoFilterProxyModel::Scope::All);
       m_proxyModel->setTagFilter(QString());
@@ -820,6 +810,21 @@ bool MomoBrowseWidget::eventFilter(QObject *p_watched, QEvent *p_event) {
     }
     m_lastViewportWidth = newWidth;
     repositionInlineEditor();
+  } else if (m_inlineEditor && p_watched == m_inlineEditor->getTextEdit() && p_event) {
+    if (p_event->type() == QEvent::ShortcutOverride || p_event->type() == QEvent::KeyPress) {
+      auto *keyEvent = static_cast<QKeyEvent *>(p_event);
+      const bool isCtrlEnter =
+          (keyEvent->modifiers() & Qt::ControlModifier) &&
+          !(keyEvent->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) &&
+          (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter);
+      if (isCtrlEnter) {
+        keyEvent->accept();
+        if (p_event->type() == QEvent::KeyPress) {
+          commitInlineEdit();
+        }
+        return true;
+      }
+    }
   }
   return QWidget::eventFilter(p_watched, p_event);
 }
@@ -1033,15 +1038,6 @@ void MomoBrowseWidget::refreshThemeIcons() {
     m_sortButton->setIcon(
         IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("view.svg"))));
   }
-}
-
-void MomoBrowseWidget::updateSortButtonToolTip() {
-  if (!m_sortButton) {
-    return;
-  }
-  const bool newest = !m_proxyModel || m_proxyModel->newestFirst();
-  m_sortButton->setToolTip(
-      tr("Sort order: %1").arg(newest ? tr("Newest first") : tr("Oldest first")));
 }
 
 void MomoBrowseWidget::updateScopeListHeight() {

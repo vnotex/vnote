@@ -144,7 +144,6 @@ private:
   void updateInlineEditButtons();
   void applyTagFilter(const QString &p_tag);
   void refreshThemeIcons();
-  void updateSortButtonToolTip();
   void updateScopeListHeight();
   void commitInlineEdit();
   void copyMemoToClipboard(const QString &p_id);
