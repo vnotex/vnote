@@ -15,7 +15,7 @@
 
 更多信息，请访问[VNote主页](https://docs.vnote.fun/zh)。
 
-![VNote](pics/vnote.png)
+![VNote](src/data/core/logo/256x256/vnote.png)
 
 ## 简介
 **VNote**是一个基于Qt的开源免费笔记应用，将笔记管理与出色的编辑体验相结合，支持多种文档格式。

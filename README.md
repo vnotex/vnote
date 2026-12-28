@@ -15,7 +15,7 @@ A pleasant note-taking platform.
 
 For more information, please visit [**VNote's Home Page**](https://docs.vnote.fun).
 
-![VNote](pics/vnote.png)
+![VNote](src/data/core/logo/256x256/vnote.png)
 
 ## Description
 **VNote** is a Qt-based, free and open source note-taking application. It combines note management with an excellent editing experience across multiple document formats.
