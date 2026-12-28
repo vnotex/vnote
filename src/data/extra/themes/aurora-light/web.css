@@ -123,6 +123,10 @@ pre {
     display: block;
     overflow-y: hidden;
     overflow-x: auto;
+    border-radius: 10px;
+    border: 1px solid @palette#border_table;
+    background-color: @palette#bg_code_block;
+    box-shadow: 0 2px 8px rgba(30, 36, 51, 0.04);
     -moz-tab-size: 4;
     -o-tab-size: 4;
     tab-size: 4;
@@ -141,17 +145,23 @@ code {
 pre code {
     display: block;
     padding: 1em 1.15em;
-    border-radius: 10px;
-    border: 1px solid @palette#border_table;
+    border-radius: 0;
     color: @base#normal#fg;
-    background-color: @palette#bg_code_block;
-    box-shadow: 0 2px 8px rgba(30, 36, 51, 0.04);
+    background-color: transparent;
     line-height: 1.55;
     font-family: "YaHei Consolas Hybrid", Menlo, Consolas, Monaco, "Andale Mono", Monospace, "Courier New";
     white-space: pre;
     -moz-tab-size: 4;
     -o-tab-size: 4;
     tab-size: 4;
+}
+
+pre.vx-codeblock > code {
+    padding: 0;
+}
+
+pre.vx-codeblock.vx-code-numbered > code {
+    padding-inline-start: 0.5em;
 }
 
 aside {
