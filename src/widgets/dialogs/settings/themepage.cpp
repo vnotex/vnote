@@ -12,6 +12,8 @@
 #include <controllers/themecontroller.h>
 #include <core/configmgr2.h>
 #include <core/servicelocator.h>
+#include <utils/docsutils.h>
+#include <utils/localeutils.h>
 #include <utils/widgetutils.h>
 #include <widgets/listwidget.h>
 #include <widgets/messageboxhelper.h>
@@ -157,7 +159,7 @@ void ThemePage::setupUI() {
 
   auto *cardLayout = SettingsPageHelper::addSection(mainLayout, tr("Theme"), QString(), this);
 
-  // Buttons row: Add + Update + Refresh + Open Location.
+  // Buttons row: Add + Update + Delete + Refresh + Open Location + Browse Online Themes.
   {
     auto *buttonWidget = new QWidget(this);
     buttonWidget->setProperty(PropertyDefs::c_settingsContainer, true);
@@ -195,6 +197,22 @@ void ThemePage::setupUI() {
                                         m_services.get<ConfigMgr2>(), this);
         }
       }
+    });
+
+    auto *browseOnlineBtn = new QPushButton(tr("Browse Online Themes"), this);
+    buttonLayout->addWidget(browseOnlineBtn);
+    connect(browseOnlineBtn, &QPushButton::clicked, this, [this]() {
+      const QString localized =
+          findLocalizedValue(DocsUtils::getUiLanguages(), [](const QString &p_locale) {
+            return p_locale == QStringLiteral("zh")
+                       ? QStringLiteral("https://docs.vnote.fun/zh/customization/awesome-themes/")
+                       : QString();
+          });
+      const QString url =
+          localized.isEmpty()
+              ? QStringLiteral("https://docs.vnote.fun/customization/awesome-themes/")
+              : localized;
+      WidgetUtils::openUrlByDesktop(QUrl(url), m_services.get<ConfigMgr2>(), this);
     });
 
     cardLayout->addWidget(buttonWidget);

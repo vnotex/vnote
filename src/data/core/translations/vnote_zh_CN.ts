@@ -15678,7 +15678,12 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>打开所在文件夹</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+12"/>
+        <source>Browse Online Themes</source>
+        <translation>浏览在线主题</translation>
+    </message>
+    <message>
+        <location line="+133"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>

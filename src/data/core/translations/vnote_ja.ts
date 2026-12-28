@@ -15678,7 +15678,12 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>場所を開く</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+12"/>
+        <source>Browse Online Themes</source>
+        <translation>オンラインテーマを閲覧</translation>
+    </message>
+    <message>
+        <location line="+133"/>
         <source>Cancel</source>
         <translation>キャンセル</translation>
     </message>

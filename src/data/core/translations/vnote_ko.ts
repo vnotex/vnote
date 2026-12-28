@@ -15685,7 +15685,12 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>위치 열기</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+12"/>
+        <source>Browse Online Themes</source>
+        <translation>온라인 테마 찾아보기</translation>
+    </message>
+    <message>
+        <location line="+133"/>
         <source>Cancel</source>
         <translation>취소</translation>
     </message>
