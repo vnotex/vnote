@@ -442,24 +442,18 @@ void MomoBrowseWidget::setupUi() {
   }
   colLayout->addLayout(searchRow);
 
-  // Active tag filter chip + visible memo count.
-  auto *metaRow = new QHBoxLayout();
-  metaRow->setContentsMargins(0, 0, 0, 0);
-  metaRow->setSpacing(8);
-
+  // Active tag filter chip row (hidden when no tag filter is active).
   m_activeTagChip = new QPushButton(centerCol);
   m_activeTagChip->setObjectName(QStringLiteral("momoActiveTagChip"));
   m_activeTagChip->setFlat(true);
   m_activeTagChip->hide();
-  metaRow->addWidget(m_activeTagChip);
+  colLayout->addWidget(m_activeTagChip, 0, Qt::AlignLeft);
 
+  // Visible memo count row.
   m_countLabel = new QLabel(centerCol);
   m_countLabel->setObjectName(QStringLiteral("momoCountLabel"));
   m_countLabel->setProperty("MutedText", true);
-  metaRow->addWidget(m_countLabel);
-  metaRow->addStretch(1);
-
-  colLayout->addLayout(metaRow);
+  colLayout->addWidget(m_countLabel);
 
   // Virtualized memo stream with batched variable-height layout.
   m_streamView = new QListView(centerCol);
