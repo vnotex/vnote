@@ -130,7 +130,8 @@ void MomoViewWindow::setupUi() {
                                       SimpleMarkdownEditor::SourcePolicy::Concealed);
   m_editor->setObjectName(QStringLiteral("momoComposerEditor"));
   m_editor->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-  columnLayout->addWidget(m_editor, 1);
+  columnLayout->addStretch(1);
+  columnLayout->addWidget(m_editor, 4);
 
   auto *footerLayout = new QHBoxLayout();
   footerLayout->setContentsMargins(0, 0, 0, 0);
@@ -149,6 +150,7 @@ void MomoViewWindow::setupUi() {
   footerLayout->addWidget(m_submitButton);
 
   columnLayout->addLayout(footerLayout);
+  columnLayout->addStretch(1);
 
   outerLayout->addWidget(centerColumn, 6);
   outerLayout->addStretch(1);
