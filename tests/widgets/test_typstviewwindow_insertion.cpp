@@ -2192,7 +2192,11 @@ void TestTypstViewWindowInsertion::resourceSnippetMenu() {
 void TestTypstViewWindowInsertion::resourceCopyPreview() {
   show(openNote(QStringLiteral("main.typst"),
                 QStringLiteral("#set page(width: 280pt, height: 180pt, margin: 18pt)\n"
-                               "#table(columns: 1, fill: rgb(\"#1ca45c\"), [Cell])\n"
+                               "#table(\n"
+                               "  columns: 1,\n"
+                               "  fill: rgb(\"#1ca45c\"),\n"
+                               "  [Cell],\n"
+                               "  [EndCell])\n"
                                "#rect(fill: rgb(\"#d22534\"), width: 60pt, height: 20pt)")));
   m_editor->setInplacePreviewEnabled(true);
   QVERIFY(ready());
@@ -2204,11 +2208,66 @@ void TestTypstViewWindowInsertion::resourceCopyPreview() {
   QVERIFY(containsColor(crop, c_green));
   QVERIFY(!containsColor(crop, c_red));
   QApplication::clipboard()->clear();
-  const auto source = resourceTarget(QStringLiteral("source"), QStringLiteral("Cell"));
-  QVERIFY(source.first);
-  QVERIFY(resourceMenu(source.first, source.second, action).clicked);
+
+  // Unfolded multi-block table: first block and middle block do NOT offer Copy In-Place Preview;
+  // last block DOES offer it and copies the rendered preview.
+  const auto openTarget = resourceTarget(QStringLiteral("source"), QStringLiteral("#table("));
+  QVERIFY(openTarget.first);
+  const auto openMenu = resourceMenu(openTarget.first, openTarget.second, action);
+  QVERIFY(openMenu.opened);
+  QVERIFY(!openMenu.actions.contains(action));
+  const auto bodyTarget = resourceTarget(QStringLiteral("source"), QStringLiteral("Cell"));
+  QVERIFY(bodyTarget.first);
+  const auto bodyMenu = resourceMenu(bodyTarget.first, bodyTarget.second, action);
+  QVERIFY(bodyMenu.opened);
+  QVERIFY(!bodyMenu.actions.contains(action));
+  const auto closeTarget = resourceTarget(QStringLiteral("source"), QStringLiteral("EndCell"));
+  QVERIFY(closeTarget.first);
+  QVERIFY(resourceMenu(closeTarget.first, closeTarget.second, action).clicked);
   QCOMPARE(QApplication::clipboard()->image(), crop);
   QApplication::clipboard()->clear();
+
+  // Inline equation: matches inside its span, not on surrounding text on the same block.
+  show(openNote(QStringLiteral("inline.typst"),
+                QStringLiteral("#set page(width: 280pt, height: 180pt, margin: 18pt)\n"
+                               "Before $x + y$ after\n")));
+  m_editor->setInplacePreviewEnabled(true);
+  QVERIFY(ready());
+  QTRY_VERIFY(m_edit->viewport()->findChild<QWidget *>(QStringLiteral("typstPreviewCard")) !=
+              nullptr);
+  const auto inlineMath = resourceTarget(QStringLiteral("source"), QStringLiteral("x + y"));
+  QVERIFY(inlineMath.first);
+  QVERIFY(resourceMenu(inlineMath.first, inlineMath.second, action).clicked);
+  QVERIFY(!QApplication::clipboard()->image().isNull());
+  QApplication::clipboard()->clear();
+  const auto beforeMath = resourceTarget(QStringLiteral("source"), QStringLiteral("Before"));
+  QVERIFY(beforeMath.first);
+  const auto beforeMenu = resourceMenu(beforeMath.first, beforeMath.second, action);
+  QVERIFY(beforeMenu.opened);
+  QVERIFY(!beforeMenu.actions.contains(action));
+
+  // Clicking empty viewport space below a terminal table preview does NOT offer Copy.
+  show(openNote(QStringLiteral("terminal.typst"),
+                QStringLiteral("#set page(width: 280pt, height: 180pt, margin: 18pt)\n"
+                               "#table(columns: 1, fill: rgb(\"#1ca45c\"), [End])")));
+  m_editor->setInplacePreviewEnabled(true);
+  QVERIFY(ready());
+  QVERIFY(resourceTarget(QStringLiteral("inplace")).first);
+  const auto terminalSource = resourceTarget(QStringLiteral("source"), QStringLiteral("End"));
+  QVERIFY(terminalSource.first);
+  QVERIFY(resourceMenu(terminalSource.first, terminalSource.second, action).clicked);
+  QVERIFY(containsColor(QApplication::clipboard()->image(), c_green));
+  QApplication::clipboard()->clear();
+  const QPoint belowDoc(20, m_edit->viewport()->height() - 8);
+  const auto belowMenu = resourceMenu(m_edit->viewport(), belowDoc, action);
+  QVERIFY(belowMenu.opened);
+  QVERIFY(!belowMenu.actions.contains(action));
+  show(openNote(QStringLiteral("retired.typst"),
+                QStringLiteral("#set page(width: 280pt, height: 180pt, margin: 18pt)\n"
+                               "#table(columns: 1, fill: rgb(\"#1ca45c\"), [Cell])\n"
+                               "#rect(fill: rgb(\"#d22534\"), width: 60pt, height: 20pt)")));
+  m_editor->setInplacePreviewEnabled(true);
+  QVERIFY(ready());
   const auto retired = resourceTarget(QStringLiteral("inplace"));
   QVERIFY(retired.first);
   const auto menu = resourceMenu(retired.first, retired.second, action,

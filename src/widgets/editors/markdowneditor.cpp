@@ -2411,21 +2411,20 @@ void MarkdownEditor::onUploadFinished(int p_token, const ImageHostAsyncResult &p
 void MarkdownEditor::insertContextSensitiveMenu(QMenu *p_menu, QContextMenuEvent *p_event,
                                                 QAction *p_before) {
   const bool keyboard = p_event && p_event->reason() == QContextMenuEvent::Keyboard;
-  auto cursor = keyboard ? m_textEdit->textCursor() : m_textEdit->cursorForPosition(p_event->pos());
+  const QPoint viewportPos = keyboard || !p_event ? QPoint(-1, -1) : p_event->pos();
+  auto cursor = keyboard ? m_textEdit->textCursor() : m_textEdit->cursorForPosition(viewportPos);
   const int pos = cursor.position();
   const auto block = cursor.block();
 
-  const bool hasImage = prependImageMenu(p_menu, p_before, pos, block);
+  const bool hasImage = prependImageMenu(p_menu, p_before, pos, block, viewportPos);
   const bool hasLink = prependLinkMenu(p_menu, p_before, pos);
   if (hasImage || hasLink) {
     return;
   }
 
-  if (prependHeaderMenu(p_menu, p_before, pos, block)) {
-    return;
-  }
-
-  if (prependInPlacePreviewMenu(p_menu, p_before, pos, block)) {
+  const bool hasPreview = prependInPlacePreviewMenu(p_menu, p_before, pos, block, viewportPos);
+  const bool hasHeader = prependHeaderMenu(p_menu, p_before, pos, block);
+  if (hasPreview && !hasHeader) {
     p_menu->insertSeparator(p_before);
   }
 }
@@ -2470,7 +2469,7 @@ void MarkdownEditor::viewImage(const QString &p_destination) {
 }
 
 bool MarkdownEditor::prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
-                                      const QTextBlock &p_block) {
+                                      const QTextBlock &p_block, const QPoint &p_viewportPos) {
   const auto text = p_block.text();
 
   // Positional query against the live document, so the spans computed by the
@@ -2499,8 +2498,9 @@ bool MarkdownEditor::prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cu
   populateImageMenuActions(
       p_menu, p_before, link, canResize, [this, link]() { setImageSize(link); },
       [this]() { typeImage(); },
-      [this, p_cursorPos, p_block](QMenu *p_targetMenu, QAction *p_targetBefore) {
-        prependInPlacePreviewMenu(p_targetMenu, p_targetBefore, p_cursorPos, p_block);
+      [this, p_cursorPos, p_block, p_viewportPos](QMenu *p_targetMenu, QAction *p_targetBefore) {
+        prependInPlacePreviewMenu(p_targetMenu, p_targetBefore, p_cursorPos, p_block,
+                                  p_viewportPos);
       });
 
   return true;
@@ -2924,40 +2924,24 @@ void MarkdownEditor::setTableImageSize(const vte::TableImageContext &p_context) 
   replaceTableCellImage(p_context.m_editToken, newRegion);
 }
 bool MarkdownEditor::prependInPlacePreviewMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
-                                               const QTextBlock &p_block) {
-  auto data = vte::TextBlockData::get(p_block);
-  if (!data) {
-    return false;
-  }
-
-  auto previewData = data->getBlockPreviewData();
-  if (!previewData) {
+                                               const QTextBlock &p_block,
+                                               const QPoint &p_viewportPos) {
+  const auto *imageData = previewImageAt(p_block, p_cursorPos, p_viewportPos);
+  if (!imageData) {
     return false;
   }
 
   QPixmap image;
   QString protectedImageName;
   QRgb background = 0;
-  const int pib = p_cursorPos - p_block.position();
-  for (const auto &info : previewData->getPreviewData()) {
-    const auto *imageData = info->getImageData();
-    if (!imageData) {
-      continue;
+  const auto *img = findImageFromDocumentResourceMgr(imageData->m_imageName);
+  if (img) {
+    image = *img;
+    if (m_protectedBuffer) {
+      protectedImageName = imageData->m_imageName;
     }
-
-    if (imageData->contains(pib) || (imageData->contains(pib - 1) && pib == p_block.length() - 1)) {
-      const auto *img = findImageFromDocumentResourceMgr(imageData->m_imageName);
-      if (img) {
-        image = *img;
-        if (m_protectedBuffer) {
-          protectedImageName = imageData->m_imageName;
-        }
-        background = imageData->m_backgroundColor;
-      }
-      break;
-    }
+    background = imageData->m_backgroundColor;
   }
-
   if (image.isNull()) {
     return false;
   }

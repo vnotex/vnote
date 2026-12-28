@@ -319,7 +319,7 @@ private:
 
   void viewImage(const QString &p_destination);
   bool prependImageMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
-                        const QTextBlock &p_block);
+                        const QTextBlock &p_block, const QPoint &p_viewportPos);
   void handleTableImageContextMenu(QMenu *p_menu, QAction *p_before,
                                    const vte::TableImageContext &p_context);
   void
@@ -329,7 +329,7 @@ private:
                            const std::function<void(QMenu *, QAction *)> &p_inPlacePreviewFallback);
 
   bool prependInPlacePreviewMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos,
-                                 const QTextBlock &p_block);
+                                 const QTextBlock &p_block, const QPoint &p_viewportPos);
 
   bool prependLinkMenu(QMenu *p_menu, QAction *p_before, int p_cursorPos);
 

@@ -628,8 +628,9 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
       preview && preview->objectName() == QLatin1String("asciidocImagePreview");
   const int pos = imagePreview ? hit.m_start : cursor.position();
   if (preview) {
-    add(tr("Copy In-Place Preview"), [this, preview, start = hit.m_start] {
-      if (preview && m_editor->previewAt(start).m_widget == preview &&
+    const int verifyPos = hit.m_anchorPos >= 0 ? hit.m_anchorPos : hit.m_start;
+    add(tr("Copy In-Place Preview"), [this, preview, verifyPos] {
+      if (preview && m_editor->previewAt(verifyPos).m_widget == preview &&
           !preview->pixmap().isNull()) {
         copyPreview(preview);
       }

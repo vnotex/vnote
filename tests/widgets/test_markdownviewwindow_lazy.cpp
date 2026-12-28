@@ -34,6 +34,7 @@
 #include <QRadioButton>
 #include <QRectF>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QSemaphore>
 #include <QSet>
 #include <QSplitter>
@@ -98,6 +99,7 @@
 #include <gui/services/webviewservice.h>
 #include <vtextedit/markdownhighlighter.h>
 #include <vtextedit/markdownutils.h>
+#include <vtextedit/previewmgr.h>
 #include <vtextedit/vtextedit.h>
 #include <vxcore/vxcore.h>
 #include <widgets/commentprovider.h>
@@ -364,6 +366,7 @@ private slots:
   void sourceLinkContextMenu();
   void sourceImageContextMenuAndCtrlClick();
   void tableCellImageContextMenuAndResize();
+  void copyInPlacePreviewContextMenu();
   void sourceLinksDiscardStaleTargets();
   void noteLinkOpeningReview_data();
   void noteLinkOpeningReview();
@@ -5705,6 +5708,135 @@ void TestMarkdownViewWindowLazy::tableCellImageContextMenuAndResize() {
         pEditor->getText().contains(QStringLiteral("<td><img src=\"data:image/png;base64,")), 3000);
     QVERIFY(!pEditor->getText().contains(QStringLiteral("old.png")));
   }
+}
+
+void TestMarkdownViewWindowLazy::copyInPlacePreviewContextMenu() {
+  markdownConfig().setInplacePreviewSources(MarkdownEditorConfig::CodeBlock |
+                                            MarkdownEditorConfig::Math);
+  const QString content = QStringLiteral("```mermaid\ngraph TD\nA-->B\n```\n\nbottom\n");
+  const auto buffer = openNote(QStringLiteral("copy_preview.md"), content.toUtf8());
+  QVERIFY(buffer.isValid());
+
+  Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+  showWindow(window);
+  auto *editor = window.findChild<MarkdownEditor *>();
+  QVERIFY(editor);
+  auto *textEdit = editor->getTextEdit();
+  auto *doc = textEdit->document();
+
+  QSignalSpy highlighted(editor->getHighlighter(), &vte::MarkdownHighlighter::highlightCompleted);
+  editor->getHighlighter()->updateHighlight();
+  QTRY_VERIFY(!highlighted.isEmpty());
+
+  const auto openBlock = doc->findBlockByNumber(0);
+  const auto bodyBlock = doc->findBlockByNumber(1);
+  const auto closeBlock = doc->findBlockByNumber(3);
+  const auto bottomBlock = doc->findBlockByNumber(5);
+  QVERIFY(openBlock.isValid() && bodyBlock.isValid() && closeBlock.isValid() &&
+          bottomBlock.isValid());
+
+  // Park caret at bottom and supply a painted code-block preview on the closing fence.
+  textEdit->setTextCursor(QTextCursor(bottomBlock));
+  QPixmap pix(64, 32);
+  pix.fill(Qt::darkGreen);
+  auto item = QSharedPointer<vte::PreviewItem>::create();
+  item->m_blockNumber = closeBlock.blockNumber();
+  item->m_blockPos = closeBlock.position();
+  item->m_startPos = closeBlock.position();
+  item->m_endPos = closeBlock.position() + qMax(1, closeBlock.length() - 1);
+  item->m_padding = 0;
+  item->m_isBlockwise = true;
+  item->m_name = QStringLiteral("mermaid_copy_test");
+  item->m_image = pix;
+  editor->getPreviewMgr()->updateCodeBlocks({item});
+
+  auto runMenu = [&](const QPoint &p_pos, const QString &p_trigger, QStringList &p_texts) {
+    p_texts.clear();
+    bool inspected = false;
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, &window, [&]() {
+      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+      if (!menu) {
+        return;
+      }
+      driver.stop();
+      inspected = true;
+      QAction *target = nullptr;
+      for (auto *action : menu->actions()) {
+        if (!action->isSeparator()) {
+          const QString label = action->text().remove(QLatin1Char('&'));
+          p_texts.append(label);
+          if (!p_trigger.isEmpty() && label == p_trigger) {
+            target = action;
+          }
+        }
+      }
+      if (target) {
+        target->trigger();
+      }
+      menu->close();
+    });
+    driver.start(10);
+    auto *viewport = textEdit->viewport();
+    QContextMenuEvent event(QContextMenuEvent::Mouse, p_pos, viewport->mapToGlobal(p_pos));
+    QCoreApplication::sendEvent(viewport, &event);
+    QVERIFY(inspected);
+  };
+
+  auto pointInBlock = [&](const QTextBlock &p_block, int p_offset = 0) {
+    QTextCursor c(p_block);
+    c.setPosition(p_block.position() + qMin(p_offset, p_block.text().size()));
+    return textEdit->cursorRect(c).center();
+  };
+
+  const auto copyAction = QStringLiteral("Copy In-Place Preview");
+
+  // Ensure unfolded state first.
+  if (!closeBlock.isVisible()) {
+    textEdit->setTextCursor(QTextCursor(openBlock));
+    QVERIFY(editor->unfoldAtCursor());
+    QTRY_VERIFY(closeBlock.isVisible());
+  }
+
+  // Unfolded: first block and body do NOT show Copy In-Place Preview.
+  QStringList actions;
+  runMenu(pointInBlock(openBlock, 2), QString(), actions);
+  QVERIFY(!actions.contains(copyAction));
+  runMenu(pointInBlock(bodyBlock, 2), QString(), actions);
+  QVERIFY(!actions.contains(copyAction));
+
+  // Unfolded: last block shows Copy In-Place Preview and copies pixels.
+  QApplication::clipboard()->clear();
+  runMenu(pointInBlock(closeBlock, 1), copyAction, actions);
+  QVERIFY(actions.contains(copyAction));
+  QCOMPARE(QApplication::clipboard()->image().size(), pix.size());
+
+  // Unfolded: clicking on the painted preview region below the last block shows Copy.
+  const QRectF closeRect = doc->documentLayout()->blockBoundingRect(closeBlock);
+  const QPoint previewPt(qRound(closeRect.left() + 20) - textEdit->horizontalScrollBar()->value(),
+                         qRound(closeRect.bottom() - 10) - textEdit->verticalScrollBar()->value());
+  QApplication::clipboard()->clear();
+  runMenu(previewPt, copyAction, actions);
+  QVERIFY(actions.contains(copyAction));
+  QCOMPARE(QApplication::clipboard()->image().size(), pix.size());
+
+  // Fold the code block: first block (even past closing fence length) and preview region show Copy.
+  textEdit->setTextCursor(QTextCursor(openBlock));
+  QVERIFY(editor->foldAtCursor());
+  QTRY_VERIFY(!closeBlock.isVisible());
+  QApplication::clipboard()->clear();
+  runMenu(pointInBlock(openBlock, 8), copyAction, actions);
+  QVERIFY(actions.contains(copyAction));
+  QCOMPARE(QApplication::clipboard()->image().size(), pix.size());
+
+  const QRectF openRect = doc->documentLayout()->blockBoundingRect(openBlock);
+  const QPoint foldedPreviewPt(
+      qRound(openRect.left() + 20) - textEdit->horizontalScrollBar()->value(),
+      qRound(openRect.bottom() - 10) - textEdit->verticalScrollBar()->value());
+  QApplication::clipboard()->clear();
+  runMenu(foldedPreviewPt, copyAction, actions);
+  QVERIFY(actions.contains(copyAction));
+  QCOMPARE(QApplication::clipboard()->image().size(), pix.size());
 }
 
 } // namespace tests

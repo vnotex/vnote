@@ -1535,8 +1535,9 @@ void TestAsciiDocViewWindow::nativeFoldingAndPreviewIdentity() {
   QVERIFY(diagram && !diagram->pixmap().isNull());
   QCOMPARE(diagram->accessibleName(), QStringLiteral("mermaid"));
   auto *edit = editor->getTextEdit();
-  const auto graph = editor->document()->find(QStringLiteral("graph LR")).block().previous();
-  edit->setTextCursor(QTextCursor(graph));
+  const auto graphOpen = editor->document()->find(QStringLiteral("graph LR")).block().previous();
+  // Folded: first block offers Copy In-Place Preview.
+  edit->setTextCursor(QTextCursor(graphOpen));
   edit->ensureCursorVisible();
   QApplication::clipboard()->setText(QStringLiteral("not the graph"));
   useEditorMenu(edit, edit->cursorRect().center(), QStringLiteral("Copy In-Place Preview"));
@@ -1550,8 +1551,35 @@ void TestAsciiDocViewWindow::nativeFoldingAndPreviewIdentity() {
   QVERIFY(diagram && diagram == editor->findChild<QLabel *>(previewName));
   QVERIFY(block(QStringLiteral("Apple")).isVisible());
   QVERIFY(!block(QStringLiteral("graph LR")).isVisible());
+  // Unfold diagram: first and body blocks do not offer Copy In-Place Preview;
+  // last block and preview widget do and copy the diagram pixels.
+  const auto graphBody = graphOpen.next();
+  const auto graphClose = graphBody.next();
+  edit->setTextCursor(QTextCursor(graphOpen));
+  QVERIFY(editor->unfoldAtCursor());
+  QVERIFY(graphBody.isVisible());
+  edit->setTextCursor(QTextCursor(graphOpen));
+  edit->ensureCursorVisible();
+  const auto openMenu = useEditorMenu(edit, edit->cursorRect().center(), QString());
+  QVERIFY(!openMenu.isEmpty());
+  QVERIFY(!openMenu.contains(QStringLiteral("Copy In-Place Preview")));
+  edit->setTextCursor(QTextCursor(graphBody));
+  edit->ensureCursorVisible();
+  const auto bodyMenu = useEditorMenu(edit, edit->cursorRect().center(), QString());
+  QVERIFY(!bodyMenu.isEmpty());
+  QVERIFY(!bodyMenu.contains(QStringLiteral("Copy In-Place Preview")));
+  edit->setTextCursor(QTextCursor(graphClose));
+  edit->ensureCursorVisible();
+  QApplication::clipboard()->setText(QStringLiteral("not the graph"));
+  useEditorMenu(edit, edit->cursorRect().center(), QStringLiteral("Copy In-Place Preview"));
+  QCOMPARE(QApplication::clipboard()->image().size(), diagram->pixmap().size());
+  QTRY_VERIFY(diagram && diagram->isVisible());
+  QApplication::clipboard()->setText(QStringLiteral("not the graph"));
+  const QPoint diagramCenter = diagram->geometry().intersected(edit->viewport()->rect()).center();
+  useEditorMenu(edit, diagramCenter, QStringLiteral("Copy In-Place Preview"));
+  QCOMPARE(QApplication::clipboard()->image().size(), diagram->pixmap().size());
   window.setInplacePreviewEnabled(false);
-  QTRY_VERIFY(block(QStringLiteral("graph LR")).isVisible());
+  QTRY_VERIFY(block(QStringLiteral("x^2")).isVisible());
   QCOMPARE(editor->getText().toUtf8(), source + "\nUnrelated paragraph.\n");
 }
 
