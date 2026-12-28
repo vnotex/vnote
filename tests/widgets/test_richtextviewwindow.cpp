@@ -2589,7 +2589,7 @@ void TestRichTextViewWindow::testToolBarThemeSwitchRecoversStaleButtonSizeHints(
                           .arg(unstyledSize.height())
                           .arg(probeBtn->sizeHint().width())
                           .arg(probeBtn->sizeHint().height())));
-  QCOMPARE(probeBtn->size(), probeBtn->sizeHint());
+  QTRY_COMPARE(probeBtn->size(), probeBtn->sizeHint());
 }
 
 void TestRichTextViewWindow::

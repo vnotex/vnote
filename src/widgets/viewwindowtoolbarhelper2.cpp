@@ -352,6 +352,15 @@ static void refreshToolBarGeometry(QToolBar *p_tb) {
     layout->activate();
   }
   p_tb->updateGeometry();
+  if (auto *parent = p_tb->parentWidget()) {
+    if (auto *parentLayout = parent->layout()) {
+      parentLayout->invalidate();
+      parentLayout->activate();
+    }
+    if (auto *layout = p_tb->layout()) {
+      layout->activate();
+    }
+  }
 }
 
 void ViewWindowToolBarHelper2::refreshToolBarIcons(QToolBar *p_tb, ServiceLocator &p_services) {

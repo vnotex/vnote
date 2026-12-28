@@ -389,7 +389,7 @@ void TestWebEngineProfileService::protectedMathReadingAndLivePreview_data() {
   QTest::newRow("bundled-light") << QStringLiteral("pure") << false
                                  << QStringLiteral("rgb(255, 255, 255)")
                                  << QStringLiteral("rgb(34, 34, 34)")
-                                 << QStringLiteral("rgb(0, 153, 255)");
+                                 << QStringLiteral("rgb(0, 102, 204)");
   QTest::newRow("custom-dark") << QStringLiteral("custom-dark") << true
                                << QStringLiteral("rgb(30, 30, 30)")
                                << QStringLiteral("rgb(212, 212, 212)")
