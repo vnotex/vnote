@@ -10,6 +10,8 @@
 
 #include <QLineEdit>
 #include <QListView>
+#include <QListWidget>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <memory>
 
@@ -572,11 +574,22 @@ void TestMomoViewWindow::browseLazyParseCtrlFAndFiltering() {
   QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),
            QStringLiteral("m1"));
 
-  // Search + Oldest first sort.
+  // Icon-only sort button menu actions + TreeChildCountDelegate count badges + no scope scrollbar.
+  QCOMPARE(win.getBrowseWidget()->sortButton()->toolButtonStyle(), Qt::ToolButtonIconOnly);
+  QCOMPARE(win.getBrowseWidget()->scopeList()->verticalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+  QCOMPARE(win.getBrowseWidget()->scopeList()->item(0)->text(), QStringLiteral("All Memos"));
+  QCOMPARE(win.getBrowseWidget()->scopeList()->item(0)->data(Qt::UserRole + 1).toInt(), 3);
+  QCOMPARE(win.getBrowseWidget()->tagTree()->columnCount(), 1);
+  QCOMPARE(win.getBrowseWidget()->tagTree()->topLevelItem(0)->data(0, Qt::UserRole + 1).toInt(), 2);
   win.getBrowseWidget()->proxyModel()->setTagFilter(QString());
-  win.getBrowseWidget()->proxyModel()->setNewestFirst(false);
+  win.getBrowseWidget()->sortOldestAction()->trigger();
+  QVERIFY(win.getBrowseWidget()->sortOldestAction()->isChecked());
   QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),
            QStringLiteral("m1"));
+  win.getBrowseWidget()->sortNewestAction()->trigger();
+  QVERIFY(win.getBrowseWidget()->sortNewestAction()->isChecked());
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),
+           QStringLiteral("m3"));
   win.getBrowseWidget()->proxyModel()->setScope(MomoFilterProxyModel::Scope::Untagged);
   QCOMPARE(win.getBrowseWidget()->proxyModel()->rowCount(), 1);
   QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),

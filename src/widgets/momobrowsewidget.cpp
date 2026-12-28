@@ -1,9 +1,10 @@
 #include "momobrowsewidget.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
-#include <QComboBox>
 #include <QDate>
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -23,9 +24,15 @@
 #include <QSplitter>
 #include <QTextDocument>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include "propertydefs.h"
+#include <core/servicelocator.h>
+#include <gui/services/themeservice.h>
+#include <gui/utils/iconutils.h>
+#include <gui/utils/treechildcountdelegate.h>
 #include <vtextedit/vtextedit.h>
 
 #include "editors/simplemarkdowneditor.h"
@@ -47,6 +54,7 @@ constexpr int c_streamMaxWidth = 780;
 constexpr int c_sidebarWidth = 220;
 constexpr int c_inlineCardHeight = 250;
 constexpr int c_docCacheCapacity = 256;
+constexpr int c_sidebarCountRole = Qt::UserRole + 1;
 
 void configureBodyDocument(QTextDocument &p_doc, const QString &p_body, const QFont &p_font,
                            int p_width) {
@@ -337,7 +345,10 @@ void MomoBrowseWidget::setupUi() {
   m_scopeList = new QListWidget(sidebar);
   m_scopeList->setObjectName(QStringLiteral("momoScopeList"));
   m_scopeList->setFrameShape(QFrame::NoFrame);
-  m_scopeList->setMaximumHeight(130);
+  m_scopeList->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  m_scopeList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  m_scopeList->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  m_scopeList->setItemDelegate(new TreeChildCountDelegate(m_scopeList, c_sidebarCountRole));
   sidebarLayout->addWidget(m_scopeList);
 
   auto *tagsLabel = new QLabel(tr("Tags"), sidebar);
@@ -348,9 +359,11 @@ void MomoBrowseWidget::setupUi() {
   m_tagTree->setObjectName(QStringLiteral("momoTagTree"));
   m_tagTree->setHeaderHidden(true);
   m_tagTree->setFrameShape(QFrame::NoFrame);
-  m_tagTree->setColumnCount(2);
+  m_tagTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  m_tagTree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  m_tagTree->setColumnCount(1);
+  m_tagTree->setItemDelegate(new TreeChildCountDelegate(m_tagTree, c_sidebarCountRole));
   sidebarLayout->addWidget(m_tagTree, 1);
-
   splitter->addWidget(sidebar);
 
   // Right main stream area (centered column).
@@ -391,12 +404,31 @@ void MomoBrowseWidget::setupUi() {
   m_searchEdit->setClearButtonEnabled(true);
   searchRow->addWidget(m_searchEdit, 1);
 
-  m_sortCombo = new QComboBox(centerCol);
-  m_sortCombo->setObjectName(QStringLiteral("momoSortCombo"));
-  m_sortCombo->addItem(tr("Newest first"), true);
-  m_sortCombo->addItem(tr("Oldest first"), false);
-  searchRow->addWidget(m_sortCombo);
-
+  m_sortButton = new QToolButton(centerCol);
+  m_sortButton->setObjectName(QStringLiteral("momoSortButton"));
+  m_sortButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  m_sortButton->setPopupMode(QToolButton::InstantPopup);
+  m_sortButton->setProperty(PropertyDefs::c_toolButtonWithoutMenuIndicator, true);
+  m_sortButton->setAutoRaise(true);
+  auto *sortMenu = new QMenu(m_sortButton);
+  auto *sortGroup = new QActionGroup(sortMenu);
+  sortGroup->setExclusive(true);
+  m_sortNewestAction = sortMenu->addAction(tr("Newest first"));
+  m_sortNewestAction->setObjectName(QStringLiteral("momoSortNewestAction"));
+  m_sortNewestAction->setCheckable(true);
+  m_sortNewestAction->setChecked(true);
+  sortGroup->addAction(m_sortNewestAction);
+  m_sortOldestAction = sortMenu->addAction(tr("Oldest first"));
+  m_sortOldestAction->setObjectName(QStringLiteral("momoSortOldestAction"));
+  m_sortOldestAction->setCheckable(true);
+  sortGroup->addAction(m_sortOldestAction);
+  m_sortButton->setMenu(sortMenu);
+  searchRow->addWidget(m_sortButton);
+  refreshThemeIcons();
+  updateSortButtonToolTip();
+  if (auto *theme = m_services.get<ThemeService>()) {
+    connect(theme, &ThemeService::themeChanged, this, &MomoBrowseWidget::refreshThemeIcons);
+  }
   colLayout->addLayout(searchRow);
 
   // Active tag filter chip + visible memo count.
@@ -490,9 +522,14 @@ void MomoBrowseWidget::setupUi() {
     updateFilterHeader();
   });
 
-  connect(
-      m_sortCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-      [this](int p_idx) { m_proxyModel->setNewestFirst(m_sortCombo->itemData(p_idx).toBool()); });
+  connect(m_sortNewestAction, &QAction::triggered, this, [this]() {
+    m_proxyModel->setNewestFirst(true);
+    updateSortButtonToolTip();
+  });
+  connect(m_sortOldestAction, &QAction::triggered, this, [this]() {
+    m_proxyModel->setNewestFirst(false);
+    updateSortButtonToolTip();
+  });
 
   connect(m_scopeList, &QListWidget::currentRowChanged, this, [this](int p_row) {
     if (m_updatingSidebar || p_row < 0) {
@@ -608,10 +645,10 @@ void MomoBrowseWidget::resetForDocumentSwitch() {
       const QSignalBlocker blocker(m_searchEdit);
       m_searchEdit->clear();
     }
-    if (m_sortCombo) {
-      const QSignalBlocker blocker(m_sortCombo);
-      m_sortCombo->setCurrentIndex(0);
+    if (m_sortNewestAction) {
+      m_sortNewestAction->setChecked(true);
     }
+    updateSortButtonToolTip();
     if (m_proxyModel) {
       m_proxyModel->setScope(MomoFilterProxyModel::Scope::All);
       m_proxyModel->setTagFilter(QString());
@@ -786,6 +823,13 @@ bool MomoBrowseWidget::eventFilter(QObject *p_watched, QEvent *p_event) {
   }
   return QWidget::eventFilter(p_watched, p_event);
 }
+void MomoBrowseWidget::changeEvent(QEvent *p_event) {
+  QWidget::changeEvent(p_event);
+  if (p_event &&
+      (p_event->type() == QEvent::StyleChange || p_event->type() == QEvent::FontChange)) {
+    updateScopeListHeight();
+  }
+}
 
 void MomoBrowseWidget::repositionInlineEditor() {
   if (!m_inlineEditContainer || !m_streamView) {
@@ -946,11 +990,16 @@ void MomoBrowseWidget::rebuildSidebar() {
   const QDate today = QDate::currentDate();
 
   m_scopeList->clear();
-  m_scopeList->addItem(tr("All Memos (%1)").arg(m_listModel->totalCount()));
-  m_scopeList->addItem(tr("Today (%1)").arg(m_listModel->todayCount(today)));
-  m_scopeList->addItem(tr("Last 7 Days (%1)").arg(m_listModel->last7DaysCount(today)));
-  m_scopeList->addItem(tr("Untagged (%1)").arg(m_listModel->untaggedCount()));
+  auto addScopeItem = [this](const QString &p_label, int p_count) {
+    auto *item = new QListWidgetItem(p_label, m_scopeList);
+    item->setData(c_sidebarCountRole, p_count);
+  };
+  addScopeItem(tr("All Memos"), m_listModel->totalCount());
+  addScopeItem(tr("Today"), m_listModel->todayCount(today));
+  addScopeItem(tr("Last 7 Days"), m_listModel->last7DaysCount(today));
+  addScopeItem(tr("Untagged"), m_listModel->untaggedCount());
   m_scopeList->setCurrentRow(qBound(0, currentScope, m_scopeList->count() - 1));
+  updateScopeListHeight();
 
   m_tagTree->clear();
   const QMap<QString, int> counts = m_listModel->hierarchicalTagCounts();
@@ -963,9 +1012,8 @@ void MomoBrowseWidget::rebuildSidebar() {
 
     auto *item = new QTreeWidgetItem();
     item->setText(0, QLatin1Char('#') + leaf);
-    item->setText(1, QString::number(it.value()));
-    item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
     item->setData(0, Qt::UserRole, fullTag);
+    item->setData(0, c_sidebarCountRole, it.value());
 
     if (!parentKey.isEmpty() && nodes.contains(parentKey)) {
       nodes.value(parentKey)->addChild(item);
@@ -975,7 +1023,38 @@ void MomoBrowseWidget::rebuildSidebar() {
     nodes.insert(fullTag, item);
   }
   m_tagTree->expandAll();
-  m_tagTree->resizeColumnToContents(1);
+}
+
+void MomoBrowseWidget::refreshThemeIcons() {
+  if (!m_sortButton) {
+    return;
+  }
+  if (auto *theme = m_services.get<ThemeService>()) {
+    m_sortButton->setIcon(
+        IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("view.svg"))));
+  }
+}
+
+void MomoBrowseWidget::updateSortButtonToolTip() {
+  if (!m_sortButton) {
+    return;
+  }
+  const bool newest = !m_proxyModel || m_proxyModel->newestFirst();
+  m_sortButton->setToolTip(
+      tr("Sort order: %1").arg(newest ? tr("Newest first") : tr("Oldest first")));
+}
+
+void MomoBrowseWidget::updateScopeListHeight() {
+  if (!m_scopeList) {
+    return;
+  }
+  int total = m_scopeList->frameWidth() * 2 + m_scopeList->contentsMargins().top() +
+              m_scopeList->contentsMargins().bottom();
+  for (int i = 0; i < m_scopeList->count(); ++i) {
+    const int rowH = m_scopeList->sizeHintForRow(i);
+    total += (rowH > 0 ? rowH : 28) + m_scopeList->spacing() * 2;
+  }
+  m_scopeList->setFixedHeight(qMax(1, total));
 }
 
 void MomoBrowseWidget::updateFilterHeader() {

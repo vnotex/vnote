@@ -12,8 +12,9 @@
 #include <core/nodeidentifier.h>
 #include <models/momomodels.h>
 
-class QComboBox;
+class QAction;
 class QLabel;
+class QToolButton;
 class QLineEdit;
 class QListView;
 class QListWidget;
@@ -112,6 +113,10 @@ public:
   MomoListModel *listModel() const { return m_listModel; }
   MomoFilterProxyModel *proxyModel() const { return m_proxyModel; }
   QLineEdit *searchEdit() const { return m_searchEdit; }
+  QToolButton *sortButton() const { return m_sortButton; }
+  QAction *sortNewestAction() const { return m_sortNewestAction; }
+  QAction *sortOldestAction() const { return m_sortOldestAction; }
+  QListWidget *scopeList() const { return m_scopeList; }
   QListView *streamView() const { return m_streamView; }
   QTreeWidget *tagTree() const { return m_tagTree; }
   SimpleMarkdownEditor *inlineEditor() const { return m_inlineEditor; }
@@ -119,6 +124,7 @@ public:
   QWidget *inlineEditContainer() const { return m_inlineEditContainer; }
 
 protected:
+  void changeEvent(QEvent *p_event) override;
   bool eventFilter(QObject *p_watched, QEvent *p_event) override;
 
 signals:
@@ -137,6 +143,9 @@ private:
   void updateFilterHeader();
   void updateInlineEditButtons();
   void applyTagFilter(const QString &p_tag);
+  void refreshThemeIcons();
+  void updateSortButtonToolTip();
+  void updateScopeListHeight();
   void commitInlineEdit();
   void copyMemoToClipboard(const QString &p_id);
   void repositionInlineEditor();
@@ -152,7 +161,9 @@ private:
   InlineBanner *m_draftBanner = nullptr;
   QLineEdit *m_searchEdit = nullptr;
   QTimer *m_searchTimer = nullptr;
-  QComboBox *m_sortCombo = nullptr;
+  QToolButton *m_sortButton = nullptr;
+  QAction *m_sortNewestAction = nullptr;
+  QAction *m_sortOldestAction = nullptr;
   QPushButton *m_activeTagChip = nullptr;
   QTimer *m_relayoutTimer = nullptr;
   QLabel *m_countLabel = nullptr;
