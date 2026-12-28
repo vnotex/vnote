@@ -938,6 +938,8 @@ private slots:
   void customSyntaxWorkspaceLifetime_data();
   void customSyntaxWorkspaceLifetime();
   void customSyntaxHtmlUnionAndWriteFailure();
+  void customCommandEvaluateArgs();
+  void customCommandProcessBoundary();
 };
 
 void TestHtmlPdfExporter::nativeSyntaxSnapshotAndUnion() {
@@ -1113,6 +1115,223 @@ void TestHtmlPdfExporter::customSyntaxHtmlUnionAndWriteFailure() {
   QVERIFY(!exporter.doExportCustom(option, files, {directory.path()}, failedOutput, workspace));
   QVERIFY(!QFileInfo::exists(failedOutput));
   QVERIFY(!logs.isEmpty());
+}
+
+void TestHtmlPdfExporter::customCommandEvaluateArgs() {
+  const auto native = [](const QString &p_path) { return QDir::toNativeSeparators(p_path); };
+
+  // Null custom option and empty/whitespace templates produce empty argv.
+  {
+    ExportOption option;
+    option.m_targetFormat = ExportFormat::Custom;
+    QVERIFY(Exporter::evaluateCommand(option, {QStringLiteral("/in.md")}, {QStringLiteral("/res")},
+                                      QStringLiteral("/out.docx"), QString())
+                .isEmpty());
+
+    ServiceLocator services;
+    ExportRendererFactory factory(services);
+    ExportCapabilities caps;
+    caps.targets.append(
+        ExportTargetCapability{ExportFormat::Custom, QString(), ExportOptionGroups()});
+    factory.registerRenderer(QStringLiteral("Markdown"), caps,
+                             [](ServiceLocator &, QWidget *, QObject *) { return nullptr; });
+    Exporter exporter(services, std::move(factory), nullptr);
+    QVERIFY(!exporter.validateTarget(option, QStringLiteral("Markdown")));
+    QVERIFY(!exporter.doExportCustom(option, {QStringLiteral("/in.md")}, {QStringLiteral("/res")},
+                                     QStringLiteral("/out.docx"), QString()));
+
+    ExportCustomOption emptyCmd;
+    option.m_customOption = &emptyCmd;
+    QVERIFY(exporter.validateTarget(option, QStringLiteral("Markdown")));
+    QVERIFY(Exporter::evaluateCommand(option, {QStringLiteral("/in.md")}, {QStringLiteral("/res")},
+                                      QStringLiteral("/out.docx"), QString())
+                .isEmpty());
+    QVERIFY(!exporter.doExportCustom(option, {QStringLiteral("/in.md")}, {QStringLiteral("/res")},
+                                     QStringLiteral("/out.docx"), QString()));
+
+    emptyCmd.m_command = QStringLiteral("   \t  ");
+    QVERIFY(Exporter::evaluateCommand(option, {QStringLiteral("/in.md")}, {QStringLiteral("/res")},
+                                      QStringLiteral("/out.docx"), QString())
+                .isEmpty());
+    QVERIFY(!exporter.doExportCustom(option, {QStringLiteral("/in.md")}, {QStringLiteral("/res")},
+                                     QStringLiteral("/out.docx"), QString()));
+  }
+
+  // GHSA-xpv7-4m88-fjpp: crafted folder names containing '"' and flags stay inert in argv.
+  {
+    ExportCustomOption custom;
+    custom.m_command = QStringLiteral("pandoc %1 -o %5");
+    ExportOption option;
+    option.m_customOption = &custom;
+    const QString maliciousInput =
+        QStringLiteral("/home/victim/notebook/a\" --lua-filter=pwn.lua \"b/note.md");
+    const QString output = QStringLiteral("/out/note.docx");
+    const auto argv =
+        Exporter::evaluateCommand(option, {maliciousInput}, {QStringLiteral("/res")}, output, {});
+    QCOMPARE(argv, (QStringList{QStringLiteral("pandoc"), native(maliciousInput),
+                                QStringLiteral("-o"), native(output)}));
+  }
+
+  // Quotes and flags in %2, %3, %4, %5 also remain inert inside their respective tokens.
+  {
+    ExportCustomOption custom;
+    custom.m_resourcePathSeparator = QStringLiteral(":");
+    custom.m_command = QStringLiteral("pandoc --resource-path=.:%2 --css=%3 --css=%4 -s -o %5 %1");
+    ExportOption option;
+    option.m_customOption = &custom;
+    const QString res1 = QStringLiteral("/nb/a\" --lua-filter=pwn.lua \"b");
+    const QString res2 = QStringLiteral("/nb/my notes");
+    const QString renderCss = QStringLiteral("/css/r\" --pdf-engine=sh \"1.css");
+    const QString syntaxCss = QStringLiteral("/tmp/s\" --metadata=x \"2.css");
+    const QString outFile = QStringLiteral("/out/o\" -V \"3.docx");
+    const QString inFile = QStringLiteral("/nb/a\" --lua-filter=pwn.lua \"b/note.md");
+    option.m_renderingStyleFile = renderCss;
+    const auto argv =
+        Exporter::evaluateCommand(option, {inFile}, {res1, res2, res1}, outFile, syntaxCss);
+    QCOMPARE(argv, (QStringList{QStringLiteral("pandoc"),
+                                QStringLiteral("--resource-path=.:") + native(res1) +
+                                    QLatin1Char(':') + native(res2),
+                                QStringLiteral("--css=") + native(renderCss),
+                                QStringLiteral("--css=") + native(syntaxCss), QStringLiteral("-s"),
+                                QStringLiteral("-o"), native(outFile), native(inFile)}));
+  }
+
+  // Single-pass expansion prevents sequential %1..%5 re-substitution.
+  {
+    ExportCustomOption custom;
+    custom.m_command = QStringLiteral("pandoc %1 --res=%2 --css=%3 --syn=%4 -o %5");
+    ExportOption option;
+    option.m_customOption = &custom;
+    option.m_renderingStyleFile = QStringLiteral("/style/%4/%5/render.css");
+    const QString inFile = QStringLiteral("/notes/%2/%3/%4/%5/note.md");
+    const QString resPath = QStringLiteral("/notes/%5/res");
+    const QString synCss = QStringLiteral("/tmp/%5/syntax.css");
+    const QString outFile = QStringLiteral("/out/final.docx");
+    const auto argv = Exporter::evaluateCommand(option, {inFile}, {resPath}, outFile, synCss);
+    QCOMPARE(argv, (QStringList{QStringLiteral("pandoc"), native(inFile),
+                                QStringLiteral("--res=") + native(resPath),
+                                QStringLiteral("--css=") + native(option.m_renderingStyleFile),
+                                QStringLiteral("--syn=") + native(synCss), QStringLiteral("-o"),
+                                native(outFile)}));
+  }
+
+  // Standalone %1 splices multiple input files (all-in-one), supports repeated %1, and 0 files.
+  {
+    ExportCustomOption custom;
+    custom.m_command = QStringLiteral("tool %1 --again %1 -o %5");
+    ExportOption option;
+    option.m_customOption = &custom;
+    const QString f1 = QStringLiteral("/dir/one note.md");
+    const QString f2 = QStringLiteral("/dir/two note.md");
+    const QString out = QStringLiteral("/out/all.docx");
+    QCOMPARE(Exporter::evaluateCommand(option, {f1, f2}, {}, out, {}),
+             (QStringList{QStringLiteral("tool"), native(f1), native(f2), QStringLiteral("--again"),
+                          native(f1), native(f2), QStringLiteral("-o"), native(out)}));
+    QCOMPARE(Exporter::evaluateCommand(option, {}, {}, out, {}),
+             (QStringList{QStringLiteral("tool"), QStringLiteral("--again"), QStringLiteral("-o"),
+                          native(out)}));
+  }
+
+  // Embedded %1 stays within a single token; empty %2 preserves argument positions.
+  {
+    ExportCustomOption custom;
+    custom.m_command = QStringLiteral("tool --in=%1 --res=.:%2 %2 -o %5");
+    ExportOption option;
+    option.m_customOption = &custom;
+    const QString f1 = QStringLiteral("/dir/one.md");
+    const QString f2 = QStringLiteral("/dir/two.md");
+    const QString out = QStringLiteral("/out/out.txt");
+    QCOMPARE(
+        Exporter::evaluateCommand(option, {f1, f2}, {}, out, {}),
+        (QStringList{QStringLiteral("tool"),
+                     QStringLiteral("--in=") + native(f1) + QLatin1Char(' ') + native(f2),
+                     QStringLiteral("--res=.:"), QString(), QStringLiteral("-o"), native(out)}));
+  }
+
+  // Quoted program paths, quoted placeholders, unknown % sequences, and trailing %.
+  {
+    ExportCustomOption custom;
+    custom.m_command = QStringLiteral(
+        "\"C:/Program Files/Pandoc/pandoc.exe\" \"%1\" --fmt=%0 --tag=%6 --end=% -o \"%5\"");
+    ExportOption option;
+    option.m_customOption = &custom;
+    const QString inFile = QStringLiteral("/my notes/file.md");
+    const QString outFile = QStringLiteral("/my out/file.docx");
+    QCOMPARE(Exporter::evaluateCommand(option, {inFile}, {}, outFile, {}),
+             (QStringList{QStringLiteral("C:/Program Files/Pandoc/pandoc.exe"), native(inFile),
+                          QStringLiteral("--fmt=%0"), QStringLiteral("--tag=%6"),
+                          QStringLiteral("--end=%"), QStringLiteral("-o"), native(outFile)}));
+  }
+}
+
+void TestHtmlPdfExporter::customCommandProcessBoundary() {
+  QTemporaryDir directory(QDir::tempPath() + QStringLiteral("/custom cmd boundary XXXXXX"));
+  QVERIFY(directory.isValid());
+
+  ServiceLocator services;
+  ExportRendererFactory factory(services);
+  Exporter exporter(services, std::move(factory), nullptr);
+
+  ExportCustomOption custom;
+  custom.m_useHtmlInput = false;
+  custom.m_targetSuffix = QStringLiteral("json");
+  custom.m_command = QLatin1Char('"') + QCoreApplication::applicationFilePath() +
+                     QStringLiteral("\" --syntax-export-child --inputs %1 --resources %2 "
+                                    "--rendering %3 --syntax %4 --output %5");
+
+  ExportOption option;
+  option.m_customOption = &custom;
+  option.m_outputDir = directory.path();
+  option.m_renderingStyleFile = directory.filePath(QStringLiteral("render %5.css"));
+  QVERIFY(writeFile(option.m_renderingStyleFile, "body {}"));
+  QString diagnostic;
+  option.m_syntaxHighlighting = ExportSyntaxHighlighting::capture(services, QString(), diagnostic);
+  QVERIFY(option.m_syntaxHighlighting);
+
+  // Cross-platform process-boundary check: folder containing literal "%5" and spaces.
+  {
+    const QString folder = directory.filePath(QStringLiteral("folder %5 with spaces"));
+    QVERIFY(QDir().mkpath(folder));
+    const QString notePath = QDir(folder).filePath(QStringLiteral("note.md"));
+    QVERIFY(writeFile(notePath, "# title\n"));
+
+    ExportInput input;
+    input.file.filePath = notePath;
+    input.file.fileName = QStringLiteral("note.md");
+    input.file.resourcePath = folder;
+    input.file.fileTypeName = QStringLiteral("Markdown");
+
+    const auto output = exporter.doExportCustom(option, directory.path(), input);
+    QVERIFY(!output.isEmpty());
+    const auto report = QJsonDocument::fromJson(readFile(output)).object();
+    QCOMPARE(report["inputs"].toArray().size(), 1);
+    QCOMPARE(report["inputs"].toArray().first().toString(), notePath);
+    QCOMPARE(report["resources"].toString(), folder);
+    QCOMPARE(report["rendering"].toString(), option.m_renderingStyleFile);
+  }
+
+#ifndef Q_OS_WIN
+  // POSIX process-boundary check: real folder with advisory's quote-and-flag payload.
+  {
+    const QString folder = directory.filePath(QStringLiteral("a\" --lua-filter=pwn.lua \"b"));
+    QVERIFY(QDir().mkpath(folder));
+    const QString notePath = QDir(folder).filePath(QStringLiteral("note.md"));
+    QVERIFY(writeFile(notePath, "# title\n"));
+
+    ExportInput input;
+    input.file.filePath = notePath;
+    input.file.fileName = QStringLiteral("note.md");
+    input.file.resourcePath = folder;
+    input.file.fileTypeName = QStringLiteral("Markdown");
+
+    const auto output = exporter.doExportCustom(option, directory.path(), input);
+    QVERIFY(!output.isEmpty());
+    const auto report = QJsonDocument::fromJson(readFile(output)).object();
+    QCOMPARE(report["inputs"].toArray().size(), 1);
+    QCOMPARE(report["inputs"].toArray().first().toString(), notePath);
+    QCOMPARE(report["resources"].toString(), folder);
+  }
+#endif
 }
 
 void TestHtmlPdfExporter::naturalSizeDocumentAndReadableArticles_data() {

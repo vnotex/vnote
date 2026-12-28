@@ -35,8 +35,8 @@ void TestExportBuiltinSchemes::testBuiltinNamesAndSuffixes() {
   QCOMPARE(schemes[1].m_name, QStringLiteral("PNG"));
   QCOMPARE(schemes[1].m_targetSuffix, QStringLiteral("png"));
   QVERIFY(schemes[1].m_useHtmlInput);
-  // %1/%5 are quoted by Exporter::evaluateCommand; the template must not add its own
-  // quotes (double-quoting breaks paths with spaces).
+  // Exporter::evaluateCommand tokenizes the template into argv before expanding
+  // placeholders, so bare %1/%5 keep paths with spaces in a single argument.
   QCOMPARE(schemes[1].m_command, QStringLiteral("wkhtmltoimage %1 %5"));
   QVERIFY(!schemes[1].m_command.contains(QLatin1Char('"')));
 }

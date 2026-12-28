@@ -202,8 +202,8 @@ QVector<ExportCustomOption> ExportCustomOption::builtinSchemes() {
     png.m_allInOne = false;
     png.m_targetPageScrollable = false;
     png.m_builtin = true;
-    // %1 (input) and %5 (output) are already quoted by Exporter::evaluateCommand,
-    // so do NOT add quotes here (that would double-quote and break paths with spaces).
+    // Exporter::evaluateCommand tokenizes the template into argv before expanding
+    // placeholders, so bare %1 and %5 stay single arguments even for paths with spaces.
     png.m_command = QStringLiteral("wkhtmltoimage %1 %5");
     schemes.append(png);
   }

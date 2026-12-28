@@ -91,10 +91,9 @@ private:
                                                               const QString &p_outputDir);
   static QString outputPath(const ExportInput &p_input, const QString &p_outputDir,
                             const QString &p_suffix);
-  static QString evaluateCommand(const ExportOption &p_option, const QStringList &p_files,
-                                 const QStringList &p_resourcePaths, const QString &p_filePath,
-                                 const QString &p_syntaxStyleFile);
-  static QString getQuotedPath(const QString &p_path);
+  static QStringList evaluateCommand(const ExportOption &p_option, const QStringList &p_files,
+                                     const QStringList &p_resourcePaths, const QString &p_filePath,
+                                     const QString &p_syntaxStyleFile);
 
   ServiceLocator &m_services;
   ExportRendererFactory m_renderers;
