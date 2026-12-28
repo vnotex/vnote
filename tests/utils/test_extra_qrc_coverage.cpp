@@ -23,7 +23,7 @@
 // Two blocks are gated:
 //
 //   * src/data/extra/web/pdf.js/ — see above.
-//   * src/data/extra/themes/{latex-light,latex-dark,aurora-light,aurora-dark}/ — a bundled theme
+//   * src/data/extra/themes/{aurora-light,aurora-dark}/ — a bundled theme
 //     has hand-added entries for palette.json, interface.qss, web.css,
 //     text-editor.theme, syntax themes, README.md and SVGs. A missed SVG
 //     does not fail anything: interface.qss url()s resolve to a missing qrc
@@ -346,7 +346,7 @@ void TestExtraQrcCoverage::localeJsonMatchesVendoredLocales() {
                           .arg(notVendored.join(QStringLiteral(", ")))));
 }
 
-// Generic <file> scan restricted to a path prefix, e.g. "themes/latex-light/".
+// Generic <file> scan restricted to a path prefix, e.g. "themes/aurora-light/".
 QSet<QString> TestExtraQrcCoverage::readQrcEntriesUnder(const QString &p_prefix, QString *p_error) {
   QSet<QString> entries;
 
@@ -373,14 +373,12 @@ QSet<QString> TestExtraQrcCoverage::readQrcEntriesUnder(const QString &p_prefix,
   return entries;
 }
 
-// Two-way disk<->qrc comparison for the LaTeX and Aurora themes. Unlike the pdf.js
+// Two-way disk<->qrc comparison for the Aurora themes. Unlike the pdf.js
 // slots there is no "runtime subset": every file in a theme folder ships, so
 // the expected set is simply the directory listing. Deriving it that way (and
 // not from a count) is what makes a newly added asset fail the gate.
 void TestExtraQrcCoverage::themeFilesMatchQrc_data() {
   QTest::addColumn<QString>("themeName");
-  QTest::newRow("latex-light") << QStringLiteral("latex-light");
-  QTest::newRow("latex-dark") << QStringLiteral("latex-dark");
   QTest::newRow("aurora-light") << QStringLiteral("aurora-light");
   QTest::newRow("aurora-dark") << QStringLiteral("aurora-dark");
 }

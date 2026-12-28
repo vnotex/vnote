@@ -45,14 +45,10 @@ private slots:
   void testThemeFullyResolved_pure();
   void testThemeFullyResolved_everforestDark();
   void testThemeFullyResolved_moonlight();
-  void testThemeFullyResolved_latexLight();
-  void testThemeFullyResolved_latexDark();
   void testThemeFullyResolved_additionalThemes_data();
   void testThemeFullyResolved_additionalThemes();
   void testEditorWebConceptParity_pure();
   void testEditorWebConceptParity_moonlight();
-  void testEditorWebConceptParity_latexLight();
-  void testEditorWebConceptParity_latexDark();
   void testEditorWebConceptParity_additionalThemes_data();
   void testEditorWebConceptParity_additionalThemes();
   void testInterfaceQssFullyResolved_data();
@@ -505,28 +501,12 @@ void TestTheme::testThemeFullyResolved_moonlight() {
   assertThemeFullyResolved(QStringLiteral("moonlight"));
 }
 
-void TestTheme::testThemeFullyResolved_latexLight() {
-  assertThemeFullyResolved(QStringLiteral("latex-light"));
-}
-
-void TestTheme::testThemeFullyResolved_latexDark() {
-  assertThemeFullyResolved(QStringLiteral("latex-dark"));
-}
-
 void TestTheme::testEditorWebConceptParity_pure() {
   assertEditorWebConceptParity(QStringLiteral("pure"));
 }
 
 void TestTheme::testEditorWebConceptParity_moonlight() {
   assertEditorWebConceptParity(QStringLiteral("moonlight"));
-}
-
-void TestTheme::testEditorWebConceptParity_latexLight() {
-  assertEditorWebConceptParity(QStringLiteral("latex-light"));
-}
-
-void TestTheme::testEditorWebConceptParity_latexDark() {
-  assertEditorWebConceptParity(QStringLiteral("latex-dark"));
 }
 
 void TestTheme::testThemeFullyResolved_additionalThemes_data() {
@@ -606,10 +586,9 @@ void TestTheme::testEnabledContrast_data() {
   QTest::addColumn<QString>("foregroundRole");
   QTest::addColumn<QString>("backgroundRole");
   QTest::addColumn<QString>("editorLayer");
-  const QStringList themes = {
-      "aurora-dark", "aurora-light", "everforest-dark", "latex-dark",      "latex-light",
-      "moonlight",   "pure",         "solarized-dark",  "solarized-light", "vscode-dark",
-      "vue-dark",    "vue-light",    "vx-idea"};
+  const QStringList themes = {"aurora-dark", "aurora-light",   "everforest-dark", "moonlight",
+                              "pure",        "solarized-dark", "solarized-light", "vscode-dark",
+                              "vue-dark",    "vue-light",      "vx-idea"};
   for (const auto &theme : themes) {
     const auto add = [&](const QString &fg, const QString &bg, const QString &layer = QString()) {
       const QByteArray label = (theme + "/" + (layer.isEmpty() ? fg + "/" + bg : layer)).toUtf8();

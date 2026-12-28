@@ -4,8 +4,12 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -425,7 +429,46 @@ private slots:
   }
 
   void fontSizeOverrideSurvivesThemeChanges() {
-    ThemeService theme(m_themeConfig);
+    QTemporaryDir tempAppData;
+    QVERIFY(tempAppData.isValid());
+    const QDir srcThemesDir(QDir(m_themeConfig.appDataPath).filePath(QStringLiteral("themes")));
+    const QDir dstThemesDir(tempAppData.filePath(QStringLiteral("themes")));
+    const auto copyTheme = [&](const QString &p_srcName, const QString &p_dstName) {
+      const QDir srcDir(srcThemesDir.filePath(p_srcName));
+      const QString dstPath = dstThemesDir.filePath(p_dstName);
+      QVERIFY(QDir().mkpath(dstPath));
+      const auto entries = srcDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+      QVERIFY(!entries.isEmpty());
+      for (const auto &entry : entries) {
+        QVERIFY(QFile::copy(entry.absoluteFilePath(), QDir(dstPath).filePath(entry.fileName())));
+      }
+    };
+    copyTheme(QStringLiteral("pure"), QStringLiteral("pure"));
+    copyTheme(QStringLiteral("everforest-dark"), QStringLiteral("everforest-dark"));
+    copyTheme(QStringLiteral("aurora-light"), QStringLiteral("larger-base-light"));
+    {
+      const QString editorThemePath =
+          QDir(dstThemesDir.filePath(QStringLiteral("larger-base-light")))
+              .filePath(QStringLiteral("text-editor.theme"));
+      QFile themeFile(editorThemePath);
+      QVERIFY(themeFile.open(QIODevice::ReadOnly));
+      QJsonParseError parseError;
+      QJsonDocument doc = QJsonDocument::fromJson(themeFile.readAll(), &parseError);
+      themeFile.close();
+      QCOMPARE(parseError.error, QJsonParseError::NoError);
+      QJsonObject root = doc.object();
+      QJsonObject mdStyles = root.value(QStringLiteral("markdown-editor-styles")).toObject();
+      QJsonObject textStyle = mdStyles.value(QStringLiteral("Text")).toObject();
+      textStyle.insert(QStringLiteral("font-size"), 14);
+      mdStyles.insert(QStringLiteral("Text"), textStyle);
+      root.insert(QStringLiteral("markdown-editor-styles"), mdStyles);
+      doc.setObject(root);
+      QVERIFY(themeFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      QVERIFY(themeFile.write(doc.toJson(QJsonDocument::Indented)) > 0);
+    }
+    ThemeServiceConfig localThemeConfig = m_themeConfig;
+    localThemeConfig.appDataPath = tempAppData.path();
+    ThemeService theme(localThemeConfig);
     ServiceLocator services;
     services.registerService(&theme);
     services.registerService(m_config.get());
@@ -476,9 +519,15 @@ private slots:
     // Setting the current size must still pin it when the next theme has a different base.
     editor.setFontPointSize(baseSize);
     editor.setReadOnly(true);
-    for (const auto &name : {QStringLiteral("latex-light"), QStringLiteral("everforest-dark")}) {
+    bool sawDifferentPeerBase = false;
+    for (const auto &name :
+         {QStringLiteral("larger-base-light"), QStringLiteral("everforest-dark")}) {
       theme.switchTheme(name);
       theme.refreshCurrentTheme();
+      if (name == QLatin1String("larger-base-light")) {
+        QTRY_VERIFY(peer.editorFontPointSize() != baseSize);
+        sawDifferentPeerBase = true;
+      }
       QTRY_COMPARE(edit->font().pointSize(), baseSize);
       QTRY_COMPARE(edit->viewport()->font().pointSize(), baseSize);
       QCOMPARE(edit->viewport()->font().family(), edit->font().family());
@@ -495,6 +544,7 @@ private slots:
       QVERIFY(editor.isReadOnly());
       QVERIFY(editor.isModified());
     }
+    QVERIFY(sawDifferentPeerBase);
     editor.setFontPointSize(0);
     QCOMPARE(editor.editorFontPointSize(), peer.editorFontPointSize());
     editor.setReadOnly(false);

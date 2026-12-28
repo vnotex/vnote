@@ -6870,7 +6870,7 @@ void TestTodoViewWindow::noteFontTracksDetailsLabel() {
   QTRY_COMPARE(note->getTextEdit()->font().pointSize(), 15);
   label->setStyleSheet(QStringLiteral("font-size: 20px;"));
   QTRY_COMPARE(note->getTextEdit()->font().pointSize(), QFontInfo(label->font()).pointSize());
-  m_theme->switchTheme(QStringLiteral("latex-light"));
+  m_theme->switchTheme(QStringLiteral("aurora-light"));
   m_theme->refreshCurrentTheme();
   QTRY_COMPARE(note->getTextEdit()->font().pointSize(), QFontInfo(label->font()).pointSize());
   label->setStyleSheet(QString());
