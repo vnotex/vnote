@@ -29,6 +29,11 @@ MomoSticker::MomoSticker(ServiceLocator &p_services, QWidget *p_parent)
 
   auto *toolbar = new QHBoxLayout();
   toolbar->setContentsMargins(0, 2, 0, 2);
+
+  auto *sloganLabel = new QLabel(tr("Capture a thought, idea, or moment"), this);
+  sloganLabel->setObjectName(QStringLiteral("momoStickerSlogan"));
+  sloganLabel->setProperty("MutedText", true);
+  toolbar->addWidget(sloganLabel);
   toolbar->addStretch(1);
 
   m_settings = new QToolButton(this);

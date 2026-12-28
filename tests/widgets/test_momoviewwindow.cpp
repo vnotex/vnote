@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <QUuid>
 
+#include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
@@ -915,8 +916,11 @@ void TestMomoViewWindow::stickerFactoryAndUiStructure() {
   QCOMPARE(sticker->typeId(), QStringLiteral("momo"));
   QCOMPARE(sticker->titleText(), QStringLiteral("Momo"));
 
+  auto *slogan = sticker->findChild<QLabel *>(QStringLiteral("momoStickerSlogan"));
   auto *editor = sticker->findChild<QPlainTextEdit *>(QStringLiteral("momoStickerEditor"));
   auto *settings = sticker->findChild<QToolButton *>(QStringLiteral("momoStickerSettings"));
+  QVERIFY(slogan != nullptr);
+  QCOMPARE(slogan->text(), QStringLiteral("Capture a thought, idea, or moment"));
   QVERIFY(editor != nullptr);
   QVERIFY(settings != nullptr);
   QCOMPARE(sticker->findChildren<QPushButton *>().size(), 0);
