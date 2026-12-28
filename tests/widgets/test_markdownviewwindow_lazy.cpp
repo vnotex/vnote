@@ -367,6 +367,7 @@ private slots:
   void sourceImageContextMenuAndCtrlClick();
   void tableCellImageContextMenuAndResize();
   void copyInPlacePreviewContextMenu();
+  void previewTogglesPersistAndRestore();
   void sourceLinksDiscardStaleTargets();
   void noteLinkOpeningReview_data();
   void noteLinkOpeningReview();
@@ -492,6 +493,7 @@ void TestMarkdownViewWindowLazy::init() {
   QVERIFY(m_config->extraDataCopyFailures().isEmpty());
   m_originalConfig = m_config->getConfig().toJson();
   markdownConfig().setEditViewMode(MarkdownEditorConfig::EditOnly);
+  markdownConfig().setInplacePreviewEnabled(true);
   markdownConfig().setAutoSectionNumberInEditModeEnabled(false);
   markdownConfig().setAutoFoldPreviewedBlocksEnabled(false);
   markdownConfig().setConcealmentMode(MarkdownEditorConfig::ConcealmentMode::None);
@@ -5837,6 +5839,97 @@ void TestMarkdownViewWindowLazy::copyInPlacePreviewContextMenu() {
   runMenu(foldedPreviewPt, copyAction, actions);
   QVERIFY(actions.contains(copyAction));
   QCOMPARE(QApplication::clipboard()->image().size(), pix.size());
+}
+
+void TestMarkdownViewWindowLazy::previewTogglesPersistAndRestore() {
+  markdownConfig().setInplacePreviewSources(MarkdownEditorConfig::ImageLink);
+  markdownConfig().setEditViewMode(MarkdownEditorConfig::EditOnly);
+  markdownConfig().setInplacePreviewEnabled(true);
+
+  const auto buffer =
+      openNote(QStringLiteral("preview_toggles.md"), QByteArray("# Title\n\nBody text.\n"));
+  QVERIFY(buffer.isValid());
+
+  auto imagePreviewActive = [](MarkdownEditor *p_editor) {
+    QSignalSpy spy(p_editor->getPreviewMgr(), &vte::PreviewMgr::requestUpdateImageLinks);
+    p_editor->getPreviewMgr()->refreshPreview();
+    return spy.count() > 0;
+  };
+
+  {
+    Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+    showWindow(window);
+    auto *editor = window.findChild<MarkdownEditor *>();
+    QVERIFY(editor);
+    auto *live = window.findChild<QAction *>(QStringLiteral("markdownLivePreview"));
+    auto *inplace = window.findChild<QAction *>(QStringLiteral("markdownInplacePreview"));
+    QVERIFY(live && inplace);
+    QVERIFY(live->isEnabled());
+    QVERIFY(!live->isChecked());
+    QVERIFY(inplace->isChecked());
+    QVERIFY(imagePreviewActive(editor));
+
+    live->trigger();
+    QCOMPARE(markdownConfig().getEditViewMode(), MarkdownEditorConfig::EditPreview);
+    QVERIFY(live->isChecked());
+    auto *viewer = window.findChild<MarkdownViewer *>();
+    QVERIFY(viewer && viewer->isVisible());
+    auto *splitter = qobject_cast<QSplitter *>(editor->parentWidget());
+    QVERIFY(splitter && splitter->count() >= 2);
+    QTRY_VERIFY(splitter->sizes().at(0) > 0 && splitter->sizes().at(1) > 0);
+
+    inplace->trigger();
+    QVERIFY(!markdownConfig().getInplacePreviewEnabled());
+    QVERIFY(!inplace->isChecked());
+    QVERIFY(!imagePreviewActive(editor));
+  }
+
+  // A newly opened window restores both persisted preferences and distributes the split panes.
+  {
+    Window window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+    showWindow(window);
+    auto *editor = window.findChild<MarkdownEditor *>();
+    auto *viewer = window.findChild<MarkdownViewer *>();
+    auto *live = window.findChild<QAction *>(QStringLiteral("markdownLivePreview"));
+    auto *inplace = window.findChild<QAction *>(QStringLiteral("markdownInplacePreview"));
+    QVERIFY(editor && viewer && live && inplace);
+    QVERIFY(live->isEnabled());
+    QVERIFY(live->isChecked());
+    QVERIFY(!inplace->isChecked());
+    QVERIFY(viewer->isVisible());
+    QVERIFY(!imagePreviewActive(editor));
+
+    auto *splitter = qobject_cast<QSplitter *>(editor->parentWidget());
+    QVERIFY(splitter && splitter->count() >= 2);
+    QTRY_VERIFY(splitter->sizes().at(0) > 0 && splitter->sizes().at(1) > 0);
+    const int totalWidth = splitter->sizes().at(0) + splitter->sizes().at(1);
+    QVERIFY(qAbs(splitter->sizes().at(0) - splitter->sizes().at(1)) <= totalWidth / 4 + 20);
+
+    // User-adjusted split ratio survives a hide/show cycle.
+    const int customLeft = totalWidth / 4;
+    const int customRight = totalWidth - customLeft;
+    splitter->setSizes({customLeft, customRight});
+    QApplication::processEvents();
+    const int adjustedLeft = splitter->sizes().at(0);
+    const int adjustedRight = splitter->sizes().at(1);
+    QVERIFY(adjustedRight > adjustedLeft + totalWidth / 4);
+    window.hide();
+    showWindow(window);
+    QCOMPARE(splitter->sizes().at(0), adjustedLeft);
+    QCOMPARE(splitter->sizes().at(1), adjustedRight);
+
+    // Edit -> Read -> config change in Read -> Edit with the same cached editor instance.
+    window.setMode(ViewWindowMode::Read);
+    QVERIFY(!live->isEnabled());
+    markdownConfig().setInplacePreviewEnabled(true);
+    window.handleEditorConfigChange();
+    QVERIFY(inplace->isChecked());
+
+    window.setMode(ViewWindowMode::Edit);
+    QVERIFY(live->isEnabled());
+    QCOMPARE(window.findChild<MarkdownEditor *>(), editor);
+    QVERIFY(imagePreviewActive(editor));
+  }
 }
 
 } // namespace tests

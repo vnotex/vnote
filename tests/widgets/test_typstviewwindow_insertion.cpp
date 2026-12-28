@@ -912,6 +912,7 @@ private slots:
   void outlineSourceUnsupportedPublicationUndo();
   void outlineSourceWriterGuards();
   void statusPlacementFollowsMode();
+  void previewTogglesPersistAndRestore();
   void memoryBodyRendersWithoutFileWrites_data();
   void memoryBodyRendersWithoutFileWrites();
   void nativePaste_data();
@@ -5873,6 +5874,79 @@ void TestTypstViewWindowInsertion::imageReferenceScanUsesNativeParser() {
   QVERIFY(missing.isEmpty());
   QVERIFY(!error.isEmpty());
   QVERIFY(m_window->aboutToClose(false));
+}
+
+void TestTypstViewWindowInsertion::previewTogglesPersistAndRestore() {
+  const auto buffer =
+      openNote(QStringLiteral("preview_toggles.typ"), QStringLiteral("= Title\n\nBody text.\n"));
+  QVERIFY(buffer.isValid());
+
+  auto &editorConfig = m_config->getEditorConfig();
+  QVERIFY(editorConfig.getTypstLivePreviewEnabled());
+  QVERIFY(editorConfig.getTypstInplacePreviewEnabled());
+
+  // Construct directly (bypassing show() helper overrides) to exercise real config defaults.
+  {
+    Window window(*m_services, buffer);
+    window.resize(1100, 760);
+    window.show();
+    QCoreApplication::processEvents();
+    auto *editor = window.findChild<vte::VTypstEditor *>();
+    auto *live = window.findChild<QAction *>(QStringLiteral("typstLivePreview"));
+    auto *inplace = window.findChild<QAction *>(QStringLiteral("typstInplacePreview"));
+    QVERIFY(editor && live && inplace);
+    QVERIFY(live->isChecked());
+    QVERIFY(inplace->isChecked());
+    QVERIFY(editor->isLivePreviewEnabled());
+    QVERIFY(editor->isInplacePreviewEnabled());
+
+    // Asymmetric state: Live Preview off, In-Place Preview on.
+    live->trigger();
+    QVERIFY(!editorConfig.getTypstLivePreviewEnabled());
+    QVERIFY(editorConfig.getTypstInplacePreviewEnabled());
+    QVERIFY(!live->isChecked());
+    QVERIFY(inplace->isChecked());
+    QVERIFY(!editor->isLivePreviewEnabled());
+    QVERIFY(editor->isInplacePreviewEnabled());
+
+    // Programmatic editor change must NOT overwrite the persisted preference.
+    editor->setLivePreviewEnabled(true);
+    QVERIFY(editor->isLivePreviewEnabled());
+    QVERIFY(live->isChecked());
+    QVERIFY(!editorConfig.getTypstLivePreviewEnabled());
+    QVERIFY(window.aboutToClose(false));
+  }
+
+  // A newly opened window restores the persisted asymmetric state (Live off, In-Place on).
+  {
+    Window window(*m_services, buffer);
+    window.resize(1100, 760);
+    window.show();
+    QCoreApplication::processEvents();
+    auto *editor = window.findChild<vte::VTypstEditor *>();
+    auto *live = window.findChild<QAction *>(QStringLiteral("typstLivePreview"));
+    auto *inplace = window.findChild<QAction *>(QStringLiteral("typstInplacePreview"));
+    QVERIFY(editor && live && inplace);
+    QVERIFY(!live->isChecked());
+    QVERIFY(inplace->isChecked());
+    QVERIFY(!editor->isLivePreviewEnabled());
+    QVERIFY(editor->isInplacePreviewEnabled());
+
+    // Toggle In-Place Preview off and verify persistence + external config refresh.
+    inplace->trigger();
+    QVERIFY(!editorConfig.getTypstInplacePreviewEnabled());
+    QVERIFY(!inplace->isChecked());
+    QVERIFY(!editor->isInplacePreviewEnabled());
+
+    editorConfig.setTypstLivePreviewEnabled(true);
+    editorConfig.setTypstInplacePreviewEnabled(true);
+    window.handleEditorConfigChange();
+    QVERIFY(live->isChecked());
+    QVERIFY(inplace->isChecked());
+    QVERIFY(editor->isLivePreviewEnabled());
+    QVERIFY(editor->isInplacePreviewEnabled());
+    QVERIFY(window.aboutToClose(false));
+  }
 }
 
 } // namespace tests

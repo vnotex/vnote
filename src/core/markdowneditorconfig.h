@@ -153,6 +153,9 @@ public:
   InplacePreviewSources getInplacePreviewSources() const;
   void setInplacePreviewSources(InplacePreviewSources p_src);
 
+  bool getInplacePreviewEnabled() const;
+  void setInplacePreviewEnabled(bool p_enabled);
+
   EditViewMode getEditViewMode() const;
   void setEditViewMode(EditViewMode p_mode);
 
@@ -290,6 +293,8 @@ private:
   InplacePreviewSources m_inplacePreviewSources =
       InplacePreviewSources(InplacePreviewSource::ImageLink | InplacePreviewSource::CodeBlock |
                             InplacePreviewSource::Math | InplacePreviewSource::Table);
+
+  bool m_inplacePreviewEnabled = true;
 
   // View mode in edit mode.
   EditViewMode m_editViewMode = EditViewMode::EditOnly;

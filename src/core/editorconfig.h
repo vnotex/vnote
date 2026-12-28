@@ -122,6 +122,12 @@ public:
   MarkdownEditorConfig::ConcealmentMode getAsciiDocConcealmentMode() const;
   void setAsciiDocConcealmentMode(MarkdownEditorConfig::ConcealmentMode p_mode);
 
+  bool getTypstLivePreviewEnabled() const;
+  void setTypstLivePreviewEnabled(bool p_enabled);
+
+  bool getTypstInplacePreviewEnabled() const;
+  void setTypstInplacePreviewEnabled(bool p_enabled);
+
   RichTextEditorConfig &getRichTextEditorConfig();
   const RichTextEditorConfig &getRichTextEditorConfig() const;
 
@@ -237,6 +243,9 @@ private:
   bool m_asciiDocInplacePreviewEnabled = true;
   MarkdownEditorConfig::ConcealmentMode m_asciiDocConcealmentMode =
       MarkdownEditorConfig::ConcealmentMode::None;
+
+  bool m_typstLivePreviewEnabled = true;
+  bool m_typstInplacePreviewEnabled = true;
 
   QScopedPointer<RichTextEditorConfig> m_richTextEditorConfig;
 

@@ -235,8 +235,27 @@ MarkdownViewWindow2::MarkdownViewWindow2(ServiceLocator &p_services, const Buffe
   QTimer::singleShot(0, this, [this]() { updateInactiveReaderTimer(); });
 }
 
+namespace {
+bool splitterHasUsableWidth(const QSplitter *p_splitter) {
+  if (!p_splitter || p_splitter->count() < 2) {
+    return false;
+  }
+  int totalWidth = 0;
+  for (int sz : p_splitter->sizes()) {
+    totalWidth += sz;
+  }
+  return totalWidth > 0;
+}
+} // namespace
+
 void MarkdownViewWindow2::showEvent(QShowEvent *p_event) {
   ViewWindow2::showEvent(p_event);
+  if (m_pendingDistributeSplitter && m_mode == ViewWindowMode::Edit &&
+      m_editViewMode == MarkdownEditorConfig::EditViewMode::EditPreview &&
+      splitterHasUsableWidth(m_splitter)) {
+    WidgetUtils::distributeWidgetsOfSplitter(m_splitter);
+    m_pendingDistributeSplitter = false;
+  }
   applyPendingPersistentLine();
   QTimer::singleShot(0, this, &MarkdownViewWindow2::checkNoteLinksOnForeground);
   if (!getServices()
@@ -1109,28 +1128,45 @@ void MarkdownViewWindow2::addAdditionalMenuActions(QMenu *p_menu) {
     });
   }
 
-  // Live preview toggle (visible only in Edit mode).
+  const auto &mdConfig =
+      getServices().get<ConfigMgr2>()->getEditorConfig().getMarkdownEditorConfig();
+  m_inplacePreviewEnabled = mdConfig.getInplacePreviewEnabled();
+
+  // Live preview toggle (enabled only in Edit mode).
   {
-    auto *livePreviewAction = addAction(p_menu, ViewWindowToolBarHelper2::ToggleLivePreview);
-    livePreviewAction->setChecked(m_editViewMode ==
-                                  MarkdownEditorConfig::EditViewMode::EditPreview);
-    connect(livePreviewAction, &QAction::toggled, this, [this](bool p_checked) {
+    m_livePreviewAction = addAction(p_menu, ViewWindowToolBarHelper2::ToggleLivePreview);
+    m_livePreviewAction->setObjectName(QStringLiteral("markdownLivePreview"));
+    m_livePreviewAction->setChecked(mdConfig.getEditViewMode() ==
+                                    MarkdownEditorConfig::EditViewMode::EditPreview);
+    m_livePreviewAction->setEnabled(m_mode == ViewWindowMode::Edit);
+    connect(this, &ViewWindow2::modeChanged, this,
+            [this]() { m_livePreviewAction->setEnabled(m_mode == ViewWindowMode::Edit); });
+    connect(m_livePreviewAction, &QAction::triggered, this, [this](bool p_checked) {
       if (m_mode != ViewWindowMode::Edit) {
+        m_livePreviewAction->setChecked(m_editViewMode ==
+                                        MarkdownEditorConfig::EditViewMode::EditPreview);
         return;
       }
-      auto mode = p_checked ? MarkdownEditorConfig::EditViewMode::EditPreview
-                            : MarkdownEditorConfig::EditViewMode::EditOnly;
+      const auto mode = p_checked ? MarkdownEditorConfig::EditViewMode::EditPreview
+                                  : MarkdownEditorConfig::EditViewMode::EditOnly;
+      getServices().get<ConfigMgr2>()->getEditorConfig().getMarkdownEditorConfig().setEditViewMode(
+          mode);
       setEditViewMode(mode);
     });
   }
 
-  // In-place preview toggle (visible only in Edit mode).
+  // In-place preview toggle.
   {
-    auto *inplacePreviewAction = addAction(p_menu, ViewWindowToolBarHelper2::InplacePreview);
-    // setChecked before connect so this does not fire the toggled handler.
-    inplacePreviewAction->setChecked(m_inplacePreviewEnabled);
-    connect(inplacePreviewAction, &QAction::toggled, this, [this](bool p_checked) {
+    m_inplacePreviewAction = addAction(p_menu, ViewWindowToolBarHelper2::InplacePreview);
+    m_inplacePreviewAction->setObjectName(QStringLiteral("markdownInplacePreview"));
+    m_inplacePreviewAction->setChecked(m_inplacePreviewEnabled);
+    connect(m_inplacePreviewAction, &QAction::triggered, this, [this](bool p_checked) {
       m_inplacePreviewEnabled = p_checked;
+      getServices()
+          .get<ConfigMgr2>()
+          ->getEditorConfig()
+          .getMarkdownEditorConfig()
+          .setInplacePreviewEnabled(p_checked);
       if (m_mode == ViewWindowMode::Edit && m_editor) {
         m_editor->setInplacePreviewEnabled(p_checked);
       }
@@ -1389,7 +1425,15 @@ void MarkdownViewWindow2::setupTextEditor() {
   m_previewHelper->setMarkdownEditor(m_editor);
   m_editor->setPreviewHelper(m_previewHelper);
 
-  // Apply the current in-place preview toggle state to the freshly created editor.
+  // Apply the latest persisted in-place preview toggle state to the freshly created editor.
+  m_inplacePreviewEnabled = getServices()
+                                .get<ConfigMgr2>()
+                                ->getEditorConfig()
+                                .getMarkdownEditorConfig()
+                                .getInplacePreviewEnabled();
+  if (m_inplacePreviewAction) {
+    m_inplacePreviewAction->setChecked(m_inplacePreviewEnabled);
+  }
   m_editor->setInplacePreviewEnabled(m_inplacePreviewEnabled);
 
   // Set content path and base path from Buffer2.
@@ -3637,6 +3681,7 @@ void MarkdownViewWindow2::setModeInternal(ViewWindowMode p_mode, bool p_syncBuff
       // Keep the outgoing page at its reading width until hidden, not at a transient split.
       m_viewer->hide();
     }
+    m_editor->setInplacePreviewEnabled(m_inplacePreviewEnabled);
     m_editor->setVisible(m_sourceAvailable);
     m_editor->setFocus();
     if (m_legacyImageBar) {
@@ -4498,11 +4543,28 @@ void MarkdownViewWindow2::handleEditorConfigChange() {
     }
     updateWebViewerConfig();
   }
+  m_inplacePreviewEnabled = mdConfig.getInplacePreviewEnabled();
+  if (m_inplacePreviewAction) {
+    m_inplacePreviewAction->setChecked(m_inplacePreviewEnabled);
+  }
   if (m_mode == ViewWindowMode::Edit && m_editor) {
+    m_editor->setInplacePreviewEnabled(m_inplacePreviewEnabled);
     if (m_readerResourcesSuspended) {
       m_editViewMode = mdConfig.getEditViewMode();
+      if (m_livePreviewAction) {
+        m_livePreviewAction->setChecked(m_editViewMode ==
+                                        MarkdownEditorConfig::EditViewMode::EditPreview);
+      }
     } else {
       setEditViewMode(mdConfig.getEditViewMode());
+    }
+  } else {
+    if (m_editor) {
+      m_editViewMode = mdConfig.getEditViewMode();
+    }
+    if (m_livePreviewAction) {
+      m_livePreviewAction->setChecked(mdConfig.getEditViewMode() ==
+                                      MarkdownEditorConfig::EditViewMode::EditPreview);
     }
   }
   refreshEditorWebJobs();
@@ -4683,6 +4745,12 @@ void MarkdownViewWindow2::updateWebViewerConfig() {
 
 void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_mode) {
   Q_ASSERT(m_mode == ViewWindowMode::Edit);
+  const auto syncLivePreviewAction = qScopeGuard([this]() {
+    if (m_livePreviewAction) {
+      m_livePreviewAction->setChecked(m_editViewMode ==
+                                      MarkdownEditorConfig::EditViewMode::EditPreview);
+    }
+  });
   if (!m_sourceAvailable) {
     m_editViewMode = p_mode;
     if (m_viewer) {
@@ -4714,6 +4782,7 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
 
   switch (p_mode) {
   case MarkdownEditorConfig::EditViewMode::EditOnly:
+    m_pendingDistributeSplitter = false;
     // Hide splitter handle to avoid visible border in readable-width mode.
     if (m_splitter->count() > 1) {
       m_splitter->handle(1)->setVisible(false);
@@ -4755,7 +4824,12 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
     }
     m_viewer->setVisible(!m_rebindingBuffer || m_viewerReady);
     if (modeChanged) {
-      WidgetUtils::distributeWidgetsOfSplitter(m_splitter);
+      if (splitterHasUsableWidth(m_splitter)) {
+        WidgetUtils::distributeWidgetsOfSplitter(m_splitter);
+        m_pendingDistributeSplitter = false;
+      } else {
+        m_pendingDistributeSplitter = true;
+      }
     }
     if (!m_syncPreviewTimer) {
       m_syncPreviewTimer = new QTimer(this);

@@ -1659,9 +1659,12 @@ void TypstViewWindow::applyPdfZoom(qreal p_zoom) {
 
 void TypstViewWindow::addAdditionalMenuActions(QMenu *p_menu) {
   p_menu->addSeparator();
+  const auto &editorConfig = getServices().get<ConfigMgr2>()->getEditorConfig();
   m_livePreviewAction = addAction(p_menu, ViewWindowToolBarHelper2::ToggleLivePreview);
-  m_livePreviewAction->setChecked(true);
-  connect(m_livePreviewAction, &QAction::toggled, this, [this](bool p_enabled) {
+  m_livePreviewAction->setObjectName(QStringLiteral("typstLivePreview"));
+  m_livePreviewAction->setChecked(editorConfig.getTypstLivePreviewEnabled());
+  connect(m_livePreviewAction, &QAction::triggered, this, [this](bool p_enabled) {
+    getServices().get<ConfigMgr2>()->getEditorConfig().setTypstLivePreviewEnabled(p_enabled);
     if (m_typstEditor) {
       m_typstEditor->setLivePreviewEnabled(p_enabled);
     } else {
@@ -1669,8 +1672,10 @@ void TypstViewWindow::addAdditionalMenuActions(QMenu *p_menu) {
     }
   });
   m_inplacePreviewAction = addAction(p_menu, ViewWindowToolBarHelper2::InplacePreview);
-  m_inplacePreviewAction->setChecked(true);
-  connect(m_inplacePreviewAction, &QAction::toggled, this, [this](bool p_enabled) {
+  m_inplacePreviewAction->setObjectName(QStringLiteral("typstInplacePreview"));
+  m_inplacePreviewAction->setChecked(editorConfig.getTypstInplacePreviewEnabled());
+  connect(m_inplacePreviewAction, &QAction::triggered, this, [this](bool p_enabled) {
+    getServices().get<ConfigMgr2>()->getEditorConfig().setTypstInplacePreviewEnabled(p_enabled);
     if (m_typstEditor) {
       m_typstEditor->setInplacePreviewEnabled(p_enabled);
     }
@@ -1788,8 +1793,8 @@ void TypstViewWindow::createEditor() {
                                         this);
   m_editor = m_typstEditor->getTextEditor();
   m_typstEditor->setReadOnly(true);
-  m_typstEditor->setInplacePreviewEnabled(m_inplacePreviewAction->isChecked());
-  m_typstEditor->setLivePreviewEnabled(m_livePreviewAction->isChecked());
+  m_typstEditor->setInplacePreviewEnabled(editorConfig.getTypstInplacePreviewEnabled());
+  m_typstEditor->setLivePreviewEnabled(editorConfig.getTypstLivePreviewEnabled());
   m_typstEditor->setMode(m_mode == ViewWindowMode::Read ? vte::VTypstEditor::Mode::Read
                                                         : vte::VTypstEditor::Mode::Edit);
   setCentralWidget(m_typstEditor);
@@ -3181,6 +3186,15 @@ void TypstViewWindow::applyEditorConfig() {
 void TypstViewWindow::handleEditorConfigChange() {
   ViewWindow2::handleEditorConfigChange();
   if (m_controller->checkAndUpdateConfigRevision()) {
+    const auto &editorConfig = getServices().get<ConfigMgr2>()->getEditorConfig();
+    if (m_typstEditor) {
+      m_typstEditor->setLivePreviewEnabled(editorConfig.getTypstLivePreviewEnabled());
+      m_typstEditor->setInplacePreviewEnabled(editorConfig.getTypstInplacePreviewEnabled());
+    } else {
+      m_livePreviewAction->setChecked(editorConfig.getTypstLivePreviewEnabled());
+      m_inplacePreviewAction->setChecked(editorConfig.getTypstInplacePreviewEnabled());
+      updatePresentationActions();
+    }
     applyEditorConfig();
   }
 }

@@ -424,10 +424,11 @@ private:
   quint64 m_sourcePositionEditorGeneration = 0;
   MarkdownEditorConfig::EditViewMode m_editViewMode = MarkdownEditorConfig::EditViewMode::EditOnly;
 
-  // Runtime on/off for in-place preview (toolbar toggle). Not persisted; mirrors
-  // the editor default (VMarkdownEditor::m_inplacePreviewEnabled = true).
+  // Persisted on/off for in-place preview (toolbar toggle).
   bool m_inplacePreviewEnabled = true;
-
+  QAction *m_livePreviewAction = nullptr;
+  QAction *m_inplacePreviewAction = nullptr;
+  bool m_pendingDistributeSplitter = false;
   QTimer *m_syncPreviewTimer = nullptr;
   QTimer *m_inactiveReaderTimer = nullptr;
   int m_pendingHeadingLinks = 0;

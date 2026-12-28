@@ -63,6 +63,8 @@ private slots:
   void testMarkdownExperienceMigration_data();
   void testMarkdownExperienceMigration();
   void testAsciiDocPreferences_defaultsAndRestart();
+  void testMarkdownPreviewPreferences_defaultsAndRestart();
+  void testTypstPreviewPreferences_defaultsAndRestart();
   void testEditorZoom_sessionPersistence_data();
   void testEditorZoom_sessionPersistence();
   void testTodoEditor_sortOrderPersistence();
@@ -616,6 +618,93 @@ void TestConfigMgr2::testAsciiDocPreferences_defaultsAndRestart() {
   QVERIFY(editor.getAsciiDocLivePreviewEnabled());
   QVERIFY(!editor.getAsciiDocInplacePreviewEnabled());
   QCOMPARE(editor.getAsciiDocConcealmentMode(), Mode::Passive);
+}
+
+void TestConfigMgr2::testMarkdownPreviewPreferences_defaultsAndRestart() {
+  using EditViewMode = MarkdownEditorConfig::EditViewMode;
+  const auto original =
+      m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
+  const auto restore = qScopeGuard([&] {
+    m_configService->updateConfigByName(DataLocation::App, QStringLiteral("vnotex"), original);
+  });
+  const QStringList inplacePath{QStringLiteral("editor"), QStringLiteral("markdown_editor"),
+                                QStringLiteral("inplacePreviewEnabled")};
+  const QStringList editViewPath{QStringLiteral("editor"), QStringLiteral("markdown_editor"),
+                                 QStringLiteral("editViewMode")};
+  MainConfig defaults(m_configMgr);
+  const auto defaultsJson = defaults.toJson();
+  QCOMPARE(valueAt(defaultsJson, inplacePath).toBool(false), true);
+  QCOMPARE(valueAt(defaultsJson, editViewPath).toString(), QStringLiteral("editonly"));
+
+  // Absent keys in an older vnotex.json preserve historical defaults on merge-load.
+  const auto mergedInplace = loadThroughMergePath(withoutKeyAt(defaultsJson, inplacePath));
+  QCOMPARE(valueAt(mergedInplace, inplacePath).toBool(false), true);
+  const auto mergedEditView = loadThroughMergePath(withoutKeyAt(defaultsJson, editViewPath));
+  QCOMPARE(valueAt(mergedEditView, editViewPath).toString(), QStringLiteral("editonly"));
+
+  // Direct partial fromJson() also defaults inplacePreviewEnabled to true.
+  defaults.getEditorConfig().getMarkdownEditorConfig().fromJson(QJsonObject{});
+  QVERIFY(defaults.getEditorConfig().getMarkdownEditorConfig().getInplacePreviewEnabled());
+
+  {
+    ConfigMgr2 settings(m_configService);
+    settings.init();
+    auto &md = settings.getEditorConfig().getMarkdownEditorConfig();
+    QCOMPARE(md.getEditViewMode(), EditViewMode::EditOnly);
+    QVERIFY(md.getInplacePreviewEnabled());
+    md.setEditViewMode(EditViewMode::EditPreview);
+    md.setInplacePreviewEnabled(false);
+  }
+  const auto saved = m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
+  QCOMPARE(valueAt(saved, editViewPath).toString(), QStringLiteral("editpreview"));
+  QCOMPARE(valueAt(saved, inplacePath).toBool(true), false);
+
+  ConfigMgr2 restarted(m_configService);
+  restarted.init();
+  const auto &md = restarted.getEditorConfig().getMarkdownEditorConfig();
+  QCOMPARE(md.getEditViewMode(), EditViewMode::EditPreview);
+  QVERIFY(!md.getInplacePreviewEnabled());
+}
+
+void TestConfigMgr2::testTypstPreviewPreferences_defaultsAndRestart() {
+  const auto original =
+      m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
+  const auto restore = qScopeGuard([&] {
+    m_configService->updateConfigByName(DataLocation::App, QStringLiteral("vnotex"), original);
+  });
+  const QStringList path{QStringLiteral("editor"), QStringLiteral("typst_editor")};
+  MainConfig defaults(m_configMgr);
+  const auto defaultsJson = defaults.toJson();
+  const QJsonObject defaultExpected{{QStringLiteral("livePreviewEnabled"), true},
+                                    {QStringLiteral("inplacePreviewEnabled"), true}};
+  QCOMPARE(valueAt(defaultsJson, path).toObject(), defaultExpected);
+
+  // Absent typst_editor section preserves true/true defaults on merge-load.
+  const auto loaded = loadThroughMergePath(withoutKeyAt(defaultsJson, path));
+  QCOMPARE(valueAt(loaded, path).toObject(), defaultExpected);
+
+  {
+    ConfigMgr2 settings(m_configService);
+    settings.init();
+    auto &editor = settings.getEditorConfig();
+    QVERIFY(editor.getTypstLivePreviewEnabled());
+    QVERIFY(editor.getTypstInplacePreviewEnabled());
+    editor.setTypstLivePreviewEnabled(false);
+    editor.setTypstInplacePreviewEnabled(true);
+    QVERIFY(!editor.getTypstLivePreviewEnabled());
+    QVERIFY(editor.getTypstInplacePreviewEnabled());
+    editor.setTypstInplacePreviewEnabled(false);
+  }
+  const auto saved = m_configService->getConfigByName(DataLocation::App, QStringLiteral("vnotex"));
+  const QJsonObject expected{{QStringLiteral("livePreviewEnabled"), false},
+                             {QStringLiteral("inplacePreviewEnabled"), false}};
+  QCOMPARE(valueAt(saved, path).toObject(), expected);
+
+  ConfigMgr2 restarted(m_configService);
+  restarted.init();
+  const auto &editor = restarted.getEditorConfig();
+  QVERIFY(!editor.getTypstLivePreviewEnabled());
+  QVERIFY(!editor.getTypstInplacePreviewEnabled());
 }
 
 void TestConfigMgr2::testEditorZoom_sessionPersistence_data() {
