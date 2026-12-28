@@ -1112,6 +1112,10 @@ add_qt_test(test_historysticker
     ${CMAKE_SOURCE_DIR}/src/controllers/todoviewwindowcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/core/tododocument.cpp
     ${CMAKE_SOURCE_DIR}/src/models/todomodels.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dashboard/momosticker.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/momostickercontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/momoviewwindowcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/momomodels.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/services/tooltipservice.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/services/tooltipservice.h
     ${CMAKE_SOURCE_DIR}/src/models/historylistmodel.cpp
@@ -1160,6 +1164,10 @@ add_qt_test(test_activitysticker
     ${CMAKE_SOURCE_DIR}/src/controllers/todoviewwindowcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/core/tododocument.cpp
     ${CMAKE_SOURCE_DIR}/src/models/todomodels.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dashboard/momosticker.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/momostickercontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/momoviewwindowcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/momomodels.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/services/tooltipservice.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/services/tooltipservice.h
     ${CMAKE_SOURCE_DIR}/src/models/historylistmodel.cpp
@@ -1207,6 +1215,10 @@ add_qt_test(test_greetingsticker
     ${CMAKE_SOURCE_DIR}/src/controllers/todoviewwindowcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/core/tododocument.cpp
     ${CMAKE_SOURCE_DIR}/src/models/todomodels.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/dashboard/momosticker.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/momostickercontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/momoviewwindowcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/models/momomodels.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/services/tooltipservice.cpp
     ${CMAKE_SOURCE_DIR}/src/gui/services/tooltipservice.h
     ${CMAKE_SOURCE_DIR}/src/models/historylistmodel.cpp

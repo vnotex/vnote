@@ -11,10 +11,12 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
+#include <QPlainTextEdit>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <memory>
 
+#include <controllers/momostickercontroller.h>
 #include <controllers/momoviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/hookcontext.h>
@@ -26,12 +28,16 @@
 #include <core/services/hookmanager.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/notebookiogate.h>
+#include <core/services/syncservice.h>
 #include <core/services/syncworkqueuemanager.h>
+#include <core/sessionconfig.h>
+#include <gui/services/stickerfactory.h>
 #include <gui/services/themeservice.h>
 #include <gui/services/viewwindowfactory.h>
 #include <models/momomodels.h>
 #include <vtextedit/vtextedit.h>
 #include <vxcore/vxcore.h>
+#include <widgets/dashboard/momosticker.h>
 #include <widgets/editors/simplemarkdowneditor.h>
 #include <widgets/momobrowsewidget.h>
 #include <widgets/momoviewwindow.h>
@@ -72,6 +78,11 @@ private slots:
   void browseBufferReplacementResetsModeAndFilters();
   void browseCrlfOpenWithoutEditPreservesDisk();
   void readOnlyBrowseShowsMemosWithoutMutation();
+  void stickerFactoryAndUiStructure();
+  void stickerAutoCreatesDefaultFileAndRecordsViaCtrlEnter();
+  void stickerPreservesLiveMomoViewWindowUnsavedDraft();
+  void stickerSelectsUnindexedBundledFileAndTwoStickersSettle();
+  void stickerCancelledSaveAndReadOnlyHooks();
 
 private:
   Buffer2 createAndOpenMomo(const QString &p_name, const QByteArray &p_initialContent = {});
@@ -90,6 +101,7 @@ private:
   std::unique_ptr<SyncWorkQueueManager> m_queues;
   std::unique_ptr<NotebookCoreService> m_notebooks;
   std::unique_ptr<BufferService> m_buffers;
+  std::unique_ptr<SyncService> m_sync;
   std::unique_ptr<ThemeService> m_theme;
   QString m_notebook;
 };
@@ -122,6 +134,8 @@ void TestMomoViewWindow::initTestCase() {
   m_services.registerService(m_queues.get());
   m_services.registerService(m_notebooks.get());
   m_services.registerService(m_buffers.get());
+  m_sync = std::make_unique<SyncService>(m_services);
+  m_services.registerService(m_sync.get());
 }
 
 void TestMomoViewWindow::init() {
@@ -136,6 +150,7 @@ void TestMomoViewWindow::init() {
   m_notebook = m_notebooks->createNotebook(root, QStringLiteral("{\"name\":\"MomoTest\"}"),
                                            NotebookType::Bundled);
   QVERIFY(!m_notebook.isEmpty());
+  m_config->getSessionConfig().setMomoStickerFilePath({});
 }
 
 void TestMomoViewWindow::cleanup() {
@@ -148,6 +163,10 @@ void TestMomoViewWindow::cleanup() {
 }
 
 void TestMomoViewWindow::cleanupTestCase() {
+  if (m_sync) {
+    m_sync->shutdown();
+    m_sync.reset();
+  }
   m_buffers.reset();
   m_notebooks.reset();
   m_queues.reset();
@@ -883,6 +902,278 @@ void TestMomoViewWindow::browseCrlfOpenWithoutEditPreservesDisk() {
   QTRY_VERIFY(manyBrowse->inlineEditContainer()->isVisible());
   QVERIFY(manyWin.aboutToClose(true));
   m_buffers->closeBuffer(manyBuf.id());
+}
+
+void TestMomoViewWindow::stickerFactoryAndUiStructure() {
+  StickerFactory factory;
+  factory.registerBuiltInCreators();
+  QVERIFY(factory.registeredTypes().contains(QStringLiteral("momo")));
+
+  std::unique_ptr<Sticker> sticker(
+      factory.create(QStringLiteral("momo"), m_services, QJsonObject()));
+  QVERIFY(sticker != nullptr);
+  QCOMPARE(sticker->typeId(), QStringLiteral("momo"));
+  QCOMPARE(sticker->titleText(), QStringLiteral("Momo"));
+
+  auto *editor = sticker->findChild<QPlainTextEdit *>(QStringLiteral("momoStickerEditor"));
+  auto *settings = sticker->findChild<QToolButton *>(QStringLiteral("momoStickerSettings"));
+  QVERIFY(editor != nullptr);
+  QVERIFY(settings != nullptr);
+  QCOMPARE(sticker->findChildren<QPushButton *>().size(), 0);
+  QCOMPARE(sticker->findChildren<QToolButton *>().size(), 1);
+}
+
+void TestMomoViewWindow::stickerAutoCreatesDefaultFileAndRecordsViaCtrlEnter() {
+  QVERIFY(m_config->getSessionConfig().getMomoStickerFilePath().isEmpty());
+
+  MomoSticker sticker(m_services);
+  sticker.resize(360, 240);
+  sticker.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&sticker));
+
+  const QString expectedPath =
+      QFileInfo(filePath(QStringLiteral("My Momos.momo"))).canonicalFilePath();
+  QTRY_VERIFY(QFileInfo::exists(filePath(QStringLiteral("My Momos.momo"))));
+  QTRY_COMPARE(QFileInfo(m_config->getSessionConfig().getMomoStickerFilePath()).canonicalFilePath(),
+               expectedPath);
+
+  auto *editor = sticker.findChild<QPlainTextEdit *>(QStringLiteral("momoStickerEditor"));
+  QVERIFY(editor != nullptr);
+  QTRY_VERIFY(editor->isEnabled());
+  QVERIFY(!editor->isReadOnly());
+
+  editor->setPlainText(QStringLiteral("First sticker memo"));
+  QTest::keyClick(editor, Qt::Key_Return, Qt::ControlModifier);
+  QTRY_VERIFY(editor->toPlainText().isEmpty());
+
+  editor->setPlainText(QStringLiteral("Second memo\nLine two"));
+  QTest::keyClick(editor, Qt::Key_Enter, Qt::ControlModifier);
+  QTRY_VERIFY(editor->toPlainText().isEmpty());
+
+  // Whitespace-only input must not append a memo.
+  editor->setPlainText(QStringLiteral("   \n  "));
+  QTest::keyClick(editor, Qt::Key_Return, Qt::ControlModifier);
+  QTest::qWait(30);
+  QCOMPARE(editor->toPlainText(), QStringLiteral("   \n  "));
+
+  QJsonObject parsed;
+  QVERIFY(MomoViewWindowController::parseDocument(
+      QString::fromUtf8(readBytes(filePath(QStringLiteral("My Momos.momo")))), &parsed));
+  const QJsonArray items = parsed.value(QStringLiteral("items")).toArray();
+  QCOMPARE(items.size(), 2);
+  QCOMPARE(items[0].toObject().value(QStringLiteral("body")).toString(),
+           QStringLiteral("First sticker memo"));
+  QCOMPARE(items[1].toObject().value(QStringLiteral("body")).toString(),
+           QStringLiteral("Second memo\nLine two"));
+}
+
+void TestMomoViewWindow::stickerPreservesLiveMomoViewWindowUnsavedDraft() {
+  const QString name = QStringLiteral("live-draft.momo");
+  Buffer2 buffer = createAndOpenMomo(name);
+  QVERIFY(buffer.isValid());
+
+  MomoViewWindow win(m_services, buffer);
+  win.resize(960, 640);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  auto *composer = win.findChild<SimpleMarkdownEditor *>(QStringLiteral("momoComposerEditor"));
+  QVERIFY(composer != nullptr);
+  composer->getTextEdit()->setPlainText(QStringLiteral("Unsaved draft in MomoViewWindow"));
+  const QString origDraftId = win.getController()->getDraftId();
+  const QString origDraftTs = win.getController()->getDraftCreatedAt();
+  QVERIFY(!origDraftId.isEmpty());
+  QVERIFY(!origDraftTs.isEmpty());
+
+  MomoStickerController controller(m_services);
+  QVERIFY(controller.setFilePath(filePath(name)));
+  QSignalSpy recordedSpy(&controller, &MomoStickerController::memoRecorded);
+  const int token = controller.recordMemo(QStringLiteral("Recorded from sticker"));
+  QVERIFY(token > 0);
+  QTRY_COMPARE(recordedSpy.count(), 1);
+  QCOMPARE(recordedSpy.at(0).at(0).toInt(), token);
+  QCOMPARE(recordedSpy.at(0).at(1).toBool(), true);
+
+  const QString diskContent = QString::fromUtf8(readBytes(filePath(name)));
+  QJsonObject parsed;
+  QVERIFY(MomoViewWindowController::parseDocument(diskContent, &parsed));
+  const QJsonArray items = parsed.value(QStringLiteral("items")).toArray();
+  QCOMPARE(items.size(), 2);
+  QCOMPARE(items[0].toObject().value(QStringLiteral("isDraft")).toBool(), false);
+  QCOMPARE(items[0].toObject().value(QStringLiteral("body")).toString(),
+           QStringLiteral("Recorded from sticker"));
+
+  MomoDraftInfo trailingDraft;
+  QVERIFY(MomoViewWindowController::readDraft(diskContent, &trailingDraft));
+  QVERIFY(trailingDraft.m_valid);
+  QCOMPARE(trailingDraft.m_body, QStringLiteral("Unsaved draft in MomoViewWindow"));
+  QCOMPARE(trailingDraft.m_id, origDraftId);
+  QCOMPARE(trailingDraft.m_createdAt, origDraftTs);
+
+  QVERIFY(win.aboutToClose(true));
+  m_buffers->closeBuffer(buffer.id());
+}
+
+void TestMomoViewWindow::stickerSelectsUnindexedBundledFileAndTwoStickersSettle() {
+  // Write an unindexed .momo file directly to disk inside the bundled notebook.
+  const QString unindexedName = QStringLiteral("unindexed-existing.momo");
+  const QString unindexedPath = filePath(unindexedName);
+  const QByteArray existingBytes = "## 2026-12-28 10:00:00\n"
+                                   "<!-- momo-item: {\"id\":\"pre1\"} -->\n"
+                                   "\n"
+                                   "Pre-existing memo\n";
+  {
+    QFile f(unindexedPath);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(f.write(existingBytes), existingBytes.size());
+  }
+
+  MomoStickerController first(m_services);
+  MomoStickerController second(m_services);
+  first.initialize();
+  second.initialize();
+
+  // Non-.momo path is rejected without clobbering the current binding.
+  const QString previousPath = first.getFilePath();
+  QVERIFY(!first.setFilePath(filePath(QStringLiteral("not-a-momo.md"))));
+  QCOMPARE(first.getFilePath(), previousPath);
+
+  // Selecting the unindexed bundled .momo file indexes it safely and preserves its bytes.
+  QVERIFY(first.setFilePath(unindexedPath));
+  QCOMPARE(readBytes(unindexedPath), existingBytes);
+  QTRY_COMPARE(QFileInfo(second.getFilePath()).canonicalFilePath(),
+               QFileInfo(unindexedPath).canonicalFilePath());
+  QTRY_VERIFY(second.isReady());
+
+  // Verify two idle stickers do not ping-pong refresh via private snapshot reads.
+  QSignalSpy firstStateSpy(&first, &MomoStickerController::stateChanged);
+  QSignalSpy secondStateSpy(&second, &MomoStickerController::stateChanged);
+  QTest::qWait(80);
+  QCOMPARE(firstStateSpy.count(), 0);
+  QCOMPARE(secondStateSpy.count(), 0);
+
+  // Recording on first synchronizes second so a subsequent record on second succeeds.
+  QSignalSpy firstRecSpy(&first, &MomoStickerController::memoRecorded);
+  QVERIFY(first.recordMemo(QStringLiteral("From first")) > 0);
+  QTRY_COMPARE(firstRecSpy.count(), 1);
+  QCOMPARE(firstRecSpy.at(0).at(1).toBool(), true);
+
+  QCoreApplication::processEvents();
+  QTRY_VERIFY(second.canRecord());
+  QSignalSpy secondRecSpy(&second, &MomoStickerController::memoRecorded);
+  QVERIFY(second.recordMemo(QStringLiteral("From second")) > 0);
+  QTRY_COMPARE(secondRecSpy.count(), 1);
+  QCOMPARE(secondRecSpy.at(0).at(1).toBool(), true);
+
+  QJsonObject parsed;
+  QVERIFY(MomoViewWindowController::parseDocument(QString::fromUtf8(readBytes(unindexedPath)),
+                                                  &parsed));
+  QCOMPARE(parsed.value(QStringLiteral("items")).toArray().size(), 3);
+
+  // Keep the backing buffer open in a live MomoViewWindow and verify sequential
+  // submissions from both stickers succeed without stale-snapshot failures.
+  Buffer2 openBuf = m_buffers->openBuffer(NodeIdentifier{m_notebook, unindexedName});
+  QVERIFY(openBuf.isValid());
+  MomoViewWindow liveWin(m_services, openBuf);
+  liveWin.resize(800, 600);
+  liveWin.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&liveWin));
+
+  QSignalSpy firstOpenRecSpy(&first, &MomoStickerController::memoRecorded);
+  QVERIFY(first.recordMemo(QStringLiteral("Open buffer first")) > 0);
+  QTRY_COMPARE(firstOpenRecSpy.count(), 1);
+  QCOMPARE(firstOpenRecSpy.at(0).at(1).toBool(), true);
+
+  QSignalSpy secondOpenRecSpy(&second, &MomoStickerController::memoRecorded);
+  QVERIFY(second.recordMemo(QStringLiteral("Open buffer second")) > 0);
+  QTRY_COMPARE(secondOpenRecSpy.count(), 1);
+  QCOMPARE(secondOpenRecSpy.at(0).at(1).toBool(), true);
+
+  QVERIFY(MomoViewWindowController::parseDocument(QString::fromUtf8(readBytes(unindexedPath)),
+                                                  &parsed));
+  QCOMPARE(parsed.value(QStringLiteral("items")).toArray().size(), 5);
+
+  QVERIFY(liveWin.aboutToClose(true));
+  m_buffers->closeBuffer(openBuf.id());
+}
+
+void TestMomoViewWindow::stickerCancelledSaveAndReadOnlyHooks() {
+  // Transient notebook sync contention during initialization recovers automatically on
+  // syncFinished with no sibling controller present.
+  {
+    m_config->getSessionConfig().setMomoStickerFilePath({});
+    m_queues->testForceInFlight(m_notebook, true);
+    MomoStickerController contended(m_services);
+    contended.initialize();
+    QVERIFY(!contended.isReady());
+    QVERIFY(!contended.getError().isEmpty());
+    m_queues->testForceInFlight(m_notebook, false);
+    QTest::qWait(30);
+    QVERIFY(!contended.isReady());
+    emit m_sync->syncFinished(m_notebook, VXCORE_OK);
+    QTRY_VERIFY(contended.isReady());
+    QVERIFY(contended.canRecord());
+  }
+
+  const QString name = QStringLiteral("hooks.momo");
+  const QString path = filePath(name);
+  QVERIFY(!m_notebooks->createFile(m_notebook, QString(), name).isEmpty());
+
+  MomoStickerController controller(m_services);
+  QVERIFY(controller.setFilePath(path));
+  QVERIFY(controller.canRecord());
+
+  // Cancel save via hook: error is reported and input is not falsely confirmed as recorded
+  // when no live buffer retains the edit.
+  const int cancelHookId = m_hooks->addAction(
+      HookNames::FileBeforeSave, [](HookContext &p_ctx, const QVariantMap &) { p_ctx.cancel(); },
+      10);
+  QSignalSpy recSpy(&controller, &MomoStickerController::memoRecorded);
+  QVERIFY(controller.recordMemo(QStringLiteral("Will be cancelled")) > 0);
+  QTRY_COMPARE(recSpy.count(), 1);
+  QCOMPARE(recSpy.at(0).at(1).toBool(), false);
+  QVERIFY(!controller.getError().isEmpty());
+  m_hooks->removeAction(cancelHookId);
+
+  // Read-only backing file disables recording and the sticker editor while keeping Settings
+  // enabled.
+  const auto origPerms = QFile::permissions(path);
+  const auto restorePerms = qScopeGuard([&]() { QFile::setPermissions(path, origPerms); });
+  QVERIFY(QFile::setPermissions(path,
+                                origPerms & ~(QFileDevice::WriteOwner | QFileDevice::WriteUser |
+                                              QFileDevice::WriteGroup | QFileDevice::WriteOther)));
+  controller.refresh();
+  QVERIFY(controller.isReady());
+  QVERIFY(!controller.canRecord());
+  {
+    MomoSticker roSticker(m_services);
+    roSticker.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&roSticker));
+    auto *editor = roSticker.findChild<QPlainTextEdit *>(QStringLiteral("momoStickerEditor"));
+    auto *settings = roSticker.findChild<QToolButton *>(QStringLiteral("momoStickerSettings"));
+    QVERIFY(editor != nullptr);
+    QVERIFY(settings != nullptr);
+    QTRY_VERIFY(!editor->isEnabled());
+    QVERIFY(settings->isEnabled());
+  }
+  QVERIFY(QFile::setPermissions(path, origPerms));
+  controller.refresh();
+  QVERIFY(controller.canRecord());
+
+  // Deleting the backing file marks controller unavailable; refresh recreates it.
+  QVERIFY(m_notebooks->deleteFile(m_notebook, name));
+  QTRY_VERIFY(!controller.isReady());
+  QVERIFY(!controller.getError().isEmpty());
+  controller.refresh();
+  QVERIFY(controller.isReady());
+  QVERIFY(QFileInfo::exists(path));
+
+  // Closing the notebook marks controller unavailable.
+  const QString closedId = m_notebook;
+  m_notebook.clear();
+  QVERIFY(m_notebooks->closeNotebook(closedId));
+  QTRY_VERIFY(!controller.isReady());
+  QVERIFY(!controller.getError().isEmpty());
 }
 
 } // namespace tests

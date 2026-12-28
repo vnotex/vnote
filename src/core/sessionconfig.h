@@ -222,6 +222,9 @@ public:
   const QString &getTodoStickerFilePath() const;
   void setTodoStickerFilePath(const QString &p_path);
 
+  const QString &getMomoStickerFilePath() const;
+  void setMomoStickerFilePath(const QString &p_path);
+
   const QString &getLastToolTipDate() const;
   void setLastToolTipDate(const QString &p_date);
 
@@ -341,6 +344,8 @@ private:
   QString m_currentNotebook;
 
   QString m_todoStickerFilePath;
+
+  QString m_momoStickerFilePath;
 
   // Local daily-tip progress. Permanent opt-out lives in CoreConfig.
   QString m_lastToolTipDate;

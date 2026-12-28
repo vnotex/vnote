@@ -248,6 +248,7 @@ void SessionConfig::loadCore(const QJsonObject &p_session) {
 
   m_currentNotebook = readString(coreObj, QStringLiteral("currentNotebook"));
   m_todoStickerFilePath = readString(coreObj, QStringLiteral("todoStickerFilePath"));
+  m_momoStickerFilePath = readString(coreObj, QStringLiteral("momoStickerFilePath"));
   m_lastToolTipDate = readString(coreObj, QStringLiteral("lastToolTipDate"));
   m_nextToolTipIndex = qMax(0, readInt(coreObj, QStringLiteral("nextToolTipIndex")));
   m_lastUpdateCheckTime = parseTimestamp(coreObj.value(QStringLiteral("lastUpdateCheckTime")));
@@ -266,6 +267,7 @@ QJsonObject SessionConfig::saveCore() const {
   coreObj[QStringLiteral("externalMediaDefaultPath")] = m_externalMediaDefaultPath;
   coreObj[QStringLiteral("currentNotebook")] = m_currentNotebook;
   coreObj[QStringLiteral("todoStickerFilePath")] = m_todoStickerFilePath;
+  coreObj[QStringLiteral("momoStickerFilePath")] = m_momoStickerFilePath;
   coreObj[QStringLiteral("lastToolTipDate")] = m_lastToolTipDate;
   coreObj[QStringLiteral("nextToolTipIndex")] = m_nextToolTipIndex;
   coreObj[QStringLiteral("lastUpdateCheckTime")] = QString::number(m_lastUpdateCheckTime);
@@ -370,6 +372,12 @@ const QString &SessionConfig::getTodoStickerFilePath() const { return m_todoStic
 
 void SessionConfig::setTodoStickerFilePath(const QString &p_path) {
   updateConfig(m_todoStickerFilePath, p_path, this);
+}
+
+const QString &SessionConfig::getMomoStickerFilePath() const { return m_momoStickerFilePath; }
+
+void SessionConfig::setMomoStickerFilePath(const QString &p_path) {
+  updateConfig(m_momoStickerFilePath, p_path, this);
 }
 
 const QString &SessionConfig::getLastToolTipDate() const { return m_lastToolTipDate; }

@@ -6,6 +6,7 @@
 #include <widgets/dashboard/calendarsticker.h>
 #include <widgets/dashboard/greetingsticker.h>
 #include <widgets/dashboard/historysticker.h>
+#include <widgets/dashboard/momosticker.h>
 #include <widgets/dashboard/todosticker.h>
 
 using namespace vnotex;
@@ -19,6 +20,13 @@ void StickerFactory::registerBuiltInCreators() {
                   [](ServiceLocator &p_services, const QJsonObject &p_settings,
                      QWidget *p_parent) -> Sticker * {
                     auto *sticker = new TodoSticker(p_services, p_parent);
+                    sticker->loadSettings(p_settings);
+                    return sticker;
+                  });
+  registerCreator(QStringLiteral("momo"),
+                  [](ServiceLocator &p_services, const QJsonObject &p_settings,
+                     QWidget *p_parent) -> Sticker * {
+                    auto *sticker = new MomoSticker(p_services, p_parent);
                     sticker->loadSettings(p_settings);
                     return sticker;
                   });

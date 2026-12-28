@@ -12,6 +12,7 @@ target_sources(vnote PRIVATE
     dashboard/greetingsticker.cpp dashboard/greetingsticker.h
     dashboard/historysticker.cpp dashboard/historysticker.h
     dashboard/todosticker.cpp dashboard/todosticker.h
+    dashboard/momosticker.cpp dashboard/momosticker.h
     dashboard/sticker.cpp dashboard/sticker.h
     dashboard/stickerdraggeometry.cpp dashboard/stickerdraggeometry.h
     dashboard/stickerdragoverlay.cpp dashboard/stickerdragoverlay.h

@@ -137,6 +137,12 @@ void DashboardController::seedDefaultLayout() {
     placeRecord(QStringLiteral("history"), kActivityRowSpan, kDefaultColSpan, kHistoryRowSpan,
                 kRightColSpan, QJsonObject());
   }
+  // Seed a Momo quick-capture sticker in the right column, directly below History.
+  if (fac && fac->hasCreator(QStringLiteral("momo"))) {
+    constexpr int kMomoRowSpan = 2;
+    placeRecord(QStringLiteral("momo"), kActivityRowSpan + 4, kDefaultColSpan, kMomoRowSpan,
+                kRightColSpan, QJsonObject());
+  }
 }
 
 void DashboardController::persist() {
