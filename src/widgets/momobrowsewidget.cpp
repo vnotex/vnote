@@ -122,14 +122,15 @@ MomoCardDelegate::computeHitRects(const QStyleOptionViewItem &p_option,
     return r;
   };
 
+  const QString id = p_index.data(MomoListModel::IdRole).toString();
+  const bool isCopied = !m_copiedMemoId.isEmpty() && id == m_copiedMemoId;
   if (m_editable) {
     hits.m_deleteRect = placeRightAction(tr("Delete"));
   }
-  hits.m_copyRect = placeRightAction(tr("Copy"));
+  hits.m_copyRect = placeRightAction(isCopied ? tr("Copied") : tr("Copy"));
   if (m_editable) {
     hits.m_editRect = placeRightAction(tr("Edit"));
   }
-
   const QStringList tags = p_index.data(MomoListModel::TagsRole).toStringList();
   if (!tags.isEmpty()) {
     const int tagY = content.bottom() - c_tagRowHeight + 1;
@@ -212,24 +213,33 @@ void MomoCardDelegate::paint(QPainter *p_painter, const QStyleOptionViewItem &p_
   if (!modifiedText.isEmpty()) {
     headerText += QStringLiteral("  ·  ") + tr("edited");
   }
+  const bool isCopied = !m_copiedMemoId.isEmpty() && id == m_copiedMemoId;
+  const bool showActions = hovered || selected || isCopied;
   const CardHitRects hits = computeHitRects(p_option, p_index);
   const int headerRight =
-      (hovered || selected) && hits.m_editRect.isValid()
+      showActions && hits.m_editRect.isValid()
           ? hits.m_editRect.left() - 8
-          : ((hovered || selected) && hits.m_copyRect.isValid() ? hits.m_copyRect.left() - 8
-                                                                : content.right());
+          : (showActions && hits.m_copyRect.isValid() ? hits.m_copyRect.left() - 8
+                                                      : content.right());
   const QRect headerRect(content.left(), content.top(), qMax(40, headerRight - content.left()),
                          c_headerHeight);
   p_painter->drawText(headerRect, Qt::AlignVCenter | Qt::AlignLeft, headerText);
 
-  if (hovered || selected) {
-    if (m_editable && hits.m_editRect.isValid()) {
+  if (showActions) {
+    if ((hovered || selected) && m_editable && hits.m_editRect.isValid()) {
       p_painter->drawText(hits.m_editRect, Qt::AlignCenter, tr("Edit"));
     }
     if (hits.m_copyRect.isValid()) {
-      p_painter->drawText(hits.m_copyRect, Qt::AlignCenter, tr("Copy"));
+      if (isCopied) {
+        p_painter->save();
+        p_painter->setPen(p_option.palette.color(QPalette::Link));
+        p_painter->drawText(hits.m_copyRect, Qt::AlignCenter, tr("Copied"));
+        p_painter->restore();
+      } else {
+        p_painter->drawText(hits.m_copyRect, Qt::AlignCenter, tr("Copy"));
+      }
     }
-    if (m_editable && hits.m_deleteRect.isValid()) {
+    if ((hovered || selected) && m_editable && hits.m_deleteRect.isValid()) {
       p_painter->drawText(hits.m_deleteRect, Qt::AlignCenter, tr("Delete"));
     }
   }
@@ -573,6 +583,17 @@ void MomoBrowseWidget::setupUi() {
     }
     repositionInlineEditor();
   });
+  m_copiedResetTimer = new QTimer(this);
+  m_copiedResetTimer->setSingleShot(true);
+  m_copiedResetTimer->setInterval(1500);
+  connect(m_copiedResetTimer, &QTimer::timeout, this, [this]() {
+    if (m_delegate) {
+      m_delegate->setCopiedMemoId(QString());
+    }
+    if (m_streamView) {
+      m_streamView->viewport()->update();
+    }
+  });
   connect(m_proxyModel, &QAbstractItemModel::layoutChanged, this,
           &MomoBrowseWidget::repositionInlineEditor);
   connect(m_proxyModel, &QAbstractItemModel::rowsInserted, this,
@@ -630,6 +651,12 @@ void MomoBrowseWidget::resetForDocumentSwitch() {
     m_searchTimer->stop();
   }
   cancelInlineEdit();
+  if (m_copiedResetTimer) {
+    m_copiedResetTimer->stop();
+  }
+  if (m_delegate) {
+    m_delegate->setCopiedMemoId(QString());
+  }
   {
     QScopedValueRollback<bool> guard(m_updatingSidebar, true);
     if (m_searchEdit) {
@@ -957,6 +984,15 @@ void MomoBrowseWidget::copyMemoToClipboard(const QString &p_id) {
   }
   if (auto *clipboard = QApplication::clipboard()) {
     clipboard->setText(entry->m_body);
+    if (m_delegate) {
+      m_delegate->setCopiedMemoId(p_id);
+    }
+    if (m_streamView) {
+      m_streamView->viewport()->update();
+    }
+    if (m_copiedResetTimer) {
+      m_copiedResetTimer->start();
+    }
     emit statusMessage(tr("Memo copied to clipboard"));
   }
 }
@@ -1036,7 +1072,7 @@ void MomoBrowseWidget::refreshThemeIcons() {
   }
   if (auto *theme = m_services.get<ThemeService>()) {
     m_sortButton->setIcon(
-        IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("view.svg"))));
+        IconUtils::fetchIconWithDisabledState(theme->getIconFile(QStringLiteral("sort.svg"))));
   }
 }
 

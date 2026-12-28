@@ -39,6 +39,8 @@ public:
 
   void setEditable(bool p_editable) { m_editable = p_editable; }
   void setEditingMemoId(const QString &p_id, int p_editingHeight = 250);
+  void setCopiedMemoId(const QString &p_id) { m_copiedMemoId = p_id; }
+  QString copiedMemoId() const { return m_copiedMemoId; }
   void clearCache();
 
   void paint(QPainter *p_painter, const QStyleOptionViewItem &p_option,
@@ -73,6 +75,7 @@ private:
                                   int p_bodyWidth) const;
 
   QString m_editingMemoId;
+  QString m_copiedMemoId;
   int m_editingHeight = 250;
   mutable QCache<QString, CachedBodyDoc> m_docCache;
   bool m_editable = true;
@@ -163,6 +166,7 @@ private:
   QToolButton *m_sortButton = nullptr;
   QAction *m_sortNewestAction = nullptr;
   QAction *m_sortOldestAction = nullptr;
+  QTimer *m_copiedResetTimer = nullptr;
   QPushButton *m_activeTagChip = nullptr;
   QTimer *m_relayoutTimer = nullptr;
   QLabel *m_countLabel = nullptr;
