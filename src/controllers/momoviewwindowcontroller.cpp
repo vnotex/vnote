@@ -170,6 +170,63 @@ bool MomoViewWindowController::parseDocument(const QString &p_source, QJsonObjec
   return true;
 }
 
+bool MomoViewWindowController::updateMemo(const QString &p_source, const QString &p_id,
+                                          const QString &p_body, const QString &p_modifiedAt,
+                                          QString *p_result, QString *p_error) {
+  if (!p_result) {
+    if (p_error) {
+      *p_error = tr("Invalid destination pointer");
+    }
+    return false;
+  }
+  const QByteArray srcUtf8 = p_source.toUtf8();
+  const QByteArray idUtf8 = p_id.toUtf8();
+  const QByteArray bodyUtf8 = p_body.toUtf8();
+  const QByteArray modUtf8 = p_modifiedAt.toUtf8();
+
+  char *outContent = nullptr;
+  const VxCoreError err =
+      vxcore_momo_update_memo(srcUtf8.constData(), static_cast<size_t>(srcUtf8.size()),
+                              idUtf8.constData(), static_cast<size_t>(idUtf8.size()),
+                              bodyUtf8.constData(), static_cast<size_t>(bodyUtf8.size()),
+                              modUtf8.isEmpty() ? nullptr : modUtf8.constData(), &outContent);
+  if (err != VXCORE_OK) {
+    if (p_error) {
+      *p_error = vxcoreErrorText(err);
+    }
+    return false;
+  }
+  *p_result = QString::fromUtf8(outContent ? outContent : "");
+  vxcore_string_free(outContent);
+  return true;
+}
+
+bool MomoViewWindowController::deleteMemo(const QString &p_source, const QString &p_id,
+                                          QString *p_result, QString *p_error) {
+  if (!p_result) {
+    if (p_error) {
+      *p_error = tr("Invalid destination pointer");
+    }
+    return false;
+  }
+  const QByteArray srcUtf8 = p_source.toUtf8();
+  const QByteArray idUtf8 = p_id.toUtf8();
+
+  char *outContent = nullptr;
+  const VxCoreError err =
+      vxcore_momo_delete_memo(srcUtf8.constData(), static_cast<size_t>(srcUtf8.size()),
+                              idUtf8.constData(), static_cast<size_t>(idUtf8.size()), &outContent);
+  if (err != VXCORE_OK) {
+    if (p_error) {
+      *p_error = vxcoreErrorText(err);
+    }
+    return false;
+  }
+  *p_result = QString::fromUtf8(outContent ? outContent : "");
+  vxcore_string_free(outContent);
+  return true;
+}
+
 QString MomoViewWindowController::generateMemoId() {
   return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
@@ -186,6 +243,7 @@ bool MomoViewWindowController::loadBackingSource(const QString &p_source, MomoDr
     return false;
   }
   m_backingSource = p_source;
+  invalidateBrowseCache();
   if (draft.m_valid) {
     m_loadedDraftBody = draft.m_body;
     m_draftId = draft.m_id;
@@ -232,6 +290,7 @@ void MomoViewWindowController::commitSubmittedSource(const QString &p_newSource)
   m_loadedDraftBody.clear();
   m_draftId.clear();
   m_draftCreatedAt.clear();
+  invalidateBrowseCache();
 }
 
 void MomoViewWindowController::reset() {
@@ -239,4 +298,67 @@ void MomoViewWindowController::reset() {
   m_loadedDraftBody.clear();
   m_draftId.clear();
   m_draftCreatedAt.clear();
+  invalidateBrowseCache();
+}
+
+bool MomoViewWindowController::ensureBrowseParsed(QString *p_error) {
+  if (m_browseParsed) {
+    return true;
+  }
+  QJsonObject parsed;
+  if (!parseDocument(m_backingSource, &parsed, p_error)) {
+    return false;
+  }
+  QVector<MomoEntry> entries;
+  const QJsonArray items = parsed.value(QStringLiteral("items")).toArray();
+  entries.reserve(items.size());
+  int index = 0;
+  for (const auto &val : items) {
+    const QJsonObject obj = val.toObject();
+    if (obj.value(QStringLiteral("isDraft")).toBool()) {
+      continue;
+    }
+    MomoEntry entry;
+    entry.m_id = obj.value(QStringLiteral("id")).toString();
+    entry.m_createdAtUtc =
+        QDateTime::fromString(obj.value(QStringLiteral("createdAt")).toString(), Qt::ISODate);
+    const QString modStr = obj.value(QStringLiteral("modifiedAt")).toString();
+    if (!modStr.isEmpty()) {
+      entry.m_modifiedAtUtc = QDateTime::fromString(modStr, Qt::ISODate);
+    }
+    entry.m_heading = obj.value(QStringLiteral("heading")).toString();
+    entry.m_body = obj.value(QStringLiteral("body")).toString();
+    const QJsonArray tags = obj.value(QStringLiteral("tags")).toArray();
+    for (const auto &t : tags) {
+      if (t.isString()) {
+        entry.m_tags.append(t.toString());
+      }
+    }
+    entry.m_isDraft = false;
+    entry.m_sourceIndex = index++;
+    entries.append(std::move(entry));
+  }
+  m_browseEntries = std::move(entries);
+  m_browseParsed = true;
+  return true;
+}
+
+void MomoViewWindowController::invalidateBrowseCache() {
+  m_browseParsed = false;
+  m_browseEntries.clear();
+}
+
+bool MomoViewWindowController::prepareUpdateMemo(const QString &p_id, const QString &p_newBody,
+                                                 QString *p_result, QString *p_error) const {
+  return updateMemo(m_backingSource, p_id, p_newBody, currentUtcTimestamp(), p_result, p_error);
+}
+
+bool MomoViewWindowController::prepareDeleteMemo(const QString &p_id, QString *p_result,
+                                                 QString *p_error) const {
+  return deleteMemo(m_backingSource, p_id, p_result, p_error);
+}
+
+void MomoViewWindowController::commitMutatedBackingSource(const QString &p_newSource) {
+  m_backingSource = p_newSource;
+  invalidateBrowseCache();
 }

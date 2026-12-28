@@ -8,11 +8,14 @@ class QAction;
 class QLabel;
 class QPushButton;
 class QToolBar;
+class QActionGroup;
+class QStackedWidget;
 class QUrl;
 
 namespace vnotex {
 
 class BufferService;
+class MomoBrowseWidget;
 class MomoViewWindowController;
 class NoteLinkController;
 class SimpleMarkdownEditor;
@@ -32,6 +35,10 @@ public:
   MomoViewWindowController *getController() const { return m_controller; }
   SimpleMarkdownEditor *getComposerEditor() const { return m_editor; }
   QPushButton *getSubmitButton() const { return m_submitButton; }
+  MomoBrowseWidget *getBrowseWidget() const { return m_browseWidget; }
+  bool isBrowseMode() const { return m_browseMode; }
+  QAction *getCaptureModeAction() const { return m_captureModeAction; }
+  QAction *getBrowseModeAction() const { return m_browseModeAction; }
 
   void setMode(ViewWindowMode p_mode) override;
   bool aboutToClose(bool p_force) override;
@@ -41,6 +48,8 @@ public:
 
 public slots:
   void submitMemo();
+  void showCaptureMode();
+  void showBrowseMode(bool p_focusSearch = false);
 
 protected:
   void syncEditorFromBuffer() override;
@@ -49,11 +58,14 @@ protected:
   void scrollDown() override;
   void zoom(bool p_zoomIn) override;
   QString selectedText() const override;
+  void showFindAndReplaceWidget() override;
   void handleFindNext(const QStringList &p_texts, FindOptions p_options) override;
   void handleReplace(const QString &p_text, FindOptions p_options,
                      const QString &p_replaceText) override;
   void handleReplaceAll(const QString &p_text, FindOptions p_options,
                         const QString &p_replaceText) override;
+  bool hasPendingEdits() const override;
+  bool flushPendingEdits() override;
   BufferCleanup prepareBufferCleanup(bool p_force, bool p_discard) override;
   std::optional<QStringList> getAttachmentScanExcludedPaths() const override;
   void prepareBufferReplacement() override;
@@ -66,6 +78,11 @@ private slots:
   void handleComposerTextChanged();
 
 private:
+  void ensureBrowseWidget();
+  void refreshBrowseWidget();
+  bool commitBrowseInlineEdit(bool p_triggerSave);
+  void handleBrowseMemoEditCommitted(const QString &p_id, const QString &p_newBody);
+  void handleBrowseMemoDeleteRequested(const QString &p_id);
   void setupUi();
   void setupToolBar();
   void updateToolBarState();
@@ -84,9 +101,15 @@ private:
   MomoViewWindowController *m_controller = nullptr;
   NoteLinkController *m_noteLinkController = nullptr;
   SimpleMarkdownEditor *m_editor = nullptr;
+  QStackedWidget *m_stack = nullptr;
+  QWidget *m_capturePage = nullptr;
+  MomoBrowseWidget *m_browseWidget = nullptr;
   QLabel *m_draftLabel = nullptr;
   QPushButton *m_submitButton = nullptr;
   QToolBar *m_momoToolBar = nullptr;
+  QActionGroup *m_modeActionGroup = nullptr;
+  QAction *m_captureModeAction = nullptr;
+  QAction *m_browseModeAction = nullptr;
   QAction *m_momoAttachmentAction = nullptr;
   QAction *m_momoToolBarSpacer = nullptr;
   QAction *m_momoGraphAction = nullptr;
@@ -106,6 +129,7 @@ private:
   bool m_updatingEditability = false;
   bool m_externalLinkConfirmationActive = false;
   QString m_lastComposerText;
+  bool m_browseMode = false;
 };
 
 } // namespace vnotex

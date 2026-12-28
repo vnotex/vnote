@@ -8,6 +8,9 @@
 #include <QTemporaryDir>
 #include <QUuid>
 
+#include <QLineEdit>
+#include <QListView>
+#include <QTreeWidget>
 #include <memory>
 
 #include <controllers/momoviewwindowcontroller.h>
@@ -24,9 +27,11 @@
 #include <core/services/syncworkqueuemanager.h>
 #include <gui/services/themeservice.h>
 #include <gui/services/viewwindowfactory.h>
+#include <models/momomodels.h>
 #include <vtextedit/vtextedit.h>
 #include <vxcore/vxcore.h>
 #include <widgets/editors/simplemarkdowneditor.h>
+#include <widgets/momobrowsewidget.h>
 #include <widgets/momoviewwindow.h>
 
 using namespace vnotex;
@@ -59,6 +64,12 @@ private slots:
   void attachmentScanExcludesRepeatedReferenceLabels();
   void readOnlyBufferDisablesComposer();
   void bufferReplacementSwitchesDrafts();
+  void browseLazyParseCtrlFAndFiltering();
+  void browseInlineEditDeleteAndDraftPreservation();
+  void browseDirtyInlineEditGuardsAndForeignPublication();
+  void browseBufferReplacementResetsModeAndFilters();
+  void browseCrlfOpenWithoutEditPreservesDisk();
+  void readOnlyBrowseShowsMemosWithoutMutation();
 
 private:
   Buffer2 createAndOpenMomo(const QString &p_name, const QByteArray &p_initialContent = {});
@@ -476,11 +487,18 @@ void TestMomoViewWindow::attachmentScanExcludesRepeatedReferenceLabels() {
 
   QString content;
   QVERIFY(MomoViewWindowController::appendMemo(
-      QString(), QStringLiteral("First ![a][img]\n\n[img]: vx_images/one.png"),
+      QString(), QStringLiteral("First ![a][img]\n\n    ```indented\n\n[img]: vx_images/one.png"),
       QStringLiteral("2026-12-28T10:00:00Z"), QStringLiteral("m1"), &content));
   QVERIFY(MomoViewWindowController::appendMemo(
       content, QStringLiteral("Second ![b][img]\n\n[img]: vx_images/two.png"),
       QStringLiteral("2026-12-28T10:05:00Z"), QStringLiteral("m2"), &content));
+  QVERIFY(MomoViewWindowController::appendMemo(
+      content,
+      QStringLiteral("Third ![c][img]\n\n```md\n## 2026-12-28 10:09:00\n"
+                     "<!-- momo-item: {\"id\":\"ex\"} -->\n```\n\n[img]: vx_images/three.png"),
+      QStringLiteral("2026-12-28T10:10:00Z"), QStringLiteral("m3"), &content));
+  content.append(QStringLiteral("\r##\t2026-12-28 10:15:00\r<!-- momo-item: {\"id\":\"m4\"} -->\r\r"
+                                "Fourth ![d][img]\r\r[img]: vx_images/four.png\r"));
 
   Buffer2 buffer = createAndOpenMomo(QStringLiteral("images.momo"), content.toUtf8());
   QVERIFY(buffer.isValid());
@@ -491,10 +509,365 @@ void TestMomoViewWindow::attachmentScanExcludesRepeatedReferenceLabels() {
   const QString base = buffer.getResourceBasePath();
   QVERIFY(excluded->contains(QDir(base).filePath(QStringLiteral("vx_images/one.png"))));
   QVERIFY(excluded->contains(QDir(base).filePath(QStringLiteral("vx_images/two.png"))));
+  QVERIFY(excluded->contains(QDir(base).filePath(QStringLiteral("vx_images/three.png"))));
+  QVERIFY(excluded->contains(QDir(base).filePath(QStringLiteral("vx_images/four.png"))));
   QVERIFY(!excluded->contains(QDir(base).filePath(QStringLiteral("vx_images/loose.png"))));
 
   QVERIFY(win.aboutToClose(true));
   m_buffers->closeBuffer(buffer.id());
+}
+
+void TestMomoViewWindow::browseLazyParseCtrlFAndFiltering() {
+  QString content;
+  QVERIFY(MomoViewWindowController::appendMemo(QString(), QStringLiteral("Alpha #work #work/vnote"),
+                                               QStringLiteral("2026-12-27T08:00:00Z"),
+                                               QStringLiteral("m1"), &content));
+  QVERIFY(MomoViewWindowController::appendMemo(content, QStringLiteral("Beta #work/ideas"),
+                                               QStringLiteral("2026-12-28T09:00:00Z"),
+                                               QStringLiteral("m2"), &content));
+  QVERIFY(MomoViewWindowController::appendMemo(content, QStringLiteral("Gamma plain untagged"),
+                                               QStringLiteral("2026-12-28T10:00:00Z"),
+                                               QStringLiteral("m3"), &content));
+
+  Buffer2 buffer = createAndOpenMomo(QStringLiteral("browse.momo"), content.toUtf8());
+  QVERIFY(buffer.isValid());
+
+  MomoViewWindow win(m_services, buffer);
+  win.resize(960, 640);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  // Opening in Capture must NOT eagerly parse or construct BrowseWidget.
+  QVERIFY(!win.isBrowseMode());
+  QVERIFY(win.getBrowseWidget() == nullptr);
+  QVERIFY(!win.getController()->isBrowseParsed());
+
+  // Ctrl+F activates Browse mode, parses lazily, and focuses the search input.
+  win.activateWindow();
+  win.getComposerEditor()->getTextEdit()->setFocus();
+  QTest::keyClick(win.getComposerEditor()->getTextEdit(), Qt::Key_F, Qt::ControlModifier);
+  QVERIFY(win.isBrowseMode());
+  QVERIFY(win.getBrowseWidget() != nullptr);
+  QVERIFY(win.getController()->isBrowseParsed());
+  QTRY_VERIFY(win.getBrowseWidget()->searchEdit()->hasFocus());
+  QCOMPARE(win.getBrowseWidget()->listModel()->rowCount(), 3);
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->rowCount(), 3);
+  // Default sort: newest first (m3, m2, m1).
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),
+           QStringLiteral("m3"));
+
+  // Hierarchical tag counts deduplicated per memo: m1 has #work & #work/vnote, m2 has #work/ideas.
+  const auto tagCounts = win.getBrowseWidget()->listModel()->hierarchicalTagCounts();
+  QCOMPARE(tagCounts.value(QStringLiteral("work")), 2);
+  QCOMPARE(tagCounts.value(QStringLiteral("work/vnote")), 1);
+  QCOMPARE(tagCounts.value(QStringLiteral("work/ideas")), 1);
+
+  // Filter by parent tag #work -> matches m1 and m2.
+  win.getBrowseWidget()->proxyModel()->setTagFilter(QStringLiteral("work"));
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->rowCount(), 2);
+
+  // Filter by child tag #work/vnote -> matches m1 only.
+  win.getBrowseWidget()->proxyModel()->setTagFilter(QStringLiteral("work/vnote"));
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->rowCount(), 1);
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),
+           QStringLiteral("m1"));
+
+  // Search + Oldest first sort.
+  win.getBrowseWidget()->proxyModel()->setTagFilter(QString());
+  win.getBrowseWidget()->proxyModel()->setNewestFirst(false);
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),
+           QStringLiteral("m1"));
+  win.getBrowseWidget()->proxyModel()->setScope(MomoFilterProxyModel::Scope::Untagged);
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->rowCount(), 1);
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),
+           QStringLiteral("m3"));
+
+  // Returning to Capture and appending invalidates cache without eagerly reparsing.
+  win.showCaptureMode();
+  win.getComposerEditor()->setPlainText(QStringLiteral("Delta #new"));
+  win.submitMemo();
+  QVERIFY(!win.getController()->isBrowseParsed());
+
+  QVERIFY(win.aboutToClose(true));
+  m_buffers->closeBuffer(buffer.id());
+}
+
+void TestMomoViewWindow::browseInlineEditDeleteAndDraftPreservation() {
+  const QString name = QStringLiteral("edit_delete.momo");
+  QString content;
+  QVERIFY(MomoViewWindowController::appendMemo(QString(), QStringLiteral("Keep me #keep"),
+                                               QStringLiteral("2026-12-28T08:00:00Z"),
+                                               QStringLiteral("k1"), &content));
+  QVERIFY(MomoViewWindowController::appendMemo(content, QStringLiteral("Delete me #drop"),
+                                               QStringLiteral("2026-12-28T09:00:00Z"),
+                                               QStringLiteral("d1"), &content));
+
+  Buffer2 buffer = createAndOpenMomo(name, content.toUtf8());
+  QVERIFY(buffer.isValid());
+
+  MomoViewWindow win(m_services, buffer);
+  win.resize(960, 640);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  // Type an unsaved draft in Capture before switching to Browse.
+  win.getComposerEditor()->setPlainText(QStringLiteral("Live composer draft #draft"));
+  win.showBrowseMode(false);
+
+  // Inline edit k1 and commit via Save button.
+  auto *browse = win.getBrowseWidget();
+  QVERIFY(browse != nullptr);
+  QCOMPARE(browse->inlineEditContainer()->parentWidget(), browse->streamView()->viewport());
+  browse->startInlineEdit(QStringLiteral("k1"));
+  QVERIFY(browse->isInlineEditing());
+  browse->inlineEditor()->setPlainText(QStringLiteral("Updated memo #updated"));
+  QVERIFY(browse->hasUnsavedInlineEdit());
+  browse->inlineSaveButton()->click();
+
+  QVERIFY(!browse->isInlineEditing());
+  // Live composer draft must be preserved untouched.
+  QCOMPARE(win.getComposerEditor()->toPlainText(), QStringLiteral("Live composer draft #draft"));
+
+  // Delete d1 via browse signal.
+  emit browse->memoDeleteRequested(QStringLiteral("d1"));
+  QCOMPARE(browse->listModel()->rowCount(), 1);
+  QCOMPARE(win.getComposerEditor()->toPlainText(), QStringLiteral("Live composer draft #draft"));
+
+  // Verify disk has updated k1 (with modifiedAt), no d1, AND the preserved trailing draft.
+  const QString disk = QString::fromUtf8(readBytes(filePath(name)));
+  QJsonObject parsed;
+  QVERIFY(MomoViewWindowController::parseDocument(disk, &parsed));
+  const QJsonArray items = parsed.value(QStringLiteral("items")).toArray();
+  QCOMPARE(items.size(), 2);
+  QCOMPARE(items[0].toObject().value(QStringLiteral("id")).toString(), QStringLiteral("k1"));
+  QCOMPARE(items[0].toObject().value(QStringLiteral("body")).toString(),
+           QStringLiteral("Updated memo #updated"));
+  QVERIFY(!items[0].toObject().value(QStringLiteral("modifiedAt")).toString().isEmpty());
+  QCOMPARE(items[1].toObject().value(QStringLiteral("isDraft")).toBool(), true);
+  QCOMPARE(items[1].toObject().value(QStringLiteral("body")).toString(),
+           QStringLiteral("Live composer draft #draft"));
+
+  QVERIFY(win.aboutToClose(true));
+  m_buffers->closeBuffer(buffer.id());
+}
+
+void TestMomoViewWindow::readOnlyBrowseShowsMemosWithoutMutation() {
+  QString content;
+  QVERIFY(MomoViewWindowController::appendMemo(QString(), QStringLiteral("Read-only memo #ro"),
+                                               QStringLiteral("2026-12-28T08:00:00Z"),
+                                               QStringLiteral("ro1"), &content));
+
+  MemoryBufferSource roSource;
+  roSource.address = QStringLiteral("vx://momo-ro/browse.momo");
+  roSource.displayName = QStringLiteral("browse.momo");
+  roSource.editorType = QStringLiteral("Momo");
+  roSource.content = content.toUtf8();
+  roSource.readOnly = true;
+  Buffer2 roBuffer = m_buffers->openMemoryBuffer(std::move(roSource));
+  QVERIFY(roBuffer.isValid());
+
+  MomoViewWindow win(m_services, roBuffer);
+  QVERIFY(win.getBrowseModeAction() != nullptr);
+  win.showBrowseMode(false);
+  QVERIFY(win.isBrowseMode());
+  QCOMPARE(win.getBrowseWidget()->listModel()->rowCount(), 1);
+  win.getBrowseWidget()->startInlineEdit(QStringLiteral("ro1"));
+  QVERIFY(!win.getBrowseWidget()->isInlineEditing());
+
+  QVERIFY(win.aboutToClose(true));
+  m_buffers->closeBuffer(roBuffer.id());
+}
+
+void TestMomoViewWindow::browseDirtyInlineEditGuardsAndForeignPublication() {
+  const QString name = QStringLiteral("guards.momo");
+  QString content;
+  QVERIFY(MomoViewWindowController::appendMemo(QString(), QStringLiteral("First #one"),
+                                               QStringLiteral("2026-12-28T08:00:00Z"),
+                                               QStringLiteral("g1"), &content));
+  QVERIFY(MomoViewWindowController::appendMemo(content, QStringLiteral("Second #two"),
+                                               QStringLiteral("2026-12-28T09:00:00Z"),
+                                               QStringLiteral("g2"), &content));
+
+  Buffer2 buffer = createAndOpenMomo(name, content.toUtf8());
+  QVERIFY(buffer.isValid());
+
+  MomoViewWindow win(m_services, buffer);
+  win.resize(960, 640);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  win.showBrowseMode(false);
+
+  auto *browse = win.getBrowseWidget();
+  QVERIFY(browse != nullptr);
+
+  // Clean switch between two cards succeeds.
+  browse->startInlineEdit(QStringLiteral("g1"));
+  QCOMPARE(browse->editingMemoId(), QStringLiteral("g1"));
+  QVERIFY(!browse->hasUnsavedInlineEdit());
+  browse->startInlineEdit(QStringLiteral("g2"));
+  QCOMPARE(browse->editingMemoId(), QStringLiteral("g2"));
+
+  // Dirty edit blocks silent switch to another card and preserves text on same-card refocus.
+  browse->inlineEditor()->setPlainText(QStringLiteral("Unsaved edit on g2"));
+  QVERIFY(browse->hasUnsavedInlineEdit());
+  browse->startInlineEdit(QStringLiteral("g2"));
+  QCOMPARE(browse->editingMemoBody(), QStringLiteral("Unsaved edit on g2"));
+  browse->startInlineEdit(QStringLiteral("g1"));
+  QCOMPARE(browse->editingMemoId(), QStringLiteral("g2"));
+  QCOMPARE(browse->editingMemoBody(), QStringLiteral("Unsaved edit on g2"));
+
+  // Foreign buffer publication while inline edit is dirty must NOT discard unsaved inline text.
+  QString external = content;
+  QVERIFY(MomoViewWindowController::appendMemo(external, QStringLiteral("External #ext"),
+                                               QStringLiteral("2026-12-28T10:00:00Z"),
+                                               QStringLiteral("g3"), &external));
+  QVERIFY(m_buffers->setContentRaw(buffer.id(), external.toUtf8()));
+  QCoreApplication::processEvents();
+  QVERIFY(browse->isInlineEditing());
+  QCOMPARE(browse->editingMemoId(), QStringLiteral("g2"));
+  QCOMPARE(browse->editingMemoBody(), QStringLiteral("Unsaved edit on g2"));
+
+  // Same-ID foreign modification must block both explicit Save and normal close flush.
+  QString sameIdExternal;
+  QVERIFY(MomoViewWindowController::updateMemo(
+      external, QStringLiteral("g2"), QStringLiteral("External body for g2"),
+      QStringLiteral("2026-12-28T10:05:00Z"), &sameIdExternal));
+  QVERIFY(m_buffers->setContentRaw(buffer.id(), sameIdExternal.toUtf8()));
+  QCoreApplication::processEvents();
+  QVERIFY(browse->isInlineEditing());
+  QVERIFY(browse->hasEditingConflict());
+  QCOMPARE(browse->editingMemoBody(), QStringLiteral("Unsaved edit on g2"));
+  browse->inlineSaveButton()->click();
+  QVERIFY(browse->isInlineEditing());
+  QCOMPARE(browse->editingMemoBody(), QStringLiteral("Unsaved edit on g2"));
+  QVERIFY(!win.aboutToClose(false));
+  QVERIFY(browse->isInlineEditing());
+
+  // Delete confirmation callback: decline keeps memo and dirty edit; accept deletes memo.
+  bool sawDirtyFlag = false;
+  browse->setDeleteConfirmCallback([&sawDirtyFlag](const QString &, bool p_dirty) {
+    sawDirtyFlag = p_dirty;
+    return false;
+  });
+  browse->requestDeleteMemo(QStringLiteral("g2"));
+  QVERIFY(sawDirtyFlag);
+  QVERIFY(browse->isInlineEditing());
+  QCOMPARE(browse->listModel()->rowCount(), 3);
+  // Stale delete confirmation: foreign update during modal confirmation must cancel deletion.
+  browse->setDeleteConfirmCallback([&](const QString &, bool) {
+    QString newer;
+    if (MomoViewWindowController::updateMemo(sameIdExternal, QStringLiteral("g2"),
+                                             QStringLiteral("Newer external body for g2"),
+                                             QStringLiteral("2026-12-28T10:06:00Z"), &newer)) {
+      m_buffers->setContentRaw(buffer.id(), newer.toUtf8());
+      QCoreApplication::processEvents();
+    }
+    return true;
+  });
+  browse->requestDeleteMemo(QStringLiteral("g2"));
+  QVERIFY(browse->isInlineEditing());
+  QCOMPARE(browse->listModel()->rowCount(), 3);
+
+  browse->setDeleteConfirmCallback([](const QString &, bool) { return true; });
+  browse->requestDeleteMemo(QStringLiteral("g2"));
+  QVERIFY(!browse->isInlineEditing());
+  QCOMPARE(browse->listModel()->rowCount(), 2);
+  QVERIFY(win.aboutToClose(true));
+  m_buffers->closeBuffer(buffer.id());
+}
+
+void TestMomoViewWindow::browseBufferReplacementResetsModeAndFilters() {
+  QString c1;
+  QVERIFY(MomoViewWindowController::appendMemo(QString(), QStringLiteral("Doc1 #alpha"),
+                                               QStringLiteral("2026-12-28T08:00:00Z"),
+                                               QStringLiteral("r1"), &c1));
+  QString c2;
+  QVERIFY(MomoViewWindowController::appendMemo(QString(), QStringLiteral("Doc2 #beta"),
+                                               QStringLiteral("2026-12-28T09:00:00Z"),
+                                               QStringLiteral("r2"), &c2));
+
+  Buffer2 b1 = createAndOpenMomo(QStringLiteral("rep1.momo"), c1.toUtf8());
+  Buffer2 b2 = createAndOpenMomo(QStringLiteral("rep2.momo"), c2.toUtf8());
+  QVERIFY(b1.isValid() && b2.isValid());
+
+  MomoViewWindow win(m_services, b1);
+  win.resize(960, 640);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+  // Enter Browse and apply filters.
+  win.showBrowseMode(false);
+  QVERIFY(win.isBrowseMode());
+  QVERIFY(win.getController()->isBrowseParsed());
+  win.getBrowseWidget()->searchEdit()->setText(QStringLiteral("Doc1"));
+  win.getBrowseWidget()->proxyModel()->setTagFilter(QStringLiteral("alpha"));
+
+  // Replace buffer -> must return to Capture, reset filters, and NOT eagerly parse b2.
+  FileOpenSettings settings;
+  settings.m_mode = ViewWindowMode::Edit;
+  QVERIFY(win.replaceBuffer(b2, settings));
+  QVERIFY(!win.isBrowseMode());
+  QVERIFY(win.getCaptureModeAction()->isChecked());
+  QVERIFY(!win.getBrowseModeAction()->isChecked());
+  QVERIFY(!win.getController()->isBrowseParsed());
+  QVERIFY(win.getBrowseWidget()->searchEdit()->text().isEmpty());
+  QVERIFY(win.getBrowseWidget()->proxyModel()->tagFilter().isEmpty());
+
+  // Entering Browse on b2 now shows r2 (unhidden by old filters).
+  win.showBrowseMode(false);
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->rowCount(), 1);
+  QCOMPARE(win.getBrowseWidget()->proxyModel()->index(0, 0).data(MomoListModel::IdRole).toString(),
+           QStringLiteral("r2"));
+
+  QVERIFY(win.aboutToClose(true));
+  m_buffers->closeBuffer(b1.id());
+  m_buffers->closeBuffer(b2.id());
+}
+
+void TestMomoViewWindow::browseCrlfOpenWithoutEditPreservesDisk() {
+  const QString name = QStringLiteral("crlf.momo");
+  const QByteArray crlfBytes = "## 2026-12-28 08:00:00\r\n"
+                               "<!-- momo-item: {\"id\":\"c1\"} -->\r\n"
+                               "\r\n"
+                               "Line one\r\n"
+                               "Line two #crlf\r\n";
+  Buffer2 buffer = createAndOpenMomo(name, crlfBytes);
+  QVERIFY(buffer.isValid());
+
+  MomoViewWindow win(m_services, buffer);
+  win.resize(960, 640);
+  win.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&win));
+  win.showBrowseMode(false);
+
+  auto *browse = win.getBrowseWidget();
+  browse->startInlineEdit(QStringLiteral("c1"));
+  QVERIFY(browse->isInlineEditing());
+  QVERIFY(!browse->hasUnsavedInlineEdit());
+  QVERIFY(win.aboutToClose(false));
+  QCOMPARE(readBytes(filePath(name)), crlfBytes);
+
+  m_buffers->closeBuffer(buffer.id());
+  // Batched layout: editing memo #40 (beyond batch size 32) mounts editor visibly over its card.
+  QString many;
+  for (int i = 1; i <= 40; ++i) {
+    QVERIFY(MomoViewWindowController::appendMemo(
+        many, QStringLiteral("Memo item %1 with some wrapped body text").arg(i),
+        QStringLiteral("2026-12-28T08:%1:00Z").arg(i, 2, 10, QLatin1Char('0')),
+        QStringLiteral("b%1").arg(i), &many));
+  }
+  Buffer2 manyBuf = createAndOpenMomo(QStringLiteral("many.momo"), many.toUtf8());
+  QVERIFY(manyBuf.isValid());
+  MomoViewWindow manyWin(m_services, manyBuf);
+  manyWin.resize(960, 640);
+  manyWin.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&manyWin));
+  manyWin.showBrowseMode(false);
+  auto *manyBrowse = manyWin.getBrowseWidget();
+  manyBrowse->startInlineEdit(QStringLiteral("b1"));
+  QTRY_VERIFY(manyBrowse->inlineEditContainer()->isVisible());
+  QVERIFY(manyWin.aboutToClose(true));
+  m_buffers->closeBuffer(manyBuf.id());
 }
 
 } // namespace tests

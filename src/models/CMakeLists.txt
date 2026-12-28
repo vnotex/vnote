@@ -12,6 +12,7 @@ target_sources(vnote PRIVATE
     snippetlistmodel.cpp snippetlistmodel.h
     tasktreemodel.cpp tasktreemodel.h
     todomodels.cpp todomodels.h
+    momomodels.cpp momomodels.h
 )
 
 target_include_directories(vnote PRIVATE

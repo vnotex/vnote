@@ -1,5 +1,6 @@
 #include "momoviewwindow.h"
 
+#include <QActionGroup>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -15,6 +16,7 @@
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QStackedWidget>
 #include <QTextDocument>
 #include <QToolBar>
 #include <QUrl>
@@ -23,9 +25,11 @@
 
 #include <vtextedit/vtextedit.h>
 
+#include "momobrowsewidget.h"
 #include <controllers/momoviewwindowcontroller.h>
 #include <controllers/notelinkcontroller.h>
 #include <core/configmgr2.h>
+#include <core/editorconfig.h>
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/notebookcoreservice.h>
@@ -88,6 +92,16 @@ MomoViewWindow::MomoViewWindow(ServiceLocator &p_services, const Buffer2 &p_buff
   ctrlEnter->setContext(Qt::WidgetWithChildrenShortcut);
   connect(ctrlEnter, &QShortcut::activated, this, &MomoViewWindow::submitMemo);
 
+  if (auto *cfgMgr = p_services.get<ConfigMgr2>()) {
+    const QString findShortcut =
+        cfgMgr->getEditorConfig().getShortcut(EditorConfig::Shortcut::FindAndReplace);
+    const QKeySequence seq =
+        findShortcut.isEmpty() ? QKeySequence(QKeySequence::Find) : QKeySequence(findShortcut);
+    auto *findSc = new QShortcut(seq, this);
+    findSc->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(findSc, &QShortcut::activated, this, &MomoViewWindow::showFindAndReplaceWidget);
+  }
+
   if (m_buffers) {
     connect(m_buffers->asQObject(), SIGNAL(bufferPublicationChanged(QString)), this,
             SLOT(handleBufferPublicationChanged(QString)));
@@ -108,16 +122,19 @@ MomoViewWindow::~MomoViewWindow() {
 }
 
 void MomoViewWindow::setupUi() {
-  auto *container = new QWidget(this);
-  container->setObjectName(QStringLiteral("momoContainer"));
+  m_stack = new QStackedWidget(this);
+  m_stack->setObjectName(QStringLiteral("momoStack"));
 
-  auto *outerLayout = new QHBoxLayout(container);
+  m_capturePage = new QWidget(m_stack);
+  m_capturePage->setObjectName(QStringLiteral("momoContainer"));
+
+  auto *outerLayout = new QHBoxLayout(m_capturePage);
   outerLayout->setContentsMargins(c_composerHorizontalMargin, c_composerVerticalMargin,
                                   c_composerHorizontalMargin, c_composerVerticalMargin);
   outerLayout->setSpacing(0);
   outerLayout->addStretch(1);
 
-  auto *centerColumn = new QWidget(container);
+  auto *centerColumn = new QWidget(m_capturePage);
   centerColumn->setObjectName(QStringLiteral("momoCenterColumn"));
   centerColumn->setMinimumWidth(c_composerMinWidth);
   centerColumn->setMaximumWidth(c_composerMaxWidth);
@@ -170,7 +187,8 @@ void MomoViewWindow::setupUi() {
   outerLayout->addWidget(centerColumn, 6);
   outerLayout->addStretch(1);
 
-  setCentralWidget(container);
+  m_stack->addWidget(m_capturePage);
+  setCentralWidget(m_stack);
   setFocusProxy(m_editor->getTextEdit());
 }
 
@@ -178,6 +196,27 @@ void MomoViewWindow::setupToolBar() {
   m_momoToolBar = createToolBar(this);
   m_momoToolBar->setObjectName(QStringLiteral("momoViewToolBar"));
   addToolBar(m_momoToolBar);
+
+  m_modeActionGroup = new QActionGroup(this);
+  m_modeActionGroup->setExclusive(true);
+
+  m_captureModeAction = m_momoToolBar->addAction(tr("Capture"));
+  m_captureModeAction->setObjectName(QStringLiteral("momoCaptureModeAction"));
+  m_captureModeAction->setCheckable(true);
+  m_captureModeAction->setChecked(true);
+  m_captureModeAction->setToolTip(tr("Quickly capture a new memo"));
+  m_modeActionGroup->addAction(m_captureModeAction);
+  connect(m_captureModeAction, &QAction::triggered, this, &MomoViewWindow::showCaptureMode);
+
+  m_browseModeAction = m_momoToolBar->addAction(tr("Browse"));
+  m_browseModeAction->setObjectName(QStringLiteral("momoBrowseModeAction"));
+  m_browseModeAction->setCheckable(true);
+  m_browseModeAction->setToolTip(tr("Browse and search existing memos"));
+  m_modeActionGroup->addAction(m_browseModeAction);
+  connect(m_browseModeAction, &QAction::triggered, this, [this]() { showBrowseMode(false); });
+
+  m_momoToolBar->addSeparator();
+
   if (getBuffer().isAttachmentSupported()) {
     m_momoAttachmentAction = addAction(m_momoToolBar, ViewWindowToolBarHelper2::Attachment);
   }
@@ -210,7 +249,7 @@ void MomoViewWindow::updateToolBarState() {
     m_momoAttachmentAction->setVisible(attachmentVisible);
   }
   if (m_momoToolBar) {
-    m_momoToolBar->setVisible(attachmentVisible || buffer.isFileBacked());
+    m_momoToolBar->setVisible(true);
   }
 }
 
@@ -358,6 +397,13 @@ void MomoViewWindow::syncEditorFromBuffer() {
   m_editorDirty = false;
   m_loading = false;
   updateEditability();
+  if (m_browseWidget && m_browseWidget->isInlineEditing() &&
+      !m_browseWidget->hasUnsavedInlineEdit()) {
+    m_browseWidget->cancelInlineEdit();
+  }
+  if (m_browseMode) {
+    refreshBrowseWidget();
+  }
 }
 
 void MomoViewWindow::setModified(bool p_modified) {
@@ -410,6 +456,174 @@ void MomoViewWindow::handleReplaceAll(const QString &p_text, FindOptions p_optio
   Q_UNUSED(p_replaceText);
 }
 
+void MomoViewWindow::showFindAndReplaceWidget() { showBrowseMode(true); }
+
+bool MomoViewWindow::hasPendingEdits() const {
+  return m_browseWidget && m_browseWidget->hasUnsavedInlineEdit();
+}
+
+bool MomoViewWindow::flushPendingEdits() { return commitBrowseInlineEdit(false); }
+
+void MomoViewWindow::showCaptureMode() {
+  m_browseMode = false;
+  if (m_captureModeAction) {
+    m_captureModeAction->setChecked(true);
+  }
+  if (m_stack && m_capturePage) {
+    m_stack->setCurrentWidget(m_capturePage);
+  }
+  if (m_editor && m_editor->getTextEdit()) {
+    m_editor->getTextEdit()->setFocus();
+  }
+}
+
+void MomoViewWindow::showBrowseMode(bool p_focusSearch) {
+  ensureBrowseWidget();
+  m_browseMode = true;
+  if (m_browseModeAction) {
+    m_browseModeAction->setChecked(true);
+  }
+  refreshBrowseWidget();
+  if (m_stack && m_browseWidget) {
+    m_stack->setCurrentWidget(m_browseWidget);
+  }
+  if (p_focusSearch && m_browseWidget) {
+    m_browseWidget->focusSearch();
+  }
+}
+
+void MomoViewWindow::ensureBrowseWidget() {
+  if (m_browseWidget) {
+    return;
+  }
+  m_browseWidget = new MomoBrowseWidget(getServices(), m_stack);
+  m_stack->addWidget(m_browseWidget);
+  connect(m_browseWidget, &MomoBrowseWidget::resumeDraftRequested, this,
+          &MomoViewWindow::showCaptureMode);
+  connect(m_browseWidget, &MomoBrowseWidget::memoEditCommitted, this,
+          &MomoViewWindow::handleBrowseMemoEditCommitted);
+  connect(m_browseWidget, &MomoBrowseWidget::memoDeleteRequested, this,
+          &MomoViewWindow::handleBrowseMemoDeleteRequested);
+  connect(m_browseWidget, &MomoBrowseWidget::inlineEditDirtyChanged, this,
+          [this]() { emit statusChanged(); });
+  connect(m_browseWidget, &MomoBrowseWidget::statusMessage, this,
+          [this](const QString &p_msg) { showMessage(p_msg); });
+  connect(m_browseWidget, &MomoBrowseWidget::imageInserted, this,
+          [this](const QString &p_url) { m_images.track(p_url); });
+  connect(m_browseWidget, &MomoBrowseWidget::createdLinkInserted, this,
+          &ViewWindow2::previewCreatedLinkTarget);
+  connect(m_browseWidget, &MomoBrowseWidget::linkActivated, this, &MomoViewWindow::handleOpenLink);
+  updateNoteDocumentContext();
+  m_browseWidget->setEditable(canEditSource());
+}
+
+void MomoViewWindow::refreshBrowseWidget() {
+  if (!m_browseWidget || !m_controller) {
+    return;
+  }
+  if (!m_sourceAvailable) {
+    m_browseWidget->setEntries({});
+    m_browseWidget->setHasDraft(false);
+    m_browseWidget->setEditable(false);
+    return;
+  }
+  QString error;
+  if (!m_controller->ensureBrowseParsed(&error)) {
+    showMessage(error.isEmpty() ? tr("Failed to parse Momo document") : error);
+    return;
+  }
+  m_browseWidget->setEntries(m_controller->browseEntries());
+  m_browseWidget->setHasDraft(m_editor && !m_editor->toPlainText().trimmed().isEmpty());
+  m_browseWidget->setEditable(canEditSource());
+}
+
+bool MomoViewWindow::commitBrowseInlineEdit(bool p_triggerSave) {
+  if (!m_browseWidget || !m_browseWidget->hasUnsavedInlineEdit()) {
+    return true;
+  }
+  if (!canEditSource() || !getBuffer().canSave()) {
+    return false;
+  }
+  if (!reconcileBufferRevision()) {
+    syncEditorFromBuffer();
+    showMessage(tr("The document changed in another view. Please try again."));
+    return false;
+  }
+  const QString id = m_browseWidget->editingMemoId();
+  const QString body = m_browseWidget->editingMemoBody();
+  if (body.trimmed().isEmpty()) {
+    showMessage(tr("Memo cannot be empty"));
+    return false;
+  }
+  // Guard against overwriting an external modification to the same memo.
+  if (m_browseWidget->hasEditingConflict()) {
+    showMessage(tr("This memo changed externally; save was blocked to prevent overwriting"));
+    return false;
+  }
+  if (m_controller->ensureBrowseParsed()) {
+    bool matched = false;
+    for (const auto &entry : m_controller->browseEntries()) {
+      if (entry.m_id == id) {
+        matched = (entry.m_body == m_browseWidget->editingSourceBody());
+        break;
+      }
+    }
+    if (!matched) {
+      showMessage(tr("This memo changed externally; save was blocked to prevent overwriting"));
+      return false;
+    }
+  }
+  QString updatedSource;
+  QString error;
+  if (!m_controller->prepareUpdateMemo(id, body, &updatedSource, &error)) {
+    showMessage(error.isEmpty() ? tr("Failed to update memo") : error);
+    return false;
+  }
+  m_controller->commitMutatedBackingSource(updatedSource);
+  m_browseWidget->cancelInlineEdit();
+  onEditorContentsChanged();
+  if (p_triggerSave) {
+    const bool saved = save();
+    showMessage(saved ? tr("Memo updated")
+                      : tr("Memo updated in buffer; save failed or cancelled"));
+    updateEditability();
+  }
+  refreshBrowseWidget();
+  return true;
+}
+
+void MomoViewWindow::handleBrowseMemoEditCommitted(const QString &p_id, const QString &p_newBody) {
+  Q_UNUSED(p_id);
+  Q_UNUSED(p_newBody);
+  commitBrowseInlineEdit(true);
+}
+
+void MomoViewWindow::handleBrowseMemoDeleteRequested(const QString &p_id) {
+  if (m_submitting || m_loading || !canEditSource() || !getBuffer().canSave()) {
+    return;
+  }
+  if (!reconcileBufferRevision()) {
+    syncEditorFromBuffer();
+    showMessage(tr("The document changed in another view. Please try again."));
+    return;
+  }
+  QString updatedSource;
+  QString error;
+  if (!m_controller->prepareDeleteMemo(p_id, &updatedSource, &error)) {
+    showMessage(error.isEmpty() ? tr("Failed to delete memo") : error);
+    return;
+  }
+  if (m_browseWidget && m_browseWidget->editingMemoId() == p_id) {
+    m_browseWidget->cancelInlineEdit();
+  }
+  m_controller->commitMutatedBackingSource(updatedSource);
+  onEditorContentsChanged();
+  const bool saved = save();
+  showMessage(saved ? tr("Memo deleted") : tr("Memo deleted in buffer; save failed or cancelled"));
+  updateEditability();
+  refreshBrowseWidget();
+}
+
 ViewWindow2::BufferCleanup MomoViewWindow::prepareBufferCleanup(bool p_force, bool p_discard) {
   return m_images.prepareCleanup(*this, p_force, p_discard);
 }
@@ -435,6 +649,16 @@ void MomoViewWindow::releaseBufferResources() {
     m_editor->getTextEdit()->document()->clearUndoRedoStacks();
     m_editor->setDocumentContext(QString());
     m_editor->setReadOnly(true);
+  }
+  m_browseMode = false;
+  if (m_stack) {
+    m_stack->setCurrentIndex(0);
+  }
+  if (m_captureModeAction) {
+    m_captureModeAction->setChecked(true);
+  }
+  if (m_browseWidget) {
+    m_browseWidget->resetForDocumentSwitch();
   }
   m_lastComposerText.clear();
   m_sourceAvailable = false;
@@ -465,21 +689,88 @@ std::optional<QStringList> MomoViewWindow::getAttachmentScanExcludedPaths() cons
     return std::nullopt;
   }
   const QString &backing = m_controller->getBackingSource();
-  QJsonObject parsed;
-  if (!MomoViewWindowController::parseDocument(backing, &parsed)) {
-    return std::nullopt;
-  }
   QStringList sources{backing};
-  const QJsonArray items = parsed.value(QStringLiteral("items")).toArray();
-  for (const auto &item : items) {
-    const QString body = item.toObject().value(QStringLiteral("body")).toString();
-    if (!body.isEmpty()) {
-      sources.append(body);
+  if (m_controller->isBrowseParsed()) {
+    for (const auto &entry : m_controller->browseEntries()) {
+      if (!entry.m_body.isEmpty()) {
+        sources.append(entry.m_body);
+      }
+    }
+  } else if (!backing.isEmpty()) {
+    // Fence-aware lightweight entry boundary split: preserves repeated Markdown
+    // reference-link label protection without invoking full JSON/tag Browse parsing.
+    QStringList lines;
+    int lineStart = 0;
+    for (int idx = 0; idx < backing.size(); ++idx) {
+      const QChar c = backing[idx];
+      if (c == QLatin1Char('\r') || c == QLatin1Char('\n')) {
+        lines.append(backing.mid(lineStart, idx - lineStart));
+        if (c == QLatin1Char('\r') && idx + 1 < backing.size() &&
+            backing[idx + 1] == QLatin1Char('\n')) {
+          ++idx;
+        }
+        lineStart = idx + 1;
+      }
+    }
+    if (lineStart <= backing.size()) {
+      lines.append(backing.mid(lineStart));
+    }
+    QChar fenceChar;
+    int fenceLen = 0;
+    QString current;
+    for (int i = 0; i < lines.size(); ++i) {
+      const QString &line = lines[i];
+      int indent = 0;
+      while (indent < line.size() && line[indent] == QLatin1Char(' ')) {
+        ++indent;
+      }
+      const QString unindented = (indent <= 3) ? line.mid(indent) : QString();
+      if (fenceLen == 0) {
+        if (indent <= 3 && (unindented.startsWith(QLatin1String("```")) ||
+                            unindented.startsWith(QLatin1String("~~~")))) {
+          const QChar ch = unindented[0];
+          int len = 0;
+          while (len < unindented.size() && unindented[len] == ch) {
+            ++len;
+          }
+          if (ch != QLatin1Char('`') || !unindented.mid(len).contains(QLatin1Char('`'))) {
+            fenceChar = ch;
+            fenceLen = len;
+          }
+        } else if (indent <= 3 && i + 1 < lines.size() &&
+                   unindented.startsWith(QLatin1String("##")) && unindented.size() > 2 &&
+                   (unindented[2] == QLatin1Char(' ') || unindented[2] == QLatin1Char('\t')) &&
+                   lines[i + 1].trimmed().startsWith(QLatin1String("<!-- momo-item:"))) {
+          if (!current.isEmpty()) {
+            sources.append(current);
+            current.clear();
+          }
+        }
+      } else if (indent <= 3) {
+        int len = 0;
+        while (len < unindented.size() && unindented[len] == fenceChar) {
+          ++len;
+        }
+        if (len >= fenceLen && unindented.mid(len).trimmed().isEmpty()) {
+          fenceLen = 0;
+        }
+      }
+      current.append(line);
+      current.append(QLatin1Char('\n'));
+    }
+    if (!current.isEmpty()) {
+      sources.append(current);
     }
   }
   const QString composerText = m_editor->toPlainText();
   if (!composerText.isEmpty()) {
     sources.append(composerText);
+  }
+  if (m_browseWidget && m_browseWidget->isInlineEditing()) {
+    const QString inlineText = m_browseWidget->editingMemoBody();
+    if (!inlineText.isEmpty()) {
+      sources.append(inlineText);
+    }
   }
   return m_images.excludedPaths(sources, getBuffer().getResourceBasePath());
 }
@@ -643,6 +934,9 @@ void MomoViewWindow::updateEditability() {
   }
   const bool editable = canEditSource();
   m_editor->setReadOnly(!editable);
+  if (m_browseWidget) {
+    m_browseWidget->setEditable(editable);
+  }
   updateComposerActions();
 }
 
@@ -655,6 +949,9 @@ void MomoViewWindow::updateComposerActions() {
   if (m_submitButton) {
     m_submitButton->setEnabled(editable && hasText && getBuffer().canSave() && !m_submitting);
   }
+  if (m_browseWidget) {
+    m_browseWidget->setHasDraft(hasText);
+  }
 }
 
 void MomoViewWindow::updateNoteDocumentContext() {
@@ -664,10 +961,17 @@ void MomoViewWindow::updateNoteDocumentContext() {
   const auto &buffer = getBuffer();
   if (!buffer.isValid()) {
     m_editor->setDocumentContext(QString());
+    if (m_browseWidget) {
+      m_browseWidget->setDocumentContext(QString());
+    }
     return;
   }
   m_editor->setDocumentContext(buffer.nodeId().notebookId, buffer.getResourceBasePath(),
                                buffer.id());
+  if (m_browseWidget) {
+    m_browseWidget->setDocumentContext(buffer.nodeId().notebookId, buffer.getResourceBasePath(),
+                                       buffer.id());
+  }
 }
 
 void MomoViewWindow::registerSnapshotWriter() {
