@@ -621,7 +621,7 @@ QString TodoViewWindow::selectedText() const { return m_todoEditor->selectedText
 int TodoViewWindow::getCursorPosition() const {
   const auto &document = m_controller->getDocument();
   const auto *item = document.findItem(m_controller->getSelectedItemKey());
-  return item ? document.lineAt(item->m_range.m_start) - 1 : -1;
+  return item ? item->m_line - 1 : -1;
 }
 
 int TodoViewWindow::getScrollPosition() const {
@@ -857,17 +857,21 @@ void TodoViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) {
 
 bool TodoViewWindow::navigateToSourceOffset(int p_position) {
   clearPendingAnchor();
-  if (p_position < 0) {
+  if (p_position < 0 || !m_sourceDocument) {
     return false;
   }
   const auto &document = m_controller->getDocument();
+  if (p_position >= document.m_source.size()) {
+    return false;
+  }
+  const int line = m_sourceDocument->findBlock(p_position).blockNumber() + 1;
   for (const auto &list : document.m_lists) {
-    if (p_position < list.m_range.m_start || p_position >= list.m_range.m_end) {
+    if (line < list.m_line || line > list.m_endLine) {
       continue;
     }
     QString itemKey;
     for (const auto &item : list.m_items) {
-      if (p_position >= item.m_range.m_start && p_position < item.m_range.m_end) {
+      if (line >= item.m_line && line <= item.m_endLine) {
         itemKey = item.m_key;
         break;
       }
@@ -884,7 +888,7 @@ bool TodoViewWindow::navigateToSourceOffset(int p_position) {
     return true;
   }
   for (const auto &group : document.m_groups) {
-    if (p_position >= group.m_range.m_start && p_position < group.m_range.m_end) {
+    if (line >= group.m_line && line <= group.m_endLine) {
       const auto key = group.m_key;
       m_controller->setSelectedItemKey(QString());
       m_todoEditor->focusGroup(key);

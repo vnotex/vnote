@@ -107,27 +107,18 @@ signals:
   void tasksArchived(const QString &p_path);
 
 private:
-  struct Change;
   QString exportCurrentView(const QString &p_listKey, Qt::TextFormat p_format) const;
   bool reject(const QString &p_message);
   bool admit();
   bool snapshotIsCurrent() const;
   bool bufferIsWritable() const;
-  bool commit(Change &p_change, bool p_typing = false);
+  QString translateOperationError(const TodoOperationResult &p_result) const;
+  bool commitOperation(const QJsonObject &p_op, QString *p_createdKey = nullptr);
+  bool applyCommittedSource(const QString &p_newSource, const QHash<QString, QString> &p_keyMap,
+                            TodoDocument p_parsed, const QString &p_selectKey, bool p_typing);
   void publishSnapshot(TodoDocument p_document, const QString &p_selection,
                        const QString &p_listKey, int p_nearestRow);
   void refreshModels(int p_nearestRow = -1, bool p_preserveHiddenSelection = false);
-  void ensureHeader(Change &p_change) const;
-  QString ensureGroupIdentity(Change &p_change, const TodoGroup &p_group) const;
-  QString ensureDefaultGroup(Change &p_change, int *p_insertion) const;
-  void ensureListOwners(Change &p_change, const TodoList &p_list) const;
-  void insertTaskBlock(Change &p_change, const TodoList *p_list, QString p_block,
-                       const TodoItem *p_before = nullptr) const;
-  QString ensureListIdentity(Change &p_change, const TodoList &p_list) const;
-  QString ensureItemIdentity(Change &p_change, const TodoItem &p_item) const;
-  void appendMetadata(Change &p_change, const QString &p_kind, const QJsonObject &p_properties,
-                      const TodoSourceRange &p_range, int p_insertion,
-                      const QString &p_indent = {}) const;
   bool admitModelIntent(int p_revision, int p_publishedRevision);
 
   ServiceLocator &m_services;

@@ -1117,7 +1117,7 @@ void TodoStickerController::openTask(const QString &p_key) {
   FileOpenSettings settings;
   settings.m_alwaysNewWindow = true;
   settings.m_useInternalViewer = true;
-  settings.m_lineNumber = m_document.lineAt(item->m_range.m_start) - 1;
+  settings.m_lineNumber = item->m_line - 1;
   const auto opened = m_services.get<BufferService>()->openBuffer(m_node, settings);
   if (self && !opened.isValid()) {
     reportError(tr("The TODO file could not be opened."));

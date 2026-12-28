@@ -1,5 +1,6 @@
 #include "todoviewwindowcontroller.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -31,7 +32,6 @@
 using namespace vnotex;
 
 namespace {
-QString newId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 QString runtimeKey(const QString &p_id) { return QStringLiteral("id:") + p_id; }
 
 // Stable names, independent of sidebar order, translations and enum values.
@@ -58,63 +58,24 @@ bool appendTitleLine(QString &p_out, const QString &p_title, TitleContext p_cont
   return true;
 }
 
-QString groupBlock(const QString &p_title, const QString &p_id, bool p_default = false) {
-  QJsonObject properties{{QStringLiteral("id"), p_id}};
-  if (p_default) {
-    properties.insert(QStringLiteral("default"), true);
-  }
-  QString block = QStringLiteral("# ");
-  if (!appendTitleLine(block, p_title, TitleContext::AtxHeading)) {
-    return {};
-  }
-  block += TodoDocument::encodeMetadata(QStringLiteral("todo-group"), properties);
-  block += QLatin1Char('\n');
-  return block;
-}
-
-QString listBlock(const QString &p_title, const QString &p_id, bool p_default = false) {
-  QJsonObject properties{{QStringLiteral("id"), p_id}};
-  if (p_default) {
-    properties.insert(QStringLiteral("default"), true);
-  }
-  QString block = QStringLiteral("## ");
-  if (!appendTitleLine(block, p_title, TitleContext::AtxHeading)) {
-    return {};
-  }
-  block += TodoDocument::encodeMetadata(QStringLiteral("todo-list"), properties);
-  block += QLatin1Char('\n');
-  return block;
-}
-
-bool singleLine(const QString &p_text) {
-  return !p_text.contains(QLatin1Char('\n')) && !p_text.contains(QLatin1Char('\r')) &&
-         !p_text.contains(QChar::ParagraphSeparator) && !p_text.contains(QChar::LineSeparator);
-}
-
 QString normalizedMarkdown(QString p_text) {
   p_text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
   p_text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
   return p_text;
 }
 
-QStringList editedTags(const QStringList &p_tags) {
-  QStringList result;
-  for (const auto &tag : p_tags) {
-    const auto trimmed = tag.trimmed();
-    if (!trimmed.isEmpty() && !result.contains(trimmed, Qt::CaseInsensitive)) {
-      result.append(trimmed);
-    }
-  }
-  return result;
-}
-
-void setOptional(QJsonObject &p_properties, const QString &p_name, const QJsonValue &p_value,
-                 bool p_present) {
-  if (p_present) {
-    p_properties.insert(p_name, p_value);
-  } else {
-    p_properties.remove(p_name);
-  }
+QJsonObject taskFieldsToJson(const TodoTaskFields &p_fields) {
+  QJsonObject obj;
+  obj.insert(QStringLiteral("title"), p_fields.m_title);
+  obj.insert(QStringLiteral("checked"), p_fields.m_checked);
+  obj.insert(QStringLiteral("important"), p_fields.m_important);
+  obj.insert(QStringLiteral("due"),
+             p_fields.m_due.isValid() ? p_fields.m_due.toString(Qt::ISODate) : QString());
+  obj.insert(QStringLiteral("myDay"),
+             p_fields.m_myDay.isValid() ? p_fields.m_myDay.toString(Qt::ISODate) : QString());
+  obj.insert(QStringLiteral("tags"), QJsonArray::fromStringList(p_fields.m_tags));
+  obj.insert(QStringLiteral("note"), p_fields.m_note);
+  return obj;
 }
 
 QString diagnosticMessage(const TodoDocument &p_document) {
@@ -125,123 +86,6 @@ QString diagnosticMessage(const TodoDocument &p_document) {
   return TodoViewWindowController::tr("Line %1: %2")
       .arg(diagnostic.m_line)
       .arg(diagnostic.m_message);
-}
-
-// Only new/relocated blocks acquire separators. Existing unrelated EOF spelling
-// is not normalized by a checkbox, title or metadata replacement.
-QString separatedBlock(const QString &p_source, int p_position, QString p_block,
-                       bool p_blankBefore = true, bool p_blankAfter = true) {
-  if (p_block.isEmpty()) {
-    return {};
-  }
-  QString prefix;
-  if (p_position > 0) {
-    if (p_source.at(p_position - 1) != QLatin1Char('\n')) {
-      prefix += QLatin1Char('\n');
-    }
-    if (p_blankBefore &&
-        (p_position < 2 || p_source.mid(p_position - 2, 2) != QLatin1String("\n\n"))) {
-      prefix += QLatin1Char('\n');
-    }
-  }
-  if (!p_block.endsWith(QLatin1Char('\n'))) {
-    p_block += QLatin1Char('\n');
-  }
-  if (p_blankAfter && !p_block.endsWith(QLatin1String("\n\n"))) {
-    p_block += QLatin1Char('\n');
-  }
-  return prefix + p_block;
-}
-
-TodoSourceEdit insertBlock(const TodoDocument &p_document, int p_position, QString p_block) {
-  if (p_block.isNull()) {
-    return {};
-  }
-  return p_document.edit({p_position, p_position},
-                         separatedBlock(p_document.m_source, p_position, std::move(p_block)));
-}
-
-// Preserve construction order for coincident insertions (header, identity,
-// note, steps). An insertion at a replacement's start is its prefix.
-bool mergeEdits(QVector<TodoSourceEdit> &p_edits) {
-  std::stable_sort(p_edits.begin(), p_edits.end(), [](const auto &p_a, const auto &p_b) {
-    return p_a.m_range.m_start < p_b.m_range.m_start;
-  });
-  QVector<TodoSourceEdit> merged;
-  merged.reserve(p_edits.size());
-  for (const auto &edit : p_edits) {
-    if (!edit.m_range.isValid()) {
-      return false;
-    }
-    if (edit.m_expected == edit.m_replacement) {
-      continue;
-    }
-    if (!merged.isEmpty() && merged.last().m_range.m_start == edit.m_range.m_start) {
-      auto &previous = merged.last();
-      if (previous.m_range.length() && edit.m_range.length()) {
-        return false;
-      }
-      if (!previous.m_range.length() && edit.m_range.length()) {
-        previous.m_range = edit.m_range;
-        previous.m_expected = edit.m_expected;
-        previous.m_replacement += edit.m_replacement;
-      } else if (previous.m_range.length()) {
-        previous.m_replacement.prepend(edit.m_replacement);
-      } else {
-        previous.m_replacement += edit.m_replacement;
-      }
-    } else {
-      merged.append(edit);
-    }
-  }
-  p_edits = std::move(merged);
-  return true;
-}
-
-int mappedPosition(const QVector<TodoSourceEdit> &p_edits, int p_position,
-                   bool p_includeInsertion = true) {
-  int delta = 0;
-  for (const auto &edit : p_edits) {
-    const auto &range = edit.m_range;
-    if (range.m_start > p_position || (!p_includeInsertion && range.m_start == p_position)) {
-      break;
-    }
-    if (range.m_end <= p_position) {
-      delta += int(edit.m_replacement.size()) - range.length();
-    } else if (range.m_start == p_position && !edit.m_replacement.isEmpty()) {
-      return p_position + delta;
-    } else {
-      return -1;
-    }
-  }
-  return p_position + delta;
-}
-
-QString taskBlock(const TodoTaskFields &p_fields, const QString &p_id) {
-  QJsonObject properties{
-      {QStringLiteral("id"), p_id},
-      {QStringLiteral("createdAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
-  setOptional(properties, QStringLiteral("completedAt"),
-              QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs), p_fields.m_checked);
-  setOptional(properties, QStringLiteral("important"), true, p_fields.m_important);
-  setOptional(properties, QStringLiteral("due"), p_fields.m_due.toString(Qt::ISODate),
-              p_fields.m_due.isValid());
-  setOptional(properties, QStringLiteral("myDay"), p_fields.m_myDay.toString(Qt::ISODate),
-              p_fields.m_myDay.isValid());
-  const auto tags = editedTags(p_fields.m_tags);
-  setOptional(properties, QStringLiteral("tags"), QJsonArray::fromStringList(tags),
-              !tags.isEmpty());
-  QString block = p_fields.m_checked ? QStringLiteral("- [x] ") : QStringLiteral("- [ ] ");
-  if (!appendTitleLine(block, p_fields.m_title, TitleContext::TaskItem)) {
-    return {};
-  }
-  block += QStringLiteral("  ") +
-           TodoDocument::encodeMetadata(QStringLiteral("todo-item"), properties) +
-           QLatin1Char('\n');
-  if (!p_fields.m_note.isEmpty()) {
-    block += QLatin1Char('\n') + TodoDocument::quoteMarkdown(p_fields.m_note, QStringLiteral("  "));
-  }
-  return block;
 }
 
 QString exportItemTitle(const TodoItem &p_item) {
@@ -431,19 +275,6 @@ bool planArchiveAssets(ServiceLocator &p_services, const QString &p_archive,
 }
 } // namespace
 
-struct TodoViewWindowController::Change {
-  struct Relocation {
-    TodoSourceRange m_range;
-    int m_destination;
-    QString m_payload;
-    QVector<TodoSourceEdit> m_localEdits;
-  };
-  QVector<TodoSourceEdit> m_edits;
-  QHash<QString, QString> m_keys;
-  QVector<Relocation> m_relocations;
-  QString m_selectKey;
-};
-
 TodoViewWindowController::TodoViewWindowController(ServiceLocator &p_services,
                                                    QTextDocument *p_document,
                                                    const Buffer2 &p_buffer, QObject *p_parent)
@@ -591,10 +422,14 @@ bool TodoViewWindowController::canArchiveCompletedTasks() const {
 bool TodoViewWindowController::archiveCompletedTasks() {
   if (!canArchiveCompletedTasks() || !admit())
     return false;
-  QString archive;
-  Change change;
-  if (!m_snapshot.buildCompletedTaskArchive(&archive, &change.m_edits))
+  const auto archiveResult = TodoDocument::buildCompletedTaskArchive(m_snapshot.m_source);
+  if (!archiveResult.m_ok) {
+    return reject(tr("Failed to build the completed task archive."));
+  }
+  if (!archiveResult.m_hasCompleted) {
     return reject(tr("There are no completed tasks to archive."));
+  }
+  const QString &archive = archiveResult.m_archiveContent;
   const auto source = m_snapshot.m_source;
   const auto generation = m_bufferGeneration;
   auto buffer = m_buffer;
@@ -675,7 +510,11 @@ bool TodoViewWindowController::archiveCompletedTasks() {
                          m_buffers->getBufferHandle(buffer.id()).nodeId() == node;
   if (!self)
     return false;
-  const bool changed = unchanged && commit(change);
+  const bool changed =
+      unchanged && applyCommittedSource(archiveResult.m_remainingContent, archiveResult.m_keyMap,
+                                        TodoDocument::fromJson(archiveResult.m_remainingContent,
+                                                               archiveResult.m_documentJson),
+                                        {}, false);
   if (!self)
     return false;
   if (!changed)
@@ -1551,196 +1390,156 @@ void TodoViewWindowController::endCoalescing() {
   m_lastCoalescingKey.clear();
 }
 
-void TodoViewWindowController::ensureHeader(Change &p_change) const {
-  if (!m_snapshot.m_metadataRange.isValid()) {
-    const QString header =
-        TodoDocument::encodeMetadata(QStringLiteral("todo"),
-                                     QJsonObject{{QStringLiteral("version"), 1}}) +
-        QStringLiteral("\n\n");
-    p_change.m_edits.append(
-        m_snapshot.edit({m_snapshot.m_metadataInsertion, m_snapshot.m_metadataInsertion}, header));
+QString
+TodoViewWindowController::translateOperationError(const TodoOperationResult &p_result) const {
+  const QString &code = p_result.m_errorCode;
+  if (p_result.m_diagnosticLine > 0) {
+    return tr("Line %1: %2").arg(p_result.m_diagnosticLine).arg(p_result.m_diagnosticMessage);
   }
+  if (code == QLatin1String("conflicting_edits")) {
+    return tr("Conflicting source edits were rejected.");
+  }
+  if (code == QLatin1String("invalid_group_title")) {
+    return tr("A new group needs a nonempty, single-line title.");
+  }
+  if (code == QLatin1String("invalid_group_rename")) {
+    return tr("The group is missing or its title contains a line break.");
+  }
+  if (code == QLatin1String("invalid_ungroup")) {
+    return tr("Choose an existing custom group to ungroup.");
+  }
+  if (code == QLatin1String("missing_move_group")) {
+    return tr("The source or destination group no longer exists.");
+  }
+  if (code == QLatin1String("invalid_list_title")) {
+    return tr("A new list needs a nonempty, single-line title.");
+  }
+  if (code == QLatin1String("missing_destination_group")) {
+    return tr("Choose an existing destination group.");
+  }
+  if (code == QLatin1String("invalid_list_rename")) {
+    return tr("The list is missing or its title contains a line break.");
+  }
+  if (code == QLatin1String("missing_list")) {
+    return tr("The list no longer exists.");
+  }
+  if (code == QLatin1String("invalid_list_icon")) {
+    return tr("The list is missing or its icon contains a line break.");
+  }
+  if (code == QLatin1String("missing_move_list")) {
+    return tr("The source or destination list/group no longer exists.");
+  }
+  if (code == QLatin1String("invalid_task_title")) {
+    return tr("A new task needs a nonempty, single-line title.");
+  }
+  if (code == QLatin1String("missing_destination_list")) {
+    return tr("Choose an existing destination list.");
+  }
+  if (code == QLatin1String("missing_task")) {
+    return tr("The task no longer exists.");
+  }
+  if (code == QLatin1String("invalid_task_update")) {
+    return tr("The task is missing or its title contains a line break.");
+  }
+  if (code == QLatin1String("missing_move_task")) {
+    return tr("The task or its move destination no longer exists.");
+  }
+  if (code == QLatin1String("invalid_step_title")) {
+    return tr("A new step needs an existing task and a nonempty, single-line title.");
+  }
+  if (code == QLatin1String("invalid_step_update")) {
+    return tr("The step no longer exists or its title contains a line break.");
+  }
+  if (code == QLatin1String("missing_step")) {
+    return tr("The step no longer exists.");
+  }
+  if (code == QLatin1String("invalid_promote_step")) {
+    return tr("Only an existing, incomplete step can be promoted.");
+  }
+  if (code == QLatin1String("invalid_move_step")) {
+    return tr("The step move is out of range.");
+  }
+  if (code == QLatin1String("edit_mismatch")) {
+    return QCoreApplication::translate("TodoDocument",
+                                       "The source snapshot no longer matches the requested edit.");
+  }
+  if (code == QLatin1String("overlapping_edits")) {
+    return QCoreApplication::translate("TodoDocument",
+                                       "Overlapping source edits are not permitted.");
+  }
+  return p_result.m_errorMessage;
 }
 
-void TodoViewWindowController::appendMetadata(Change &p_change, const QString &p_kind,
-                                              const QJsonObject &p_properties,
-                                              const TodoSourceRange &p_range, int p_insertion,
-                                              const QString &p_indent) const {
-  QString text = p_indent + TodoDocument::encodeMetadata(p_kind, p_properties);
-  if (p_range.isValid()) {
-    if (m_snapshot.text(p_range).endsWith(QLatin1Char('\n'))) {
-      text += QLatin1Char('\n');
-    }
-    p_change.m_edits.append(m_snapshot.edit(p_range, text));
-  } else {
-    if (p_insertion > 0 && m_snapshot.m_source.at(p_insertion - 1) != QLatin1Char('\n')) {
-      text.prepend(QLatin1Char('\n'));
-    }
-    text += QLatin1Char('\n');
-    p_change.m_edits.append(m_snapshot.edit({p_insertion, p_insertion}, text));
-  }
-}
-
-QString TodoViewWindowController::ensureGroupIdentity(Change &p_change,
-                                                      const TodoGroup &p_group) const {
-  if (!p_group.m_id.isEmpty()) {
-    return p_group.m_key;
-  }
-  if (p_change.m_keys.contains(p_group.m_key)) {
-    return p_change.m_keys.value(p_group.m_key);
-  }
-  const auto id = newId();
-  if (p_group.m_implicit) {
-    const int position = p_group.m_range.m_start;
-    p_change.m_edits.append(
-        insertBlock(m_snapshot, position, groupBlock(p_group.m_title, id, true)));
-  } else {
-    auto properties = p_group.m_properties;
-    properties.insert(QStringLiteral("id"), id);
-    appendMetadata(p_change, QStringLiteral("todo-group"), properties, p_group.m_metadataRange,
-                   p_group.m_metadataInsertion);
-  }
-  const auto key = runtimeKey(id);
-  p_change.m_keys.insert(p_group.m_key, key);
-  return key;
-}
-
-QString TodoViewWindowController::ensureDefaultGroup(Change &p_change, int *p_insertion) const {
-  if (const auto *group = m_snapshot.defaultGroup()) {
-    *p_insertion = group->m_listInsertion;
-    return ensureGroupIdentity(p_change, *group);
-  }
-  *p_insertion = int(m_snapshot.m_source.size());
-  const auto id = newId();
-  const auto title = TodoGroup::defaultTitle();
-  p_change.m_edits.append(insertBlock(m_snapshot, *p_insertion, groupBlock(title, id, true)));
-  return runtimeKey(id);
-}
-
-void TodoViewWindowController::ensureListOwners(Change &p_change, const TodoList &p_list) const {
-  ensureGroupIdentity(p_change, *m_snapshot.groupForList(p_list));
-  ensureListIdentity(p_change, p_list);
-}
-
-QString TodoViewWindowController::ensureListIdentity(Change &p_change,
-                                                     const TodoList &p_list) const {
-  if (!p_list.m_id.isEmpty()) {
-    return p_list.m_key;
-  }
-  if (p_change.m_keys.contains(p_list.m_key)) {
-    return p_change.m_keys.value(p_list.m_key);
-  }
-  const auto id = newId();
-  auto properties = p_list.m_properties;
-  properties.insert(QStringLiteral("id"), id);
-  appendMetadata(p_change, QStringLiteral("todo-list"), properties, p_list.m_metadataRange,
-                 p_list.m_metadataInsertion);
-  const auto key = runtimeKey(id);
-  p_change.m_keys.insert(p_list.m_key, key);
-  return key;
-}
-
-QString TodoViewWindowController::ensureItemIdentity(Change &p_change,
-                                                     const TodoItem &p_item) const {
-  if (!p_item.m_id.isEmpty()) {
-    return p_item.m_key;
-  }
-  if (p_change.m_keys.contains(p_item.m_key)) {
-    return p_change.m_keys.value(p_item.m_key);
-  }
-  const auto id = newId();
-  auto properties = p_item.m_properties;
-  properties.insert(QStringLiteral("id"), id);
-  appendMetadata(p_change, QStringLiteral("todo-item"), properties, p_item.m_metadataRange,
-                 p_item.m_metadataInsertion, p_item.m_continuationIndent);
-  const auto key = runtimeKey(id);
-  p_change.m_keys.insert(p_item.m_key, key);
-  return key;
-}
-
-bool TodoViewWindowController::commit(Change &p_change, bool p_typing) {
-  if (!mergeEdits(p_change.m_edits)) {
-    return reject(tr("Conflicting source edits were rejected."));
-  }
-  if (p_change.m_edits.isEmpty()) {
-    return true;
-  }
+bool TodoViewWindowController::applyCommittedSource(const QString &p_newSource,
+                                                    const QHash<QString, QString> &p_keyMap,
+                                                    TodoDocument p_parsed,
+                                                    const QString &p_selectKey, bool p_typing) {
   if (!snapshotIsCurrent() || !m_editable || !bufferIsWritable() ||
       m_document->toPlainText() != m_snapshot.m_source) {
     return reject(tr("The source snapshot is out of date."));
   }
-  QString tentative;
-  QString error;
-  if (!TodoDocument::applyEdits(m_snapshot.m_source, p_change.m_edits, &tentative, &error)) {
-    return reject(error);
-  }
-  auto parsed = TodoDocument::parse(tentative);
-  if (!parsed.isValid()) {
-    return reject(diagnosticMessage(parsed));
-  }
-  enum class OwnerKind { Group, List, Item };
-  const auto remap = [&](const QString &p_key, OwnerKind p_kind) -> QString {
-    if (p_change.m_keys.contains(p_key)) {
-      return p_change.m_keys.value(p_key);
-    }
-    if (!p_key.startsWith(QLatin1String("source:"))) {
-      return p_key;
-    }
-    const auto *oldGroup = p_kind == OwnerKind::Group ? m_snapshot.findGroup(p_key) : nullptr;
-    const auto *oldList = p_kind == OwnerKind::List ? m_snapshot.findList(p_key) : nullptr;
-    const auto *oldItem = p_kind == OwnerKind::Item ? m_snapshot.findItem(p_key) : nullptr;
-    if (!oldGroup && !oldList && !oldItem) {
+  const auto remap = [&](const QString &p_key) -> QString {
+    if (p_key.isEmpty()) {
       return {};
     }
-    const int original = oldGroup ? oldGroup->m_range.m_start
-                                  : (oldList ? oldList->m_range.m_start : oldItem->m_range.m_start);
-    int position = mappedPosition(p_change.m_edits, original);
-    for (const auto &relocation : p_change.m_relocations) {
-      if (original >= relocation.m_range.m_start && original < relocation.m_range.m_end) {
-        const int local =
-            mappedPosition(relocation.m_localEdits, original - relocation.m_range.m_start);
-        position = -1;
-        for (const auto &edit : p_change.m_edits) {
-          if (edit.m_range.m_start == relocation.m_destination) {
-            const int payload = edit.m_replacement.indexOf(relocation.m_payload);
-            if (payload >= 0 && local >= 0) {
-              position = mappedPosition(p_change.m_edits, relocation.m_destination, false) +
-                         payload + local;
-            }
-            break;
-          }
-        }
-        break;
-      }
-    }
-    if (position < 0) {
-      return {};
-    }
-    const auto key = QStringLiteral("source:") + QString::number(position);
-    const bool found = p_kind == OwnerKind::Group  ? parsed.findGroup(key) != nullptr
-                       : p_kind == OwnerKind::List ? parsed.findList(key) != nullptr
-                                                   : parsed.findItem(key) != nullptr;
-    return found ? key : QString();
+    auto it = p_keyMap.constFind(p_key);
+    return it != p_keyMap.constEnd() ? it.value() : p_key;
   };
+
   const int nearest = m_taskModel->rowForKey(m_selectedItemKey);
-  const auto selection = p_change.m_selectKey.isEmpty() ? remap(m_selectedItemKey, OwnerKind::Item)
-                                                        : p_change.m_selectKey;
-  const auto listKey = remap(m_projection.m_listKey, OwnerKind::List);
-  m_unfilteredSelection = remap(m_unfilteredSelection, OwnerKind::Item);
-  m_projection.m_groupKey = remap(m_projection.m_groupKey, OwnerKind::Group);
+  const auto selection = p_selectKey.isEmpty() ? remap(m_selectedItemKey) : p_selectKey;
+  const auto listKey = remap(m_projection.m_listKey);
+  m_unfilteredSelection = remap(m_unfilteredSelection);
+  m_projection.m_groupKey = remap(m_projection.m_groupKey);
   QSet<QString> collapsed;
   for (const auto &key : std::as_const(m_projection.m_collapsedGroups)) {
-    const auto mapped = remap(key, OwnerKind::Group);
-    if (parsed.findGroup(mapped)) {
+    const auto mapped = remap(key);
+    if (p_parsed.findGroup(mapped)) {
       collapsed.insert(mapped);
     }
   }
   m_projection.m_collapsedGroups = std::move(collapsed);
+
   if (!p_typing) {
     endCoalescing();
   }
   const bool join =
       p_typing && !m_coalescingKey.isEmpty() && m_lastCoalescingKey == m_coalescingKey;
+
+  // Compute minimal surrogate-pair-safe and CRLF-safe replacement span.
+  const QString &oldText = m_snapshot.m_source;
+  int prefix = 0;
+  const int minLen = qMin(oldText.size(), p_newSource.size());
+  while (prefix < minLen && oldText.at(prefix) == p_newSource.at(prefix)) {
+    ++prefix;
+  }
+  int suffix = 0;
+  while (suffix < minLen - prefix && oldText.at(oldText.size() - 1 - suffix) ==
+                                         p_newSource.at(p_newSource.size() - 1 - suffix)) {
+    ++suffix;
+  }
+  int oldEnd = oldText.size() - suffix;
+  int newEnd = p_newSource.size() - suffix;
+  auto splitsBoundary = [](const QString &p_s, int p_pos) {
+    if (p_pos <= 0 || p_pos >= p_s.size()) {
+      return false;
+    }
+    return (p_s.at(p_pos - 1).isHighSurrogate() && p_s.at(p_pos).isLowSurrogate()) ||
+           (p_s.at(p_pos - 1) == QLatin1Char('\r') && p_s.at(p_pos) == QLatin1Char('\n'));
+  };
+  while (prefix > 0 && (splitsBoundary(oldText, prefix) || splitsBoundary(p_newSource, prefix))) {
+    --prefix;
+  }
+  while ((oldEnd > prefix && splitsBoundary(oldText, oldEnd)) ||
+         (newEnd > prefix && splitsBoundary(p_newSource, newEnd))) {
+    if (oldEnd < oldText.size() && newEnd < p_newSource.size()) {
+      ++oldEnd;
+      ++newEnd;
+    } else {
+      break;
+    }
+  }
+
   m_applying = true;
   QTextCursor cursor(m_document);
   if (join) {
@@ -1748,449 +1547,143 @@ bool TodoViewWindowController::commit(Change &p_change, bool p_typing) {
   } else {
     cursor.beginEditBlock();
   }
-  for (auto it = p_change.m_edits.crbegin(); it != p_change.m_edits.crend(); ++it) {
-    cursor.setPosition(it->m_range.m_start);
-    cursor.setPosition(it->m_range.m_end, QTextCursor::KeepAnchor);
-    cursor.insertText(it->m_replacement);
-  }
+  cursor.setPosition(prefix);
+  cursor.setPosition(oldEnd, QTextCursor::KeepAnchor);
+  cursor.insertText(p_newSource.mid(prefix, newEnd - prefix));
   cursor.endEditBlock();
   m_applying = false;
   m_revision = m_document->revision();
   m_lastCoalescingKey = p_typing ? m_coalescingKey : QString();
-  publishSnapshot(std::move(parsed), selection, listKey, nearest);
+  publishSnapshot(std::move(p_parsed), selection, listKey, nearest);
   return true;
 }
 
-bool TodoViewWindowController::addGroup(const QString &p_title, QString *p_createdGroupKey) {
-  if (p_createdGroupKey) {
-    p_createdGroupKey->clear();
-  }
-  if (!admit()) {
-    return false;
-  }
-  if (p_title.trimmed().isEmpty() || !singleLine(p_title)) {
-    return reject(tr("A new group needs a nonempty, single-line title."));
-  }
-  Change change;
-  ensureHeader(change);
-  const auto id = newId();
-  const int position = int(m_snapshot.m_source.size());
-  change.m_edits.append(insertBlock(m_snapshot, position, groupBlock(p_title, id)));
-  const bool added = commit(change);
-  if (added && p_createdGroupKey) {
-    *p_createdGroupKey = runtimeKey(id);
-  }
-  return added;
-}
-
-bool TodoViewWindowController::renameGroup(const QString &p_groupKey, const QString &p_title) {
-  if (!admit()) {
-    return false;
-  }
-  const auto *group = m_snapshot.findGroup(p_groupKey);
-  if (!group || !singleLine(p_title)) {
-    return reject(tr("The group is missing or its title contains a line break."));
-  }
-  if (group->m_title == p_title) {
-    return true;
-  }
-  Change change;
-  ensureHeader(change);
-  if (group->m_implicit) {
-    const auto id = newId();
-    const int position = group->m_range.m_start;
-    change.m_edits.append(insertBlock(m_snapshot, position, groupBlock(p_title, id, true)));
-    change.m_keys.insert(group->m_key, runtimeKey(id));
-  } else {
-    change.m_edits.append(m_snapshot.titleEdit(*group, p_title));
-    ensureGroupIdentity(change, *group);
-  }
-  return commit(change, true);
-}
-
-bool TodoViewWindowController::ungroupLists(const QString &p_groupKey) {
-  if (!admit()) {
-    return false;
-  }
-  const auto *group = m_snapshot.findGroup(p_groupKey);
-  if (!group || group->m_isDefault) {
-    return reject(tr("Choose an existing custom group to ungroup."));
-  }
-  Change change;
-  ensureHeader(change);
-  change.m_keys.insert(group->m_key, QString());
-  const auto *fallback = m_snapshot.defaultGroup();
-  if (!fallback) {
-    if (!group->m_listCount && group->m_commentRanges.isEmpty()) {
-      change.m_edits.append(m_snapshot.edit(group->m_range, {}));
-    } else {
-      // Replace the entire heading (including a Setext underline), not the
-      // children: their synthetic identities remain offset-remappable.
-      const auto block = groupBlock(TodoGroup::defaultTitle(), newId(), true);
-      if (block.isNull()) {
-        return reject(tr("A new group needs a nonempty, single-line title."));
-      }
-      change.m_edits.append(m_snapshot.edit(group->m_headingRange, block));
-      if (group->m_metadataRange.isValid()) {
-        change.m_edits.append(m_snapshot.edit(group->m_metadataRange, {}));
-      }
-    }
-    return commit(change);
-  }
-
-  ensureGroupIdentity(change, *fallback);
-  const int bodyStart = group->m_listCount
-                            ? m_snapshot.m_lists.at(group->m_firstList).m_range.m_start
-                            : group->m_range.m_end;
-  if (!group->m_commentRanges.isEmpty()) {
-    // Group comments belong before Default's first list, never after its last
-    // task. Discard only the dissolved group's metadata from this preamble.
-    const TodoSourceRange preambleRange{group->m_headingRange.m_end, bodyStart};
-    QString preamble = m_snapshot.text(preambleRange);
-    if (group->m_metadataRange.isValid()) {
-      preamble.remove(group->m_metadataRange.m_start - preambleRange.m_start,
-                      group->m_metadataRange.length());
-    }
-    const int position = fallback->m_implicit ? fallback->m_range.m_start
-                                              : (fallback->m_metadataRange.isValid()
-                                                     ? fallback->m_metadataRange.m_end
-                                                     : fallback->m_headingRange.m_end);
-    change.m_edits.append(
-        m_snapshot.edit({position, position},
-                        separatedBlock(m_snapshot.m_source, position, preamble, false, false)));
-  }
-  if (group->m_listCount) {
-    const TodoSourceRange bodyRange{bodyStart, group->m_range.m_end};
-    const auto body = m_snapshot.text(bodyRange);
-    const int destination = fallback->m_listInsertion;
-    change.m_relocations.append({bodyRange, destination, body, {}});
-    change.m_edits.append(m_snapshot.edit({destination, destination},
-                                          separatedBlock(m_snapshot.m_source, destination, body)));
-  }
-  // One whole-span deletion also supports an adjacent Default insertion at
-  // this start: mergeEdits folds both into a single replacement.
-  change.m_edits.append(m_snapshot.edit(group->m_range, {}));
-  return commit(change);
-}
-
-bool TodoViewWindowController::moveGroup(const QString &p_groupKey,
-                                         const QString &p_beforeGroupKey) {
-  if (!admit()) {
-    return false;
-  }
-  const auto *group = m_snapshot.findGroup(p_groupKey);
-  const auto *before =
-      p_beforeGroupKey.isEmpty() ? nullptr : m_snapshot.findGroup(p_beforeGroupKey);
-  if (!group || (!p_beforeGroupKey.isEmpty() && !before)) {
-    return reject(tr("The source or destination group no longer exists."));
-  }
-  const int destination = before ? before->m_range.m_start : int(m_snapshot.m_source.size());
-  if (before == group || destination == group->m_range.m_end) {
-    return true;
-  }
-  Change change;
-  Change owned;
-  ensureHeader(change);
-  ensureGroupIdentity(owned, *group);
-  change.m_keys = owned.m_keys;
-  for (auto &edit : owned.m_edits) {
-    edit.m_range.m_start -= group->m_range.m_start;
-    edit.m_range.m_end -= group->m_range.m_start;
-  }
-  mergeEdits(owned.m_edits);
-  QString block;
-  QString error;
-  if (!TodoDocument::applyEdits(m_snapshot.text(group->m_range), owned.m_edits, &block, &error)) {
-    return reject(error);
-  }
-  change.m_relocations.append({group->m_range, destination, block, owned.m_edits});
-  change.m_edits.append(m_snapshot.edit(group->m_range, {}));
-  change.m_edits.append(m_snapshot.edit({destination, destination},
-                                        separatedBlock(m_snapshot.m_source, destination, block)));
-  return commit(change);
-}
-
-bool TodoViewWindowController::addList(const QString &p_title, const QString &p_groupKey,
-                                       QString *p_createdListKey) {
-  if (p_createdListKey) {
-    p_createdListKey->clear();
-  }
-  if (!admit()) {
-    return false;
-  }
-  if (p_title.trimmed().isEmpty() || !singleLine(p_title)) {
-    return reject(tr("A new list needs a nonempty, single-line title."));
-  }
-  const auto *group = p_groupKey.isEmpty() ? nullptr : m_snapshot.findGroup(p_groupKey);
-  if (!p_groupKey.isEmpty() && !group) {
-    return reject(tr("Choose an existing destination group."));
-  }
-  Change change;
-  ensureHeader(change);
-  int position;
-  if (group) {
-    ensureGroupIdentity(change, *group);
-    position = group->m_listInsertion;
-  } else {
-    ensureDefaultGroup(change, &position);
-  }
-  const auto id = newId();
-  change.m_edits.append(insertBlock(m_snapshot, position, listBlock(p_title, id)));
-  const bool added = commit(change);
-  if (added && p_createdListKey) {
-    *p_createdListKey = runtimeKey(id);
-  }
-  return added;
-}
-
-bool TodoViewWindowController::renameList(const QString &p_listId, const QString &p_title) {
-  if (!admit()) {
-    return false;
-  }
-  const auto *list = m_snapshot.findList(p_listId);
-  if (!list || !singleLine(p_title)) {
-    return reject(tr("The list is missing or its title contains a line break."));
-  }
-  if (list->m_title == p_title) {
-    return true;
-  }
-  Change change;
-  ensureHeader(change);
-  // Parent headings precede the title; metadata follows even at an empty-title EOF.
-  ensureGroupIdentity(change, *m_snapshot.groupForList(*list));
-  change.m_edits.append(m_snapshot.titleEdit(*list, p_title));
-  ensureListIdentity(change, *list);
-  return commit(change, true);
-}
-
-bool TodoViewWindowController::setListDescription(const QString &p_listId,
-                                                  const QString &p_markdown) {
-  if (!admit()) {
-    return false;
-  }
-  const auto *list = m_snapshot.findList(p_listId);
-  if (!list) {
-    return reject(tr("The list no longer exists."));
-  }
-  const auto markdown = normalizedMarkdown(p_markdown);
-  if (list->m_description == markdown) {
-    return true;
-  }
-  Change change;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  QString quote = TodoDocument::quoteMarkdown(markdown);
-  if (list->m_descriptionRange.isValid()) {
-    if (!m_snapshot.text(list->m_descriptionRange).endsWith(QLatin1Char('\n')) &&
-        quote.endsWith(QLatin1Char('\n'))) {
-      quote.chop(1);
-    }
-    change.m_edits.append(m_snapshot.edit(list->m_descriptionRange, quote));
-  } else {
-    change.m_edits.append(
-        m_snapshot.edit({list->m_descriptionInsertion, list->m_descriptionInsertion},
-                        separatedBlock(m_snapshot.m_source, list->m_descriptionInsertion, quote)));
-  }
-  return commit(change, true);
-}
-
-bool TodoViewWindowController::setListIcon(const QString &p_listKey, const QString &p_icon) {
-  if (!admit()) {
-    return false;
-  }
-  const auto *list = m_snapshot.findList(p_listKey);
-  if (!list || !singleLine(p_icon)) {
-    return reject(tr("The list is missing or its icon contains a line break."));
-  }
-  if (list->m_properties.value(QStringLiteral("icon")).toString() == p_icon) {
-    return true;
-  }
-  Change change;
-  ensureHeader(change);
-  ensureGroupIdentity(change, *m_snapshot.groupForList(*list));
-  auto properties = list->m_properties;
-  if (list->m_id.isEmpty()) {
-    const auto id = newId();
-    properties.insert(QStringLiteral("id"), id);
-    change.m_keys.insert(list->m_key, runtimeKey(id));
-  }
-  setOptional(properties, QStringLiteral("icon"), p_icon, !p_icon.isEmpty());
-  appendMetadata(change, QStringLiteral("todo-list"), properties, list->m_metadataRange,
-                 list->m_metadataInsertion);
-  return commit(change);
-}
-
-bool TodoViewWindowController::removeList(const QString &p_listId) {
-  if (!admit()) {
-    return false;
-  }
-  const auto *list = m_snapshot.findList(p_listId);
-  if (!list) {
-    return reject(tr("The list no longer exists."));
-  }
-  Change change;
-  ensureHeader(change);
-  ensureGroupIdentity(change, *m_snapshot.groupForList(*list));
-  change.m_edits.append(m_snapshot.edit(list->m_range, {}));
-  return commit(change);
-}
-
-bool TodoViewWindowController::duplicateList(const QString &p_listKey, QString *p_createdKey) {
+bool TodoViewWindowController::commitOperation(const QJsonObject &p_op, QString *p_createdKey) {
   if (p_createdKey) {
     p_createdKey->clear();
   }
   if (!admit()) {
     return false;
   }
-  const auto *list = m_snapshot.findList(p_listKey);
-  if (!list) {
-    return reject(tr("The list no longer exists."));
+  if (!snapshotIsCurrent() || !m_editable || !bufferIsWritable() ||
+      m_document->toPlainText() != m_snapshot.m_source) {
+    return reject(tr("The source snapshot is out of date."));
   }
-  Change change;
-  Change copied;
-  ensureHeader(change);
-  ensureGroupIdentity(change, *m_snapshot.groupForList(*list));
-  const auto title = list->m_title.trimmed().isEmpty() ? tr("Untitled list") : list->m_title;
-  copied.m_edits.append(m_snapshot.titleEdit(*list, tr("%1 (copy)").arg(title)));
-  const auto id = newId();
-  auto properties = list->m_properties;
-  properties.insert(QStringLiteral("id"), id);
-  properties.remove(QStringLiteral("default"));
-  appendMetadata(copied, QStringLiteral("todo-list"), properties, list->m_metadataRange,
-                 list->m_metadataInsertion);
-  const auto createdAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-  for (const auto &item : list->m_items) {
-    auto itemProperties = item.m_properties;
-    itemProperties.insert(QStringLiteral("id"), newId());
-    itemProperties.insert(QStringLiteral("createdAt"), createdAt);
-    appendMetadata(copied, QStringLiteral("todo-item"), itemProperties, item.m_metadataRange,
-                   item.m_metadataInsertion, item.m_continuationIndent);
+  QJsonObject op = p_op;
+  if (!op.contains(QStringLiteral("nowUtc"))) {
+    op.insert(QStringLiteral("nowUtc"),
+              QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
   }
-  for (auto &edit : copied.m_edits) {
-    edit.m_range.m_start -= list->m_range.m_start;
-    edit.m_range.m_end -= list->m_range.m_start;
+  const auto res = TodoDocument::applyOperation(m_snapshot.m_source, op);
+  if (!res.m_ok) {
+    return reject(translateOperationError(res));
   }
-  if (!mergeEdits(copied.m_edits)) {
-    return reject(tr("Conflicting source edits were rejected."));
+  if (!res.m_changed) {
+    return true;
   }
-  QString block;
-  QString error;
-  if (!TodoDocument::applyEdits(m_snapshot.text(list->m_range), copied.m_edits, &block, &error)) {
-    return reject(error);
+  const bool committed = applyCommittedSource(
+      res.m_content, res.m_keyMap, TodoDocument::fromJson(res.m_content, res.m_documentJson),
+      res.m_selectKey, res.m_typing);
+  if (committed) {
+    if (p_createdKey) {
+      *p_createdKey = res.m_createdKey;
+    }
+    if (!res.m_expandGroupKey.isEmpty()) {
+      setGroupExpanded(res.m_expandGroupKey, true);
+    }
   }
-  const int position = list->m_range.m_end;
-  change.m_edits.append(
-      m_snapshot.edit({position, position}, separatedBlock(m_snapshot.m_source, position, block)));
-  const bool duplicated = commit(change);
-  if (duplicated && p_createdKey) {
-    *p_createdKey = runtimeKey(id);
+  return committed;
+}
+
+bool TodoViewWindowController::addGroup(const QString &p_title, QString *p_createdGroupKey) {
+  return commitOperation(
+      {{QStringLiteral("op"), QStringLiteral("add_group")}, {QStringLiteral("title"), p_title}},
+      p_createdGroupKey);
+}
+
+bool TodoViewWindowController::renameGroup(const QString &p_groupKey, const QString &p_title) {
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("rename_group")},
+                          {QStringLiteral("groupKey"), p_groupKey},
+                          {QStringLiteral("title"), p_title}});
+}
+
+bool TodoViewWindowController::ungroupLists(const QString &p_groupKey) {
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("ungroup_lists")},
+                          {QStringLiteral("groupKey"), p_groupKey}});
+}
+
+bool TodoViewWindowController::moveGroup(const QString &p_groupKey,
+                                         const QString &p_beforeGroupKey) {
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("move_group")},
+                          {QStringLiteral("groupKey"), p_groupKey},
+                          {QStringLiteral("beforeGroupKey"), p_beforeGroupKey}});
+}
+
+bool TodoViewWindowController::addList(const QString &p_title, const QString &p_groupKey,
+                                       QString *p_createdListKey) {
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("add_list")},
+                          {QStringLiteral("title"), p_title},
+                          {QStringLiteral("groupKey"), p_groupKey}},
+                         p_createdListKey);
+}
+
+bool TodoViewWindowController::renameList(const QString &p_listId, const QString &p_title) {
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("rename_list")},
+                          {QStringLiteral("listKey"), p_listId},
+                          {QStringLiteral("title"), p_title}});
+}
+
+bool TodoViewWindowController::setListDescription(const QString &p_listId,
+                                                  const QString &p_markdown) {
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("set_list_description")},
+                          {QStringLiteral("listKey"), p_listId},
+                          {QStringLiteral("markdown"), p_markdown}});
+}
+
+bool TodoViewWindowController::setListIcon(const QString &p_listKey, const QString &p_icon) {
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("set_list_icon")},
+                          {QStringLiteral("listKey"), p_listKey},
+                          {QStringLiteral("icon"), p_icon}});
+}
+
+bool TodoViewWindowController::removeList(const QString &p_listId) {
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("remove_list")},
+                          {QStringLiteral("listKey"), p_listId}});
+}
+
+bool TodoViewWindowController::duplicateList(const QString &p_listKey, QString *p_createdKey) {
+  QString copyTitle;
+  if (const auto *list = m_snapshot.findList(p_listKey)) {
+    const auto title = list->m_title.trimmed().isEmpty() ? tr("Untitled list") : list->m_title;
+    copyTitle = tr("%1 (copy)").arg(title);
   }
-  return duplicated;
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("duplicate_list")},
+                          {QStringLiteral("listKey"), p_listKey},
+                          {QStringLiteral("copyTitle"), copyTitle}},
+                         p_createdKey);
 }
 
 bool TodoViewWindowController::moveList(const QString &p_listId, const QString &p_groupKey,
                                         const QString &p_beforeListId) {
-  if (!admit()) {
-    return false;
-  }
-  const auto *list = m_snapshot.findList(p_listId);
-  const auto *group =
-      p_groupKey.isEmpty() ? m_snapshot.defaultGroup() : m_snapshot.findGroup(p_groupKey);
-  const auto *before = p_beforeListId.isEmpty() ? nullptr : m_snapshot.findList(p_beforeListId);
-  if (!list || (!p_groupKey.isEmpty() && !group) ||
-      (!p_beforeListId.isEmpty() && (!before || m_snapshot.groupForList(*before) != group))) {
-    return reject(tr("The source or destination list/group no longer exists."));
-  }
-  const auto *sourceGroup = m_snapshot.groupForList(*list);
-  int destination = before ? before->m_range.m_start
-                           : (group ? group->m_listInsertion : int(m_snapshot.m_source.size()));
-  if (sourceGroup == group && (before == list || destination == list->m_range.m_end)) {
-    return true;
-  }
-  Change change;
-  Change owned;
-  ensureHeader(change);
-  ensureGroupIdentity(change, *sourceGroup);
-  const QString destinationGroup =
-      group ? ensureGroupIdentity(change, *group) : ensureDefaultGroup(change, &destination);
-  ensureListIdentity(owned, *list);
-  for (auto it = owned.m_keys.cbegin(); it != owned.m_keys.cend(); ++it) {
-    change.m_keys.insert(it.key(), it.value());
-  }
-  for (auto &edit : owned.m_edits) {
-    edit.m_range.m_start -= list->m_range.m_start;
-    edit.m_range.m_end -= list->m_range.m_start;
-  }
-  mergeEdits(owned.m_edits);
-  QString block;
-  QString error;
-  if (!TodoDocument::applyEdits(m_snapshot.text(list->m_range), owned.m_edits, &block, &error)) {
-    return reject(error);
-  }
-  change.m_relocations.append({list->m_range, destination, block, owned.m_edits});
-  change.m_edits.append(m_snapshot.edit(list->m_range, {}));
-  change.m_edits.append(m_snapshot.edit({destination, destination},
-                                        separatedBlock(m_snapshot.m_source, destination, block)));
-  const bool moved = commit(change);
-  if (moved) {
-    setGroupExpanded(destinationGroup, true);
-  }
-  return moved;
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("move_list")},
+                          {QStringLiteral("listKey"), p_listId},
+                          {QStringLiteral("groupKey"), p_groupKey},
+                          {QStringLiteral("beforeListKey"), p_beforeListId}});
 }
 
 bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFields &p_fields) {
-  if (!admit()) {
-    return false;
-  }
-  if (p_fields.m_title.trimmed().isEmpty() || !singleLine(p_fields.m_title)) {
-    return reject(tr("A new task needs a nonempty, single-line title."));
-  }
-  const auto *list =
-      p_listId.isEmpty() ? m_snapshot.defaultTaskList() : m_snapshot.findList(p_listId);
-  if (!p_listId.isEmpty() && !list) {
-    return reject(tr("Choose an existing destination list."));
-  }
-  Change change;
-  ensureHeader(change);
-  const auto id = newId();
-  QString block = taskBlock(p_fields, id);
-  if (block.isNull()) {
-    return reject(tr("A new task needs a nonempty, single-line title."));
-  }
-  change.m_selectKey = runtimeKey(id);
-  insertTaskBlock(change, list, std::move(block));
-  return commit(change);
-}
-
-void TodoViewWindowController::insertTaskBlock(Change &p_change, const TodoList *p_list,
-                                               QString p_block, const TodoItem *p_before) const {
-  int position;
-  if (p_list) {
-    ensureListOwners(p_change, *p_list);
-    position = p_before ? p_before->m_range.m_start : p_list->m_taskInsertion;
-  } else {
-    ensureDefaultGroup(p_change, &position);
-    const auto heading = listBlock(QStringLiteral("Tasks"), newId(), true);
-    if (heading.isNull()) {
-      p_block = QString();
-    } else {
-      p_block.prepend(heading + QLatin1Char('\n'));
-    }
-  }
-  p_change.m_edits.append(insertBlock(m_snapshot, position, std::move(p_block)));
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("add_task")},
+                          {QStringLiteral("listKey"), p_listId},
+                          {QStringLiteral("fields"), taskFieldsToJson(p_fields)}});
 }
 
 bool TodoViewWindowController::setTaskInMyDay(const QString &p_itemId, bool p_inMyDay) {
-  const auto *item = m_snapshot.findItem(p_itemId);
-  if (!item) {
-    return reject(tr("The task no longer exists."));
-  }
-  const auto key = item->m_key;
-  auto fields = item->m_fields;
   const auto today = QDate::currentDate();
-  fields.m_myDay = p_inMyDay ? today : QDate();
   const QPointer<TodoViewWindowController> self(this);
-  if (!updateTask(key, fields)) {
+  if (!commitOperation({{QStringLiteral("op"), QStringLiteral("set_task_in_my_day")},
+                        {QStringLiteral("itemKey"), p_itemId},
+                        {QStringLiteral("inMyDay"), p_inMyDay},
+                        {QStringLiteral("today"), today.toString(Qt::ISODate)}})) {
     return false;
   }
   // Refresh only after the captured task/intent is committed: rollover may change selection.
@@ -2201,311 +1694,67 @@ bool TodoViewWindowController::setTaskInMyDay(const QString &p_itemId, bool p_in
 }
 
 bool TodoViewWindowController::updateTask(const QString &p_itemId, const TodoTaskFields &p_fields) {
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *list = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemId, &list);
-  if (!item || !singleLine(p_fields.m_title)) {
-    return reject(tr("The task is missing or its title contains a line break."));
-  }
-  const auto &old = item->m_fields;
-  const auto note = normalizedMarkdown(p_fields.m_note);
-  const bool titleChanged = old.m_title != p_fields.m_title;
-  const bool checkedChanged = old.m_checked != p_fields.m_checked;
-  const bool importantChanged = old.m_important != p_fields.m_important;
-  const bool dueChanged = old.m_due != p_fields.m_due;
-  const bool dayChanged = old.m_myDay != p_fields.m_myDay;
-  const bool tagsEdited = old.m_tags != p_fields.m_tags;
-  const auto tags = tagsEdited ? editedTags(p_fields.m_tags) : old.m_tags;
-  const bool tagsChanged = old.m_tags != tags;
-  const bool noteChanged = old.m_note != note;
-  if (!titleChanged && !checkedChanged && !importantChanged && !dueChanged && !dayChanged &&
-      !tagsChanged && !noteChanged) {
-    return true;
-  }
-  Change change;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  if (titleChanged) {
-    change.m_edits.append(m_snapshot.titleEdit(*item, p_fields.m_title));
-  }
-  if (checkedChanged) {
-    change.m_edits.append(m_snapshot.edit(
-        item->m_checkboxRange, p_fields.m_checked ? QStringLiteral("x") : QStringLiteral(" ")));
-  }
-  auto properties = item->m_properties;
-  if (item->m_id.isEmpty()) {
-    const auto id = newId();
-    properties.insert(QStringLiteral("id"), id);
-    change.m_keys.insert(item->m_key, runtimeKey(id));
-  }
-  if (checkedChanged) {
-    setOptional(properties, QStringLiteral("completedAt"),
-                QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs), p_fields.m_checked);
-  }
-  if (importantChanged) {
-    setOptional(properties, QStringLiteral("important"), true, p_fields.m_important);
-  }
-  if (dueChanged) {
-    setOptional(properties, QStringLiteral("due"), p_fields.m_due.toString(Qt::ISODate),
-                p_fields.m_due.isValid());
-  }
-  if (dayChanged) {
-    setOptional(properties, QStringLiteral("myDay"), p_fields.m_myDay.toString(Qt::ISODate),
-                p_fields.m_myDay.isValid());
-  }
-  if (tagsChanged) {
-    setOptional(properties, QStringLiteral("tags"), QJsonArray::fromStringList(tags),
-                !tags.isEmpty());
-  }
-  if (properties != item->m_properties) {
-    appendMetadata(change, QStringLiteral("todo-item"), properties, item->m_metadataRange,
-                   item->m_metadataInsertion, item->m_continuationIndent);
-  }
-  if (noteChanged) {
-    QString quote = TodoDocument::quoteMarkdown(note, item->m_continuationIndent);
-    if (item->m_noteRange.isValid()) {
-      if (!m_snapshot.text(item->m_noteRange).endsWith(QLatin1Char('\n')) &&
-          quote.endsWith(QLatin1Char('\n'))) {
-        quote.chop(1);
-      }
-      change.m_edits.append(m_snapshot.edit(item->m_noteRange, quote));
-    } else {
-      change.m_edits.append(
-          m_snapshot.edit({item->m_noteInsertion, item->m_noteInsertion},
-                          separatedBlock(m_snapshot.m_source, item->m_noteInsertion, quote)));
-    }
-  }
-  const bool typing = !checkedChanged && !importantChanged && !dueChanged && !dayChanged &&
-                      !tagsChanged && (titleChanged != noteChanged);
-  return commit(change, typing);
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("update_task")},
+                          {QStringLiteral("itemKey"), p_itemId},
+                          {QStringLiteral("fields"), taskFieldsToJson(p_fields)}});
 }
 
 bool TodoViewWindowController::removeTask(const QString &p_itemId) {
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *list = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemId, &list);
-  if (!item) {
-    return reject(tr("The task no longer exists."));
-  }
-  Change change;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  change.m_edits.append(m_snapshot.edit(item->m_range, {}));
-  return commit(change);
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("remove_task")},
+                          {QStringLiteral("itemKey"), p_itemId}});
 }
 
 bool TodoViewWindowController::duplicateTask(const QString &p_itemKey, QString *p_createdKey) {
-  if (p_createdKey) {
-    p_createdKey->clear();
+  QString copyTitle;
+  if (const auto *item = m_snapshot.findItem(p_itemKey)) {
+    const auto title =
+        item->m_fields.m_title.trimmed().isEmpty() ? tr("Untitled task") : item->m_fields.m_title;
+    copyTitle = tr("%1 (copy)").arg(title);
   }
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *list = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemKey, &list);
-  if (!item || !list) {
-    return reject(tr("The task no longer exists."));
-  }
-  Change change;
-  Change copied;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  const auto title =
-      item->m_fields.m_title.trimmed().isEmpty() ? tr("Untitled task") : item->m_fields.m_title;
-  copied.m_edits.append(m_snapshot.titleEdit(*item, tr("%1 (copy)").arg(title)));
-  const auto id = newId();
-  auto properties = item->m_properties;
-  properties.insert(QStringLiteral("id"), id);
-  properties.insert(QStringLiteral("createdAt"),
-                    QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
-  appendMetadata(copied, QStringLiteral("todo-item"), properties, item->m_metadataRange,
-                 item->m_metadataInsertion, item->m_continuationIndent);
-  for (auto &edit : copied.m_edits) {
-    edit.m_range.m_start -= item->m_range.m_start;
-    edit.m_range.m_end -= item->m_range.m_start;
-  }
-  if (!mergeEdits(copied.m_edits)) {
-    return reject(tr("Conflicting source edits were rejected."));
-  }
-  QString block;
-  QString error;
-  if (!TodoDocument::applyEdits(m_snapshot.text(item->m_range), copied.m_edits, &block, &error)) {
-    return reject(error);
-  }
-  const int position = item->m_range.m_end;
-  const auto createdKey = runtimeKey(id);
-  change.m_selectKey = createdKey;
-  change.m_edits.append(
-      m_snapshot.edit({position, position}, separatedBlock(m_snapshot.m_source, position, block)));
-  const bool duplicated = commit(change);
-  if (duplicated && p_createdKey) {
-    *p_createdKey = createdKey;
-  }
-  return duplicated;
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("duplicate_task")},
+                          {QStringLiteral("itemKey"), p_itemKey},
+                          {QStringLiteral("copyTitle"), copyTitle}},
+                         p_createdKey);
 }
 
 bool TodoViewWindowController::moveTask(const QString &p_itemId, const QString &p_listId,
                                         const QString &p_beforeItemId) {
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *sourceList = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemId, &sourceList);
-  const auto *list =
-      p_listId.isEmpty() ? m_snapshot.defaultTaskList() : m_snapshot.findList(p_listId);
-  const auto *before = p_beforeItemId.isEmpty() ? nullptr : m_snapshot.findItem(p_beforeItemId);
-  if (!item || (!p_listId.isEmpty() && !list) ||
-      (!p_beforeItemId.isEmpty() && (!list || !before || before->m_listKey != list->m_key))) {
-    return reject(tr("The task or its move destination no longer exists."));
-  }
-  if (list == sourceList &&
-      (before == item || (before && item != &list->m_items.last() && before == item + 1))) {
-    return true;
-  }
-  if (list == sourceList && !before && item == &list->m_items.last()) {
-    return true;
-  }
-  Change change;
-  Change owned;
-  ensureHeader(change);
-  ensureListOwners(change, *sourceList);
-  ensureItemIdentity(owned, *item);
-  for (auto it = owned.m_keys.cbegin(); it != owned.m_keys.cend(); ++it) {
-    change.m_keys.insert(it.key(), it.value());
-  }
-  for (auto &edit : owned.m_edits) {
-    edit.m_range.m_start -= item->m_range.m_start;
-    edit.m_range.m_end -= item->m_range.m_start;
-  }
-  mergeEdits(owned.m_edits);
-  QString block;
-  QString error;
-  if (!TodoDocument::applyEdits(m_snapshot.text(item->m_range), owned.m_edits, &block, &error)) {
-    return reject(error);
-  }
-  change.m_edits.append(m_snapshot.edit(item->m_range, {}));
-  insertTaskBlock(change, list, std::move(block), before);
-  return commit(change);
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("move_task")},
+                          {QStringLiteral("itemKey"), p_itemId},
+                          {QStringLiteral("listKey"), p_listId},
+                          {QStringLiteral("beforeItemKey"), p_beforeItemId}});
 }
 
 bool TodoViewWindowController::addStep(const QString &p_itemId, const QString &p_title) {
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *list = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemId, &list);
-  if (!item || p_title.trimmed().isEmpty() || !singleLine(p_title)) {
-    return reject(tr("A new step needs an existing task and a nonempty, single-line title."));
-  }
-  Change change;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  ensureItemIdentity(change, *item);
-  QString block = item->m_continuationIndent + QStringLiteral("- [ ] ");
-  if (!appendTitleLine(block, p_title, TitleContext::TaskItem)) {
-    return reject(tr("A new step needs an existing task and a nonempty, single-line title."));
-  }
-  change.m_edits.append(insertBlock(m_snapshot, item->m_stepInsertion, std::move(block)));
-  return commit(change);
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("add_step")},
+                          {QStringLiteral("itemKey"), p_itemId},
+                          {QStringLiteral("title"), p_title}});
 }
 
 bool TodoViewWindowController::updateStep(const QString &p_itemId, int p_index,
                                           const QString &p_title, bool p_checked) {
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *list = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemId, &list);
-  if (!item || p_index < 0 || p_index >= item->m_steps.size() || !singleLine(p_title)) {
-    return reject(tr("The step no longer exists or its title contains a line break."));
-  }
-  const auto &step = item->m_steps[p_index];
-  if (step.m_title == p_title && step.m_checked == p_checked) {
-    return true;
-  }
-  Change change;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  ensureItemIdentity(change, *item);
-  if (step.m_title != p_title) {
-    change.m_edits.append(m_snapshot.titleEdit(step, p_title));
-  }
-  if (step.m_checked != p_checked) {
-    change.m_edits.append(m_snapshot.edit(step.m_checkboxRange,
-                                          p_checked ? QStringLiteral("x") : QStringLiteral(" ")));
-  }
-  return commit(change, step.m_checked == p_checked);
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("update_step")},
+                          {QStringLiteral("itemKey"), p_itemId},
+                          {QStringLiteral("index"), p_index},
+                          {QStringLiteral("title"), p_title},
+                          {QStringLiteral("checked"), p_checked}});
 }
 
 bool TodoViewWindowController::removeStep(const QString &p_itemId, int p_index) {
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *list = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemId, &list);
-  if (!item || p_index < 0 || p_index >= item->m_steps.size()) {
-    return reject(tr("The step no longer exists."));
-  }
-  Change change;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  ensureItemIdentity(change, *item);
-  change.m_edits.append(m_snapshot.edit(item->m_steps[p_index].m_range, {}));
-  return commit(change);
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("remove_step")},
+                          {QStringLiteral("itemKey"), p_itemId},
+                          {QStringLiteral("index"), p_index}});
 }
 
 bool TodoViewWindowController::promoteStep(const QString &p_itemId, int p_index) {
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *list = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemId, &list);
-  if (!item || p_index < 0 || p_index >= item->m_steps.size() || item->m_steps[p_index].m_checked) {
-    return reject(tr("Only an existing, incomplete step can be promoted."));
-  }
-  const auto &step = item->m_steps[p_index];
-  if (step.m_title.trimmed().isEmpty() || !singleLine(step.m_title)) {
-    return reject(tr("A new task needs a nonempty, single-line title."));
-  }
-  Change change;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  ensureItemIdentity(change, *item);
-  TodoTaskFields fields;
-  fields.m_title = step.m_title;
-  const int position = list->m_taskInsertion;
-  change.m_edits.append(m_snapshot.edit(step.m_range, {}));
-  change.m_edits.append(insertBlock(m_snapshot, position, taskBlock(fields, newId())));
-  return commit(change);
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("promote_step")},
+                          {QStringLiteral("itemKey"), p_itemId},
+                          {QStringLiteral("index"), p_index}});
 }
 
 bool TodoViewWindowController::moveStep(const QString &p_itemId, int p_from, int p_to) {
-  if (!admit()) {
-    return false;
-  }
-  const TodoList *list = nullptr;
-  const auto *item = m_snapshot.findItem(p_itemId, &list);
-  if (!item || p_from < 0 || p_from >= item->m_steps.size() || p_to < 0 ||
-      p_to >= item->m_steps.size()) {
-    return reject(tr("The step move is out of range."));
-  }
-  if (p_from == p_to) {
-    return true;
-  }
-  Change change;
-  ensureHeader(change);
-  ensureListOwners(change, *list);
-  ensureItemIdentity(change, *item);
-  const auto &step = item->m_steps[p_from];
-  const int destination =
-      p_to < p_from ? item->m_steps[p_to].m_range.m_start : item->m_steps[p_to].m_range.m_end;
-  change.m_edits.append(m_snapshot.edit(step.m_range, {}));
-  change.m_edits.append(m_snapshot.edit(
-      {destination, destination}, separatedBlock(m_snapshot.m_source, destination,
-                                                 m_snapshot.text(step.m_range), false, false)));
-  return commit(change);
+  return commitOperation({{QStringLiteral("op"), QStringLiteral("move_step")},
+                          {QStringLiteral("itemKey"), p_itemId},
+                          {QStringLiteral("from"), p_from},
+                          {QStringLiteral("to"), p_to}});
 }

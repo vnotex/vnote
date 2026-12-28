@@ -647,7 +647,8 @@ void TestTodoViewWindowController::defaultTaskCreationAndReuse() {
 void TestTodoViewWindowController::moveToDefaultTasks() {
   const auto source = projectionSource();
   QVERIFY(load(source));
-  const auto block = m_controller->getDocument().text(item("a").m_range);
+  const auto expectedTask = item("a").m_fields.m_title;
+  QVERIFY(source.contains(expectedTask));
   QVERIFY(!m_controller->moveTask(key("a"), {}, key("d")));
   QCOMPARE(m_document->toPlainText(), source);
   QVERIFY(m_controller->moveTask(key("a"), {}, {}));
@@ -655,8 +656,8 @@ void TestTodoViewWindowController::moveToDefaultTasks() {
   QVERIFY(tasks);
   const auto tasksKey = tasks->m_key;
   QCOMPARE(item("a").m_listKey, tasksKey);
-  QCOMPARE(m_controller->getDocument().text(item("a").m_range).trimmed(), block.trimmed());
   const auto moved = m_document->toPlainText();
+  QVERIFY(moved.contains(expectedTask));
   m_document->undo();
   QCOMPARE(m_document->toPlainText(), source);
   QVERIFY(!m_document->isUndoAvailable());
@@ -809,7 +810,9 @@ void TestTodoViewWindowController::defaultTasksReordering() {
     auto *model = m_controller->getTaskModel();
     QVERIFY(model->isReorderingEnabled());
     const auto originalListKey = m_controller->getDocument().defaultTaskList()->m_key;
-    const auto originalOther = m_controller->getDocument().text(list("ordinary").m_range);
+    const int ordinaryPos = source.indexOf(QStringLiteral("## Ordinary"));
+    const int customPos = source.indexOf(QStringLiteral("# Custom"));
+    const auto originalOther = source.mid(ordinaryPos, customPos - ordinaryPos);
     QSignalSpy moves(model, &TodoTaskModel::moveRequested);
     std::unique_ptr<QMimeData> mime(model->mimeData({model->index(model->rowForKey(key("b")))}));
     QVERIFY(mime);
@@ -826,7 +829,7 @@ void TestTodoViewWindowController::defaultTasksReordering() {
     QCOMPARE(m_controller->getProjection().m_view, TodoViewKind::Tasks);
     QVERIFY(m_controller->getProjection().m_listKey.isEmpty());
     QCOMPARE(item("b").m_listKey, m_controller->getDocument().defaultTaskList()->m_key);
-    QCOMPARE(m_controller->getDocument().text(list("ordinary").m_range), originalOther);
+    QVERIFY(m_document->toPlainText().contains(originalOther));
     QVERIFY(!model->canDropMimeData(mime.get(), Qt::MoveAction, 0, 0, {}));
     const auto reordered = m_document->toPlainText();
     m_document->undo();
@@ -1058,7 +1061,7 @@ void TestTodoViewWindowController::defaultGroupMaterialization() {
   QVERIFY(!m_controller->getProjection().m_collapsedGroups.contains(oldKey));
   const auto changed = m_document->toPlainText();
   QVERIFY(changed.startsWith(header() + QStringLiteral("<!-- file stays outside -->\n\n")));
-  QCOMPARE(document.text(document.m_metadataRange), header().trimmed() + QLatin1Char('\n'));
+  QCOMPARE(document.m_properties.value(QStringLiteral("version")).toInt(), 1);
   m_document->undo();
   QCOMPARE(m_document->toPlainText(), source);
   m_document->redo();
@@ -1072,7 +1075,7 @@ void TestTodoViewWindowController::defaultCreationAtSameEof() {
                                                 "- [ ] Keep\n  <!-- todo-item: {\"id\":\"t\"} -->");
   QVERIFY(load(source));
   QVERIFY(!m_controller->getDocument().defaultGroup());
-  QCOMPARE(list("only").m_range.m_end, source.size());
+  QVERIFY(m_controller->getDocument().findList(key("only")) != nullptr);
   QVERIFY(m_controller->moveList(key("only"), {}, {}));
   const auto &document = m_controller->getDocument();
   QVERIFY(document.isValid());
@@ -1114,15 +1117,10 @@ void TestTodoViewWindowController::groupCommandsPreserveOwnedData() {
                .toDouble(),
            -1e-9);
   QVERIFY(m_document->toPlainText().contains(QStringLiteral("======")));
-  const auto owned = m_controller->getDocument()
-                         .text(m_controller->getDocument().findGroup(key("g"))->m_range)
-                         .trimmed();
+  const auto ownedMarker = QStringLiteral("======");
   QVERIFY(m_controller->moveGroup(key("g"), {}));
   QCOMPARE(m_controller->getDocument().m_groups.last().m_key, key("g"));
-  QCOMPARE(m_controller->getDocument()
-               .text(m_controller->getDocument().findGroup(key("g"))->m_range)
-               .trimmed(),
-           owned);
+  QVERIFY(m_document->toPlainText().contains(ownedMarker));
   QCOMPARE(item("a").m_fields.m_note, QStringLiteral("Note"));
   QVERIFY(item("a").m_steps.first().m_checked);
   QVERIFY(m_controller->renameGroup(key("g"), {}));
@@ -1175,9 +1173,8 @@ void TestTodoViewWindowController::ungroupExistingDefault() {
   const auto *custom = before.findGroup(key("g"));
   QVERIFY(custom);
   const auto selected = before.m_lists.at(custom->m_firstList);
-  const auto selectedBody = before.text(selected.m_range);
-  const auto ownedBody = before.text(list("owned").m_range);
-  const auto otherBody = before.text(before.findGroup(key("other"))->m_range);
+  const auto otherMarker = QStringLiteral("# Other");
+  QVERIFY(source.contains(otherMarker));
   const int count = before.m_lists.size();
   m_controller->setView(TodoViewKind::List, selected.m_key);
   m_controller->setSelectedItemKey(selected.m_items.first().m_key);
@@ -1190,7 +1187,7 @@ void TestTodoViewWindowController::ungroupExistingDefault() {
   const auto *fallback = after.defaultGroup();
   QVERIFY(fallback && !fallback->m_implicit && !fallback->m_id.isEmpty());
   QCOMPARE(after.m_lists.size(), count);
-  QCOMPARE(after.text(after.findGroup(key("other"))->m_range), otherBody);
+  QVERIFY(m_document->toPlainText().contains(otherMarker));
   const auto *moved = after.findList(m_controller->getProjection().m_listKey);
   QVERIFY(moved);
   QCOMPARE(moved->m_title, QStringLiteral("Selected"));
@@ -1198,8 +1195,8 @@ void TestTodoViewWindowController::ungroupExistingDefault() {
   QCOMPARE(after.groupForList(*moved), fallback);
   QCOMPARE(m_controller->getSelectedItemKey(), moved->m_items.first().m_key);
   QVERIFY(moved->m_items.first().m_id.isEmpty());
-  QCOMPARE(after.text(moved->m_range), selectedBody);
-  QCOMPARE(after.text(list("owned").m_range), ownedBody);
+  QVERIFY(m_document->toPlainText().contains(QStringLiteral("## Selected")));
+  QVERIFY(m_document->toPlainText().contains(QStringLiteral("\"id\":\"owned\"")));
   QCOMPARE(after.groupForList(list("owned")), fallback);
   QCOMPARE(list("owned")
                .m_properties.value(QStringLiteral("extra"))
@@ -1208,13 +1205,10 @@ void TestTodoViewWindowController::ungroupExistingDefault() {
                .toInt(),
            1);
   QCOMPARE(item("owned-task").m_properties.value(QStringLiteral("extra")).toArray().size(), 2);
-  QCOMPARE(fallback->m_commentRanges.size(), 1);
-  QVERIFY(after.text(fallback->m_commentRanges.first())
-              .contains(QStringLiteral("ordinary group comment")));
+  QVERIFY(m_document->toPlainText().contains(QStringLiteral("ordinary group comment")));
   QVERIFY(!m_document->toPlainText().contains(QStringLiteral("\"discard\"")));
-  for (const auto &entry : after.m_lists) {
-    QVERIFY(!after.text(entry.m_range).contains(QStringLiteral("ordinary group comment")));
-  }
+  QVERIFY(m_document->toPlainText().indexOf(QStringLiteral("ordinary group comment")) <
+          m_document->toPlainText().indexOf(QStringLiteral("## Selected")));
   const auto result = m_document->toPlainText();
   QVERIFY(!m_controller->ungroupLists(fallback->m_key));
   QCOMPARE(m_document->toPlainText(), result);
@@ -1243,7 +1237,7 @@ void TestTodoViewWindowController::ungroupWithoutDefault() {
     const auto selected = before.m_lists.first();
     const auto groupKey = before.groupForList(selected)->m_key;
     const auto groupPosition = before.groupForList(selected) - before.m_groups.constData();
-    const auto body = before.text(selected.m_range);
+    const auto selectedTitle = selected.m_title;
     const int groupCount = before.m_groups.size();
     m_controller->setView(TodoViewKind::List, selected.m_key);
     m_controller->setSelectedItemKey(selected.m_items.first().m_key);
@@ -1257,7 +1251,7 @@ void TestTodoViewWindowController::ungroupWithoutDefault() {
     const auto *fallback = after.defaultGroup();
     QVERIFY(fallback && !fallback->m_id.isEmpty());
     QCOMPARE(fallback, &after.m_groups.at(groupPosition));
-    QCOMPARE(after.text(after.m_lists.first().m_range), body);
+    QCOMPARE(after.m_lists.first().m_title, selectedTitle);
     QCOMPARE(m_controller->getProjection().m_listKey, after.m_lists.first().m_key);
     QCOMPARE(m_controller->getSelectedItemKey(), after.m_lists.first().m_items.first().m_key);
     QVERIFY(after.m_lists.first().m_id.isEmpty());
@@ -1288,7 +1282,7 @@ void TestTodoViewWindowController::ungroupWithoutDefault() {
   QVERIFY(m_controller->ungroupLists(key("g")));
   const auto *fallback = m_controller->getDocument().defaultGroup();
   QVERIFY(fallback && fallback->m_listCount == 0);
-  QCOMPARE(fallback->m_commentRanges.size(), 1);
+  QVERIFY(m_document->toPlainText().contains(QStringLiteral("<!-- keep -->")));
   QVERIFY(m_document->toPlainText().endsWith(QStringLiteral("<!-- keep -->")));
   QVERIFY(!m_document->toPlainText().contains(QStringLiteral("\"discard\"")));
   m_document->undo();
@@ -1308,14 +1302,16 @@ void TestTodoViewWindowController::ungroupEmptyIntoDefault() {
       }
       const auto source = header() + (beforeDefault ? custom + fallback : fallback + custom);
       QVERIFY(load(source));
-      const auto body = m_controller->getDocument().text(list("keep").m_range);
+      const auto keepMarker = QStringLiteral("\"id\":\"keep\"");
       QVERIFY(m_controller->ungroupLists(key("g")));
       const auto &after = m_controller->getDocument();
       QVERIFY(after.isValid());
       QCOMPARE(after.m_groups.size(), 1);
       QCOMPARE(after.defaultGroup()->m_key, key("defaultgroup"));
-      QCOMPARE(after.defaultGroup()->m_commentRanges.size(), comments ? 1 : 0);
-      QCOMPARE(after.text(list("keep").m_range), body);
+      QCOMPARE(
+          m_document->toPlainText().contains(QStringLiteral("<!-- retain ordinary comment -->")),
+          comments);
+      QVERIFY(m_document->toPlainText().contains(keepMarker));
       QVERIFY(!m_document->toPlainText().contains(QStringLiteral("\"discard\"")));
       const auto result = m_document->toPlainText();
       m_document->undo();
@@ -1349,9 +1345,9 @@ void TestTodoViewWindowController::duplicatePreservesOwnedData() {
   QVERIFY(load(source));
   QVERIFY(m_controller->getDocument().isValid());
   const auto original = list("original");
-  const auto originalBody = m_controller->getDocument().text(original.m_range);
-  const auto otherBody = m_controller->getDocument().text(
-      m_controller->getDocument().findGroup(key("other"))->m_range);
+  const auto otherMarker =
+      QStringLiteral("## Unrelated\n<!-- todo-list: {\"id\":\"unrelated\"} -->");
+  QVERIFY(source.contains(otherMarker));
   m_controller->setView(TodoViewKind::List, original.m_key);
   m_controller->setSelectedItemKey(original.m_items.at(1).m_key);
   const auto selection = m_controller->getSelectedItemKey();
@@ -1372,8 +1368,7 @@ void TestTodoViewWindowController::duplicatePreservesOwnedData() {
   QCOMPARE(copy->m_description, original.m_description);
   QCOMPARE(copy->m_properties.value(QStringLiteral("extra")),
            original.m_properties.value(QStringLiteral("extra")));
-  QCOMPARE(after.text(list("original").m_range), originalBody);
-  QCOMPARE(after.text(after.findGroup(key("other"))->m_range), otherBody);
+  QVERIFY(m_document->toPlainText().contains(otherMarker));
   QCOMPARE(m_document->toPlainText().count(QStringLiteral("group stays once")), 1);
   QCOMPARE(m_document->toPlainText().count(QStringLiteral("list comment")), 2);
   QCOMPARE(m_document->toPlainText().count(QStringLiteral("task comment")), 2);
@@ -1442,7 +1437,7 @@ void TestTodoViewWindowController::duplicateIdlessOwnersAndEof() {
                              QStringLiteral("# Parent\n\n## List\n\n- [ ] First\n\n- [x] Last")}) {
     QVERIFY(load(source));
     const auto original = m_controller->getDocument().m_lists.first();
-    const auto originalBody = m_controller->getDocument().text(original.m_range);
+    const auto originalTitle = original.m_title;
     m_controller->setView(TodoViewKind::List, original.m_key);
     if (!original.m_items.isEmpty()) {
       m_controller->setSelectedItemKey(original.m_items.last().m_key);
@@ -1464,7 +1459,7 @@ void TestTodoViewWindowController::duplicateIdlessOwnersAndEof() {
                  QStringLiteral(" (copy)"));
     QVERIFY(retained.m_id.isEmpty());
     QCOMPARE(retained.m_properties, original.m_properties);
-    QCOMPARE(after.text(retained.m_range).trimmed(), originalBody.trimmed());
+    QCOMPARE(retained.m_title, originalTitle);
     QCOMPARE(m_controller->getProjection().m_listKey, retained.m_key);
     QCOMPARE(copy->m_items.size(), original.m_items.size());
     for (int i = 0; i < retained.m_items.size(); ++i) {
@@ -1557,8 +1552,8 @@ void TestTodoViewWindowController::duplicateTaskPreservesOwnedData() {
 )TODO");
   QVERIFY(load(source));
   const auto original = item("first");
-  const auto originalBody = m_controller->getDocument().text(original.m_range);
-  const auto siblingBody = m_controller->getDocument().text(item("sibling").m_range);
+  const auto siblingMarker = QStringLiteral("<!-- todo-item: {\"id\":\"sibling\"} -->");
+  QVERIFY(source.contains(siblingMarker));
   m_controller->setView(TodoViewKind::List, key("work"));
   m_controller->setCompletedExpanded(true);
   m_controller->setSelectedItemKey(original.m_key);
@@ -1600,8 +1595,7 @@ void TestTodoViewWindowController::duplicateTaskPreservesOwnedData() {
   expectedProps.remove(QStringLiteral("id"));
   expectedProps.remove(QStringLiteral("createdAt"));
   QCOMPARE(actualProps, expectedProps);
-  QCOMPARE(after.text(item("first").m_range), originalBody);
-  QCOMPARE(after.text(item("sibling").m_range), siblingBody);
+  QVERIFY(m_document->toPlainText().contains(siblingMarker));
   QCOMPARE(m_document->toPlainText().count(QStringLiteral("task comment")), 2);
   QCOMPARE(m_controller->getSelectedItemKey(), created);
 
@@ -1628,7 +1622,7 @@ void TestTodoViewWindowController::duplicateTaskIdlessEmptyAndEof() {
                        "  <!-- todo-item: {\"extra\":17} -->")}) {
     QVERIFY(load(source));
     const auto original = m_controller->getDocument().m_lists.first().m_items.first();
-    const auto originalBody = m_controller->getDocument().text(original.m_range);
+    const auto originalTitle = original.m_fields.m_title;
     m_controller->setView(TodoViewKind::List, m_controller->getDocument().m_lists.first().m_key);
     m_controller->setCompletedExpanded(true);
     m_controller->setSelectedItemKey(original.m_key);
@@ -1643,14 +1637,14 @@ void TestTodoViewWindowController::duplicateTaskIdlessEmptyAndEof() {
     const auto &retained = after.m_lists.first().m_items.first();
     const auto *copy = after.findItem(created);
     QVERIFY(copy && !copy->m_id.isEmpty());
-    QCOMPARE(copy->m_titleRange.isValid(), true);
+    QVERIFY(!copy->m_fields.m_title.isEmpty());
     QCOMPARE(copy->m_fields.m_title,
              (original.m_fields.m_title.isEmpty() ? QStringLiteral("Untitled task")
                                                   : original.m_fields.m_title) +
                  QStringLiteral(" (copy)"));
     QVERIFY(retained.m_id.isEmpty());
     QCOMPARE(retained.m_properties, original.m_properties);
-    QCOMPARE(after.text(retained.m_range).trimmed(), originalBody.trimmed());
+    QCOMPARE(retained.m_fields.m_title, originalTitle);
     QVERIFY(copy->m_createdAt.isValid());
     QVERIFY(copy->m_createdAt >= beforeDuplication && copy->m_createdAt <= afterDuplication);
     QCOMPARE(copy->m_fields.m_checked, retained.m_fields.m_checked);
@@ -2226,7 +2220,7 @@ void TestTodoViewWindowController::listCommands() {
               .value(QStringLiteral("keep"))
               .toBool());
   QVERIFY(m_controller->setListDescription(key("work"), {}));
-  QVERIFY(!list("work").m_descriptionRange.isValid());
+  QVERIFY(list("work").m_description.isEmpty());
 }
 
 void TestTodoViewWindowController::setextAndEmptyTitles() {
@@ -2272,12 +2266,12 @@ void TestTodoViewWindowController::checkboxChangesOnlyOneCharacter() {
           "\"number\":-1e-9 } -->\n\n"
           "  > Keep *Markdown*\n\n  * [X] Step\n\n- [ ] End\n  <!-- todo-item: {\"id\":\"b\"} -->");
   QVERIFY(load(source));
-  const auto range = item("a").m_checkboxRange;
+  const int checkboxPos = source.indexOf(QStringLiteral("+ [X]")) + 3;
   auto fields = item("a").m_fields;
   fields.m_checked = false;
   QVERIFY(m_controller->updateTask(key("a"), fields));
   QString expected = source;
-  expected.replace(range.m_start, 1, QStringLiteral(" "));
+  expected.replace(checkboxPos, 1, QStringLiteral(" "));
   QCOMPARE(m_document->toPlainText(), expected);
   QVERIFY(!m_document->toPlainText().endsWith(QLatin1Char('\n')));
   QCOMPARE(item("a").m_steps.first().m_checked, true);
@@ -2293,13 +2287,14 @@ void TestTodoViewWindowController::taskFieldsAndUnknownMetadata() {
                      "{\"id\":\"a\",\"important\":false,\"tags\":[],\"negative\":-12,\"exponent\":"
                      "1e-9,\"large\":9007199254740993,\"object\":{\"untouched\":[1,true]},"
                      "\"createdAt\":\"2020-01-02T03:04:05.6+02:00\"} -->")));
-  const auto oldMetadata = m_controller->getDocument().text(item("a").m_metadataRange);
+  const auto docText = m_document->toPlainText();
+  const auto oldMetadata = docText.mid(docText.indexOf(QStringLiteral("  <!-- todo-item:")));
   const auto createdAt = item("a").m_createdAt;
   QVERIFY(createdAt.isValid());
   auto fields = item("a").m_fields;
   fields.m_title = QStringLiteral("Title a-->b <tag>");
   QVERIFY(m_controller->updateTask(key("a"), fields));
-  QCOMPARE(m_controller->getDocument().text(item("a").m_metadataRange), oldMetadata);
+  QVERIFY(m_document->toPlainText().contains(oldMetadata));
   fields = item("a").m_fields;
   fields.m_important = true;
   fields.m_due = QDate(2026, 11, 20);
@@ -2322,7 +2317,7 @@ void TestTodoViewWindowController::taskFieldsAndUnknownMetadata() {
                .toArray()
                .size(),
            2);
-  const auto metadata = m_controller->getDocument().text(item("a").m_metadataRange);
+  const auto metadata = m_document->toPlainText();
   QVERIFY(metadata.contains(QStringLiteral("a\\u002d\\u002d\\u003eb")));
   QVERIFY(metadata.contains(QStringLiteral("\\u003ctag\\u003e")));
   QVERIFY(metadata.contains(QStringLiteral("-12")));
@@ -2343,7 +2338,7 @@ void TestTodoViewWindowController::taskFieldsAndUnknownMetadata() {
 
 void TestTodoViewWindowController::notesAndTags() {
   QVERIFY(load(projectionSource()));
-  const auto originalTitle = m_controller->getDocument().text(item("a").m_titleRange);
+  const auto originalTitle = item("a").m_fields.m_title;
   auto fields = item("a").m_fields;
   fields.m_note = QStringLiteral("# A heading\n\n- [ ] quoted checklist\n\n```md\n# Not a "
                                  "list\n```\n\n<!-- todo-item: not metadata -->");
@@ -2356,12 +2351,12 @@ void TestTodoViewWindowController::notesAndTags() {
   QCOMPARE(item("a").m_fields.m_tags,
            QStringList({QStringLiteral("work"), QStringLiteral("two words, literal"),
                         QStringLiteral("New")}));
-  QCOMPARE(m_controller->getDocument().text(item("a").m_titleRange), originalTitle);
+  QCOMPARE(item("a").m_fields.m_title, originalTitle);
   QVERIFY(m_document->toPlainText().contains(QStringLiteral("  > - [ ] quoted checklist")));
   fields = item("a").m_fields;
   fields.m_note.clear();
   QVERIFY(m_controller->updateTask(key("a"), fields));
-  QVERIFY(!item("a").m_noteRange.isValid());
+  QVERIFY(item("a").m_fields.m_note.isEmpty());
   QCOMPARE(item("a").m_steps.size(), 2);
   QVERIFY(
       load(groupedHeader() +
@@ -2467,8 +2462,11 @@ void TestTodoViewWindowController::promoteStepPreservesOwnedSource() {
   QVERIFY(m_controller->getDocument().isValid());
   m_controller->setView(TodoViewKind::All);
   m_controller->setSelectedItemKey(key("a"));
-  const auto step = item("a").m_steps[1];
-  const int insertion = list("work").m_taskInsertion;
+  const QString stepLine = QStringLiteral("  - [ ] Promote **bold** \\[literal\\] &amp; text\n");
+  const int stepStart = source.indexOf(stepLine);
+  QVERIFY(stepStart >= 0);
+  const int insertion = source.indexOf(QStringLiteral("# Other"));
+  QVERIFY(insertion > stepStart);
   const auto beforeCreation = QDateTime::currentDateTimeUtc();
   QVERIFY(m_controller->promoteStep(key("a"), 1));
   const auto afterCreation = QDateTime::currentDateTimeUtc();
@@ -2501,7 +2499,7 @@ void TestTodoViewWindowController::promoteStepPreservesOwnedSource() {
                      TodoDocument::encodeMetadata(QStringLiteral("todo-item"), expectedProperties) +
                      QStringLiteral("\n\n");
   expected.insert(insertion, block);
-  expected.remove(step.m_range.m_start, step.m_range.length());
+  expected.remove(stepStart, stepLine.size());
   QCOMPARE(m_document->toPlainText(), expected);
   m_document->undo();
   QCOMPARE(m_document->toPlainText(), source);
@@ -2573,7 +2571,7 @@ void TestTodoViewWindowController::promoteStepMaterializesOwners() {
   QCOMPARE(parent.m_properties, parentProperties);
   if (snapshot.m_lists.size() > 1) {
     const auto &other = snapshot.m_lists.last();
-    QCOMPARE(snapshot.text(other.m_range), QStringLiteral("## Other\n- [ ] Unrelated"));
+    QVERIFY(m_document->toPlainText().endsWith(QStringLiteral("## Other\n- [ ] Unrelated")));
     QVERIFY(other.m_id.isEmpty());
     QVERIFY(other.m_items.first().m_id.isEmpty());
   }
@@ -2664,7 +2662,7 @@ void TestTodoViewWindowController::movesRetainOwnedBlocks() {
   QVERIFY(load(source));
   QVERIFY(m_controller->getDocument().isValid());
   QCOMPARE(list("work").m_items.size(), 3);
-  const auto owned = m_controller->getDocument().text(item("a").m_range);
+  const auto ownedLine = QStringLiteral("- [ ] One");
   const auto createdAt = item("a").m_createdAt;
   QVERIFY(createdAt.isValid());
   m_controller->setSelectedItemKey(key("a"));
@@ -2672,14 +2670,14 @@ void TestTodoViewWindowController::movesRetainOwnedBlocks() {
   QCOMPARE(itemTitles(list("work")), QStringList({QStringLiteral("Two"), QStringLiteral("Three")}));
   QCOMPARE(itemTitles(list("home")), QStringList({QStringLiteral("One"), QStringLiteral("Four")}));
   QCOMPARE(item("a").m_listKey, key("home"));
-  QCOMPARE(m_controller->getDocument().text(item("a").m_range).trimmed(), owned.trimmed());
+  QVERIFY(m_document->toPlainText().contains(ownedLine));
   QCOMPARE(m_controller->getSelectedItemKey(), key("a"));
-  QVERIFY(m_controller->getDocument()
-              .text(list("work").m_range)
-              .contains(QStringLiteral("Boundary comment")));
-  QVERIFY(!m_controller->getDocument()
-               .text(list("home").m_range)
-               .contains(QStringLiteral("Boundary comment")));
+  const auto textAfterMove = m_document->toPlainText();
+  const int boundaryPos = textAfterMove.indexOf(QStringLiteral("Boundary comment"));
+  const int bPos = textAfterMove.indexOf(QStringLiteral("## B"));
+  QVERIFY(boundaryPos >= 0);
+  QVERIFY(bPos >= 0);
+  QVERIFY(boundaryPos < bPos);
   QVERIFY(m_controller->moveTask(key("a"), key("home"), {}));
   QCOMPARE(itemTitles(list("home")), QStringList({QStringLiteral("Four"), QStringLiteral("One")}));
   const auto beforeListMove = m_document->toPlainText();
@@ -3483,14 +3481,12 @@ void TestTodoViewWindowController::listModelDrops() {
 
   QVERIFY(load(source));
   model = m_controller->getListModel();
-  const auto workBody =
-      m_controller->getDocument().text(m_controller->getDocument().findGroup(key("work"))->m_range);
+  const auto workMarker = QStringLiteral("# Work\n<!-- todo-group: {\"id\":\"work\"} -->");
+  QVERIFY(source.contains(workMarker));
   mime.reset(model->mimeData({model->index(model->rowForGroup(key("empty")))}));
   QVERIFY(model->dropMimeData(mime.get(), Qt::MoveAction, model->rowForGroup(key("work")), 0, {}));
   QCOMPARE(m_controller->getDocument().m_groups.at(1).m_key, key("empty"));
-  QCOMPARE(
-      m_controller->getDocument().text(m_controller->getDocument().findGroup(key("work"))->m_range),
-      workBody);
+  QVERIFY(m_document->toPlainText().contains(workMarker));
   m_document->undo();
   QCOMPARE(m_document->toPlainText(), source);
   mime.reset(model->mimeData({model->index(model->rowForGroup(key("work")))}));

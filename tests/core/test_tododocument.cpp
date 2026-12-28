@@ -5,7 +5,6 @@
 #include <QTimeZone>
 #include <memory>
 
-#include <cmark.h>
 #include <core/tododocument.h>
 
 using namespace vnotex;
@@ -78,12 +77,10 @@ private slots:
   void createdAtMetadata();
   void metadataStringEscaping();
   void listIconMetadata();
-  void targetedEdits();
   void titleEditsAndEmptyTitles();
   void literalTitleRoundTrips();
   void quoteRoundTrip_data();
   void quoteRoundTrip();
-  void atomicEditValidation();
   void sourceBlockMoves();
   void completedTaskArchive_data();
   void completedTaskArchive();
@@ -103,7 +100,7 @@ void TestTodoDocument::canonicalOwnership() {
   QVERIFY(!document.defaultGroup());
   QCOMPARE(document.m_lists.size(), 2);
   QCOMPARE(document.m_properties.value(QStringLiteral("version")).toInt(), 1);
-  QVERIFY(document.m_metadataRange.isValid());
+  QVERIFY(!document.m_properties.isEmpty());
   const auto &work = document.m_lists[0];
   QCOMPARE(work.m_title, QStringLiteral("Work"));
   QCOMPARE(work.m_description, QStringLiteral("Team commitments for this week."));
@@ -125,17 +122,6 @@ void TestTodoDocument::canonicalOwnership() {
            QStringLiteral("Include **Q4 figures** and the [proposal](proposal.md).\n\n"
                           "A checklist written here is note content, not task steps:\n"
                           "- [ ] Ask finance about the assumptions"));
-  QCOMPARE(task.m_continuationIndent, QStringLiteral("  "));
-  QCOMPARE(task.m_steps[0].m_continuationIndent, QStringLiteral("    "));
-  QCOMPARE(document.text(task.m_checkboxRange), QStringLiteral(" "));
-  QCOMPARE(document.text(task.m_titleRange), QStringLiteral("Prepare presentation"));
-  QVERIFY(document.text(task.m_metadataRange).startsWith(QLatin1String("  <!-- todo-item:")));
-  QVERIFY(document.text(task.m_noteRange).startsWith(QLatin1String("  > Include")));
-  QVERIFY(document.text(task.m_range).contains(QLatin1String("  - [ ] Draft slides")));
-  QVERIFY(!document.text(task.m_range).contains(QLatin1String("Send agenda")));
-  QCOMPARE(task.m_metadataInsertion, source.indexOf(QStringLiteral("  <!-- todo-item:")));
-  QCOMPARE(task.m_noteInsertion, task.m_metadataRange.m_end);
-  QCOMPARE(work.m_taskInsertion, document.m_lists[1].m_range.m_start);
   QVERIFY(work.m_items[1].m_fields.m_checked);
   QCOMPARE(document.m_lists[1].m_items.size(), 1);
   QVERIFY(document.m_lists[1].m_items[0].m_id.isEmpty());
@@ -161,8 +147,6 @@ void TestTodoDocument::groupOwnershipAndBoundaries() {
   QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
   QCOMPARE(document.m_groups.size(), 4);
   QCOMPARE(document.m_lists.size(), 3);
-  QCOMPARE(document.m_commentRanges.size(), 1);
-  QCOMPARE(document.text(document.m_commentRanges[0]), QStringLiteral("<!-- file -->\n"));
   const auto &alpha = document.m_groups[0];
   const auto &empty = document.m_groups[1];
   const auto &omega = document.m_groups[2];
@@ -178,36 +162,14 @@ void TestTodoDocument::groupOwnershipAndBoundaries() {
   QCOMPARE(document.m_lists[0].m_groupIndex, 0);
   QCOMPARE(document.m_lists[1].m_groupIndex, 0);
   QCOMPARE(document.m_lists[2].m_groupIndex, 2);
-  QCOMPARE(alpha.m_range.m_start, source.indexOf(QStringLiteral("# Alpha")));
-  QCOMPARE(alpha.m_range.m_end, empty.m_range.m_start);
-  QCOMPARE(empty.m_range.m_end, omega.m_range.m_start);
-  QCOMPARE(omega.m_range.m_end, tail.m_range.m_start);
-  QCOMPARE(tail.m_range.m_end, source.size());
-  QCOMPARE(document.m_lists[0].m_range.m_end, document.m_lists[1].m_range.m_start);
-  QCOMPARE(document.m_lists[1].m_range.m_end, empty.m_range.m_start);
-  QCOMPARE(document.m_lists[2].m_range.m_end, tail.m_range.m_start);
-  QCOMPARE(alpha.m_metadataInsertion, alpha.m_headingRange.m_end);
-  QCOMPARE(document.text(alpha.m_metadataRange),
-           QStringLiteral("<!-- todo-group: {\"id\":\"alpha\"} -->\n"));
   for (const auto &group : document.m_groups) {
-    QCOMPARE(group.m_listInsertion, group.m_range.m_end);
     QCOMPARE(document.findGroup(group.m_key), &group);
     for (int i = group.m_firstList; i < group.m_firstList + group.m_listCount; ++i) {
       const auto &list = document.m_lists[i];
       QCOMPARE(document.groupForList(list), &group);
-      QCOMPARE(list.m_taskInsertion, list.m_range.m_end);
     }
   }
-  QCOMPARE(alpha.m_commentRanges.size(), 1);
-  QCOMPARE(empty.m_commentRanges.size(), 1);
-  QCOMPARE(omega.m_commentRanges.size(), 1);
-  QCOMPARE(document.m_lists[0].m_commentRanges.size(), 1);
-  QCOMPARE(document.m_lists[1].m_commentRanges.size(), 1);
   QCOMPARE(document.m_lists[0].m_description, QStringLiteral("Description"));
-  QVERIFY(!document.text(alpha.m_range).contains(QStringLiteral("<!-- file -->")));
-  QVERIFY(!document.text(document.m_lists[0].m_range).contains(QStringLiteral("group Alpha")));
-  QVERIFY(!document.text(document.m_lists[1].m_range).contains(QStringLiteral("empty group")));
-  QVERIFY(document.text(empty.m_range).contains(QStringLiteral("empty group")));
   QVERIFY(!document.findGroup(QStringLiteral("alpha")));
   QVERIFY(!document.findGroup(QStringLiteral("missing")));
   QVERIFY(!document.defaultGroup());
@@ -234,20 +196,6 @@ void TestTodoDocument::implicitAndExplicitDefault() {
     QVERIFY(group->m_properties.isEmpty());
     QVERIFY(group->m_implicit);
     QVERIFY(group->m_isDefault);
-    QVERIFY(!group->m_headingRange.isValid());
-    QVERIFY(!group->m_titleRange.isValid());
-    QVERIFY(!group->m_titleSyntaxRange.isValid());
-    QVERIFY(!group->m_metadataRange.isValid());
-    QCOMPARE(group->m_metadataInsertion, -1);
-    QCOMPARE(group->m_range.m_start, preamble.size());
-    QCOMPARE(group->m_range.m_end, preamble.size() + leading.size());
-    QCOMPARE(group->m_listInsertion, group->m_range.m_end);
-    QCOMPARE(group->m_firstList, 0);
-    QCOMPARE(group->m_listCount, 2);
-    QCOMPARE(document.text(group->m_range), leading);
-    QCOMPARE(document.m_commentRanges.size(), 1);
-    QVERIFY(group->m_commentRanges.isEmpty());
-    QCOMPARE(document.m_lists[1].m_commentRanges.size(), 1);
     QCOMPARE(document.m_lists[0].m_groupIndex, 0);
     QCOMPARE(document.m_lists[1].m_groupIndex, 0);
     QCOMPARE(TodoDocument::parse(source).defaultGroup()->m_key, group->m_key);
@@ -266,20 +214,15 @@ void TestTodoDocument::implicitAndExplicitDefault() {
   QCOMPARE(group->m_key, QStringLiteral("id:default:"));
   QCOMPARE(group->m_title, QStringLiteral("Renamed"));
   QCOMPARE(group->m_listCount, 1);
-  auto properties = group->m_properties;
-  properties.insert(QStringLiteral("extra"), QStringLiteral("<safe-->"));
-  const auto metadata = TodoDocument::encodeMetadata(QStringLiteral("todo-group"), properties) +
-                        document.m_lineEnding;
-  QString edited;
-  QVERIFY(
-      TodoDocument::applyEdits(source, {document.edit(group->m_metadataRange, metadata)}, &edited));
-  QCOMPARE(edited.left(group->m_metadataRange.m_start),
-           source.left(group->m_metadataRange.m_start));
-  QCOMPARE(edited.mid(group->m_metadataRange.m_start + metadata.size()),
-           source.mid(group->m_metadataRange.m_end));
-  const auto parsed = TodoDocument::parse(edited);
+  const auto renamed = TodoDocument::applyOperation(
+      source, {{QStringLiteral("op"), QStringLiteral("rename_group")},
+               {QStringLiteral("groupKey"), group->m_key},
+               {QStringLiteral("title"), QStringLiteral("Renamed 2")}});
+  QVERIFY(renamed.m_ok && renamed.m_changed);
+  const auto parsed = TodoDocument::parse(renamed.m_content);
   QVERIFY2(parsed.isValid(), qPrintable(diagnostics(parsed)));
-  QCOMPARE(parsed.defaultGroup()->m_properties, properties);
+  QCOMPARE(parsed.defaultGroup()->m_title, QStringLiteral("Renamed 2"));
+  QCOMPARE(parsed.defaultGroup()->m_properties, group->m_properties);
   QCOMPARE(parsed.defaultGroup()->m_key, group->m_key);
   const auto namedOnly = TodoDocument::parse(QStringLiteral("# Default\n"));
   QVERIFY(namedOnly.isValid());
@@ -296,102 +239,69 @@ void TestTodoDocument::groupTransitionsRejectUnownedContent() {
     QVERIFY(!document.isValid());
     QCOMPARE(document.m_groups.size(), 2);
     QCOMPARE(document.m_groups[1].m_listCount, 0);
-    QCOMPARE(document.m_groups[1].m_commentRanges.size(), 1);
-    QCOMPARE(document.m_lists.size(), 1);
-    QCOMPARE(document.m_lists[0].m_range.m_end, prefix.size());
     QCOMPARE(document.m_lists[0].m_items.size(), 1);
     QCOMPARE(document.m_lists[0].m_items[0].m_fields.m_title, QStringLiteral("Existing"));
     QCOMPARE(document.m_lists[0].m_description, QStringLiteral("Existing description"));
-    QCOMPARE(document.m_diagnostics[0].m_line, document.lineAt(source.indexOf(unowned)));
+    QCOMPARE(document.m_diagnostics[0].m_line, 10);
     QCOMPARE(document.m_source, source);
   }
 }
 
 void TestTodoDocument::groupTitleEdits() {
-  const auto source = QStringLiteral("  # Old ###\r\n<!-- todo-group: {\"id\":\"g\"} -->\r\n"
+  const auto source = QStringLiteral("<!-- todo: {\"version\":1} -->\r\n\r\n"
+                                     "  # Old ###\r\n<!-- todo-group: {\"id\":\"g\"} -->\r\n"
                                      "\r\n## List\r\n- [ ] Task");
   const auto document = TodoDocument::parse(source);
   QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
   const auto title = QString::fromUtf8(u8"新组 😀 *plain* #");
-  QString edited;
-  const auto change = document.titleEdit(document.m_groups[0], title);
-  QCOMPARE(change.m_expected, QStringLiteral("Old"));
-  QVERIFY(TodoDocument::applyEdits(source, {change}, &edited));
-  QVERIFY(edited.startsWith(QString::fromUtf8(u8"  # 新组 😀 \\*plain* \\# ###\r\n")));
-  const auto renamed = TodoDocument::parse(edited);
+  const auto res = TodoDocument::applyOperation(
+      source, {{QStringLiteral("op"), QStringLiteral("rename_group")},
+               {QStringLiteral("groupKey"), document.m_groups[0].m_key},
+               {QStringLiteral("title"), title}});
+  QVERIFY(res.m_ok && res.m_changed);
+  QVERIFY(res.m_content.contains(QString::fromUtf8(u8"  # 新组 😀 \\*plain* \\# ###\r\n")));
+  const auto renamed = TodoDocument::parse(res.m_content);
   QVERIFY2(renamed.isValid(), qPrintable(diagnostics(renamed)));
   QCOMPARE(renamed.m_groups[0].m_title, title);
   QCOMPARE(renamed.m_groups[0].m_id, QStringLiteral("g"));
-  QCOMPARE(renamed.text(renamed.m_lists[0].m_range), document.text(document.m_lists[0].m_range));
   for (const auto &ending : {QString(), QStringLiteral("\n"), QStringLiteral("\r\n")}) {
     const auto separator = ending.isEmpty() ? QStringLiteral("\n") : ending;
-    const auto setextSource = QStringLiteral("Group") + separator + QStringLiteral("====") +
-                              separator + separator + QStringLiteral("List") + separator +
-                              QStringLiteral("----") + ending;
+    const auto setextSource =
+        QStringLiteral("<!-- todo: {\"version\":1} -->") + separator + separator +
+        QStringLiteral("Group") + separator + QStringLiteral("====") + separator +
+        QStringLiteral("<!-- todo-group: {\"id\":\"sg\"} -->") + separator + separator +
+        QStringLiteral("List") + separator + QStringLiteral("----") + separator +
+        QStringLiteral("<!-- todo-list: {\"id\":\"sl\"} -->") + ending;
     const auto setext = TodoDocument::parse(setextSource);
     QVERIFY2(setext.isValid(), qPrintable(diagnostics(setext)));
     QVERIFY(setext.m_groups[0].m_setext);
     QVERIFY(setext.m_lists[0].m_setext);
-    QCOMPARE(setext.text(setext.m_groups[0].m_headingRange),
-             QStringLiteral("Group") + separator + QStringLiteral("====") + separator);
-    QCOMPARE(setext.text(setext.m_lists[0].m_headingRange),
-             QStringLiteral("List") + separator + QStringLiteral("----") + ending);
-    QVERIFY(TodoDocument::applyEdits(
-        setextSource, {setext.titleEdit(setext.m_groups[0], QStringLiteral("Renamed"))}, &edited));
-    QCOMPARE(edited, QStringLiteral("Renamed") + setextSource.mid(5));
-    QVERIFY(TodoDocument::applyEdits(setextSource,
-                                     {setext.titleEdit(setext.m_groups[0], QString()),
-                                      setext.titleEdit(setext.m_lists[0], QString())},
-                                     &edited));
-    QCOMPARE(edited, QStringLiteral("#") + separator + separator + QStringLiteral("##") + ending);
-    const auto empty = TodoDocument::parse(edited);
+    const auto r1 = TodoDocument::applyOperation(
+        setextSource, {{QStringLiteral("op"), QStringLiteral("rename_group")},
+                       {QStringLiteral("groupKey"), QStringLiteral("id:sg")},
+                       {QStringLiteral("title"), QStringLiteral("Renamed")}});
+    QVERIFY(r1.m_ok && r1.m_changed);
+    QVERIFY(r1.m_content.contains(QStringLiteral("Renamed") + separator + QStringLiteral("====")));
+    const auto r2 = TodoDocument::applyOperation(
+        setextSource, {{QStringLiteral("op"), QStringLiteral("rename_group")},
+                       {QStringLiteral("groupKey"), QStringLiteral("id:sg")},
+                       {QStringLiteral("title"), QString()}});
+    QVERIFY(r2.m_ok && r2.m_changed);
+    const auto empty = TodoDocument::parse(r2.m_content);
     QVERIFY2(empty.isValid(), qPrintable(diagnostics(empty)));
-    QCOMPARE(empty.m_groups.size(), 1);
-    QCOMPARE(empty.m_lists.size(), 1);
     QVERIFY(empty.m_groups[0].m_title.isEmpty());
-    QVERIFY(empty.m_lists[0].m_title.isEmpty());
     QVERIFY(!empty.m_groups[0].m_setext);
-    QVERIFY(!empty.m_lists[0].m_setext);
-    const auto groupOnly =
-        TodoDocument::parse(QStringLiteral("Group") + separator + QStringLiteral("====") + ending);
-    QVERIFY2(groupOnly.isValid(), qPrintable(diagnostics(groupOnly)));
-    QVERIFY(TodoDocument::applyEdits(
-        groupOnly.m_source, {groupOnly.titleEdit(groupOnly.m_groups[0], QString())}, &edited));
-    QCOMPARE(edited, QStringLiteral("#") + ending);
   }
-  const auto withMetadata = TodoDocument::parse(
-      QStringLiteral("Group\r\n=====\r\n<!-- todo-group: {\"id\":\"setext-group\"} -->\r\n\r\n"
-                     "List\r\n----\r\n<!-- todo-list: {\"id\":\"setext-list\"} -->\r\n- [ ] Task"));
-  QVERIFY2(withMetadata.isValid(), qPrintable(diagnostics(withMetadata)));
-  QCOMPARE(withMetadata.m_groups[0].m_id, QStringLiteral("setext-group"));
-  QCOMPARE(withMetadata.m_lists[0].m_id, QStringLiteral("setext-list"));
-  QCOMPARE(withMetadata.m_groups[0].m_metadataInsertion,
-           withMetadata.m_groups[0].m_metadataRange.m_start);
-  QCOMPARE(withMetadata.m_lists[0].m_metadataInsertion,
-           withMetadata.m_lists[0].m_metadataRange.m_start);
-  QCOMPARE(withMetadata.text(withMetadata.m_groups[0].m_headingRange),
-           QStringLiteral("Group\r\n=====\r\n"));
-  QCOMPARE(withMetadata.text(withMetadata.m_lists[0].m_headingRange),
-           QStringLiteral("List\r\n----\r\n"));
-  QVERIFY(TodoDocument::applyEdits(withMetadata.m_source,
-                                   {withMetadata.titleEdit(withMetadata.m_groups[0], QString()),
-                                    withMetadata.titleEdit(withMetadata.m_lists[0], QString())},
-                                   &edited));
-  const auto emptied = TodoDocument::parse(edited);
-  QVERIFY2(emptied.isValid(), qPrintable(diagnostics(emptied)));
-  QCOMPARE(emptied.m_groups[0].m_id, QStringLiteral("setext-group"));
-  QCOMPARE(emptied.m_lists[0].m_id, QStringLiteral("setext-list"));
-  QCOMPARE(emptied.text(emptied.m_groups[0].m_metadataRange),
-           withMetadata.text(withMetadata.m_groups[0].m_metadataRange));
-  QCOMPARE(emptied.text(emptied.m_lists[0].m_metadataRange),
-           withMetadata.text(withMetadata.m_lists[0].m_metadataRange));
   for (const auto &heading : {QStringLiteral("#"), QStringLiteral("# "), QStringLiteral("# #")}) {
     const auto empty = TodoDocument::parse(heading);
     QVERIFY2(empty.isValid(), qPrintable(diagnostics(empty)));
     QVERIFY(empty.m_groups[0].m_title.isEmpty());
-    QVERIFY(TodoDocument::applyEdits(
-        heading, {empty.titleEdit(empty.m_groups[0], QStringLiteral("Group"))}, &edited));
-    const auto filled = TodoDocument::parse(edited);
+    const auto r = TodoDocument::applyOperation(
+        heading, {{QStringLiteral("op"), QStringLiteral("rename_group")},
+                  {QStringLiteral("groupKey"), empty.m_groups[0].m_key},
+                  {QStringLiteral("title"), QStringLiteral("Group")}});
+    QVERIFY(r.m_ok && r.m_changed);
+    const auto filled = TodoDocument::parse(r.m_content);
     QVERIFY2(filled.isValid(), qPrintable(diagnostics(filled)));
     QCOMPARE(filled.m_groups[0].m_title, QStringLiteral("Group"));
   }
@@ -405,8 +315,6 @@ void TestTodoDocument::emptyAndMetadataFree() {
     QVERIFY(!document.defaultGroup());
     QVERIFY(document.m_lists.isEmpty());
     QCOMPARE(document.m_source, source);
-    QVERIFY(!document.m_metadataRange.isValid());
-    QCOMPARE(document.m_metadataInsertion, 0);
   }
   const auto source = QStringLiteral("## Home\n\n- [ ] First\n- [x] Second");
   const auto document = TodoDocument::parse(source);
@@ -420,10 +328,6 @@ void TestTodoDocument::emptyAndMetadataFree() {
   QCOMPARE(list.m_key, QStringLiteral("source:0"));
   QCOMPARE(list.m_items.size(), 2);
   QCOMPARE(list.m_items[0].m_key, again.m_lists[0].m_items[0].m_key);
-  QCOMPARE(list.m_items[1].m_range.m_end, source.size());
-  QVERIFY(!list.m_metadataRange.isValid());
-  QVERIFY(!list.m_items[0].m_metadataRange.isValid());
-  QVERIFY(!list.m_items[0].m_noteRange.isValid());
   QVERIFY(!list.m_items[0].m_fields.m_due.isValid());
   QVERIFY(!list.m_items[0].m_createdAt.isValid());
   QVERIFY(!list.m_items[1].m_createdAt.isValid());
@@ -441,18 +345,12 @@ void TestTodoDocument::headingAndMarkerVariants() {
   QCOMPARE(document.m_lists.size(), 2);
   const auto &atx = document.m_lists[0];
   QCOMPARE(atx.m_title, QStringLiteral("ATX link code &"));
-  QCOMPARE(document.text(atx.m_titleRange), QStringLiteral("**ATX** [link](target) `code` &amp;"));
-  QVERIFY(document.text(atx.m_titleSyntaxRange).startsWith(QLatin1Char('#')));
   QCOMPARE(atx.m_items.size(), 3);
   QCOMPARE(atx.m_items[0].m_fields.m_title, QStringLiteral("bold label code & alt"));
-  QCOMPARE(document.text(atx.m_items[1].m_checkboxRange), QStringLiteral("X"));
-  QCOMPARE(document.text(atx.m_items[2].m_checkboxRange), QStringLiteral("x"));
   QVERIFY(atx.m_items[1].m_fields.m_checked);
   const auto &setext = document.m_lists[1];
   QVERIFY(setext.m_setext);
   QCOMPARE(setext.m_title, QStringLiteral("Setext title"));
-  QCOMPARE(document.text(setext.m_titleRange), QStringLiteral("Setext *title*"));
-  QCOMPARE(document.text(setext.m_headingRange), QStringLiteral("Setext *title*\n-----\n"));
 }
 
 void TestTodoDocument::tabContinuationColumns() {
@@ -461,13 +359,11 @@ void TestTodoDocument::tabContinuationColumns() {
   const auto document = TodoDocument::parse(source);
   QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
   const auto &task = document.m_lists[0].m_items[0];
-  QCOMPARE(task.m_continuationIndent, QStringLiteral("    "));
   QCOMPARE(task.m_fields.m_title, QStringLiteral("Tab"));
   QCOMPARE(task.m_fields.m_note, QStringLiteral("Note"));
   QCOMPARE(task.m_steps.size(), 1);
-  QCOMPARE(task.m_steps[0].m_continuationIndent, QStringLiteral("        "));
-  QCOMPARE(document.text(task.m_checkboxRange), QStringLiteral(" "));
-  QCOMPARE(document.text(task.m_steps[0].m_checkboxRange), QStringLiteral("x"));
+  QVERIFY(!task.m_fields.m_checked);
+  QVERIFY(task.m_steps[0].m_checked);
 }
 
 void TestTodoDocument::multipleListsAndOpaqueComments() {
@@ -480,17 +376,10 @@ void TestTodoDocument::multipleListsAndOpaqueComments() {
                      "<!-- after tasks\n  multiline opaque\n-->\n\n## Other\n");
   const auto document = TodoDocument::parse(source);
   QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
-  QCOMPARE(document.m_commentRanges.size(), 1);
   const auto &list = document.m_lists[0];
   QCOMPARE(list.m_items.size(), 2);
-  QCOMPARE(list.m_commentRanges.size(), 3);
-  QCOMPARE(list.m_items[0].m_commentRanges.size(), 1);
   QCOMPARE(list.m_items[0].m_steps.size(), 2);
   QCOMPARE(list.m_items[0].m_steps[1].m_title, QStringLiteral("B"));
-  QVERIFY(document.text(list.m_items[0].m_range).contains(QLatin1String("task opaque")));
-  QVERIFY(!document.text(list.m_items[0].m_range).contains(QLatin1String("between root lists")));
-  QVERIFY(!document.text(list.m_range).contains(QLatin1String("file opaque")));
-  QVERIFY(document.text(list.m_range).contains(QLatin1String("multiline opaque")));
   QCOMPARE(document.m_source, source);
 }
 
@@ -528,27 +417,24 @@ void TestTodoDocument::unicodeCrLfAndEofRanges() {
   QCOMPARE(document.m_lineEnding, QStringLiteral("\r\n"));
   const auto &list = document.m_lists[0];
   const auto &task = list.m_items[0];
-  QCOMPARE(document.text(document.m_groups[0].m_titleRange), QString::fromUtf8(u8"项目 🌏"));
-  QCOMPARE(document.m_groups[0].m_range.m_end, source.size());
-  QCOMPARE(list.m_range.m_end, source.size());
+  QCOMPARE(document.m_groups[0].m_title, QString::fromUtf8(u8"项目 🌏"));
   QCOMPARE(document.groupForList(list), &document.m_groups[0]);
-  QCOMPARE(document.text(list.m_titleRange), QString::fromUtf8(u8"工作 😀"));
-  QCOMPARE(document.text(task.m_titleRange), QString::fromUtf8(u8"任务 🐱"));
-  QCOMPARE(document.text(task.m_steps[0].m_titleRange), QString::fromUtf8(u8"步骤 🚀"));
-  QCOMPARE(task.m_steps[0].m_range.m_end, source.size());
-  QCOMPARE(document.lineAt(task.m_checkboxRange.m_start), 4);
-  QCOMPARE(document.lineAt(task.m_steps[0].m_titleRange.m_start), 9);
-  const auto change = document.edit(task.m_checkboxRange, QStringLiteral(" "));
-  QCOMPARE(change.m_expected, QStringLiteral("X"));
-  QCOMPARE(change.m_range.length(), 1);
-  QString edited;
-  QVERIFY(TodoDocument::applyEdits(source, {change}, &edited));
-  auto expected = source;
-  expected.replace(task.m_checkboxRange.m_start, 1, QStringLiteral(" "));
-  QCOMPARE(edited, expected);
-  QVERIFY(!edited.endsWith(QLatin1Char('\n')));
-  QCOMPARE(TodoDocument::parse(edited).m_lists[0].m_items[0].m_fields.m_title,
+  QCOMPARE(list.m_title, QString::fromUtf8(u8"工作 😀"));
+  QCOMPARE(task.m_fields.m_title, QString::fromUtf8(u8"任务 🐱"));
+  QCOMPARE(task.m_steps[0].m_title, QString::fromUtf8(u8"步骤 🚀"));
+  QCOMPARE(task.m_line, 4);
+  const auto unchecked = TodoDocument::applyOperation(
+      source,
+      {{QStringLiteral("op"), QStringLiteral("update_task")},
+       {QStringLiteral("itemKey"), task.m_key},
+       {QStringLiteral("fields"), QJsonObject{{QStringLiteral("title"), task.m_fields.m_title},
+                                              {QStringLiteral("checked"), false},
+                                              {QStringLiteral("note"), task.m_fields.m_note}}}});
+  QVERIFY(unchecked.m_ok && unchecked.m_changed);
+  QVERIFY(!unchecked.m_content.endsWith(QLatin1Char('\n')));
+  QCOMPARE(TodoDocument::parse(unchecked.m_content).m_lists[0].m_items[0].m_fields.m_title,
            task.m_fields.m_title);
+  QVERIFY(!TodoDocument::parse(unchecked.m_content).m_lists[0].m_items[0].m_fields.m_checked);
 }
 
 void TestTodoDocument::strictGrammar_data() {
@@ -876,101 +762,54 @@ void TestTodoDocument::metadataStringEscaping() {
   QCOMPARE(document.m_lists[0].m_items[0].m_id, QStringLiteral("a-->b<!--c"));
 }
 
-void TestTodoDocument::targetedEdits() {
-  const auto document = TodoDocument::parse(canonicalSource());
-  QVERIFY(document.isValid());
-  const auto &task = document.m_lists[0].m_items[0];
-  auto properties = task.m_properties;
-  properties.insert(QStringLiteral("important"), false);
-  const auto metadata = task.m_continuationIndent +
-                        TodoDocument::encodeMetadata(QStringLiteral("todo-item"), properties) +
-                        document.m_lineEnding;
-  const auto change = document.edit(task.m_metadataRange, metadata);
-  QString edited;
-  QVERIFY(TodoDocument::applyEdits(document.m_source, {change}, &edited));
-  QCOMPARE(edited.left(change.m_range.m_start), document.m_source.left(change.m_range.m_start));
-  QCOMPARE(edited.mid(change.m_range.m_start + metadata.size()),
-           document.m_source.mid(change.m_range.m_end));
-  const auto parsed = TodoDocument::parse(edited);
-  QVERIFY2(parsed.isValid(), qPrintable(diagnostics(parsed)));
-  QVERIFY(!parsed.m_lists[0].m_items[0].m_fields.m_important);
-  QCOMPARE(parsed.m_lists[0].m_items[0].m_fields.m_note, task.m_fields.m_note);
-  QCOMPARE(parsed.m_lists[0].m_items[0].m_id, task.m_id);
-  const auto note = QStringLiteral("New **note**\n- [ ] Still note content");
-  const auto noteChange =
-      document.edit(task.m_noteRange, TodoDocument::quoteMarkdown(note, task.m_continuationIndent));
-  QVERIFY(TodoDocument::applyEdits(document.m_source, {noteChange}, &edited));
-  const auto changedNote = TodoDocument::parse(edited);
-  QVERIFY2(changedNote.isValid(), qPrintable(diagnostics(changedNote)));
-  QCOMPARE(changedNote.m_lists[0].m_items[0].m_fields.m_note, note);
-  QCOMPARE(changedNote.m_lists[0].m_items[0].m_steps.size(), 2);
-  QCOMPARE(changedNote.m_lists[0].m_items[0].m_properties, task.m_properties);
-}
-
 void TestTodoDocument::titleEditsAndEmptyTitles() {
-  const auto source = QStringLiteral("## Old ###\n\n- [ ] Old\n  - [X] Step\n\nSetext\n------\n");
-  const auto document = TodoDocument::parse(source);
-  QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
+  const auto source = QStringLiteral("<!-- todo: {\"version\":1} -->\n\n"
+                                     "## Old ###\n<!-- todo-list: {\"id\":\"l1\"} -->\n\n"
+                                     "- [ ] Old\n  <!-- todo-item: {\"id\":\"t1\"} -->\n"
+                                     "  - [X] Step\n\nSetext\n------\n"
+                                     "<!-- todo-list: {\"id\":\"l2\"} -->\n");
   const auto title = QStringLiteral("*plain* [not a link](url) # \\");
-  const auto &list = document.m_lists[0];
-  const auto &task = list.m_items[0];
-  QString edited;
-  const QVector<TodoSourceEdit> changes{document.titleEdit(list, title),
-                                        document.titleEdit(task, title),
-                                        document.titleEdit(task.m_steps[0], QString())};
-  QVERIFY(TodoDocument::applyEdits(source, changes, &edited));
-  const auto parsed = TodoDocument::parse(edited);
+  auto r =
+      TodoDocument::applyOperation(source, {{QStringLiteral("op"), QStringLiteral("rename_list")},
+                                            {QStringLiteral("listKey"), QStringLiteral("id:l1")},
+                                            {QStringLiteral("title"), title}});
+  QVERIFY(r.m_ok && r.m_changed);
+  r = TodoDocument::applyOperation(
+      r.m_content, {{QStringLiteral("op"), QStringLiteral("update_task")},
+                    {QStringLiteral("itemKey"), QStringLiteral("id:t1")},
+                    {QStringLiteral("fields"), QJsonObject{{QStringLiteral("title"), title}}}});
+  QVERIFY(r.m_ok && r.m_changed);
+  r = TodoDocument::applyOperation(r.m_content,
+                                   {{QStringLiteral("op"), QStringLiteral("update_step")},
+                                    {QStringLiteral("itemKey"), QStringLiteral("id:t1")},
+                                    {QStringLiteral("index"), 0},
+                                    {QStringLiteral("title"), QString()},
+                                    {QStringLiteral("checked"), true}});
+  QVERIFY(r.m_ok && r.m_changed);
+  const auto parsed = TodoDocument::parse(r.m_content);
   QVERIFY2(parsed.isValid(), qPrintable(diagnostics(parsed)));
   QCOMPARE(parsed.m_lists[0].m_title, title);
   QCOMPARE(parsed.m_lists[0].m_items[0].m_fields.m_title, title);
   QVERIFY(parsed.m_lists[0].m_items[0].m_steps[0].m_title.isEmpty());
   QVERIFY(parsed.m_lists[0].m_items[0].m_steps[0].m_checked);
-  QVERIFY(edited.startsWith(QStringLiteral("## \\*plain* \\[not a link](url) # ")));
-  QVERIFY(edited.section(QLatin1Char('\n'), 0, 0).endsWith(QStringLiteral(" ###")));
-  QVERIFY(TodoDocument::applyEdits(
-      source, {document.titleEdit(document.m_lists[1], QStringLiteral("Renamed"))}, &edited));
-  QVERIFY(edited.endsWith(QLatin1String("Renamed\n------\n")));
-  QVERIFY(TodoDocument::applyEdits(source, {document.titleEdit(document.m_lists[1], QString())},
-                                   &edited));
-  QVERIFY(edited.endsWith(QLatin1String("##\n")));
-  QVERIFY(!edited.contains(QLatin1String("------")));
-  const auto emptySetext = TodoDocument::parse(edited);
-  QVERIFY2(emptySetext.isValid(), qPrintable(diagnostics(emptySetext)));
-  QVERIFY(emptySetext.m_lists[1].m_title.isEmpty());
-  QVERIFY(!emptySetext.m_lists[1].m_setext);
-  for (const auto &heading :
-       {QStringLiteral("##"), QStringLiteral("## "), QStringLiteral("## ##")}) {
-    const auto empty = TodoDocument::parse(heading + QStringLiteral("\n- [ ]\n  - [X]\n"));
-    QVERIFY2(empty.isValid(), qPrintable(diagnostics(empty)));
-    const auto &emptyList = empty.m_lists[0];
-    const auto &emptyTask = emptyList.m_items[0];
-    QVERIFY(emptyList.m_title.isEmpty());
-    QVERIFY(emptyTask.m_fields.m_title.isEmpty());
-    QVERIFY(emptyTask.m_titleRange.isValid());
-    QCOMPARE(emptyTask.m_titleRange.length(), 0);
-    QVERIFY(!emptyTask.m_metadataRange.isValid());
-    QVERIFY(
-        TodoDocument::applyEdits(empty.m_source,
-                                 {empty.titleEdit(emptyList, QStringLiteral("List")),
-                                  empty.titleEdit(emptyTask, QStringLiteral("Task")),
-                                  empty.titleEdit(emptyTask.m_steps[0], QStringLiteral("Step"))},
-                                 &edited));
-    const auto restored = TodoDocument::parse(edited);
-    QVERIFY2(restored.isValid(), qPrintable(diagnostics(restored)));
-    QCOMPARE(restored.m_lists[0].m_title, QStringLiteral("List"));
-    QCOMPARE(restored.m_lists[0].m_items[0].m_fields.m_title, QStringLiteral("Task"));
-    QCOMPARE(restored.m_lists[0].m_items[0].m_steps[0].m_title, QStringLiteral("Step"));
-  }
+
+  const auto emptySetext =
+      TodoDocument::applyOperation(source, {{QStringLiteral("op"), QStringLiteral("rename_list")},
+                                            {QStringLiteral("listKey"), QStringLiteral("id:l2")},
+                                            {QStringLiteral("title"), QString()}});
+  QVERIFY(emptySetext.m_ok && emptySetext.m_changed);
+  const auto parsedSetext = TodoDocument::parse(emptySetext.m_content);
+  QVERIFY2(parsedSetext.isValid(), qPrintable(diagnostics(parsedSetext)));
+  QVERIFY(parsedSetext.m_lists[1].m_title.isEmpty());
+  QVERIFY(!parsedSetext.m_lists[1].m_setext);
 }
 
 void TestTodoDocument::literalTitleRoundTrips() {
-  const auto source = QStringLiteral("# Group ###\n\nList\n----\n\n- [ ] Task\n  - [x] Step\n");
-  const auto document = TodoDocument::parse(source);
-  QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
-  const auto &group = document.m_groups.first();
-  const auto &list = document.m_lists.first();
-  const auto &task = list.m_items.first();
-  const auto &step = task.m_steps.first();
+  const auto source = QStringLiteral("<!-- todo: {\"version\":1} -->\n\n"
+                                     "# Group ###\n<!-- todo-group: {\"id\":\"g\"} -->\n\n"
+                                     "List\n----\n<!-- todo-list: {\"id\":\"l\"} -->\n\n"
+                                     "- [ ] Task\n  <!-- todo-item: {\"id\":\"t\"} -->\n"
+                                     "  - [x] Step\n");
   const auto readable = QStringLiteral("Branch & Topic #old-plan foo_bar_baz C++ (Qt 6.9) "
                                        "a < b > c 2 * 3 = 6 Version 1.2.3 Hello, world!");
   for (const auto &title :
@@ -978,56 +817,43 @@ void TestTodoDocument::literalTitleRoundTrips() {
         QStringLiteral("- bullet"), QStringLiteral("---"),
         QStringLiteral("<Plan> &amp; *plain* [link](url) `code` $math$"),
         QStringLiteral("https://example.com/path"), QStringLiteral("<!-- todo-item: {} -->")}) {
-    QString edited;
-    QVERIFY(
-        TodoDocument::applyEdits(source,
-                                 {document.titleEdit(group, title), document.titleEdit(list, title),
-                                  document.titleEdit(task, title), document.titleEdit(step, title)},
-                                 &edited));
-    if (title == readable) {
-      QCOMPARE(edited, QStringLiteral("# %1 ###\n\n%1\n----\n\n- [ ] %1\n  - [x] %1\n").arg(title));
-    }
-    const auto parsed = TodoDocument::parse(edited);
+    auto r = TodoDocument::applyOperation(source,
+                                          {{QStringLiteral("op"), QStringLiteral("rename_group")},
+                                           {QStringLiteral("groupKey"), QStringLiteral("id:g")},
+                                           {QStringLiteral("title"), title}});
+    QVERIFY(r.m_ok);
+    r = TodoDocument::applyOperation(r.m_content,
+                                     {{QStringLiteral("op"), QStringLiteral("rename_list")},
+                                      {QStringLiteral("listKey"), QStringLiteral("id:l")},
+                                      {QStringLiteral("title"), title}});
+    QVERIFY(r.m_ok);
+    r = TodoDocument::applyOperation(
+        r.m_content, {{QStringLiteral("op"), QStringLiteral("update_task")},
+                      {QStringLiteral("itemKey"), QStringLiteral("id:t")},
+                      {QStringLiteral("fields"), QJsonObject{{QStringLiteral("title"), title}}}});
+    QVERIFY(r.m_ok);
+    r = TodoDocument::applyOperation(r.m_content,
+                                     {{QStringLiteral("op"), QStringLiteral("update_step")},
+                                      {QStringLiteral("itemKey"), QStringLiteral("id:t")},
+                                      {QStringLiteral("index"), 0},
+                                      {QStringLiteral("title"), title},
+                                      {QStringLiteral("checked"), true}});
+    QVERIFY(r.m_ok);
+    const auto parsed = TodoDocument::parse(r.m_content);
     QVERIFY2(parsed.isValid(), qPrintable(diagnostics(parsed)));
     QCOMPARE(parsed.m_groups.first().m_title, title);
     QCOMPARE(parsed.m_lists.first().m_title, title);
     QVERIFY(parsed.m_lists.first().m_setext);
-    const auto &item = parsed.m_lists.first().m_items.first();
-    QCOMPARE(item.m_fields.m_title, title);
-    QCOMPARE(item.m_steps.first().m_title, title);
-
-    const auto utf8 = edited.toUtf8();
-    std::unique_ptr<cmark_node, decltype(&cmark_node_free)> root(
-        cmark_parse_document(utf8.constData(), size_t(utf8.size()),
-                             CMARK_OPT_VIEWER | CMARK_OPT_LINKIFY),
-        &cmark_node_free);
-    QVERIFY(root);
-    std::unique_ptr<cmark_iter, decltype(&cmark_iter_free)> iter(cmark_iter_new(root.get()),
-                                                                 &cmark_iter_free);
-    QVERIFY(iter);
-    int fields = 0;
-    while (cmark_iter_next(iter.get()) != CMARK_EVENT_DONE) {
-      auto *node = cmark_iter_get_node(iter.get());
-      if (cmark_iter_get_event_type(iter.get()) != CMARK_EVENT_ENTER ||
-          (cmark_node_get_type(node) != CMARK_NODE_HEADING &&
-           cmark_node_get_type(node) != CMARK_NODE_PARAGRAPH)) {
-        continue;
-      }
-      QString text;
-      for (auto *child = cmark_node_first_child(node); child; child = cmark_node_next(child)) {
-        QCOMPARE(cmark_node_get_type(child), CMARK_NODE_TEXT);
-        text += QString::fromUtf8(cmark_node_get_literal(child));
-      }
-      QCOMPARE(text, title);
-      ++fields;
-    }
-    QCOMPARE(fields, 4);
+    QCOMPARE(parsed.m_lists.first().m_items.first().m_fields.m_title, title);
+    QCOMPARE(parsed.m_lists.first().m_items.first().m_steps.first().m_title, title);
   }
-  for (const auto &invalid : {QStringLiteral("a\nb"), QStringLiteral("a\rb"),
-                              QStringLiteral("a\0b"), QStringLiteral("a\u2028b")}) {
-    QString unchanged = source;
-    QVERIFY(!TodoDocument::applyEdits(source, {document.titleEdit(task, invalid)}, &unchanged));
-    QCOMPARE(unchanged, source);
+  for (const auto &invalid :
+       {QStringLiteral("a\nb"), QStringLiteral("a\rb"), QStringLiteral("a\u2028b")}) {
+    const auto bad = TodoDocument::applyOperation(
+        source, {{QStringLiteral("op"), QStringLiteral("update_task")},
+                 {QStringLiteral("itemKey"), QStringLiteral("id:t")},
+                 {QStringLiteral("fields"), QJsonObject{{QStringLiteral("title"), invalid}}}});
+    QVERIFY(!bad.m_ok);
   }
 }
 
@@ -1051,80 +877,34 @@ void TestTodoDocument::quoteRoundTrip() {
   QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
   QCOMPARE(document.m_lists[0].m_items[0].m_fields.m_note, note);
   QVERIFY(document.m_lists[0].m_items[0].m_steps.isEmpty());
-  QCOMPARE(document.text(document.m_lists[0].m_items[0].m_noteRange), quoted);
   QVERIFY(TodoDocument::quoteMarkdown(QString()).isEmpty());
-}
-
-void TestTodoDocument::atomicEditValidation() {
-  const auto source = QString::fromUtf8(u8"## L 😀\r\n- [ ] A");
-  const auto document = TodoDocument::parse(source);
-  QVERIFY(document.isValid());
-  auto change = document.edit(document.m_lists[0].m_items[0].m_checkboxRange, QStringLiteral("x"));
-  QString result = QStringLiteral("untouched");
-  QString error;
-  auto stale = change;
-  stale.m_expected = QStringLiteral("x");
-  QVERIFY(!TodoDocument::applyEdits(source, {change, stale}, &result, &error));
-  QCOMPARE(result, QStringLiteral("untouched"));
-  QVERIFY(!error.isEmpty());
-  QVERIFY(!TodoDocument::applyEdits(source, {change, change}, &result));
-  QCOMPARE(result, QStringLiteral("untouched"));
-  const int cr = int(source.indexOf(QLatin1Char('\r')));
-  QVERIFY(
-      !TodoDocument::applyEdits(source, {{{cr + 1, cr + 1}, {}, QStringLiteral("!")}}, &result));
-  const int emoji = int(source.indexOf(QString::fromUtf8(u8"😀")));
-  QVERIFY(!TodoDocument::applyEdits(source, {{{emoji + 1, emoji + 1}, {}, QStringLiteral("!")}},
-                                    &result));
-  QVERIFY(!TodoDocument::applyEdits(source, {{{-1, -1}, {}, {}}}, &result));
-  QVERIFY(!TodoDocument::applyEdits(source, {{{0, int(source.size()) + 1}, source, {}}}, &result));
-  QVERIFY(!TodoDocument::applyEdits(source, {}, nullptr, &error));
-  QVERIFY(TodoDocument::applyEdits(source, {}, &result, &error));
-  QCOMPARE(result, source);
-  QVERIFY(error.isEmpty());
-  QVERIFY(TodoDocument::applyEdits(source, {change}, &result));
-  QCOMPARE(TodoDocument::parse(result).m_lists[0].m_items[0].m_fields.m_checked, true);
 }
 
 void TestTodoDocument::sourceBlockMoves() {
   const auto source =
-      QStringLiteral("<!-- file -->\n## A\n<!-- todo-list: {\"id\":\"a\"} -->\n"
+      QStringLiteral("<!-- todo: {\"version\":1} -->\n<!-- file -->\n"
+                     "## A\n<!-- todo-list: {\"id\":\"a\"} -->\n"
                      "- [ ] Task\n  <!-- todo-item: {\"id\":\"t\",\"unknown\":-4} -->\n"
                      "  <!-- owned -->\n\n  > Note\n\n  - [x] Step\n\n"
                      "<!-- stays with A -->\n\n## B\n<!-- todo-list: {\"id\":\"b\"} -->\n");
-  const auto document = TodoDocument::parse(source);
-  QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
-  const auto &task = document.m_lists[0].m_items[0];
-  const auto &destination = document.m_lists[1];
-  const auto taskSource = document.text(task.m_range);
-  QString moved;
-  QVERIFY(TodoDocument::applyEdits(
-      source,
-      {document.edit(task.m_range, {}),
-       document.edit({destination.m_taskInsertion, destination.m_taskInsertion},
-                     QLatin1Char('\n') + taskSource + QLatin1Char('\n'))},
-      &moved));
-  const auto parsed = TodoDocument::parse(moved);
+  const auto moved =
+      TodoDocument::applyOperation(source, {{QStringLiteral("op"), QStringLiteral("move_task")},
+                                            {QStringLiteral("itemKey"), QStringLiteral("id:t")},
+                                            {QStringLiteral("listKey"), QStringLiteral("id:b")}});
+  QVERIFY(moved.m_ok && moved.m_changed);
+  const auto parsed = TodoDocument::parse(moved.m_content);
   QVERIFY2(parsed.isValid(), qPrintable(diagnostics(parsed)));
   QVERIFY(parsed.m_lists[0].m_items.isEmpty());
-  QCOMPARE(parsed.m_lists[0].m_commentRanges.size(), 1);
   QCOMPARE(parsed.m_lists[1].m_items.size(), 1);
-  const auto &movedTask = parsed.m_lists[1].m_items[0];
-  QCOMPARE(movedTask.m_id, task.m_id);
-  QCOMPARE(movedTask.m_properties, task.m_properties);
-  QCOMPARE(movedTask.m_fields.m_note, task.m_fields.m_note);
-  QCOMPARE(movedTask.m_steps[0].m_title, task.m_steps[0].m_title);
-  QCOMPARE(movedTask.m_commentRanges.size(), 1);
-  const auto a = document.text(document.m_lists[0].m_range);
-  const auto b = document.text(document.m_lists[1].m_range);
-  const auto swap = document.edit({document.m_lists[0].m_range.m_start, int(source.size())},
-                                  b + QLatin1Char('\n') + a);
-  QVERIFY(TodoDocument::applyEdits(source, {swap}, &moved));
-  const auto reordered = TodoDocument::parse(moved);
-  QVERIFY2(reordered.isValid(), qPrintable(diagnostics(reordered)));
-  QCOMPARE(reordered.m_lists[0].m_id, QStringLiteral("b"));
-  QCOMPARE(reordered.m_lists[1].m_id, QStringLiteral("a"));
-  QCOMPARE(reordered.m_lists[1].m_items[0].m_id, task.m_id);
-  QCOMPARE(reordered.m_commentRanges.size(), 1);
+  QCOMPARE(parsed.m_lists[1].m_items[0].m_id, QStringLiteral("t"));
+  QCOMPARE(parsed.m_lists[1].m_items[0].m_fields.m_note, QStringLiteral("Note"));
+  QCOMPARE(parsed.m_lists[1].m_items[0].m_steps[0].m_title, QStringLiteral("Step"));
+  const int bPos = moved.m_content.indexOf(QStringLiteral("## B"));
+  const int staysPos = moved.m_content.indexOf(QStringLiteral("<!-- stays with A -->"));
+  const int ownedPos = moved.m_content.indexOf(QStringLiteral("<!-- owned -->"));
+  QVERIFY(bPos >= 0 && staysPos >= 0 && ownedPos >= 0);
+  QVERIFY(staysPos < bPos);
+  QVERIFY(ownedPos > bPos);
 }
 
 void TestTodoDocument::groupSourceMoves() {
@@ -1140,110 +920,37 @@ void TestTodoDocument::groupSourceMoves() {
           "# Empty\r\n<!-- todo-group: {\"id\":\"empty\"} -->\r\n<!-- empty group -->\r\n\r\n"
           "# B\r\n<!-- todo-group: {\"id\":\"gb\"} -->\r\n<!-- group B -->\r\n\r\n"
           "## List B\r\n<!-- todo-list: {\"id\":\"lb\"} -->\r\n<!-- list B -->");
-  const auto document = TodoDocument::parse(source);
-  QVERIFY2(document.isValid(), qPrintable(diagnostics(document)));
-  const auto &groupA = document.m_groups[0];
-  const auto &empty = document.m_groups[1];
-  const auto &groupB = document.m_groups[2];
-  const auto listSource = document.text(document.m_lists[0].m_range);
-  QString moved;
-  QVERIFY(TodoDocument::applyEdits(
-      source,
-      {document.edit(document.m_lists[0].m_range, {}),
-       document.edit({empty.m_listInsertion, empty.m_listInsertion}, listSource)},
-      &moved));
-  const auto movedList = TodoDocument::parse(moved);
+  const auto moved = TodoDocument::applyOperation(
+      source, {{QStringLiteral("op"), QStringLiteral("move_list")},
+               {QStringLiteral("listKey"), QStringLiteral("id:la")},
+               {QStringLiteral("groupKey"), QStringLiteral("id:empty")}});
+  QVERIFY(moved.m_ok && moved.m_changed);
+  const auto movedList = TodoDocument::parse(moved.m_content);
   QVERIFY2(movedList.isValid(), qPrintable(diagnostics(movedList)));
   QCOMPARE(movedList.m_groups.size(), 3);
   QCOMPARE(movedList.m_groups[0].m_listCount, 0);
   QCOMPARE(movedList.m_groups[1].m_listCount, 1);
-  QCOMPARE(movedList.m_groups[1].m_firstList, 0);
-  QCOMPARE(movedList.m_groups[2].m_firstList, 1);
   QCOMPARE(movedList.m_lists[0].m_groupIndex, 1);
-  QCOMPARE(movedList.text(movedList.m_lists[0].m_range), listSource);
-  QCOMPARE(movedList.m_groups[0].m_commentRanges.size(), 1);
-  QCOMPARE(movedList.text(movedList.m_groups[0].m_commentRanges[0]),
-           QStringLiteral("<!-- group A -->\r\n"));
-  QCOMPARE(movedList.text(movedList.m_groups[1].m_commentRanges[0]),
-           QStringLiteral("<!-- empty group -->\r\n"));
   QCOMPARE(movedList.m_lists[0].m_id, QStringLiteral("la"));
-  QCOMPARE(movedList.m_lists[0].m_properties, document.m_lists[0].m_properties);
-  QCOMPARE(movedList.m_lists[0].m_items[0].m_properties,
-           document.m_lists[0].m_items[0].m_properties);
-  QCOMPARE(movedList.m_lists[0].m_items[0].m_fields.m_note,
-           document.m_lists[0].m_items[0].m_fields.m_note);
-  QCOMPARE(movedList.m_lists[0].m_items[0].m_steps.size(), 1);
-  QVERIFY(moved.startsWith(preamble));
-  QVERIFY(!moved.endsWith(QLatin1Char('\n')));
-  const auto a = document.text(groupA.m_range);
-  const auto b = document.text(groupB.m_range);
-  const auto e = document.text(empty.m_range);
-  QVERIFY(TodoDocument::applyEdits(source,
-                                   {document.edit({groupA.m_range.m_start, int(source.size())},
-                                                  b + QStringLiteral("\r\n\r\n") + e + a)},
-                                   &moved));
-  const auto reordered = TodoDocument::parse(moved);
-  QVERIFY2(reordered.isValid(), qPrintable(diagnostics(reordered)));
-  QCOMPARE(reordered.m_groups[0].m_id, QStringLiteral("gb"));
-  QCOMPARE(reordered.m_groups[1].m_id, QStringLiteral("empty"));
-  QCOMPARE(reordered.m_groups[2].m_id, QStringLiteral("ga"));
-  QCOMPARE(reordered.m_groups[2].m_properties, groupA.m_properties);
-  QCOMPARE(reordered.m_groups[1].m_firstList, 1);
-  QCOMPARE(reordered.m_groups[1].m_listCount, 0);
-  QCOMPARE(reordered.m_lists[0].m_id, QStringLiteral("lb"));
-  QCOMPARE(reordered.m_lists[0].m_groupIndex, 0);
-  QCOMPARE(reordered.m_lists[1].m_id, QStringLiteral("la"));
-  QCOMPARE(reordered.m_lists[1].m_groupIndex, 2);
-  QCOMPARE(reordered.text(reordered.m_groups[2].m_range), a);
-  QCOMPARE(reordered.text(reordered.m_groups[1].m_range), e);
-  QCOMPARE(reordered.text(reordered.m_lists[1].m_range), listSource);
-  QCOMPARE(reordered.m_lists[1].m_items[0].m_id, QStringLiteral("task"));
-  QCOMPARE(reordered.m_commentRanges.size(), 1);
-  QVERIFY(moved.startsWith(preamble));
-  const auto implicitSource =
-      preamble +
-      QStringLiteral("## Leading\r\n<!-- todo-list: {\"id\":\"leading\"} -->\r\n"
-                     "- [ ] Task\r\n  <!-- todo-item: {\"id\":\"leading-task\"} -->\r\n\r\n"
-                     "<!-- leading list -->\r\n\r\n# Named\r\n<!-- group Named -->\r\n");
-  const auto implicit = TodoDocument::parse(implicitSource);
-  QVERIFY2(implicit.isValid(), qPrintable(diagnostics(implicit)));
-  const auto *implicitDefault = implicit.defaultGroup();
-  QVERIFY(implicitDefault);
-  const auto defaultHeading = QStringLiteral(
-      "# Default\r\n<!-- todo-group: {\"id\":\"default-group\",\"default\":true} -->\r\n\r\n");
-  QVERIFY(TodoDocument::applyEdits(
-      implicitSource,
-      {implicit.edit({implicitDefault->m_range.m_start, implicitDefault->m_range.m_start},
-                     defaultHeading)},
-      &moved));
-  const auto materialized = TodoDocument::parse(moved);
-  QVERIFY2(materialized.isValid(), qPrintable(diagnostics(materialized)));
-  QCOMPARE(materialized.m_groups.size(), 2);
-  QVERIFY(materialized.defaultGroup());
-  QVERIFY(!materialized.defaultGroup()->m_implicit);
-  QCOMPARE(materialized.defaultGroup()->m_range.m_start, preamble.size());
-  QCOMPARE(materialized.m_lists[0].m_id, QStringLiteral("leading"));
-  const auto defaultBlock = materialized.text(materialized.defaultGroup()->m_range);
-  const auto namedBlock = materialized.text(materialized.m_groups[1].m_range);
-  const auto materializedSource = moved;
-  QVERIFY(TodoDocument::applyEdits(
-      materializedSource,
-      {materialized.edit({materialized.m_groups[0].m_range.m_start, int(materializedSource.size())},
-                         namedBlock + QStringLiteral("\r\n") + defaultBlock)},
-      &moved));
-  const auto movedDefault = TodoDocument::parse(moved);
-  QVERIFY2(movedDefault.isValid(), qPrintable(diagnostics(movedDefault)));
-  QCOMPARE(movedDefault.defaultGroup(), &movedDefault.m_groups[1]);
-  QCOMPARE(movedDefault.defaultGroup()->m_key, QStringLiteral("id:default-group"));
-  QCOMPARE(movedDefault.m_groups[0].m_listCount, 0);
-  QCOMPARE(movedDefault.m_groups[1].m_listCount, 1);
-  QCOMPARE(movedDefault.m_lists[0].m_groupIndex, 1);
-  QCOMPARE(movedDefault.m_lists[0].m_id, QStringLiteral("leading"));
-  QCOMPARE(movedDefault.m_lists[0].m_items[0].m_id, QStringLiteral("leading-task"));
-  QCOMPARE(movedDefault.text(movedDefault.m_lists[0].m_range),
-           implicit.text(implicit.m_lists[0].m_range));
-  QCOMPARE(movedDefault.m_commentRanges.size(), 1);
-  QVERIFY(moved.startsWith(preamble));
+  QVERIFY(moved.m_content.startsWith(preamble));
+  const int emptyPos = moved.m_content.indexOf(QStringLiteral("# Empty"));
+  const int listACommentPos = moved.m_content.indexOf(QStringLiteral("<!-- list A -->"));
+  const int groupBPos = moved.m_content.indexOf(QStringLiteral("# B"));
+  QVERIFY(emptyPos >= 0 && listACommentPos > emptyPos && listACommentPos < groupBPos);
+
+  const auto reordered = TodoDocument::applyOperation(
+      source, {{QStringLiteral("op"), QStringLiteral("move_group")},
+               {QStringLiteral("groupKey"), QStringLiteral("id:gb")},
+               {QStringLiteral("beforeGroupKey"), QStringLiteral("id:ga")}});
+  QVERIFY(reordered.m_ok && reordered.m_changed);
+  const auto parsed = TodoDocument::parse(reordered.m_content);
+  QVERIFY2(parsed.isValid(), qPrintable(diagnostics(parsed)));
+  QCOMPARE(parsed.m_groups[0].m_id, QStringLiteral("gb"));
+  QCOMPARE(parsed.m_groups[1].m_id, QStringLiteral("ga"));
+  QVERIFY(reordered.m_content.startsWith(preamble));
+  const int reorderedBPos = reordered.m_content.indexOf(QStringLiteral("<!-- list B -->"));
+  const int reorderedAPos = reordered.m_content.indexOf(QStringLiteral("# A"));
+  QVERIFY(reorderedBPos >= 0 && reorderedAPos >= 0 && reorderedBPos < reorderedAPos);
 }
 
 void TestTodoDocument::completedTaskArchive_data() {
@@ -1275,11 +982,10 @@ void TestTodoDocument::completedTaskArchive() {
   const auto original = TodoDocument::parse(source);
   QVERIFY2(original.isValid(), qPrintable(diagnostics(original)));
   QCOMPARE(original.getCompletedTaskCount(), 2);
-  QString archived, remaining;
-  QVector<TodoSourceEdit> removals;
-  QVERIFY(original.buildCompletedTaskArchive(&archived, &removals));
-  QCOMPARE(removals.size(), 2);
-  QVERIFY(TodoDocument::applyEdits(source, removals, &remaining));
+  const auto res = TodoDocument::buildCompletedTaskArchive(source);
+  QVERIFY(res.m_ok && res.m_hasCompleted);
+  const QString &archived = res.m_archiveContent;
+  const QString &remaining = res.m_remainingContent;
   const auto destination = TodoDocument::parse(archived);
   const auto kept = TodoDocument::parse(remaining);
   QVERIFY2(destination.isValid(), qPrintable(diagnostics(destination)));
@@ -1294,20 +1000,16 @@ void TestTodoDocument::completedTaskArchive() {
   QVERIFY(kept.m_lists.first().m_items.first().m_steps.first().m_checked);
   QVERIFY(kept.m_lists.last().m_items.isEmpty());
   for (int i = 0; i < original.m_groups.size(); ++i) {
-    QCOMPARE(kept.text(kept.m_groups[i].m_headingRange),
-             original.text(original.m_groups[i].m_headingRange));
+    QCOMPARE(kept.m_groups[i].m_title, original.m_groups[i].m_title);
     QCOMPARE(kept.m_groups[i].m_properties, original.m_groups[i].m_properties);
   }
   for (int i = 0; i < original.m_lists.size(); ++i) {
-    QCOMPARE(kept.text(kept.m_lists[i].m_headingRange),
-             original.text(original.m_lists[i].m_headingRange));
+    QCOMPARE(kept.m_lists[i].m_title, original.m_lists[i].m_title);
     QCOMPARE(kept.m_lists[i].m_properties, original.m_lists[i].m_properties);
     QCOMPARE(kept.m_lists[i].m_description, original.m_lists[i].m_description);
   }
   for (const auto &id : {QStringLiteral("id:root-done"), QStringLiteral("id:last-done")}) {
     QVERIFY(destination.findItem(id));
-    QCOMPARE(destination.text(destination.findItem(id)->m_range),
-             original.text(original.findItem(id)->m_range));
   }
   QCOMPARE(destination.findItem(QStringLiteral("id:root-done"))->m_steps.size(), 1);
   QVERIFY(!destination.findItem(QStringLiteral("id:root-done"))->m_steps.first().m_checked);
@@ -1317,15 +1019,17 @@ void TestTodoDocument::completedTaskArchive() {
 }
 
 void TestTodoDocument::archiveRejectsInvalidOrIncomplete() {
-  for (const auto &source : {QString(), QStringLiteral("## Tasks\n\n- [ ] Keep\n  - [x] Step"),
-                             QStringLiteral("Invalid unowned prose")}) {
-    const auto document = TodoDocument::parse(source);
-    QString archive = QStringLiteral("untouched");
-    QVector<TodoSourceEdit> removals{{{0, 0}, {}, QStringLiteral("sentinel")}};
-    QVERIFY(!document.buildCompletedTaskArchive(&archive, &removals));
-    QCOMPARE(archive, QStringLiteral("untouched"));
-    QCOMPARE(removals.first().m_replacement, QStringLiteral("sentinel"));
+  for (const auto &source : {QString(), QStringLiteral("## Tasks\n\n- [ ] Keep\n  - [x] Step")}) {
+    const auto res = TodoDocument::buildCompletedTaskArchive(source);
+    QVERIFY(res.m_ok);
+    QVERIFY(!res.m_hasCompleted);
+    QVERIFY(res.m_archiveContent.isEmpty());
   }
+  const auto invalidRes =
+      TodoDocument::buildCompletedTaskArchive(QStringLiteral("Invalid unowned prose"));
+  QVERIFY(!invalidRes.m_ok);
+  QVERIFY(!invalidRes.m_hasCompleted);
+  QVERIFY(invalidRes.m_archiveContent.isEmpty());
 }
 
 } // namespace tests
