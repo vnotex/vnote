@@ -1902,6 +1902,7 @@ find_package(Qt6 REQUIRED COMPONENTS Pdf)
 foreach(_view_window_test
     test_asciidocviewwindow
     test_todoviewwindow
+    test_momoviewwindow
     test_viewsplit2_reload_menu
     test_view_window2_readonly_toolbar
     test_view_window2_readonly_save_warning
@@ -1973,6 +1974,9 @@ add_dependencies(test_asciidocviewwindow VX_EXTRA_RESOURCE)
 get_property(_reader_environment TEST test_markdownviewwindow_lazy PROPERTY ENVIRONMENT)
 set_tests_properties(test_asciidocviewwindow PROPERTIES
   ENVIRONMENT "${_reader_environment}" TIMEOUT 300 RUN_SERIAL TRUE)
+target_compile_definitions(test_momoviewwindow PRIVATE
+  VNOTE_SRC_DIR="${CMAKE_SOURCE_DIR}/src"
+)
 unset(_reader_environment)
 target_compile_definitions(test_todoviewwindow PRIVATE
   VNOTE_SRC_DIR="${CMAKE_SOURCE_DIR}/src"

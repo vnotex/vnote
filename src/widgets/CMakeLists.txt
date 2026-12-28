@@ -168,6 +168,7 @@ target_sources(vnote PRIVATE
     textviewwindow2.cpp textviewwindow2.h
     textviewwindowhelper.h
     todoviewwindow.cpp todoviewwindow.h
+    momoviewwindow.cpp momoviewwindow.h
     typstviewwindow.cpp typstviewwindow.h
     titlebar.cpp titlebar.h
     titlebarcontainer.cpp titlebarcontainer.h

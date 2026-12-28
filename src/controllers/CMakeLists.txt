@@ -27,6 +27,7 @@ target_sources(vnote PRIVATE
     documentrenderqueue.h
     richtextviewwindowcontroller.cpp richtextviewwindowcontroller.h
     todoviewwindowcontroller.cpp todoviewwindowcontroller.h
+    momoviewwindowcontroller.cpp momoviewwindowcontroller.h
     todostickercontroller.cpp todostickercontroller.h
     typstviewwindowcontroller.cpp typstviewwindowcontroller.h
     commentcontroller.cpp commentcontroller.h

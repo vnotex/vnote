@@ -506,14 +506,20 @@ void TestFileTypeService::testRegistryMigrations_data() {
                              {"displayName", "AsciiDoc"},
                              {"isNewable", true},
                              {"isSearchable", true}};
+  const QJsonObject momo{{"name", "Momo"},
+                         {"suffixes", QJsonArray{"momo"}},
+                         {"displayName", "Momo"},
+                         {"isNewable", true},
+                         {"isSearchable", true}};
   auto legacyExpected = rows;
   legacyExpected.append(typst);
   legacyExpected.append(todo);
   legacyExpected.append(richText);
   legacyExpected.append(asciiDoc);
-  QTest::newRow("missing-version") << QJsonObject{{"fileTypes", rows}} << legacyExpected << 4;
+  legacyExpected.append(momo);
+  QTest::newRow("missing-version") << QJsonObject{{"fileTypes", rows}} << legacyExpected << 5;
   for (const auto &version :
-       QJsonArray{QJsonValue::Null, false, "invalid", -1, 0, 1, 2, 3, 4, 17}) {
+       QJsonArray{QJsonValue::Null, false, "invalid", -1, 0, 1, 2, 3, 4, 5, 17}) {
     auto expected = rows;
     if (version.toInt() == 0 || version.toInt() < 0) {
       expected.append(typst);
@@ -527,19 +533,22 @@ void TestFileTypeService::testRegistryMigrations_data() {
     if (version.toInt() < 4) {
       expected.append(asciiDoc);
     }
+    if (version.toInt() < 5) {
+      expected.append(momo);
+    }
     const auto label = QJsonDocument(QJsonArray{version}).toJson(QJsonDocument::Compact);
     QTest::newRow(label.constData()) << QJsonObject{{"fileTypes", rows}, {"schemaVersion", version}}
-                                     << expected << qMax(version.toInt(), 4);
+                                     << expected << qMax(version.toInt(), 5);
   }
-  for (const auto version : {0, 1, 2, 3, 4, 17}) {
+  for (const auto version : {0, 1, 2, 3, 4, 5, 17}) {
     const auto label = QByteArray("empty-") + QByteArray::number(version);
     QTest::newRow(label.constData())
         << QJsonObject{{"fileTypes", QJsonArray()}, {"schemaVersion", version}} << QJsonArray()
-        << qMax(version, 4);
+        << qMax(version, 5);
   }
   const auto defaults = QJsonDocument::fromJson(rawFileTypes(m_context)).array();
-  QTest::newRow("missing-array") << QJsonObject() << defaults << 4;
-  QTest::newRow("non-array") << QJsonObject{{"fileTypes", false}} << defaults << 4;
+  QTest::newRow("missing-array") << QJsonObject() << defaults << 5;
+  QTest::newRow("non-array") << QJsonObject{{"fileTypes", false}} << defaults << 5;
 
   auto claimedAsciiDoc = rows;
   auto textRow = claimedAsciiDoc.at(0).toObject();
@@ -552,8 +561,9 @@ void TestFileTypeService::testRegistryMigrations_data() {
   unclaimed["suffixes"] = QJsonArray{"asciidoc"};
   auto partial = claimedAsciiDoc;
   partial.append(unclaimed);
+  partial.append(momo);
   QTest::newRow("asciidoc-partially-claimed")
-      << QJsonObject{{"fileTypes", claimedAsciiDoc}, {"schemaVersion", 3}} << partial << 4;
+      << QJsonObject{{"fileTypes", claimedAsciiDoc}, {"schemaVersion", 3}} << partial << 5;
   for (const auto &suffixes : {QJsonArray(), QJsonArray{"myDoc", "AdOc"}}) {
     auto custom = asciiDoc;
     custom["name"] = "aScIiDoC";
@@ -563,8 +573,10 @@ void TestFileTypeService::testRegistryMigrations_data() {
     custom["metadata"] = QJsonObject{{"displayName_en_US", "Private docs"}};
     auto source = rows;
     source.insert(1, custom);
+    auto expectedCustom = source;
+    expectedCustom.append(momo);
     QTest::newRow(suffixes.isEmpty() ? "asciidoc-empty" : "asciidoc-custom")
-        << QJsonObject{{"fileTypes", source}, {"schemaVersion", 3}} << source << 4;
+        << QJsonObject{{"fileTypes", source}, {"schemaVersion", 3}} << expectedCustom << 5;
   }
   for (const auto version : {0, 1}) {
     for (int owner = 0; owner < rows.size(); ++owner) {
@@ -583,10 +595,11 @@ void TestFileTypeService::testRegistryMigrations_data() {
       expected.append(unassociated);
       expected.append(richText);
       expected.append(asciiDoc);
+      expected.append(momo);
       const auto label =
           QByteArray("claimed-") + QByteArray::number(version) + "-" + QByteArray::number(owner);
       QTest::newRow(label.constData())
-          << QJsonObject{{"fileTypes", claimed}, {"schemaVersion", version}} << expected << 4;
+          << QJsonObject{{"fileTypes", claimed}, {"schemaVersion", version}} << expected << 5;
     }
     for (const auto &suffixes : {QJsonArray(), QJsonArray{"customTodo", "draft"}}) {
       for (const bool missingSearchable : {false, true}) {
@@ -614,11 +627,12 @@ void TestFileTypeService::testRegistryMigrations_data() {
         }
         expected.append(richText);
         expected.append(asciiDoc);
+        expected.append(momo);
         const auto label = QByteArray("custom-") + QByteArray::number(version) + "-" +
                            QByteArray::number(suffixes.size()) + "-" +
                            QByteArray::number(missingSearchable);
         QTest::newRow(label.constData())
-            << QJsonObject{{"fileTypes", source}, {"schemaVersion", version}} << expected << 4;
+            << QJsonObject{{"fileTypes", source}, {"schemaVersion", version}} << expected << 5;
       }
     }
   }
