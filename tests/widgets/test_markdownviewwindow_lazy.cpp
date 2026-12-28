@@ -5930,6 +5930,55 @@ void TestMarkdownViewWindowLazy::previewTogglesPersistAndRestore() {
     QCOMPARE(window.findChild<MarkdownEditor *>(), editor);
     QVERIFY(imagePreviewActive(editor));
   }
+
+  // Mounted inside a QTabWidget with the viewer initially hidden during Show (so showEvent()
+  // leaves distribution pending), then revealed and resized once: the deferred m_splitter Resize
+  // handler distributes 50:50 and preserves a user-adjusted ratio across tab switches.
+  {
+    QWidget host;
+    host.resize(1200, 760);
+    QTabWidget tabs(&host);
+    tabs.setGeometry(0, 0, 1200, 760);
+    QWidget otherTab;
+    tabs.addTab(&otherTab, QStringLiteral("Other"));
+    auto *window = new Window(m_services, buffer, nullptr, ViewWindowMode::Edit);
+    auto *editor = window->findChild<MarkdownEditor *>();
+    auto *viewer = window->findChild<MarkdownViewer *>();
+    QVERIFY(editor && viewer);
+    auto *splitter = qobject_cast<QSplitter *>(editor->parentWidget());
+    QVERIFY(splitter && splitter->count() >= 2);
+    viewer->hide();
+    const int tabIndex = tabs.addTab(window, QStringLiteral("Note"));
+    tabs.setCurrentIndex(tabIndex);
+    host.show();
+    QApplication::processEvents();
+    QVERIFY(window->isVisible() && viewer->isHidden());
+    QCOMPARE(splitter->sizes().at(1), 0);
+
+    viewer->show();
+    splitter->setSizes({200, 900});
+    host.resize(1201, 760);
+    tabs.setGeometry(0, 0, 1201, 760);
+    QCoreApplication::sendPostedEvents(window, QEvent::MetaCall);
+    QVERIFY(splitter->sizes().at(0) > 0 && splitter->sizes().at(1) > 0);
+    QVERIFY(qAbs(splitter->sizes().at(0) - splitter->sizes().at(1)) <= 20);
+    const int totalWidth = splitter->sizes().at(0) + splitter->sizes().at(1);
+
+    const int customLeft = totalWidth / 4;
+    const int customRight = totalWidth - customLeft;
+    splitter->setSizes({customLeft, customRight});
+    QApplication::processEvents();
+    const int adjustedLeft = splitter->sizes().at(0);
+    const int adjustedRight = splitter->sizes().at(1);
+    QVERIFY(adjustedRight > adjustedLeft + totalWidth / 4);
+
+    tabs.setCurrentIndex(0);
+    QApplication::processEvents();
+    tabs.setCurrentIndex(tabIndex);
+    QApplication::processEvents();
+    QCOMPARE(splitter->sizes().at(0), adjustedLeft);
+    QCOMPARE(splitter->sizes().at(1), adjustedRight);
+  }
 }
 
 } // namespace tests

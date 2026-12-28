@@ -298,6 +298,7 @@ private:
   void updateWebViewerConfig();
 
   void setEditViewMode(MarkdownEditorConfig::EditViewMode p_mode);
+  void tryDistributePendingSplitter();
 
   void handleTypeAction(int p_action) Q_DECL_OVERRIDE;
 

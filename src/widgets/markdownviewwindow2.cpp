@@ -240,6 +240,11 @@ bool splitterHasUsableWidth(const QSplitter *p_splitter) {
   if (!p_splitter || p_splitter->count() < 2) {
     return false;
   }
+  for (int i = 0; i < p_splitter->count(); ++i) {
+    if (p_splitter->widget(i)->isHidden()) {
+      return false;
+    }
+  }
   int totalWidth = 0;
   for (int sz : p_splitter->sizes()) {
     totalWidth += sz;
@@ -248,14 +253,19 @@ bool splitterHasUsableWidth(const QSplitter *p_splitter) {
 }
 } // namespace
 
+void MarkdownViewWindow2::tryDistributePendingSplitter() {
+  if (!m_pendingDistributeSplitter || m_mode != ViewWindowMode::Edit ||
+      m_editViewMode != MarkdownEditorConfig::EditViewMode::EditPreview ||
+      !splitterHasUsableWidth(m_splitter)) {
+    return;
+  }
+  WidgetUtils::distributeWidgetsOfSplitter(m_splitter);
+  m_pendingDistributeSplitter = false;
+}
+
 void MarkdownViewWindow2::showEvent(QShowEvent *p_event) {
   ViewWindow2::showEvent(p_event);
-  if (m_pendingDistributeSplitter && m_mode == ViewWindowMode::Edit &&
-      m_editViewMode == MarkdownEditorConfig::EditViewMode::EditPreview &&
-      splitterHasUsableWidth(m_splitter)) {
-    WidgetUtils::distributeWidgetsOfSplitter(m_splitter);
-    m_pendingDistributeSplitter = false;
-  }
+  tryDistributePendingSplitter();
   applyPendingPersistentLine();
   QTimer::singleShot(0, this, &MarkdownViewWindow2::checkNoteLinksOnForeground);
   if (!getServices()
@@ -4824,13 +4834,9 @@ void MarkdownViewWindow2::setEditViewMode(MarkdownEditorConfig::EditViewMode p_m
     }
     m_viewer->setVisible(!m_rebindingBuffer || m_viewerReady);
     if (modeChanged) {
-      if (splitterHasUsableWidth(m_splitter)) {
-        WidgetUtils::distributeWidgetsOfSplitter(m_splitter);
-        m_pendingDistributeSplitter = false;
-      } else {
-        m_pendingDistributeSplitter = true;
-      }
+      m_pendingDistributeSplitter = true;
     }
+    tryDistributePendingSplitter();
     if (!m_syncPreviewTimer) {
       m_syncPreviewTimer = new QTimer(this);
       m_syncPreviewTimer->setSingleShot(true);
@@ -5266,6 +5272,13 @@ bool MarkdownViewWindow2::eventFilter(QObject *p_obj, QEvent *p_event) {
   }
   if (p_obj == this && p_event->type() == QEvent::Resize) {
     updateImageOverlayGeometry();
+  }
+  if (p_obj == m_splitter && p_event->type() == QEvent::Resize && m_pendingDistributeSplitter &&
+      m_mode == ViewWindowMode::Edit &&
+      m_editViewMode == MarkdownEditorConfig::EditViewMode::EditPreview) {
+    // Run after QSplitter::resizeEvent() has updated child sizes.
+    QMetaObject::invokeMethod(this, &MarkdownViewWindow2::tryDistributePendingSplitter,
+                              Qt::QueuedConnection);
   }
   if (p_obj == this && (p_event->type() == QEvent::Hide || p_event->type() == QEvent::Close ||
                         (p_event->type() == QEvent::EnabledChange && !isEnabled()))) {
