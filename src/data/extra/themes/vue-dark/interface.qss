@@ -177,10 +177,12 @@ QTabBar::close-button:hover {
     image: url(close.svg);
 }
 QTabBar::scroller {
-    width: 20px;
+    width: 40px;
 }
 QTabBar QToolButton {
     border: none;
+    margin: 0px;
+    padding: 0px;
 }
 QTabBar QToolButton::right-arrow:enabled {
     image: url(right.svg);
