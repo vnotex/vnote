@@ -105,6 +105,7 @@ target_sources(vnote PRIVATE
     editors/texteditor.cpp editors/texteditor.h
     editors/richtexteditor.cpp editors/richtexteditor.h
     editors/todoeditor.cpp editors/todoeditor.h
+    editors/todotaskaddwidget.cpp editors/todotaskaddwidget.h
     editors/todotaskview.cpp editors/todotaskview.h
     editors/webviewadapter.cpp editors/webviewadapter.h
     editreaddiscardaction.cpp editreaddiscardaction.h

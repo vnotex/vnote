@@ -122,6 +122,7 @@
 #include <widgets/dialogs/newnotedialog2.h>
 #include <widgets/editors/simplemarkdowneditor.h>
 #include <widgets/editors/todoeditor.h>
+#include <widgets/editors/todotaskaddwidget.h>
 #include <widgets/editors/todotaskview.h>
 #include <widgets/graphviewwindow.h>
 #include <widgets/inlinebanner.h>
@@ -1024,6 +1025,7 @@ private slots:
   void pasteReplacesNewlinesWithSpaces();
   void pasteMultipleLinesAddsMultipleTasks_data();
   void pasteMultipleLinesAddsMultipleTasks();
+  void taskAddWidgetStandaloneReuse();
   void pasteNewlineUndoAndSelectionBoundaries();
   void pasteNewlinesInDialogsAndSticker();
   void reportViewAndMoreMenuCopyExport();
@@ -9975,6 +9977,98 @@ void TestTodoViewWindow::pasteMultipleLinesAddsMultipleTasks() {
   }
 
   QCOMPARE(rejected.size(), 0);
+}
+
+void TestTodoViewWindow::taskAddWidgetStandaloneReuse() {
+  TodoTaskAddWidget widget(*m_services);
+  widget.resize(480, 48);
+  widget.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+  QString currentList = QStringLiteral("inbox");
+  widget.setSelectedListName(QStringLiteral("Inbox"));
+  widget.setListOptionsProvider([&]() -> QVector<TodoTaskAddWidget::ListOption> {
+    return {
+        {QStringLiteral("Inbox"), QStringLiteral("inbox"), currentList == QStringLiteral("inbox")},
+        {QStringLiteral("Work"), QStringLiteral("work"), currentList == QStringLiteral("work")},
+    };
+  });
+
+  QSignalSpy singleSpy(&widget, &TodoTaskAddWidget::taskSubmitted);
+  QSignalSpy multiSpy(&widget, &TodoTaskAddWidget::multipleTasksSubmitted);
+  QSignalSpy listSpy(&widget, &TodoTaskAddWidget::listSelected);
+  QSignalSpy dueSpy(&widget, &TodoTaskAddWidget::dueDateChanged);
+
+  // List selection menu works standalone.
+  QVERIFY(activate(widget.selectListButton()));
+  QTest::mouseClick(widget.selectListButton(), Qt::LeftButton);
+  QTRY_VERIFY(qobject_cast<QMenu *>(QApplication::activePopupWidget()));
+  auto *listMenu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+  QCOMPARE(listMenu->objectName(), QStringLiteral("todoSelectListMenu"));
+  QAction *workAction = nullptr;
+  for (auto *act : listMenu->actions()) {
+    if (act->data().toString() == QStringLiteral("work")) {
+      workAction = act;
+      break;
+    }
+  }
+  QVERIFY(workAction);
+  QTest::mouseClick(listMenu, Qt::LeftButton, Qt::NoModifier,
+                    listMenu->actionGeometry(workAction).center());
+  QCOMPARE(listSpy.size(), 1);
+  QCOMPARE(listSpy.first().first().toString(), QStringLiteral("work"));
+  currentList = QStringLiteral("work");
+  widget.setSelectedListName(QStringLiteral("Work"));
+  QVERIFY(widget.selectListButton()->toolTip().contains(QStringLiteral("Work")));
+
+  // Due date menu works standalone.
+  const QDate today(2026, 6, 10);
+  widget.setToday(today);
+  QVERIFY(chooseButtonMenu(widget.dueDateButton(), "todoAddDueTomorrowAction"));
+  QCOMPARE(dueSpy.size(), 1);
+  QCOMPARE(dueSpy.first().first().toDate(), today.addDays(1));
+  QCOMPARE(widget.dueDate(), today.addDays(1));
+
+  // Single-task submit via Enter.
+  QVERIFY(activate(widget.input()));
+  widget.input()->setText(QStringLiteral("  Buy milk  "));
+  QTest::keyClick(widget.input(), Qt::Key_Return);
+  QCOMPARE(singleSpy.size(), 1);
+  QCOMPARE(singleSpy.first().first().toString(), QStringLiteral("Buy milk"));
+
+  const auto setClipboardText = [](const QString &p_text) {
+    for (int i = 0; i < 10; ++i) {
+      QApplication::clipboard()->setText(p_text, QClipboard::Clipboard);
+      if (QApplication::clipboard()->text(QClipboard::Clipboard) == p_text) {
+        return true;
+      }
+      QTest::qWait(20);
+    }
+    return QApplication::clipboard()->text(QClipboard::Clipboard) == p_text;
+  };
+
+  // Standalone keyboard multi-line paste: Yes emits multipleTasksSubmitted.
+  widget.clearInput();
+  QVERIFY(setClipboardText(QStringLiteral("Task 1\n\nTask 2")));
+  {
+    DialogAnswers addMany({QMessageBox::Yes});
+    QTest::keySequence(widget.input(), QKeySequence(QKeySequence::Paste));
+    QVERIFY(addMany.accepted());
+  }
+  QCOMPARE(multiSpy.size(), 1);
+  QCOMPARE(multiSpy.first().first().toStringList(),
+           (QStringList{QStringLiteral("Task 1"), QStringLiteral("Task 2")}));
+  QVERIFY(widget.text().isEmpty());
+
+  // Standalone context-menu multi-line paste: No replaces newlines with spaces in input.
+  QVERIFY(setClipboardText(QStringLiteral("Part 1\r\nPart 2")));
+  {
+    DialogAnswers oneTask({QMessageBox::No});
+    QVERIFY(chooseMenu(widget.input(), widget.input()->rect().center(), QStringLiteral("Paste")));
+    QVERIFY(oneTask.accepted());
+  }
+  QCOMPARE(multiSpy.size(), 1);
+  QCOMPARE(widget.text(), QStringLiteral("Part 1 Part 2"));
 }
 
 void TestTodoViewWindow::pasteNewlineUndoAndSelectionBoundaries() {
