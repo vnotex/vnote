@@ -4512,10 +4512,10 @@ return {submitted: true};
   const auto reply = highlightCodeRequest(request);
   deliverCodeResult(page, request, reply);
   waitForDocument(page, QStringLiteral("bg-test"));
-  // Extract the fallback hex color emitted in var(--vx-code-block-bg,#rrggbbaa).
+  // Extract the fallback hex color emitted in var(--vx-code-block-bg,#rrggbb).
   const QString css = reply.value(QStringLiteral("css")).toString();
-  const QRegularExpression bgRe(QStringLiteral(
-      "background-color:var\\(--vx-code-block-bg,(#[0-9a-fA-F]{6})[0-9a-fA-F]{2}\\)"));
+  const QRegularExpression bgRe(
+      QStringLiteral("background-color:var\\(--vx-code-block-bg,(#[0-9a-fA-F]{6})\\)"));
   const auto match = bgRe.match(css);
   QVERIFY2(match.hasMatch(), qPrintable(css));
   const QColor fallbackColor(match.captured(1));

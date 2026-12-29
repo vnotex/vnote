@@ -65,6 +65,44 @@ namespace {
 bool isAsciiDoc(const ExportInput &p_input) {
   return p_input.file.fileTypeName.compare(QStringLiteral("AsciiDoc"), Qt::CaseInsensitive) == 0;
 }
+QString normalizeComputedCssColor(const QString &p_raw) {
+  static const QRegularExpression re(
+      QStringLiteral("^rgba?\\(\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})"
+                     "(?:\\s*,\\s*([0-9]*\\.?[0-9]+))?\\s*\\)$"));
+  const auto match = re.match(p_raw.trimmed());
+  if (!match.hasMatch()) {
+    return {};
+  }
+  const int r = match.captured(1).toInt();
+  const int g = match.captured(2).toInt();
+  const int b = match.captured(3).toInt();
+  if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
+    return {};
+  }
+  if (match.captured(4).isEmpty()) {
+    return QColor(r, g, b).name(QColor::HexRgb);
+  }
+  bool ok = false;
+  const double alpha = match.captured(4).toDouble(&ok);
+  if (!ok || alpha <= 0.0 || alpha > 1.0) {
+    return {};
+  }
+  if (alpha >= 1.0) {
+    return QColor(r, g, b).name(QColor::HexRgb);
+  }
+  return QStringLiteral("rgba(%1,%2,%3,%4)")
+      .arg(r)
+      .arg(g)
+      .arg(b)
+      .arg(QString::number(alpha, 'g', 4));
+}
+
+QString extractNativeCodeBlockBg(const QString &p_themeCss) {
+  static const QRegularExpression re(
+      QStringLiteral("background-color:var\\(--vx-code-block-bg,([^;{}]+)\\);"));
+  const auto match = re.match(p_themeCss);
+  return match.hasMatch() ? match.captured(1).trimmed() : QString();
+}
 
 bool copyAsciiDocImages(const ExportInput &p_input, const QString &p_outputFile,
                         QStringList &p_warnings) {
@@ -406,6 +444,7 @@ void WebViewExporter::clear() {
   m_exportHtmlTemplate.clear();
   m_syntaxStyleSheet.clear();
   m_syntaxHighlighting.clear();
+  m_resolvedCodeBlockBg.clear();
 
   m_exportOngoing = false;
 }
@@ -755,6 +794,35 @@ bool WebViewExporter::doExportHtml(const ExportHtmlOption &p_htmlOption,
     }
   }
 
+  // Capture the Chromium-resolved code block background before serializing so legacy engines
+  // without CSS custom properties (e.g. wkhtmltopdf's QtWebKit) receive a concrete fallback
+  // matching the active theme while modern engines keep var(--vx-code-block-bg, <native>).
+  m_resolvedCodeBlockBg.clear();
+  if (!m_syntaxStyleSheet.isEmpty() && m_syntaxHighlighting &&
+      !m_syntaxHighlighting->theme.className.isEmpty()) {
+    struct BgProbe {
+      bool done = false;
+      QString rawBg;
+    };
+    auto probe = std::make_shared<BgProbe>();
+    m_viewer->page()->runJavaScript(
+        QStringLiteral("(() => {"
+                       "  const pre = document.querySelector('pre.vx-codeblock');"
+                       "  return pre ? getComputedStyle(pre).backgroundColor : '';"
+                       "})()"),
+        [probe](const QVariant &p_result) {
+          probe->rawBg = p_result.toString();
+          probe->done = true;
+        });
+    QElapsedTimer bgTimer;
+    bgTimer.start();
+    while (!probe->done && !m_askedToStop && !isWebViewFailed() && !bgTimer.hasExpired(5000)) {
+      Utils::sleepWait(10);
+    }
+    if (probe->done) {
+      m_resolvedCodeBlockBg = normalizeComputedCssColor(probe->rawBg);
+    }
+  }
   m_viewer->adapter()->saveContent();
 
   QElapsedTimer timer;
@@ -791,6 +859,18 @@ bool WebViewExporter::writeHtmlFile(const QString &p_file, const QUrl &p_baseUrl
 
   // Capture the current native stylesheet explicitly; it must not depend on CSSOM access.
   p_styleContent += QLatin1Char('\n') + m_syntaxStyleSheet;
+  if (!m_syntaxStyleSheet.isEmpty() && !m_resolvedCodeBlockBg.isEmpty() && m_syntaxHighlighting &&
+      !m_syntaxHighlighting->theme.className.isEmpty()) {
+    const QString nativeFallback = extractNativeCodeBlockBg(m_syntaxHighlighting->theme.css);
+    if (!nativeFallback.isEmpty() && m_resolvedCodeBlockBg != nativeFallback) {
+      const QString pre =
+          QStringLiteral("pre.vx-codeblock.") + m_syntaxHighlighting->theme.className;
+      p_styleContent += QLatin1Char('\n') + pre + QLatin1Char(',') + pre +
+                        QStringLiteral(" > code{background-color:") + m_resolvedCodeBlockBg +
+                        QStringLiteral(";background-color:var(--vx-code-block-bg,") +
+                        nativeFallback + QStringLiteral(");}");
+    }
+  }
   if (!p_styleContent.trimmed().isEmpty()) {
     embedStyleResources(p_styleContent);
     if (p_embedStyles) {

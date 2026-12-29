@@ -3878,28 +3878,37 @@ void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport_independentSyntaxBackgro
   QTest::addColumn<bool>("looseCss");
   QTest::addColumn<bool>("preCaptureSnapshot");
   QTest::addColumn<QString>("syntaxTheme");
+  QTest::addColumn<bool>("translucentNativeBg");
   QTest::addColumn<QString>("expectedBg");
+  QTest::addColumn<QString>("expectedInitialFallbackBg");
   QTest::newRow("light-rendering-dark-syntax")
       << QStringLiteral("pure") << QString() << QStringLiteral("pure") << false << true
-      << QStringLiteral("Breeze Dark") << QStringLiteral("rgb(35, 38, 41)");
+      << QStringLiteral("Breeze Dark") << false << QStringLiteral("rgb(35, 38, 41)") << QString();
   QTest::newRow("dark-rendering-light-syntax")
       << QStringLiteral("moonlight") << QString() << QStringLiteral("moonlight") << false << true
-      << QStringLiteral("Catppuccin Latte") << QStringLiteral("rgb(239, 241, 245)");
+      << QStringLiteral("Catppuccin Latte") << false << QStringLiteral("rgb(239, 241, 245)")
+      << QString();
   QTest::newRow("different-rendering-follow-current")
       << QStringLiteral("pure") << QString() << QStringLiteral("moonlight") << false << true
-      << QString() << QStringLiteral("rgb(239, 241, 245)");
+      << QString() << false << QStringLiteral("rgb(239, 241, 245)") << QString();
   QTest::newRow("direct-render-different-rendering-no-snapshot")
       << QStringLiteral("pure") << QString() << QStringLiteral("moonlight") << false << false
-      << QString() << QStringLiteral("rgb(239, 241, 245)");
+      << QString() << false << QStringLiteral("rgb(239, 241, 245)") << QString();
   QTest::newRow("loose-css-dark-syntax")
       << QStringLiteral("pure") << QString() << QString() << true << true
-      << QStringLiteral("Breeze Dark") << QStringLiteral("rgb(35, 38, 41)");
+      << QStringLiteral("Breeze Dark") << false << QStringLiteral("rgb(35, 38, 41)") << QString();
   QTest::newRow("mid-batch-theme-switch")
       << QStringLiteral("pure") << QStringLiteral("moonlight") << QStringLiteral("moonlight")
-      << false << true << QString() << QStringLiteral("rgb(239, 241, 245)");
+      << false << true << QString() << false << QStringLiteral("rgb(239, 241, 245)") << QString();
   QTest::newRow("matched-current-theme")
       << QStringLiteral("moonlight") << QString() << QString() << false << true << QString()
-      << QStringLiteral("rgb(45, 50, 59)");
+      << false << QStringLiteral("rgb(45, 50, 59)") << QStringLiteral("rgb(51, 56, 66)");
+  QTest::newRow("matched-pure-theme")
+      << QStringLiteral("pure") << QString() << QString() << false << true << QString() << false
+      << QStringLiteral("rgb(245, 245, 245)") << QStringLiteral("rgb(239, 241, 245)");
+  QTest::newRow("matched-translucent-native-bg")
+      << QStringLiteral("pure") << QString() << QString() << false << true << QString() << true
+      << QStringLiteral("rgb(245, 245, 245)") << QStringLiteral("rgba(171, 205, 239, 0.5)");
 }
 
 void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport_independentSyntaxBackground() {
@@ -3909,7 +3918,9 @@ void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport_independentSyntaxBackgro
   QFETCH(bool, looseCss);
   QFETCH(bool, preCaptureSnapshot);
   QFETCH(QString, syntaxTheme);
+  QFETCH(bool, translucentNativeBg);
   QFETCH(QString, expectedBg);
+  QFETCH(QString, expectedInitialFallbackBg);
 
   m_theme->switchTheme(activeTheme);
   markdownConfig().setCodeBlockLineNumberEnabled(false);
@@ -3945,7 +3956,27 @@ void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport_independentSyntaxBackgro
             .filePath(QStringLiteral("data/extra/themes/%1/web.css").arg(renderingTheme));
   }
   request.options.m_syntaxHighlightTheme = syntaxTheme;
-  if (preCaptureSnapshot) {
+  if (translucentNativeBg) {
+    const QString themePath = output.filePath(QStringLiteral("translucent-bg.theme"));
+    QFile themeFile(themePath);
+    QVERIFY(themeFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    themeFile.write(R"json({
+      "metadata": { "name": "Translucent Bg Fixture", "revision": 1 },
+      "text-styles": { "Normal": { "text-color": "#222222" } },
+      "editor-colors": {
+        "background-color": "#80abcdef",
+        "selection": "#123456",
+        "icon-border": "#eeeeee",
+        "line-numbers": "#777777",
+        "separator": "#999999"
+      }
+    })json");
+    themeFile.close();
+    const auto snapshot = vte::SyntaxHighlighting::resolveTheme(themePath, false);
+    QVERIFY(snapshot.isValid());
+    request.options.m_syntaxHighlighting = QSharedPointer<ExportSyntaxHighlighting>::create(
+        snapshot, m_theme->getFile(Theme::File::WebStyleSheet));
+  } else if (preCaptureSnapshot) {
     QString diagnostic;
     request.options.m_syntaxHighlighting = ExportSyntaxHighlighting::capture(
         m_services, request.options.m_syntaxHighlightTheme, diagnostic);
@@ -3990,6 +4021,59 @@ void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExport_independentSyntaxBackgro
   }
   QCOMPARE(dom.value(QStringLiteral("preBg")).toString(), expectedBg);
   QCOMPARE(dom.value(QStringLiteral("codeBg")).toString(), expectedBg);
+  // Modern reset semantics: setting --vx-code-block-bg: initial must still fall back to the
+  // native syntax theme background rather than the web theme background.
+  if (!expectedInitialFallbackBg.isEmpty()) {
+    const auto resetDom =
+        QJsonDocument::fromJson(evaluate(&page, QStringLiteral(R"JS(JSON.stringify((() => {
+      document.body.style.setProperty('--vx-code-block-bg', 'initial');
+      const pre = document.querySelector('pre.vx-codeblock');
+      const code = pre ? pre.querySelector('code') : null;
+      return {
+        preBg: pre ? getComputedStyle(pre).backgroundColor : '',
+        codeBg: code ? getComputedStyle(code).backgroundColor : ''
+      };
+    })()))JS"))
+                                    .toString()
+                                    .toUtf8())
+            .object();
+    QCOMPARE(resetDom.value(QStringLiteral("preBg")).toString(), expectedInitialFallbackBg);
+    QCOMPARE(resetDom.value(QStringLiteral("codeBg")).toString(), expectedInitialFallbackBg);
+  }
+  // Legacy WebKit (wkhtmltopdf) compatibility: no 8-digit hex in syntax rules, and stripping
+  // CSS custom-property declarations must still paint the expected concrete background color.
+  QFile exportedFile(outputFile);
+  QVERIFY(exportedFile.open(QIODevice::ReadOnly));
+  QString legacyHtml = QString::fromUtf8(exportedFile.readAll());
+  exportedFile.close();
+  QVERIFY(!QRegularExpression(QStringLiteral("pre\\.vx-codeblock[^}]*#[0-9a-fA-F]{8}\\b"))
+               .match(legacyHtml)
+               .hasMatch());
+  legacyHtml.replace(
+      QRegularExpression(QStringLiteral("background-color\\s*:\\s*var\\([^;{}]+\\);?")), QString());
+  const auto legacyFile = output.filePath(QStringLiteral("legacy-wkhtmltopdf.html"));
+  QFile legacyOut(legacyFile);
+  QVERIFY(legacyOut.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  legacyOut.write(legacyHtml.toUtf8());
+  legacyOut.close();
+  QSignalSpy legacyLoaded(&page, &QWebEnginePage::loadFinished);
+  page.load(QUrl::fromLocalFile(legacyFile));
+  QTRY_COMPARE_WITH_TIMEOUT(legacyLoaded.count(), 1, 10000);
+  QVERIFY(legacyLoaded.first().first().toBool());
+  const auto legacyDom =
+      QJsonDocument::fromJson(evaluate(&page, QStringLiteral(R"JS(JSON.stringify((() => {
+    const pre = document.querySelector('pre.vx-codeblock');
+    const code = pre ? pre.querySelector('code') : null;
+    return {
+      preBg: pre ? getComputedStyle(pre).backgroundColor : '',
+      codeBg: code ? getComputedStyle(code).backgroundColor : ''
+    };
+  })()))JS"))
+                                  .toString()
+                                  .toUtf8())
+          .object();
+  QCOMPARE(legacyDom.value(QStringLiteral("preBg")).toString(), expectedBg);
+  QCOMPARE(legacyDom.value(QStringLiteral("codeBg")).toString(), expectedBg);
 }
 
 void TestMarkdownViewWindowLazy::nativeSyntaxHtmlExportFailure() {
