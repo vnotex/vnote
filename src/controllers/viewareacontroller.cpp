@@ -68,6 +68,10 @@
 using namespace vnotex;
 
 namespace {
+bool isReopenableNodeId(const NodeIdentifier &p_nodeId) {
+  return !p_nodeId.isVirtual() && (p_nodeId.isValid() || !p_nodeId.relativePath.isEmpty());
+}
+
 QByteArray outlineMindMapContent(const QString &p_title, const Outline &p_outline,
                                  int &p_titleHeadingIndex, QBitArray &p_navigableHeadings,
                                  QString *p_error) {
@@ -2654,7 +2658,7 @@ void ViewAreaController::openBuffer(const Buffer2 &p_buffer, const FileOpenSetti
       } else if (m_protectedWindows) {
         m_protectedWindows->remove(oldWindowId);
       }
-      if (closedTab.nodeId.isValid()) {
+      if (isReopenableNodeId(closedTab.nodeId)) {
         if (m_closedTabStack.size() >= c_maxClosedTabRecords) {
           m_closedTabStack.removeFirst();
         }
@@ -3180,7 +3184,7 @@ void ViewAreaController::onViewWindowClosed(ID p_windowId, const QString &p_buff
   }
   // Preview tabs never enter ordinary reopen history, including normal closes.
   // Session restore/shutdown and virtual buffers likewise have no history.
-  if (!preview && m_shouldPropagateToCore && p_closedTab.nodeId.isValid()) {
+  if (!preview && m_shouldPropagateToCore && isReopenableNodeId(p_closedTab.nodeId)) {
     if (m_closedTabStack.size() >= c_maxClosedTabRecords) {
       m_closedTabStack.removeFirst();
     }
@@ -4015,6 +4019,15 @@ void ViewAreaController::openLastClosedFile() {
   if (!bufferSvc) {
     qWarning() << "ViewAreaController::openLastClosedFile: BufferService unavailable";
     return;
+  }
+
+  if (record.nodeId.notebookId.isEmpty()) {
+    const QFileInfo finfo(record.nodeId.relativePath);
+    if (!finfo.exists() || !finfo.isFile()) {
+      qWarning() << "ViewAreaController::openLastClosedFile: external file no longer exists:"
+                 << record.nodeId.relativePath;
+      return;
+    }
   }
 
   FileOpenSettings settings;

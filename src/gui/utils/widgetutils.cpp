@@ -191,7 +191,7 @@ void WidgetUtils::clearActionGroup(QActionGroup *p_actGroup) {
 
 void WidgetUtils::addActionShortcut(QAction *p_action, const QString &p_shortcut,
                                     Qt::ShortcutContext p_context) {
-  QKeySequence kseq(p_shortcut);
+  const auto kseq = QKeySequence::fromString(p_shortcut, QKeySequence::PortableText);
   if (kseq.isEmpty()) {
     return;
   }
@@ -208,7 +208,7 @@ void WidgetUtils::addActionShortcutText(QAction *p_action, const QString &p_shor
     return;
   }
 
-  QKeySequence kseq(p_shortcut);
+  const auto kseq = QKeySequence::fromString(p_shortcut, QKeySequence::PortableText);
   if (kseq.isEmpty()) {
     return;
   }
@@ -222,7 +222,7 @@ void WidgetUtils::addButtonShortcutText(QPushButton *p_button, const QString &p_
     return;
   }
 
-  QKeySequence kseq(p_shortcut);
+  const auto kseq = QKeySequence::fromString(p_shortcut, QKeySequence::PortableText);
   if (kseq.isEmpty()) {
     return;
   }
@@ -295,7 +295,7 @@ void WidgetUtils::resizeToHideScrollBar(QScrollArea *p_scroll, bool p_vertical, 
 
 QShortcut *WidgetUtils::createShortcut(const QString &p_shortcut, QWidget *p_widget,
                                        Qt::ShortcutContext p_context) {
-  QKeySequence kseq(p_shortcut);
+  const auto kseq = QKeySequence::fromString(p_shortcut, QKeySequence::PortableText);
   if (kseq.isEmpty()) {
     return nullptr;
   }

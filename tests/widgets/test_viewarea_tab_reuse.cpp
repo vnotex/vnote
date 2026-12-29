@@ -43,6 +43,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -51,6 +52,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTranslator>
 #include <QUrlQuery>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
@@ -100,6 +102,7 @@
 #include <gui/services/webengineprofileservice.h>
 #include <gui/services/webviewjobs.h>
 #include <gui/services/webviewservice.h>
+#include <gui/utils/widgetutils.h>
 #include <models/notebooknodemodel.h>
 #include <notelinkextractors.h>
 #include <views/filelistview.h>
@@ -1292,6 +1295,8 @@ private slots:
   void pdfCommentDurability();
   void pinTabReuseBulkCloseAndCrossSplit();
   void pinTabSessionRestoreHiddenAndLocked();
+  void reopenExternalFileAndSkipDeletedOrVirtual();
+  void widgetUtilsParsesPortableShortcuts();
 
 private:
   std::unique_ptr<QTemporaryDir> directory;
@@ -13813,6 +13818,137 @@ void TestViewAreaTabReuse::pinTabSessionRestoreHiddenAndLocked() {
   QVERIFY(f->openProtected(protectedId).isValid());
   QVERIFY(f->area->isViewWindowPinned(restoredSecret));
   QCOMPARE(firstSplit->pinnedTabCount(), 2);
+}
+
+void TestViewAreaTabReuse::reopenExternalFileAndSkipDeletedOrVirtual() {
+  QTemporaryDir externalDir;
+  QVERIFY(externalDir.isValid());
+  const QString ext1Path = QDir::cleanPath(externalDir.filePath(QStringLiteral("ext1.txt")));
+  const QString ext2Path = QDir::cleanPath(externalDir.filePath(QStringLiteral("ext2.txt")));
+  QVERIFY(writeBytes(ext1Path, "External 1\n"));
+  QVERIFY(writeBytes(ext2Path, "External 2\n"));
+
+  NodeIdentifier ext1Node;
+  ext1Node.relativePath = ext1Path;
+  NodeIdentifier ext2Node;
+  ext2Node.relativePath = ext2Path;
+
+  // Anchor the split with a notebook note so closing external tabs never triggers Home auto-open.
+  QVERIFY(f->create(QStringLiteral("anchor.txt"), "Anchor\n"));
+  const auto anchor = f->open(QStringLiteral("anchor.txt"));
+  QVERIFY(anchor.isValid());
+
+  // 1. Explicit close of an external file + closing a virtual buffer (vx://home) afterwards:
+  // virtual buffer must not enter history, so a single reopen restores ext1.
+  FileOpenSettings newTab;
+  newTab.m_alwaysNewWindow = true;
+  newTab.m_mode = ViewWindowMode::Edit;
+  newTab.m_forceMode = true;
+  const auto ext1Buf = f->buffers->openBuffer(ext1Node, newTab);
+  QVERIFY(ext1Buf.isValid());
+  const ID ext1Win = f->area->findWindowIdByBufferId(f->workspace(), ext1Buf.id());
+  QVERIFY(ext1Win != ViewAreaController::InvalidViewWindowId);
+  QVERIFY(f->controller()->closeViewWindow(ext1Win, true));
+  QTRY_COMPARE(f->tabs(), 1);
+
+  f->controller()->openVxUrl(QUrl(QStringLiteral("vx://home")));
+  QCOMPARE(f->tabs(), 2);
+  QCOMPARE(f->current()->getNodeId().relativePath, QStringLiteral("vx://home"));
+  const ID homeWin = f->current()->getViewWindowId();
+  QVERIFY(f->controller()->closeViewWindow(homeWin, true));
+  QTRY_COMPARE(f->tabs(), 1);
+
+  f->controller()->openLastClosedFile();
+  QCOMPARE(f->tabs(), 2);
+  QCOMPARE(f->current()->getNodeId(), ext1Node);
+
+  // 2. Replacement (tab reuse) of an external file records it in reopen history.
+  f->reuse();
+  FileOpenSettings reuseOpen;
+  reuseOpen.m_mode = ViewWindowMode::Edit;
+  reuseOpen.m_forceMode = true;
+  const auto ext2Buf = f->buffers->openBuffer(ext2Node, reuseOpen);
+  QVERIFY(ext2Buf.isValid());
+  QCOMPARE(f->tabs(), 2);
+  QCOMPARE(f->current()->getNodeId(), ext2Node);
+
+  f->controller()->openLastClosedFile();
+  QCOMPARE(f->tabs(), 3);
+  QCOMPARE(f->current()->getNodeId(), ext1Node);
+
+  // 3. Closing both external files, then deleting ext2 on disk:
+  // first reopen skips deleted ext2 without creating a phantom tab;
+  // second reopen restores older ext1.
+  const ID reopenedExt1Win =
+      f->area->findWindowIdByBufferId(f->workspace(), f->current()->getBuffer().id());
+  QVERIFY(f->controller()->closeViewWindow(reopenedExt1Win, true));
+  const ID ext2Win = f->area->findWindowIdByBufferId(f->workspace(), ext2Buf.id());
+  QVERIFY(f->controller()->closeViewWindow(ext2Win, true));
+  QTRY_COMPARE(f->tabs(), 1);
+  QVERIFY(QFile::remove(ext2Path));
+
+  f->controller()->openLastClosedFile();
+  QCOMPARE(f->tabs(), 1);
+  QCOMPARE(f->current()->getNodeId(), f->node(QStringLiteral("anchor.txt")));
+
+  f->controller()->openLastClosedFile();
+  QCOMPARE(f->tabs(), 2);
+  QCOMPARE(f->current()->getNodeId(), ext1Node);
+}
+
+void TestViewAreaTabReuse::widgetUtilsParsesPortableShortcuts() {
+  class ConflictingShortcutTranslator final : public QTranslator {
+  public:
+    QString translate(const char *p_context, const char *p_sourceText,
+                      const char *p_disambiguation = nullptr, int p_n = -1) const override {
+      Q_UNUSED(p_disambiguation);
+      Q_UNUSED(p_n);
+      if (p_context && qstrcmp(p_context, "QShortcut") == 0 && p_sourceText) {
+        if (qstrcmp(p_sourceText, "Tab") == 0) {
+          return QStringLiteral("Space");
+        }
+        if (qstrcmp(p_sourceText, "Space") == 0) {
+          return QStringLiteral("XSpace");
+        }
+      }
+      return QString();
+    }
+  };
+
+  ConflictingShortcutTranslator translator;
+  QVERIFY(QCoreApplication::installTranslator(&translator));
+  const auto removeTranslator =
+      qScopeGuard([&]() { QCoreApplication::removeTranslator(&translator); });
+
+  // Sanity check: NativeText fails to parse portable "Ctrl+Space" under this translator.
+  QVERIFY(QKeySequence(QStringLiteral("Ctrl+Space"), QKeySequence::NativeText) !=
+          QKeySequence(Qt::CTRL | Qt::Key_Space));
+
+  const QKeySequence expectedSingle(Qt::CTRL | Qt::Key_Space);
+  const QKeySequence expectedChord(QKeyCombination(Qt::CTRL | Qt::Key_G),
+                                   QKeyCombination(Qt::Key_Space));
+
+  QWidget host;
+  QShortcut *singleShortcut = WidgetUtils::createShortcut(QStringLiteral("Ctrl+Space"), &host);
+  QVERIFY(singleShortcut);
+  QCOMPARE(singleShortcut->key(), expectedSingle);
+
+  QShortcut *chordShortcut = WidgetUtils::createShortcut(QStringLiteral("Ctrl+G, Space"), &host);
+  QVERIFY(chordShortcut);
+  QCOMPARE(chordShortcut->key(), expectedChord);
+
+  QAction action(QStringLiteral("Clear Highlights"));
+  WidgetUtils::addActionShortcut(&action, QStringLiteral("Ctrl+Space"));
+  QCOMPARE(action.shortcut(), expectedSingle);
+  QVERIFY(action.text().contains(QStringLiteral("XSpace")));
+
+  QAction textAction(QStringLiteral("Clear Highlights"));
+  WidgetUtils::addActionShortcutText(&textAction, QStringLiteral("Ctrl+Space"));
+  QVERIFY(textAction.text().contains(QStringLiteral("XSpace")));
+
+  QPushButton button(QStringLiteral("Clear"));
+  WidgetUtils::addButtonShortcutText(&button, QStringLiteral("Ctrl+Space"));
+  QVERIFY(button.text().contains(QStringLiteral("XSpace")));
 }
 } // namespace tests
 
