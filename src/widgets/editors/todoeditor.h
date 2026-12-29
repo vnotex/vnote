@@ -1,6 +1,8 @@
 #ifndef VNOTEX_TODOEDITOR_H
 #define VNOTEX_TODOEDITOR_H
 
+#include <QClipboard>
+#include <QPoint>
 #include <QPointer>
 #include <QVector>
 #include <QWidget>
@@ -103,6 +105,9 @@ private:
   void showDueMenu();
   void pickDueDate();
   bool canQuickAdd() const;
+  bool canQuickAddTasks() const;
+  bool addQuickTasks(const QStringList &p_titles, bool p_clearInput);
+  void pasteIntoAddTask(QClipboard::Mode p_mode, std::optional<QPoint> p_cursorPos = std::nullopt);
   void refreshQuickAdd();
   QString quickAddDestination();
   QDate quickAddDueDate() const;

@@ -1677,6 +1677,86 @@ bool TodoViewWindowController::addTask(const QString &p_listId, const TodoTaskFi
                           {QStringLiteral("fields"), taskFieldsToJson(p_fields)}});
 }
 
+bool TodoViewWindowController::addTasks(const QString &p_listId,
+                                        const QVector<TodoTaskFields> &p_tasks) {
+  if (p_tasks.isEmpty()) {
+    return false;
+  }
+  if (p_tasks.size() == 1) {
+    return addTask(p_listId, p_tasks.first());
+  }
+  if (!admit()) {
+    return false;
+  }
+  if (!snapshotIsCurrent() || !m_editable || !bufferIsWritable() ||
+      m_document->toPlainText() != m_snapshot.m_source) {
+    return reject(tr("The source snapshot is out of date."));
+  }
+  const QString nowUtc = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+  QString source = m_snapshot.m_source;
+  QString listKey = p_listId;
+  QHash<QString, QString> composedKeyMap;
+  QJsonObject lastDocumentJson;
+  QString lastSelectKey;
+  QStringList expandGroupKeys;
+  bool changed = false;
+  for (const auto &fields : p_tasks) {
+    const QJsonObject op{{QStringLiteral("op"), QStringLiteral("add_task")},
+                         {QStringLiteral("listKey"), listKey},
+                         {QStringLiteral("fields"), taskFieldsToJson(fields)},
+                         {QStringLiteral("nowUtc"), nowUtc}};
+    const auto res = TodoDocument::applyOperation(source, op);
+    if (!res.m_ok) {
+      return reject(translateOperationError(res));
+    }
+    if (!res.m_changed) {
+      continue;
+    }
+    changed = true;
+    source = res.m_content;
+    lastDocumentJson = res.m_documentJson;
+    lastSelectKey = res.m_selectKey;
+    for (auto it = composedKeyMap.begin(); it != composedKeyMap.end(); ++it) {
+      const auto mapped = res.m_keyMap.constFind(it.value());
+      if (mapped != res.m_keyMap.constEnd()) {
+        it.value() = mapped.value();
+      }
+    }
+    for (auto it = res.m_keyMap.constBegin(); it != res.m_keyMap.constEnd(); ++it) {
+      if (!composedKeyMap.contains(it.key())) {
+        composedKeyMap.insert(it.key(), it.value());
+      }
+    }
+    if (!listKey.isEmpty()) {
+      const auto mappedList = res.m_keyMap.constFind(listKey);
+      if (mappedList != res.m_keyMap.constEnd()) {
+        listKey = mappedList.value();
+      }
+    }
+    for (QString &groupKey : expandGroupKeys) {
+      const auto mappedGroup = res.m_keyMap.constFind(groupKey);
+      if (mappedGroup != res.m_keyMap.constEnd()) {
+        groupKey = mappedGroup.value();
+      }
+    }
+    if (!res.m_expandGroupKey.isEmpty() && !expandGroupKeys.contains(res.m_expandGroupKey)) {
+      expandGroupKeys.append(res.m_expandGroupKey);
+    }
+  }
+  if (!changed) {
+    return true;
+  }
+  const bool committed =
+      applyCommittedSource(source, composedKeyMap, TodoDocument::fromJson(source, lastDocumentJson),
+                           lastSelectKey, false);
+  if (committed) {
+    for (const auto &groupKey : std::as_const(expandGroupKeys)) {
+      setGroupExpanded(groupKey, true);
+    }
+  }
+  return committed;
+}
+
 bool TodoViewWindowController::setTaskInMyDay(const QString &p_itemId, bool p_inMyDay) {
   const auto today = QDate::currentDate();
   const QPointer<TodoViewWindowController> self(this);

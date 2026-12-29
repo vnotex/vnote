@@ -85,6 +85,7 @@ public:
   bool moveList(const QString &p_listId, const QString &p_groupKey, const QString &p_beforeListId);
   // An empty list ID targets Tasks for both add and move, creating its storage on demand.
   bool addTask(const QString &p_listId, const TodoTaskFields &p_fields);
+  bool addTasks(const QString &p_listId, const QVector<TodoTaskFields> &p_tasks);
   bool updateTask(const QString &p_itemId, const TodoTaskFields &p_fields);
   // Preserve the offered intent; additions use the execution day's local date.
   bool setTaskInMyDay(const QString &p_itemId, bool p_inMyDay);

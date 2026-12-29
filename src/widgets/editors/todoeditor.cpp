@@ -644,6 +644,31 @@ QString sanitizeSingleLine(QString p_text) {
   return p_text;
 }
 
+QStringList splitTaskLines(const QString &p_text) {
+  QStringList lines;
+  int start = 0;
+  const int len = p_text.size();
+  for (int i = 0; i <= len; ++i) {
+    const bool atEnd = i == len;
+    const bool isBreak =
+        !atEnd &&
+        (p_text.at(i) == QLatin1Char('\r') || p_text.at(i) == QLatin1Char('\n') ||
+         p_text.at(i) == QChar::LineSeparator || p_text.at(i) == QChar::ParagraphSeparator);
+    if (atEnd || isBreak) {
+      const QString trimmed = p_text.mid(start, i - start).trimmed();
+      if (!trimmed.isEmpty()) {
+        lines.append(trimmed);
+      }
+      if (!atEnd && p_text.at(i) == QLatin1Char('\r') && i + 1 < len &&
+          p_text.at(i + 1) == QLatin1Char('\n')) {
+        ++i;
+      }
+      start = i + 1;
+    }
+  }
+  return lines;
+}
+
 QClipboard::Mode pasteModeForKey(const QKeyEvent *p_key) {
   if (p_key && p_key->key() == Qt::Key_Insert &&
       (p_key->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) ==
@@ -654,20 +679,11 @@ QClipboard::Mode pasteModeForKey(const QKeyEvent *p_key) {
   return QClipboard::Clipboard;
 }
 
-void pasteSingleLine(QLineEdit *p_line, QClipboard::Mode p_mode = QClipboard::Clipboard) {
+void insertSanitizedSingleLine(QLineEdit *p_line, const QString &p_raw) {
   if (!p_line || !p_line->isEnabled() || p_line->isReadOnly()) {
     return;
   }
-  auto *clipboard = QApplication::clipboard();
-  if (!clipboard) {
-    return;
-  }
-  const QString raw = clipboard->text(p_mode);
-  if (p_mode == QClipboard::Clipboard && !containsLineBreak(raw)) {
-    p_line->paste();
-    return;
-  }
-  const QString sanitized = sanitizeSingleLine(raw);
+  const QString sanitized = sanitizeSingleLine(p_raw);
   if (sanitized.isEmpty() && !p_line->hasSelectedText()) {
     return;
   }
@@ -696,6 +712,22 @@ void pasteSingleLine(QLineEdit *p_line, QClipboard::Mode p_mode = QClipboard::Cl
       guarded->setCursorPosition(afterPos);
     }
   }
+}
+
+void pasteSingleLine(QLineEdit *p_line, QClipboard::Mode p_mode = QClipboard::Clipboard) {
+  if (!p_line || !p_line->isEnabled() || p_line->isReadOnly()) {
+    return;
+  }
+  auto *clipboard = QApplication::clipboard();
+  if (!clipboard) {
+    return;
+  }
+  const QString raw = clipboard->text(p_mode);
+  if (p_mode == QClipboard::Clipboard && !containsLineBreak(raw)) {
+    p_line->paste();
+    return;
+  }
+  insertSanitizedSingleLine(p_line, raw);
 }
 
 class SingleLinePasteFilter final : public QObject {
@@ -1631,15 +1663,19 @@ bool TodoEditor::QuickAddChoice::matches(const TodoProjection &p_projection) con
   return m_view == p_projection.m_view && m_listKey == p_projection.m_listKey;
 }
 
-bool TodoEditor::canQuickAdd() const {
+bool TodoEditor::canQuickAddTasks() const {
   if (!m_controller || !canMutate()) {
     return false;
   }
   const auto &projection = m_controller->getProjection();
-  if (!supportsQuickAdd(projection) || m_addTask->text().trimmed().isEmpty()) {
+  if (!supportsQuickAdd(projection)) {
     return false;
   }
   return projection.m_view != TodoViewKind::Planned || quickAddDueDate().isValid();
+}
+
+bool TodoEditor::canQuickAdd() const {
+  return canQuickAddTasks() && !m_addTask->text().trimmed().isEmpty();
 }
 
 void TodoEditor::refreshQuickAdd() {
@@ -2237,28 +2273,41 @@ void TodoEditor::addTask() {
   if (!canQuickAdd()) {
     return;
   }
+  addQuickTasks({m_addTask->text().trimmed()}, true);
+}
+
+bool TodoEditor::addQuickTasks(const QStringList &p_titles, bool p_clearInput) {
+  if (!canQuickAddTasks() || p_titles.isEmpty()) {
+    return false;
+  }
   const auto &projection = m_controller->getProjection();
   const auto listKey = quickAddDestination();
-  TodoTaskFields fields;
-  fields.m_title = m_addTask->text().trimmed();
+  TodoTaskFields baseFields;
   QDate executionToday;
   if (projection.m_view == TodoViewKind::MyDay) {
     executionToday = QDate::currentDate();
-    fields.m_myDay = executionToday;
+    baseFields.m_myDay = executionToday;
   }
   if (projection.m_view == TodoViewKind::Important) {
-    fields.m_important = true;
+    baseFields.m_important = true;
   }
   if (m_addDueDate.isValid()) {
-    fields.m_due = m_addDueDate;
+    baseFields.m_due = m_addDueDate;
   } else if (projection.m_view == TodoViewKind::Planned) {
     executionToday = QDate::currentDate();
-    fields.m_due = executionToday;
+    baseFields.m_due = executionToday;
+  }
+  QVector<TodoTaskFields> tasks;
+  tasks.reserve(p_titles.size());
+  for (const auto &title : p_titles) {
+    TodoTaskFields fields = baseFields;
+    fields.m_title = title;
+    tasks.append(std::move(fields));
   }
   const QPointer<TodoEditor> self(this);
   const QPointer<TodoViewWindowController> controller(m_controller);
   const auto generation = m_generation;
-  if (command([this, self, controller, generation, listKey, fields, executionToday]() {
+  if (command([this, self, controller, generation, listKey, tasks, executionToday]() {
         if (executionToday.isValid()) {
           // Keep the captured draft/destination, but show the new day before selecting its task.
           controller->setToday(executionToday);
@@ -2266,7 +2315,7 @@ void TodoEditor::addTask() {
             return false;
           }
         }
-        return controller->addTask(listKey, fields);
+        return controller->addTasks(listKey, tasks);
       }) &&
       self) {
     if (const auto *added = selectedItem()) {
@@ -2281,9 +2330,67 @@ void TodoEditor::addTask() {
     }
     m_addDestination.reset();
     m_addDueDate = {};
-    m_addTask->clear();
+    if (p_clearInput) {
+      m_addTask->clear();
+    }
     refreshQuickAdd();
     m_addTask->setFocus(Qt::OtherFocusReason);
+    return true;
+  }
+  return false;
+}
+
+void TodoEditor::pasteIntoAddTask(QClipboard::Mode p_mode, std::optional<QPoint> p_cursorPos) {
+  if (!m_addTask || !m_addTask->isEnabled() || m_addTask->isReadOnly()) {
+    return;
+  }
+  auto *clipboard = QApplication::clipboard();
+  if (!clipboard) {
+    return;
+  }
+  const QString raw = clipboard->text(p_mode);
+  const QStringList titles = splitTaskLines(raw);
+  if (titles.size() < 2 || !canQuickAddTasks()) {
+    if (p_cursorPos) {
+      m_addTask->setCursorPosition(m_addTask->cursorPositionAt(*p_cursorPos));
+    }
+    pasteSingleLine(m_addTask, p_mode);
+    return;
+  }
+  const QPointer<TodoEditor> self(this);
+  const auto token = gesture();
+  const auto &projection = m_controller->getProjection();
+  const auto view = projection.m_view;
+  const auto viewListKey = projection.m_listKey;
+  const auto destination = quickAddDestination();
+  const auto dueDate = m_addDueDate;
+  QMessageBox box(
+      QMessageBox::Question, tr("Paste multiple lines"),
+      tr("The clipboard contains %n lines. Add them as separate tasks or paste as one task?", "",
+         titles.size()),
+      QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, this);
+  if (auto *yesBtn = box.button(QMessageBox::Yes)) {
+    yesBtn->setText(tr("Add %n Tasks", "", titles.size()));
+  }
+  if (auto *noBtn = box.button(QMessageBox::No)) {
+    noBtn->setText(tr("One Task"));
+  }
+  box.setDefaultButton(QMessageBox::Yes);
+  box.setEscapeButton(QMessageBox::Cancel);
+  const int answer = box.exec();
+  if (!self || !m_addTask || !m_addTask->isEnabled() || m_addTask->isReadOnly() ||
+      !accepts(token) || m_controller->getProjection().m_view != view ||
+      m_controller->getProjection().m_listKey != viewListKey ||
+      quickAddDestination() != destination || m_addDueDate != dueDate) {
+    return;
+  }
+  if (answer == QMessageBox::Yes) {
+    addQuickTasks(titles, false);
+  } else if (answer == QMessageBox::No) {
+    if (p_cursorPos) {
+      m_addTask->setCursorPosition(m_addTask->cursorPositionAt(*p_cursorPos));
+    }
+    insertSanitizedSingleLine(m_addTask, raw);
   }
 }
 
@@ -3464,7 +3571,11 @@ void TodoEditor::showTextMenu(QWidget *p_widget, const QPoint &p_position) {
     }
     const QPointer<TodoEditor> self(this);
     if (line && line->isEnabled() && !line->isReadOnly()) {
-      pasteSingleLine(line, QClipboard::Clipboard);
+      if (line == m_addTask) {
+        pasteIntoAddTask(QClipboard::Clipboard);
+      } else {
+        pasteSingleLine(line, QClipboard::Clipboard);
+      }
     } else if (text && text->isEnabled() && !text->isReadOnly()) {
       text->paste();
     }
@@ -3588,6 +3699,17 @@ bool TodoEditor::eventFilter(QObject *p_object, QEvent *p_event) {
       (widget == m_typingField || m_typingField->isAncestorOf(widget))) {
     endTyping();
   }
+  if (p_event->type() == QEvent::MouseButtonPress && widget == m_addTask) {
+    auto *mouse = static_cast<QMouseEvent *>(p_event);
+    if (mouse->button() == Qt::MiddleButton && QApplication::clipboard() &&
+        QApplication::clipboard()->supportsSelection() && !m_addTask->isReadOnly() &&
+        m_addTask->isEnabled() &&
+        splitTaskLines(QApplication::clipboard()->text(QClipboard::Selection)).size() >= 2 &&
+        canQuickAddTasks()) {
+      mouse->accept();
+      return true;
+    }
+  }
   if (p_event->type() == QEvent::MouseButtonRelease) {
     auto *mouse = static_cast<QMouseEvent *>(p_event);
     if (auto *line = qobject_cast<QLineEdit *>(widget);
@@ -3597,8 +3719,12 @@ bool TodoEditor::eventFilter(QObject *p_object, QEvent *p_event) {
         containsLineBreak(QApplication::clipboard()->text(QClipboard::Selection))) {
       const QPointer<TodoEditor> self(this);
       endTyping();
-      line->setCursorPosition(line->cursorPositionAt(mouse->position().toPoint()));
-      pasteSingleLine(line, QClipboard::Selection);
+      if (line == m_addTask) {
+        pasteIntoAddTask(QClipboard::Selection, mouse->position().toPoint());
+      } else {
+        line->setCursorPosition(line->cursorPositionAt(mouse->position().toPoint()));
+        pasteSingleLine(line, QClipboard::Selection);
+      }
       if (self) {
         endTyping();
       }
@@ -3722,7 +3848,11 @@ bool TodoEditor::eventFilter(QObject *p_object, QEvent *p_event) {
     if (p_event->type() == QEvent::KeyPress) {
       const QPointer<TodoEditor> self(this);
       endTyping();
-      pasteSingleLine(line, mode);
+      if (line == m_addTask) {
+        pasteIntoAddTask(mode);
+      } else {
+        pasteSingleLine(line, mode);
+      }
       if (self) {
         endTyping();
       }

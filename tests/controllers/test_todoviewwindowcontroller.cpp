@@ -193,6 +193,7 @@ private slots:
   void reportViewBucketsAndExpansion();
   void exportCurrentViewMarkdownAndHtml();
   void revealTaskByPersistedAndValidatedAnchor();
+  void addTasksAtomicUndoRedoAndMaterialization();
 
 private:
   bool load(const QString &p_source, bool p_readOnly = false);
@@ -4036,6 +4037,71 @@ void TestTodoViewWindowController::revealTaskByPersistedAndValidatedAnchor() {
   QVERIFY(!m_controller->revealTask(tampered));
   QVERIFY(!m_controller->revealTask(key("nonexistent")));
   QCOMPARE(m_controller->getSelectedItemKey(), idless->m_key);
+}
+
+void TestTodoViewWindowController::addTasksAtomicUndoRedoAndMaterialization() {
+  const QString source = QStringLiteral("## Inbox\n\n- [ ] Existing\n");
+  QVERIFY(load(source));
+  QCOMPARE(m_controller->getDocument().m_lists.size(), 1);
+  const QString sourceListKey = m_controller->getDocument().m_lists.first().m_key;
+  QVERIFY(sourceListKey.startsWith(QStringLiteral("source:")));
+  const QString originalSource = m_document->toPlainText();
+
+  QSignalSpy changed(m_controller.get(), &TodoViewWindowController::documentChanged);
+  QSignalSpy rejected(m_controller.get(), &TodoViewWindowController::operationRejected);
+
+  // Empty batch is a no-op.
+  QVERIFY(!m_controller->addTasks(sourceListKey, {}));
+  QCOMPARE(changed.size(), 0);
+  QCOMPARE(rejected.size(), 0);
+
+  TodoTaskFields f1;
+  f1.m_title = QStringLiteral("First");
+  f1.m_important = true;
+  f1.m_due = QDate(2026, 6, 15);
+  TodoTaskFields f2;
+  f2.m_title = QStringLiteral("Second");
+  f2.m_due = QDate(2026, 6, 15);
+  TodoTaskFields f3;
+  f3.m_title = QStringLiteral("Third");
+  f3.m_due = QDate(2026, 6, 15);
+
+  QVERIFY(m_controller->addTasks(sourceListKey, {f1, f2, f3}));
+  QCOMPARE(changed.size(), 1);
+  QCOMPARE(rejected.size(), 0);
+  const QString committedSource = m_document->toPlainText();
+  QCOMPARE(m_controller->getDocument().m_lists.size(), 1);
+  const QString inboxKey = m_controller->getDocument().m_lists.first().m_key;
+  QVERIFY(inboxKey.startsWith(QStringLiteral("id:")));
+  const auto &inbox = m_controller->getDocument().m_lists.first();
+  QCOMPARE(inbox.m_items.size(), 4);
+  QCOMPARE(inbox.m_items.at(1).m_fields.m_title, QStringLiteral("First"));
+  QVERIFY(inbox.m_items.at(1).m_fields.m_important);
+  QCOMPARE(inbox.m_items.at(1).m_fields.m_due, QDate(2026, 6, 15));
+  QCOMPARE(inbox.m_items.at(2).m_fields.m_title, QStringLiteral("Second"));
+  QCOMPARE(inbox.m_items.at(3).m_fields.m_title, QStringLiteral("Third"));
+
+  // Single undo reverts all three tasks; single redo restores the exact committed source.
+  m_document->undo();
+  QCOMPARE(m_document->toPlainText(), originalSource);
+  m_document->redo();
+  QCOMPARE(m_document->toPlainText(), committedSource);
+
+  // All-or-nothing: an invalid title rejects without modifying the document or emitting
+  // documentChanged.
+  changed.clear();
+  rejected.clear();
+  TodoTaskFields okTask;
+  okTask.m_title = QStringLiteral("Should not commit");
+  TodoTaskFields badTask;
+  badTask.m_title = QStringLiteral("Invalid\nTitle");
+  QVERIFY(m_controller->getDocument().findList(inboxKey) != nullptr);
+  QVERIFY(!m_controller->addTasks(inboxKey, {okTask, badTask}));
+  QCOMPARE(changed.size(), 0);
+  QCOMPARE(rejected.size(), 1);
+  QVERIFY(
+      rejected.first().first().toString().contains(QStringLiteral("title"), Qt::CaseInsensitive));
+  QCOMPARE(m_document->toPlainText(), committedSource);
 }
 
 } // namespace tests

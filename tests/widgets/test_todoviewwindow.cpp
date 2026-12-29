@@ -1022,6 +1022,8 @@ private slots:
   void stickerSharedControlRejectsReset();
   void pasteReplacesNewlinesWithSpaces_data();
   void pasteReplacesNewlinesWithSpaces();
+  void pasteMultipleLinesAddsMultipleTasks_data();
+  void pasteMultipleLinesAddsMultipleTasks();
   void pasteNewlineUndoAndSelectionBoundaries();
   void pasteNewlinesInDialogsAndSticker();
   void reportViewAndMoreMenuCopyExport();
@@ -9718,7 +9720,11 @@ void TestTodoViewWindow::pasteReplacesNewlinesWithSpaces() {
   // Add task input: double newline becomes two spaces.
   auto *addTask = control<QLineEdit>(window, "todoAddTask");
   QVERIFY(addTask);
-  QVERIFY(doPaste(addTask, QStringLiteral("Line one\n\nLine two")));
+  {
+    DialogAnswers oneTask({QMessageBox::No});
+    QVERIFY(doPaste(addTask, QStringLiteral("Line one\n\nLine two")));
+    QVERIFY(oneTask.accepted());
+  }
   QCOMPARE(addTask->text(), QStringLiteral("Line one  Line two"));
   QTest::keyClick(addTask, Qt::Key_Return);
   const auto *added = controller->getDocument().findItem(controller->getSelectedItemKey());
@@ -9765,6 +9771,208 @@ void TestTodoViewWindow::pasteReplacesNewlinesWithSpaces() {
   }
   QTRY_COMPARE(controller->getDocument().findItem(addedKey)->m_fields.m_note,
                QStringLiteral("Note line 1\nNote line 2"));
+
+  QCOMPARE(rejected.size(), 0);
+}
+
+void TestTodoViewWindow::pasteMultipleLinesAddsMultipleTasks_data() {
+  QTest::addColumn<bool>("contextMenu");
+  QTest::newRow("keyboard") << false;
+  QTest::newRow("context-menu") << true;
+}
+
+void TestTodoViewWindow::pasteMultipleLinesAddsMultipleTasks() {
+  QFETCH(bool, contextMenu);
+  createArea();
+  QVERIFY(openNote(QStringLiteral("paste-multi-tasks.todo")).isValid());
+  auto *window = current();
+  QVERIFY(window && selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+  auto *controller = window->getController();
+  auto *addTask = control<QLineEdit>(window, "todoAddTask");
+  auto *destination = control<QToolButton>(window, "todoSelectList");
+  auto *due = control<QToolButton>(window, "todoAddDueDate");
+  QVERIFY(addTask && destination && due);
+  QSignalSpy rejected(controller, &TodoViewWindowController::operationRejected);
+
+  const auto setClipboardText = [](const QString &p_text,
+                                   QClipboard::Mode p_mode = QClipboard::Clipboard) {
+    for (int i = 0; i < 10; ++i) {
+      QApplication::clipboard()->setText(p_text, p_mode);
+      if (QApplication::clipboard()->text(p_mode) == p_text) {
+        return true;
+      }
+      QTest::qWait(20);
+    }
+    return QApplication::clipboard()->text(p_mode) == p_text;
+  };
+  const auto doPaste = [&](const QString &p_clipboard) {
+    if (!setClipboardText(p_clipboard))
+      return false;
+    if (!activate(addTask))
+      return false;
+    if (contextMenu) {
+      return chooseMenu(addTask, addTask->rect().center(), QStringLiteral("Paste"));
+    }
+    QTest::keySequence(addTask, QKeySequence(QKeySequence::Paste));
+    return true;
+  };
+
+  const QDate today = QDate::currentDate();
+  const QDate tomorrow = today.addDays(1);
+  const QString tomorrowShort = QLocale().toString(tomorrow, QLocale::ShortFormat);
+  const int initialPersonalCount =
+      controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size();
+
+  // Select destination Personal + due date Tomorrow + partial draft selection, then Cancel.
+  QVERIFY(chooseQuickAddList(window, QStringLiteral("id:personal")));
+  QVERIFY(chooseButtonMenu(due, "todoAddDueTomorrowAction"));
+  QVERIFY(destination->toolTip().contains(QStringLiteral("Personal")));
+  QVERIFY(due->toolTip().contains(tomorrowShort));
+  addTask->setText(QStringLiteral("Draft text"));
+  addTask->setSelection(6, 4);
+  QCOMPARE(addTask->selectedText(), QStringLiteral("text"));
+  {
+    DialogAnswers cancel({QMessageBox::Cancel}, [](QMessageBox *p_box) {
+      QCOMPARE(p_box->defaultButton(), p_box->button(QMessageBox::Yes));
+      QVERIFY(p_box->button(QMessageBox::Yes)->text().contains(QStringLiteral("2")));
+      QCOMPARE(p_box->button(QMessageBox::No)->text(), QStringLiteral("One Task"));
+    });
+    QVERIFY(doPaste(QStringLiteral("Alpha\nBeta")));
+    QVERIFY(cancel.accepted());
+  }
+  QCOMPARE(controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size(),
+           initialPersonalCount);
+  QCOMPARE(addTask->text(), QStringLiteral("Draft text"));
+  QCOMPARE(addTask->selectedText(), QStringLiteral("text"));
+  QCOMPARE(addTask->cursorPosition(), 10);
+  QVERIFY(destination->toolTip().contains(QStringLiteral("Personal")));
+  QVERIFY(due->toolTip().contains(tomorrowShort));
+
+  // Confirm multiple tasks: creates 3 trimmed non-empty tasks in Personal with Tomorrow due date,
+  // preserves pre-existing draft, resets destination/due date, and undoes in one step.
+  {
+    DialogAnswers addMany({QMessageBox::Yes}, [](QMessageBox *p_box) {
+      QVERIFY(p_box->button(QMessageBox::Yes)->text().contains(QStringLiteral("3")));
+    });
+    QVERIFY(doPaste(QStringLiteral("  First task  \r\n\r\nSecond task\n   \nThird task\n")));
+    QVERIFY(addMany.accepted());
+  }
+  const auto *personal = controller->getDocument().findList(QStringLiteral("id:personal"));
+  QVERIFY(personal);
+  QCOMPARE(personal->m_items.size(), initialPersonalCount + 3);
+  QCOMPARE(personal->m_items.at(initialPersonalCount).m_fields.m_title,
+           QStringLiteral("First task"));
+  QCOMPARE(personal->m_items.at(initialPersonalCount).m_fields.m_due, tomorrow);
+  QCOMPARE(personal->m_items.at(initialPersonalCount + 1).m_fields.m_title,
+           QStringLiteral("Second task"));
+  QCOMPARE(personal->m_items.at(initialPersonalCount + 1).m_fields.m_due, tomorrow);
+  QCOMPARE(personal->m_items.at(initialPersonalCount + 2).m_fields.m_title,
+           QStringLiteral("Third task"));
+  QCOMPARE(personal->m_items.at(initialPersonalCount + 2).m_fields.m_due, tomorrow);
+  QCOMPARE(addTask->text(), QStringLiteral("Draft text"));
+  QVERIFY(destination->toolTip().contains(QStringLiteral("Work")));
+  QVERIFY(!due->toolTip().contains(tomorrowShort));
+
+  // Single Undo removes all 3 tasks atomically.
+  QTest::keySequence(addTask, QKeySequence(QKeySequence::Undo));
+  QCOMPARE(controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size(),
+           initialPersonalCount);
+
+  // Choosing One Task replaces newlines with spaces in the input without creating tasks.
+  addTask->clear();
+  {
+    DialogAnswers oneTask({QMessageBox::No});
+    QVERIFY(doPaste(QStringLiteral("Part A\r\nPart B")));
+    QVERIFY(oneTask.accepted());
+  }
+  QCOMPARE(addTask->text(), QStringLiteral("Part A Part B"));
+  QCOMPARE(controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size(),
+           initialPersonalCount);
+
+  // Single non-empty line with trailing newline does not prompt.
+  addTask->clear();
+  {
+    bool prompted = false;
+    DialogAnswers unexpected({QMessageBox::Cancel}, [&](QMessageBox *) { prompted = true; });
+    QVERIFY(doPaste(QStringLiteral("Solo line\n")));
+    QVERIFY(!prompted);
+  }
+  QCOMPARE(addTask->text(), QStringLiteral("Solo line "));
+
+  // View transition while the modal prompt is open aborts safely without adding tasks.
+  const int workCountBeforeStale =
+      controller->getDocument().findList(QStringLiteral("id:work"))->m_items.size();
+  {
+    DialogAnswers stale({QMessageBox::Yes}, [&](QMessageBox *) {
+      controller->setView(TodoViewKind::List, QStringLiteral("id:personal"));
+    });
+    QVERIFY(doPaste(QStringLiteral("Stale 1\nStale 2")));
+    QVERIFY(stale.accepted());
+  }
+  QCOMPARE(controller->getDocument().findList(QStringLiteral("id:work"))->m_items.size(),
+           workCountBeforeStale);
+  QCOMPARE(controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size(),
+           initialPersonalCount);
+
+  // Smart view defaults: MyDay, Important, Planned.
+  auto findItemByTitle = [&](const QString &p_title) -> const TodoItem * {
+    for (const auto &l : controller->getDocument().m_lists) {
+      for (const auto &it : l.m_items) {
+        if (it.m_fields.m_title == p_title) {
+          return &it;
+        }
+      }
+    }
+    return nullptr;
+  };
+
+  QVERIFY(selectView(window, TodoViewKind::MyDay));
+  {
+    DialogAnswers addMany({QMessageBox::Yes});
+    QVERIFY(doPaste(QStringLiteral("Day 1\nDay 2")));
+    QVERIFY(addMany.accepted());
+  }
+  QVERIFY(findItemByTitle(QStringLiteral("Day 1")));
+  QCOMPARE(findItemByTitle(QStringLiteral("Day 1"))->m_fields.m_myDay, today);
+  QVERIFY(findItemByTitle(QStringLiteral("Day 2")));
+  QCOMPARE(findItemByTitle(QStringLiteral("Day 2"))->m_fields.m_myDay, today);
+
+  QVERIFY(selectView(window, TodoViewKind::Important));
+  {
+    DialogAnswers addMany({QMessageBox::Yes});
+    QVERIFY(doPaste(QStringLiteral("Imp 1\nImp 2")));
+    QVERIFY(addMany.accepted());
+  }
+  QVERIFY(findItemByTitle(QStringLiteral("Imp 1")));
+  QVERIFY(findItemByTitle(QStringLiteral("Imp 1"))->m_fields.m_important);
+  QVERIFY(findItemByTitle(QStringLiteral("Imp 2")));
+  QVERIFY(findItemByTitle(QStringLiteral("Imp 2"))->m_fields.m_important);
+
+  QVERIFY(selectView(window, TodoViewKind::Planned));
+  {
+    DialogAnswers addMany({QMessageBox::Yes});
+    QVERIFY(doPaste(QStringLiteral("Plan 1\nPlan 2")));
+    QVERIFY(addMany.accepted());
+  }
+  QVERIFY(findItemByTitle(QStringLiteral("Plan 1")));
+  QCOMPARE(findItemByTitle(QStringLiteral("Plan 1"))->m_fields.m_due, today);
+  QVERIFY(findItemByTitle(QStringLiteral("Plan 2")));
+  QCOMPARE(findItemByTitle(QStringLiteral("Plan 2"))->m_fields.m_due, today);
+
+  // Selection clipboard middle-click Cancel preserves draft cursor and selection.
+  if (!contextMenu && QApplication::clipboard()->supportsSelection()) {
+    QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
+    addTask->setText(QStringLiteral("Keep me"));
+    addTask->setSelection(5, 2);
+    QVERIFY(setClipboardText(QStringLiteral("Sel 1\nSel 2"), QClipboard::Selection));
+    QVERIFY(activate(addTask));
+    DialogAnswers cancel({QMessageBox::Cancel});
+    QTest::mouseClick(addTask, Qt::MiddleButton, Qt::NoModifier, QPoint(4, addTask->height() / 2));
+    QVERIFY(cancel.accepted());
+    QCOMPARE(addTask->text(), QStringLiteral("Keep me"));
+    QCOMPARE(addTask->selectedText(), QStringLiteral("me"));
+    QCOMPARE(addTask->cursorPosition(), 7);
+  }
 
   QCOMPARE(rejected.size(), 0);
 }
