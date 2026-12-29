@@ -9,6 +9,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDropEvent>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QImageReader>
 #include <QInputDialog>
@@ -2020,8 +2021,8 @@ void AsciiDocViewWindow::promoteSelectionAsAttachment() {
            live.resolvedPath() == resolvedPath;
   };
 
-  const QString fileName =
-      PromoteAttachmentHelper::promptForAttachmentFileName(this, bufSvc, encrypted);
+  const QString fileName = PromoteAttachmentHelper::promptForAttachmentFileName(
+      this, bufSvc, encrypted, QFileInfo(resolvedPath).suffix());
   if (fileName.isEmpty() || !current() || !settlePendingEdits() || !current()) {
     return;
   }

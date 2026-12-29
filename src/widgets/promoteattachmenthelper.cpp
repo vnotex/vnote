@@ -26,12 +26,32 @@ constexpr const char *kButtonBoxObjectName = "buttonBox";
 QString trHelper(const char *p_text) {
   return QCoreApplication::translate("vnotex::PromoteAttachmentHelper", p_text);
 }
+class SuffixPrefillLineEdit : public QLineEdit {
+public:
+  explicit SuffixPrefillLineEdit(QWidget *p_parent = nullptr) : QLineEdit(p_parent) {}
+
+  void armFrontCaret() { m_placeCaretAtFront = true; }
+
+protected:
+  void focusInEvent(QFocusEvent *p_event) override {
+    QLineEdit::focusInEvent(p_event);
+    if (m_placeCaretAtFront) {
+      m_placeCaretAtFront = false;
+      deselect();
+      setCursorPosition(0);
+    }
+  }
+
+private:
+  bool m_placeCaretAtFront = false;
+};
 
 } // namespace
 
 QDialog *PromoteAttachmentHelper::createPromptDialog(QWidget *p_parent,
                                                      BufferService *p_bufferService,
-                                                     bool p_encrypted) {
+                                                     bool p_encrypted,
+                                                     const QString &p_defaultSuffix) {
   auto *dialog = new QDialog(p_parent);
   dialog->setObjectName(QLatin1String(kDialogObjectName));
   dialog->setWindowTitle(trHelper("Promote as Attachment"));
@@ -45,8 +65,19 @@ QDialog *PromoteAttachmentHelper::createPromptDialog(QWidget *p_parent,
                            dialog);
   layout->addWidget(label);
 
-  auto *lineEdit = new QLineEdit(dialog);
+  QString suffix = p_defaultSuffix.trimmed();
+  while (suffix.startsWith(QLatin1Char('.'))) {
+    suffix.remove(0, 1);
+  }
+  const QString prefilled = suffix.isEmpty() ? QString() : (QLatin1Char('.') + suffix);
+
+  auto *lineEdit = new SuffixPrefillLineEdit(dialog);
   lineEdit->setObjectName(QLatin1String(kLineEditObjectName));
+  if (!prefilled.isEmpty()) {
+    lineEdit->setText(prefilled);
+    lineEdit->setCursorPosition(0);
+    lineEdit->armFrontCaret();
+  }
   label->setBuddy(lineEdit);
   layout->addWidget(lineEdit);
 
@@ -59,16 +90,26 @@ QDialog *PromoteAttachmentHelper::createPromptDialog(QWidget *p_parent,
     okBtn->setEnabled(false);
   }
 
-  QObject::connect(lineEdit, &QLineEdit::textChanged, dialog, [okBtn](const QString &p_text) {
-    if (okBtn) {
-      okBtn->setEnabled(AttachmentController::isValidAttachmentFileName(p_text.trimmed()));
+  const auto isAcceptable = [prefilled](const QString &p_text) {
+    const QString trimmed = p_text.trimmed();
+    if (!prefilled.isEmpty() && trimmed == prefilled) {
+      return false;
     }
-  });
-  QObject::connect(buttonBox, &QDialogButtonBox::accepted, dialog, [dialog, lineEdit]() {
-    if (AttachmentController::isValidAttachmentFileName(lineEdit->text().trimmed())) {
-      dialog->accept();
-    }
-  });
+    return AttachmentController::isValidAttachmentFileName(trimmed);
+  };
+
+  QObject::connect(lineEdit, &QLineEdit::textChanged, dialog,
+                   [okBtn, isAcceptable](const QString &p_text) {
+                     if (okBtn) {
+                       okBtn->setEnabled(isAcceptable(p_text));
+                     }
+                   });
+  QObject::connect(buttonBox, &QDialogButtonBox::accepted, dialog,
+                   [dialog, lineEdit, isAcceptable]() {
+                     if (isAcceptable(lineEdit->text())) {
+                       dialog->accept();
+                     }
+                   });
   QObject::connect(buttonBox, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
 
   if (p_encrypted && p_bufferService) {
@@ -77,6 +118,9 @@ QDialog *PromoteAttachmentHelper::createPromptDialog(QWidget *p_parent,
   }
 
   lineEdit->setFocus();
+  if (!prefilled.isEmpty()) {
+    lineEdit->setCursorPosition(0);
+  }
   return dialog;
 }
 
@@ -90,8 +134,10 @@ QString PromoteAttachmentHelper::dialogFileName(const QDialog *p_dialog) {
 
 QString PromoteAttachmentHelper::promptForAttachmentFileName(QWidget *p_parent,
                                                              BufferService *p_bufferService,
-                                                             bool p_encrypted) {
-  QPointer<QDialog> dialog(createPromptDialog(p_parent, p_bufferService, p_encrypted));
+                                                             bool p_encrypted,
+                                                             const QString &p_defaultSuffix) {
+  QPointer<QDialog> dialog(
+      createPromptDialog(p_parent, p_bufferService, p_encrypted, p_defaultSuffix));
   const auto cleanup = qScopeGuard([dialog]() { delete dialog.data(); });
   if (dialog->exec() != QDialog::Accepted || !dialog) {
     return QString();

@@ -101,6 +101,29 @@ private slots:
     }
   }
 
+  void dialogPrefillsDefaultSuffixWithCaretAtFront() {
+    QScopedPointer<QDialog> dlg(PromoteAttachmentHelper::createPromptDialog(
+        nullptr, m_buffers, false, QStringLiteral("md")));
+    dlg->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dlg.data()));
+
+    auto *edit = dlg->findChild<QLineEdit *>(QStringLiteral("fileNameLineEdit"));
+    auto *box = dlg->findChild<QDialogButtonBox *>(QStringLiteral("buttonBox"));
+    QVERIFY(edit != nullptr && box != nullptr);
+    auto *ok = box->button(QDialogButtonBox::Ok);
+    QVERIFY(ok != nullptr);
+
+    QCOMPARE(edit->text(), QStringLiteral(".md"));
+    QCOMPARE(edit->cursorPosition(), 0);
+    QVERIFY(!edit->hasSelectedText());
+    QVERIFY(!ok->isEnabled());
+
+    QTest::keyClicks(edit, QStringLiteral("snippet"));
+    QCOMPARE(edit->text(), QStringLiteral("snippet.md"));
+    QVERIFY(ok->isEnabled());
+    QCOMPARE(PromoteAttachmentHelper::dialogFileName(dlg.data()), QStringLiteral("snippet.md"));
+  }
+
   void dialogSurvivesParentDestructionDuringExec() {
     auto *parent = new QWidget();
     QTimer::singleShot(0, parent, [parent]() { delete parent; });

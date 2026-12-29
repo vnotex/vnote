@@ -2059,8 +2059,8 @@ void MarkdownEditor::promoteSelectionAsAttachment() {
            live.nodeId() == nodeId && live.resolvedPath() == resolvedPath;
   };
 
-  const QString fileName =
-      PromoteAttachmentHelper::promptForAttachmentFileName(this, bufSvc, protectedBuffer);
+  const QString fileName = PromoteAttachmentHelper::promptForAttachmentFileName(
+      this, bufSvc, protectedBuffer, QFileInfo(resolvedPath).suffix());
   if (fileName.isEmpty() || !current()) {
     return;
   }

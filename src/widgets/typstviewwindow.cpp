@@ -3625,7 +3625,7 @@ void TypstViewWindow::promoteSelectionAsAttachment() {
   const QString selectedText = PromoteAttachmentHelper::extractSelectedText(source);
   const QByteArray expectedUtf8 = selectedText.toUtf8();
   QPointer<QDialog> dialog(PromoteAttachmentHelper::createPromptDialog(
-      this, operation.buffers, operation.buffer.isEncrypted()));
+      this, operation.buffers, operation.buffer.isEncrypted(), QFileInfo(operation.path).suffix()));
   const auto cleanupDialog = qScopeGuard([dialog]() { delete dialog.data(); });
   if (operation.exec(dialog.data()) != QDialog::Accepted || !dialog) {
     return;

@@ -3094,8 +3094,8 @@ void RichTextViewWindow::promoteSelectionAsAttachment() {
            !live.isEncrypted() && live.nodeId() == nodeId && live.resolvedPath() == resolvedPath;
   };
 
-  const QString fileName =
-      PromoteAttachmentHelper::promptForAttachmentFileName(this, bufSvc, false);
+  const QString fileName = PromoteAttachmentHelper::promptForAttachmentFileName(
+      this, bufSvc, false, QFileInfo(resolvedPath).suffix());
   if (fileName.isEmpty() || !current()) {
     return;
   }

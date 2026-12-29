@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QDir>
+#include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
@@ -565,8 +566,8 @@ void TextViewWindow2::promoteSelectionAsAttachment() {
            live.resolvedPath() == resolvedPath;
   };
 
-  const QString fileName =
-      PromoteAttachmentHelper::promptForAttachmentFileName(this, bufSvc, encrypted);
+  const QString fileName = PromoteAttachmentHelper::promptForAttachmentFileName(
+      this, bufSvc, encrypted, QFileInfo(resolvedPath).suffix());
   if (fileName.isEmpty() || !current()) {
     return;
   }
