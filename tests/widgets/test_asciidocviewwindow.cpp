@@ -251,7 +251,8 @@ QTextCursor appleCell(vte::VTextEdit *p_sheet) {
 }
 
 QStringList useEditorMenu(vte::VTextEdit *p_edit, const QPoint &p_point,
-                          const QString &p_choose = {}, bool p_keyboard = false) {
+                          const QString &p_choose = {}, bool p_keyboard = false,
+                          const std::function<void(const QMenu &)> &p_inspect = {}) {
   QStringList items;
   QTimer driver;
   QObject::connect(&driver, &QTimer::timeout, &driver, [&] {
@@ -260,6 +261,9 @@ QStringList useEditorMenu(vte::VTextEdit *p_edit, const QPoint &p_point,
       return;
     }
     driver.stop();
+    if (p_inspect) {
+      p_inspect(*menu);
+    }
     QAction *choice = nullptr;
     for (auto *action : menu->actions()) {
       if (!action->isEnabled() || action->isSeparator()) {
@@ -2047,9 +2051,26 @@ void TestAsciiDocViewWindow::highlightsInEditorAndReader() {
     cursor.setPosition(start);
     cursor.setPosition(start + 7, QTextCursor::KeepAnchor);
     edit->setTextCursor(cursor);
+    bool highlightInSeparateGroup = false;
     const auto selItems =
-        useEditorMenu(edit, edit->cursorRect().center(), QStringLiteral("Highlight"));
+        useEditorMenu(edit, edit->cursorRect().center(), QStringLiteral("Highlight"), false,
+                      [&highlightInSeparateGroup](const QMenu &p_menu) {
+                        const auto actions = p_menu.actions();
+                        int idx = -1;
+                        for (int i = 0; i < actions.size(); ++i) {
+                          if (!actions.at(i)->isSeparator() &&
+                              actions.at(i)->text().section(u'\t', 0, 0).remove(u'&') ==
+                                  QStringLiteral("Highlight")) {
+                            idx = i;
+                            break;
+                          }
+                        }
+                        highlightInSeparateGroup =
+                            idx > 0 && actions.at(idx - 1)->isSeparator() &&
+                            (idx + 1 == actions.size() || actions.at(idx + 1)->isSeparator());
+                      });
     QVERIFY(selItems.contains(QStringLiteral("Highlight")));
+    QVERIFY(highlightInSeparateGroup);
     QTRY_COMPARE(provider->getComments().m_comments.size(), 1);
     const auto first = provider->getComments().m_comments.first();
     QCOMPARE(first.m_anchor.value(QStringLiteral("type")).toString(), AsciiDocRangeAnchor::type());

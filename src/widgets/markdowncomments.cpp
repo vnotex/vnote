@@ -16,7 +16,6 @@
 #include <core/services/bufferservice.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/commentcolorswatch.h>
-#include <gui/utils/widgetutils.h>
 
 #include "asciidocviewwindow.h"
 #include "buttonpopup.h"
@@ -498,37 +497,29 @@ void MarkdownComments::addContextHighlightAction(QMenu *p_menu, bool p_forReader
               }
               highlightSelection(true);
             });
-    p_menu->addSeparator();
-    p_menu->addAction(action);
-    return;
-  }
-
-  const QPointer<vte::VTextEditor> ed(editor());
-  const auto cursor = ed ? ed->getTextEdit()->textCursor() : QTextCursor();
-  const int docRevision = ed ? ed->document()->revision() : -1;
-  const int selStart = cursor.selectionStart();
-  const int selEnd = cursor.selectionEnd();
-  connect(action, &QAction::triggered, this,
-          [this, generation, sourceEpoch, ed, docRevision, selStart, selEnd]() {
-            if (generation != bufferGeneration() || !canHighlight() || isReadMode() ||
-                (m_asciiDocWindow && sourceEpoch != m_asciiDocWindow->m_sourceEpoch) || !ed ||
-                ed != editor() || ed->document()->revision() != docRevision) {
-              return;
-            }
-            const auto current = ed->getTextEdit()->textCursor();
-            if (!current.hasSelection() || current.selectionStart() != selStart ||
-                current.selectionEnd() != selEnd) {
-              return;
-            }
-            highlightSelection(false);
-          });
-  auto *copy = WidgetUtils::findActionByObjectName(p_menu->actions(), QStringLiteral("edit-copy"));
-  if (copy) {
-    WidgetUtils::insertActionAfter(p_menu, copy, action);
   } else {
-    p_menu->addSeparator();
-    p_menu->addAction(action);
+    const QPointer<vte::VTextEditor> ed(editor());
+    const auto cursor = ed ? ed->getTextEdit()->textCursor() : QTextCursor();
+    const int docRevision = ed ? ed->document()->revision() : -1;
+    const int selStart = cursor.selectionStart();
+    const int selEnd = cursor.selectionEnd();
+    connect(action, &QAction::triggered, this,
+            [this, generation, sourceEpoch, ed, docRevision, selStart, selEnd]() {
+              if (generation != bufferGeneration() || !canHighlight() || isReadMode() ||
+                  (m_asciiDocWindow && sourceEpoch != m_asciiDocWindow->m_sourceEpoch) || !ed ||
+                  ed != editor() || ed->document()->revision() != docRevision) {
+                return;
+              }
+              const auto current = ed->getTextEdit()->textCursor();
+              if (!current.hasSelection() || current.selectionStart() != selStart ||
+                  current.selectionEnd() != selEnd) {
+                return;
+              }
+              highlightSelection(false);
+            });
   }
+  p_menu->addSeparator();
+  p_menu->addAction(action);
 }
 
 void MarkdownComments::requestHighlight(const QString &p_reattachId) {

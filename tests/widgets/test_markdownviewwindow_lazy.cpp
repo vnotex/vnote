@@ -1050,20 +1050,29 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
   QTRY_VERIFY(reader->hasSelection());
   bool canCopy = false;
   bool hasHighlight = false;
+  bool highlightInSeparateGroup = false;
   QTimer driver;
   connect(&driver, &QTimer::timeout, &driver, [&] {
     auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
     if (!popup)
       return;
     driver.stop();
+    const auto popupActions = popup->actions();
     QAction *choice = nullptr;
-    for (auto *item : popup->actions()) {
+    int highlightIdx = -1;
+    for (int i = 0; i < popupActions.size(); ++i) {
+      auto *item = popupActions.at(i);
       canCopy |= item->objectName() == QLatin1String("edit-copy") && item->isEnabled();
       if (item->text() == action->text() && item->isEnabled()) {
         hasHighlight = true;
+        highlightIdx = i;
         choice = item;
       }
     }
+    highlightInSeparateGroup = highlightIdx > 0 &&
+                               popupActions.at(highlightIdx - 1)->isSeparator() &&
+                               (highlightIdx + 1 == popupActions.size() ||
+                                popupActions.at(highlightIdx + 1)->isSeparator());
     if (choice) {
       choice->trigger();
     }
@@ -1073,7 +1082,7 @@ void TestMarkdownViewWindowLazy::highlightInReaderAndEditor() {
   const auto where = edit->cursorRect().center();
   QContextMenuEvent event(QContextMenuEvent::Mouse, where, edit->viewport()->mapToGlobal(where));
   QApplication::sendEvent(edit->viewport(), &event);
-  QVERIFY(canCopy && hasHighlight);
+  QVERIFY(canCopy && hasHighlight && highlightInSeparateGroup);
   QTRY_COMPARE(provider->getComments().m_comments.size(), 2);
   const auto editorComment = provider->getComments().m_comments.at(1);
   QCOMPARE(MarkdownRangeAnchor::text(editorComment.m_anchor), QStringLiteral("same"));
