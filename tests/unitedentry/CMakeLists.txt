@@ -113,3 +113,31 @@ add_qt_test(test_entrypopupgeometry
     ${CMAKE_SOURCE_DIR}/src/unitedentry/entrypopupgeometry.cpp
   GUILESS
 )
+
+add_qt_test(test_unitedentry
+  SOURCES
+    test_unitedentry.cpp
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/unitedentry.cpp
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/entrypopup.cpp
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/entrypopupgeometry.cpp
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/unitedentryhelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/unitedentrymgr.cpp
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/iunitedentry.cpp
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/findunitedentry.h
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/helpunitedentry.h
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/historyunitedentry.h
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/tasksunitedentry.h
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/windowsunitedentry.h
+    ${CMAKE_SOURCE_DIR}/src/unitedentry/unitedentryalias.h
+    ${CMAKE_SOURCE_DIR}/src/gui/services/themeservice.h
+    stubs_unitedentry.cpp
+  LINKS
+    core_configs
+    core_services
+    vxcore
+    Qt6::Widgets
+)
+
+target_include_directories(test_unitedentry PRIVATE
+  ${CMAKE_SOURCE_DIR}/src/gui
+)

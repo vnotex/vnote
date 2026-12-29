@@ -53,6 +53,7 @@ UnitedEntry::UnitedEntry(ServiceLocator &p_services, UnitedEntryMgr *p_mgr, cons
   connect(m_processTimer, &QTimer::timeout, this, &UnitedEntry::processInput);
 
   setupUI();
+  updateHostWindow();
 
   connect(qApp, &QApplication::focusChanged, this, &UnitedEntry::handleFocusChanged);
 
@@ -66,7 +67,12 @@ UnitedEntry::UnitedEntry(ServiceLocator &p_services, UnitedEntryMgr *p_mgr, cons
   connect(themeService, &ThemeService::themeChanged, this, &UnitedEntry::refreshIcons);
 }
 
-UnitedEntry::~UnitedEntry() { delete m_popup; }
+UnitedEntry::~UnitedEntry() {
+  if (m_hostWindow) {
+    m_hostWindow->removeEventFilter(this);
+  }
+  delete m_popup;
+}
 
 void UnitedEntry::setupUI() {
   auto mainLayout = new QHBoxLayout(this);
@@ -428,6 +434,17 @@ void UnitedEntry::processInput() {
 
 void UnitedEntry::popupWidget(const QSharedPointer<QWidget> &p_widget) {
   m_popup->setWidget(p_widget);
+  if (!canShowPopup()) {
+    if (m_activated) {
+      m_popupNeedsRestore = true;
+    }
+    m_popup->hide();
+    return;
+  }
+  if (m_popupNeedsRestore) {
+    scheduleRestorePopup();
+    return;
+  }
   updatePopupGeometry();
   if (!m_popup->isVisible()) {
     m_popup->show();
@@ -541,6 +558,36 @@ void UnitedEntry::handleEntryItemActivated(IUnitedEntry *p_entry, bool p_quit,
 void UnitedEntry::setBusy(bool p_busy) { m_busyIconAction->setVisible(p_busy); }
 
 bool UnitedEntry::eventFilter(QObject *p_watched, QEvent *p_event) {
+  if (p_watched == m_hostWindow) {
+    switch (p_event->type()) {
+    case QEvent::Hide:
+      hidePopupForHostSuspension();
+      break;
+
+    case QEvent::WindowStateChange:
+      if (m_hostWindow->isMinimized()) {
+        hidePopupForHostSuspension();
+      } else {
+        scheduleRestorePopup();
+      }
+      break;
+
+    case QEvent::Show:
+      if (!m_hostWindow->isMinimized()) {
+        scheduleRestorePopup();
+      }
+      break;
+
+    case QEvent::WindowActivate:
+      scheduleRestorePopup();
+      break;
+
+    default:
+      break;
+    }
+    return false;
+  }
+
   if (p_watched == m_popup) {
     if (p_event->type() == QEvent::KeyPress) {
       auto eve = static_cast<QKeyEvent *>(p_event);
@@ -579,6 +626,26 @@ bool UnitedEntry::eventFilter(QObject *p_watched, QEvent *p_event) {
   }
 
   return QWidget::eventFilter(p_watched, p_event);
+}
+
+void UnitedEntry::showEvent(QShowEvent *p_event) {
+  QWidget::showEvent(p_event);
+  updateHostWindow();
+  if (m_activated) {
+    scheduleRestorePopup();
+  }
+}
+
+void UnitedEntry::hideEvent(QHideEvent *p_event) {
+  hidePopupForHostSuspension();
+  QWidget::hideEvent(p_event);
+}
+
+void UnitedEntry::changeEvent(QEvent *p_event) {
+  QWidget::changeEvent(p_event);
+  if (p_event->type() == QEvent::ParentChange) {
+    updateHostWindow();
+  }
 }
 
 void UnitedEntry::exitUnitedEntry() {
@@ -633,6 +700,11 @@ void UnitedEntry::handleFocusChanged(QWidget *p_old, QWidget *p_now) {
     }
   }
 
+  if (m_activated && (p_now == m_comboBox || p_now == m_comboBox->lineEdit())) {
+    scheduleRestorePopup();
+    return;
+  }
+
   if (m_activated && p_now && p_now != m_comboBox && p_now != m_comboBox->lineEdit() &&
       !WidgetUtils::isOrAncestorOf(m_popup, p_now)) {
     if (m_deactivatePending) {
@@ -655,18 +727,51 @@ void UnitedEntry::handleFocusChanged(QWidget *p_old, QWidget *p_now) {
 }
 
 void UnitedEntry::handleAppStateChanged(Qt::ApplicationState p_state) {
-  if (p_state != Qt::ApplicationActive) {
-    // The app is deactivating; Windows hides the parentless Qt::Tool popup at
-    // the native level. Remember to re-map it when we become active again.
-    if (m_activated) {
-      m_popupNeedsRestore = true;
-    }
+  m_appInactive = (p_state != Qt::ApplicationActive);
+  if (m_appInactive) {
+    hidePopupForHostSuspension();
     return;
   }
   if (!m_activated) {
     return;
   }
   scheduleRestorePopup();
+}
+
+void UnitedEntry::updateHostWindow() {
+  QWidget *host = window();
+  if (host == this) {
+    host = nullptr;
+  }
+  if (m_hostWindow == host) {
+    return;
+  }
+  if (m_hostWindow) {
+    m_hostWindow->removeEventFilter(this);
+  }
+  m_hostWindow = host;
+  if (m_hostWindow) {
+    m_hostWindow->installEventFilter(this);
+  }
+}
+
+bool UnitedEntry::canShowPopup() const {
+  if (!m_activated || !isVisible() || m_appInactive) {
+    return false;
+  }
+  const QWidget *host = window();
+  if (!host || !host->isVisible() || host->isMinimized()) {
+    return false;
+  }
+  return true;
+}
+
+void UnitedEntry::hidePopupForHostSuspension() {
+  if (!m_activated) {
+    return;
+  }
+  m_popupNeedsRestore = true;
+  m_popup->hide();
 }
 
 void UnitedEntry::scheduleRestorePopup() {
@@ -682,7 +787,7 @@ void UnitedEntry::scheduleRestorePopup() {
 }
 
 void UnitedEntry::restorePopupVisibility() {
-  if (!m_activated) {
+  if (!canShowPopup()) {
     return;
   }
 
