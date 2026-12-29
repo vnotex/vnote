@@ -38,6 +38,7 @@ function Invoke-HttpFixture {
     # This script runs in an isolated PowerShell runspace.
     Set-StrictMode -Version 2.0
     $ErrorActionPreference = 'Stop'
+    $requestCounts = @{}
     try {
         while (-not $Config.Stopping) {
             try { $client = $Config.Listener.AcceptTcpClient() }
@@ -63,23 +64,42 @@ function Invoke-HttpFixture {
                         if ($headerBytes -gt 16384) { throw 'Oversized fixture request headers.' }
                     } while ($line.Length -gt 0)
                     [IO.File]::AppendAllText($Config.Log, $target + "`n", $Config.Utf8)
+                    $hitCount = if ($requestCounts.ContainsKey($target)) { [int]$requestCounts[$target] + 1 } else { 1 }
+                    $requestCounts[$target] = $hitCount
                     $routes = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Config.Routes))
                     $property = $routes.PSObject.Properties[$target]
+                    $truncateThis = $false
                     if ($null -eq $property) {
                         $headers = "HTTP/1.1 404 Not Found`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
                         $body = New-Object byte[] 0
                     }
                     else {
                         $route = $property.Value
-                        $body = if ($route.File) { [IO.File]::ReadAllBytes($route.File) } else { New-Object byte[] 0 }
-                        $headers = "HTTP/1.1 $($route.Status) Fixture`r`nConnection: close`r`n"
-                        if ($route.Location) { $headers += "Location: $($route.Location)`r`n" }
-                        if (-not $route.OmitLength) { $headers += "Content-Length: $($body.Length)`r`n" }
-                        $headers += "`r`n"
+                        $statusCode = [int]$route.Status
+                        $notFoundAfterFirst = $false
+                        if ($null -ne $route.PSObject.Properties['NotFoundAfterFirst']) {
+                            $notFoundAfterFirst = [bool]$route.NotFoundAfterFirst
+                        }
+                        if ($notFoundAfterFirst -and $hitCount -gt 1) {
+                            $headers = "HTTP/1.1 404 Not Found`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"
+                            $body = New-Object byte[] 0
+                        }
+                        else {
+                            $body = if ($route.File) { [IO.File]::ReadAllBytes($route.File) } else { New-Object byte[] 0 }
+                            $headers = "HTTP/1.1 $statusCode Fixture`r`nConnection: close`r`n"
+                            if ($route.Location) { $headers += "Location: $($route.Location)`r`n" }
+                            if (-not $route.OmitLength) { $headers += "Content-Length: $($body.Length)`r`n" }
+                            $headers += "`r`n"
+                            $truncateFirstCount = 0
+                            if ($null -ne $route.PSObject.Properties['TruncateFirstCount']) {
+                                $truncateFirstCount = [int]$route.TruncateFirstCount
+                            }
+                            $truncateThis = [bool]$route.Truncate -or ($truncateFirstCount -gt 0 -and $hitCount -le $truncateFirstCount)
+                        }
                     }
                     $header = [Text.Encoding]::ASCII.GetBytes($headers)
                     $stream.Write($header, 0, $header.Length)
-                    if ($null -ne $property -and $property.Value.Truncate) {
+                    if ($truncateThis) {
                         $stream.Write($body, 0, [int][Math]::Max(1, [Math]::Floor($body.Length / 2)))
                     }
                     elseif ($body.Length -gt 0) {
@@ -361,8 +381,17 @@ function New-FixtureInstall {
 
 function Add-FixtureRoute {
     param([string]$Path, [string]$File = '', [int]$Status = 200, [string]$Location = '',
-        [bool]$Truncate = $false, [bool]$OmitLength = $false)
-    $script:Routes[$Path] = @{ File = $File; Status = $Status; Location = $Location; Truncate = $Truncate; OmitLength = $OmitLength }
+        [bool]$Truncate = $false, [bool]$OmitLength = $false, [int]$TruncateFirstCount = 0,
+        [bool]$NotFoundAfterFirst = $false)
+    $script:Routes[$Path] = @{
+        File = $File
+        Status = $Status
+        Location = $Location
+        Truncate = $Truncate
+        OmitLength = $OmitLength
+        TruncateFirstCount = $TruncateFirstCount
+        NotFoundAfterFirst = $NotFoundAfterFirst
+    }
     Write-FixtureJson $script:RoutesPath $script:Routes
 }
 
@@ -549,6 +578,12 @@ function Expect-FixturePreparationFailure {
 function Get-FixtureRequestOffset {
     if (-not [IO.File]::Exists($script:HttpLog)) { return 0 }
     return ([IO.File]::ReadAllText($script:HttpLog).Length)
+}
+
+function Get-FixtureRequestsSince {
+    param([int]$Offset)
+    if (-not [IO.File]::Exists($script:HttpLog)) { return @() }
+    return ,@(([IO.File]::ReadAllText($script:HttpLog).Substring($Offset) -split "`n") | Where-Object { $_ -ne '' })
 }
 
 function Assert-FixtureArchiveRequests {
@@ -876,13 +911,22 @@ try {
     $stream = [IO.File]::OpenWrite($lengthMismatch.Zip)
     try { $stream.SetLength($stream.Length - 1) } finally { $stream.Dispose() }
     Expect-FixturePreparationFailure 'ZIP signed length mismatch' { Expand-FixturePackage $lengthMismatch }
-    Add-FixtureRoute '/truncated.zip' $script:Package.Zip -Truncate $true
-    $truncatedPath = Join-Path (New-FixtureAttempt) 'truncated.zip'
-    Expect-FixturePreparationFailure 'HTTP truncated stream' {
-        Receive-VNoteFile -Url "$script:BaseUrl/truncated.zip" -Destination $truncatedPath -Source github `
-            -MaxBytes ([int64](Get-Item -LiteralPath $script:Package.Zip).Length)
+    $savedRetryDelay = $script:VNoteDownloadRetryDelayMilliseconds
+    $script:VNoteDownloadRetryDelayMilliseconds = 0
+    try {
+        Add-FixtureRoute '/truncated.zip' $script:Package.Zip -Truncate $true
+        $truncatedOffset = Get-FixtureRequestOffset
+        $truncatedPath = Join-Path (New-FixtureAttempt) 'truncated.zip'
+        Expect-FixturePreparationFailure 'HTTP truncated stream' {
+            Receive-VNoteFile -Url "$script:BaseUrl/truncated.zip" -Destination $truncatedPath -Source github `
+                -MaxBytes ([int64](Get-Item -LiteralPath $script:Package.Zip).Length)
+        }
+        Assert-Fixture (-not [IO.File]::Exists($truncatedPath)) 'Truncated download was retained'
+        $truncatedHits = @((Get-FixtureRequestsSince $truncatedOffset) | Where-Object { $_ -ceq '/truncated.zip' })
+        Assert-Fixture ($truncatedHits.Count -eq $script:VNoteDownloadMaxAttempts) `
+            "Expected $($script:VNoteDownloadMaxAttempts) attempts on persistent truncation, got $($truncatedHits.Count)"
     }
-    Assert-Fixture (-not [IO.File]::Exists($truncatedPath)) 'Truncated download was retained'
+    finally { $script:VNoteDownloadRetryDelayMilliseconds = $savedRetryDelay }
     Add-FixtureRoute '/unbounded.zip' $script:Package.Zip -OmitLength $true
     $overrunPath = Join-Path (New-FixtureAttempt) 'overrun.zip'
     Expect-FixturePreparationFailure 'HTTP streaming signed-size overrun' {
@@ -1069,6 +1113,35 @@ try {
             Assert-FixtureArchiveRequests $offset 1 0
         }
     }
+    $savedDeltaRetryDelay = $script:VNoteDownloadRetryDelayMilliseconds
+    $script:VNoteDownloadRetryDelayMilliseconds = 0
+    try {
+        Publish-FixtureGitHubAssets $script:DeltaPackage
+        Add-FixtureRoute '/github/download/v9.1.0/VNote-9.1.0-win64.delta.zip' $script:DeltaPackage.Delta -Truncate $true
+        $deltaTruncOffset = Get-FixtureRequestOffset
+        Expect-FixturePreparationFailure 'delta exhausted truncation fails closed without full fallback' {
+            Receive-FixturePackage github -InstallDir $script:NegativeInstall
+        }
+        Assert-FixtureArchiveRequests $deltaTruncOffset $script:VNoteDownloadMaxAttempts 0
+        Assert-Fixture (-not [IO.File]::Exists((Join-Path $script:VNoteStageRoot 'VNote-9.1.0-win64.delta.zip'))) 'Partial delta archive was retained after exhaustion'
+
+        $mixedDeltaPath = '/mixed-delta-' + [Guid]::NewGuid().ToString('N') + '.delta.zip'
+        Add-FixtureRoute $mixedDeltaPath $script:DeltaPackage.Delta -Truncate $true -NotFoundAfterFirst $true
+        $mixedUrls = [pscustomobject]@{
+            Zip = $script:DeltaUrls.Zip
+            Manifest = $script:DeltaUrls.Manifest
+            Signature = $script:DeltaUrls.Signature
+            Delta = $script:BaseUrl + $mixedDeltaPath
+        }
+        Publish-FixtureRelease gitee (New-FixtureRelease -Urls $mixedUrls -Delta)
+        $deltaMixedOffset = Get-FixtureRequestOffset
+        Expect-FixturePreparationFailure 'delta truncation followed by 404 fails closed without full fallback' {
+            Receive-FixturePackage gitee -InstallDir $script:NegativeInstall
+        }
+        Assert-FixtureArchiveRequests $deltaMixedOffset 2 0
+        Assert-Fixture (-not [IO.File]::Exists((Join-Path $script:VNoteStageRoot 'VNote-9.1.0-win64.delta.zip'))) 'Partial delta archive was retained after mixed 404'
+    }
+    finally { $script:VNoteDownloadRetryDelayMilliseconds = $savedDeltaRetryDelay }
     foreach ($fault in @('duplicate', 'off-origin', 'empty-url')) {
         $release = New-FixtureRelease -Urls $script:DeltaUrls -Delta
         $selected = $release.assets | Where-Object { $_.name -ceq 'VNote-9.1.0-win64.delta.zip' }
@@ -1388,6 +1461,140 @@ public static class VNoteMappedImageFixture {
         } 'redirect origin escape'
     }
     Pass-Fixture 'production origin policy, signed-query redirect, hop bound and redirect escape refusal'
+    # Transient download retry, redirect restart, deadline/guard during backoff, TLS and error formatting.
+    $savedRetryDelay = $script:VNoteDownloadRetryDelayMilliseconds
+    $savedZipDeadline = $script:VNoteZipDeadlineMilliseconds
+    $savedGuard = $script:VNotePreparationGuard
+    $savedProtocol = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        $script:VNoteDownloadRetryDelayMilliseconds = 0
+        Add-FixtureRoute '/retry-redirect.zip' -Status 302 -Location '/retry-signed.zip?token=abc%2F1&part=1'
+        Add-FixtureRoute '/retry-signed.zip?token=abc%2F1&part=1' $script:Package.Zip -TruncateFirstCount 2
+        $retryOffset = Get-FixtureRequestOffset
+        $retryDest = Join-Path (New-FixtureAttempt) 'retry-redirected.zip'
+        Receive-VNoteFile -Url "$script:BaseUrl/retry-redirect.zip" -Destination $retryDest -Source github -MaxBytes $valid.Manifest.fullPackage.size
+        Assert-Fixture ((Get-FileHash -LiteralPath $retryDest).Hash -ieq $valid.Manifest.fullPackage.sha256) 'Retried download changed bytes'
+        $retryRequests = Get-FixtureRequestsSince $retryOffset
+        $expectedRetryLog = @(
+            '/retry-redirect.zip', '/retry-signed.zip?token=abc%2F1&part=1',
+            '/retry-redirect.zip', '/retry-signed.zip?token=abc%2F1&part=1',
+            '/retry-redirect.zip', '/retry-signed.zip?token=abc%2F1&part=1'
+        )
+        Assert-Fixture ($retryRequests.Count -eq $expectedRetryLog.Count) "Unexpected retry request count: $($retryRequests.Count)"
+        for ($i = 0; $i -lt $expectedRetryLog.Count; ++$i) {
+            Assert-Fixture ($retryRequests[$i] -ceq $expectedRetryLog[$i]) "Retry request $i was '$($retryRequests[$i])', expected '$($expectedRetryLog[$i])'"
+        }
+
+        # Non-retryable classification: TLS trust/auth errors and local IO errors must not retry.
+        $authError = [Management.Automation.ErrorRecord]::new(
+            [Security.Authentication.AuthenticationException]::new('TLS trust failure'),
+            'Auth', [Management.Automation.ErrorCategory]::SecurityError, $null)
+        Assert-Fixture (-not (Test-VNoteRetryableDownloadError -ErrorRecord $authError -Stage 'ResponseBody')) 'AuthenticationException must not retry'
+        $trustWebError = [Management.Automation.ErrorRecord]::new(
+            [Net.WebException]::new('Trust failure', [Net.WebExceptionStatus]::TrustFailure),
+            'Trust', [Management.Automation.ErrorCategory]::SecurityError, $null)
+        Assert-Fixture (-not (Test-VNoteRetryableDownloadError -ErrorRecord $trustWebError -Stage 'ResponseHeaders')) 'WebException TrustFailure must not retry'
+        $localIoError = [Management.Automation.ErrorRecord]::new(
+            [IO.IOException]::new('Disk full'),
+            'Disk', [Management.Automation.ErrorCategory]::WriteError, $null)
+        Assert-Fixture (-not (Test-VNoteRetryableDownloadError -ErrorRecord $localIoError -Stage 'None')) 'Local IOException outside network read must not retry'
+        $decryptTcs = New-Object 'Threading.Tasks.TaskCompletionSource[int]'
+        $decryptTcs.SetException((New-Object IO.IOException('The decryption operation failed, see inner exception.',
+            (New-Object ComponentModel.Win32Exception(-2146893008, 'The token supplied to the function is invalid')))))
+        $decryptRecord = $null
+        try { $null = $decryptTcs.Task.GetAwaiter().GetResult() } catch { $decryptRecord = $_ }
+        Assert-Fixture (Test-VNoteRetryableDownloadError -ErrorRecord $decryptRecord -Stage 'ResponseBody') 'Mid-stream TLS decryption IOException should be retryable'
+        $formatted = Get-VNoteErrorDetail -ErrorRecord $decryptRecord
+        Assert-Fixture ($formatted.Contains('The decryption operation failed') -and $formatted.Contains('invalid') -and -not $formatted.Contains('GetResult')) `
+            "Unexpected formatted error detail: $formatted"
+
+        # Sensitive diagnostics: signed query strings (case-insensitive, with apostrophes) and active launch token are redacted.
+        $secretToken = 'vnote-secret-launch-token-987654'
+        $sensitiveTcs = New-Object 'Threading.Tasks.TaskCompletionSource[int]'
+        $sensitiveTcs.SetException((New-Object IO.IOException(
+            "Failed GET HTTPS://foruda.gitee.com/attach_file/pkg's.zip?token=signed'Secret&ts=123 with pipe $secretToken",
+            (New-Object InvalidOperationException("inner $secretToken and https://github.com/a/b?sig=xyz")))))
+        $sensitiveRecord = $null
+        try { $null = $sensitiveTcs.Task.GetAwaiter().GetResult() } catch { $sensitiveRecord = $_ }
+        $sanitized = Get-VNoteErrorDetail -ErrorRecord $sensitiveRecord -RedactToken $secretToken
+        Assert-Fixture (-not $sanitized.Contains($secretToken) -and -not $sanitized.Contains('signed') -and -not $sanitized.Contains('Secret') -and -not $sanitized.Contains('sig=xyz') -and
+            $sanitized.Contains("HTTPS://foruda.gitee.com/attach_file/pkg's.zip?<redacted>") -and $sanitized.Contains('<redacted>')) `
+            "Sensitive data leaked in error detail: $sanitized"
+
+        # Direct Wait-VNoteRetryDelay tests: deadline and cancellation must abort inside backoff promptly.
+        $backoffClock = [Diagnostics.Stopwatch]::StartNew()
+        $backoffDeadlineMsg = Expect-FixtureFailure {
+            Wait-VNoteRetryDelay -Clock $backoffClock -DeadlineMilliseconds 80 -DelayMilliseconds 2000
+        } 'Wait-VNoteRetryDelay deadline abort'
+        $backoffClock.Stop()
+        Assert-Fixture ($backoffDeadlineMsg.Contains('overall deadline') -and $backoffClock.ElapsedMilliseconds -lt 1000) `
+            "Wait-VNoteRetryDelay did not abort promptly on deadline: $backoffDeadlineMsg ($($backoffClock.ElapsedMilliseconds)ms)"
+
+        $backoffCancelState = @{ Calls = 0 }
+        $script:VNotePreparationGuard = {
+            $backoffCancelState.Calls++
+            if ($backoffCancelState.Calls -ge 2) { throw 'Cancelled inside backoff.' }
+        }.GetNewClosure()
+        $backoffCancelClock = [Diagnostics.Stopwatch]::StartNew()
+        $backoffCancelMsg = Expect-FixtureFailure {
+            Wait-VNoteRetryDelay -Clock $backoffCancelClock -DeadlineMilliseconds 5000 -DelayMilliseconds 2000
+        } 'Wait-VNoteRetryDelay cancellation abort'
+        $backoffCancelClock.Stop()
+        Assert-Fixture ($backoffCancelMsg.Contains('Cancelled inside backoff.') -and $backoffCancelClock.ElapsedMilliseconds -lt 1000) `
+            "Wait-VNoteRetryDelay did not abort promptly on cancellation: $backoffCancelMsg ($($backoffCancelClock.ElapsedMilliseconds)ms)"
+        $script:VNotePreparationGuard = $savedGuard
+
+        # Deadline expiration during retry backoff prevents any subsequent attempt.
+        $script:VNoteDownloadRetryDelayMilliseconds = 500
+        $script:VNoteZipDeadlineMilliseconds = 150
+        Add-FixtureRoute '/deadline-backoff.zip' $script:Package.Zip -Truncate $true
+        $deadlineOffset = Get-FixtureRequestOffset
+        $deadlineDest = Join-Path (New-FixtureAttempt) 'deadline-backoff.zip'
+        $deadlineMessage = Expect-FixtureFailure {
+            Receive-VNoteFile -Url "$script:BaseUrl/deadline-backoff.zip" -Destination $deadlineDest -Source github -MaxBytes $valid.Manifest.fullPackage.size
+        } 'deadline expiration during retry backoff'
+        Assert-Fixture ($deadlineMessage.Contains('overall deadline')) "Expected deadline message, got: $deadlineMessage"
+        Assert-Fixture (-not [IO.File]::Exists($deadlineDest)) 'Partial file retained after deadline expiration'
+        $deadlineHits = @((Get-FixtureRequestsSince $deadlineOffset) | Where-Object { $_ -ceq '/deadline-backoff.zip' })
+        Assert-Fixture ($deadlineHits.Count -eq 1) "Expected 1 request before deadline during backoff, got $($deadlineHits.Count)"
+
+        # Preparation cancellation during retry backoff prevents any subsequent attempt.
+        $script:VNoteZipDeadlineMilliseconds = $savedZipDeadline
+        $script:VNoteDownloadRetryDelayMilliseconds = 500
+        Add-FixtureRoute '/cancel-backoff.zip' $script:Package.Zip -Truncate $true
+        $cancelOffset = Get-FixtureRequestOffset
+        $cancelDest = Join-Path (New-FixtureAttempt) 'cancel-backoff.zip'
+        $guardState = @{ SawCreated = $false }
+        $script:VNotePreparationGuard = {
+            if ([IO.File]::Exists($cancelDest)) { $guardState.SawCreated = $true }
+            elseif ($guardState.SawCreated) { throw 'Preparation cancelled during backoff.' }
+        }.GetNewClosure()
+        $cancelMessage = Expect-FixtureFailure {
+            Receive-VNoteFile -Url "$script:BaseUrl/cancel-backoff.zip" -Destination $cancelDest -Source github -MaxBytes $valid.Manifest.fullPackage.size
+        } 'preparation cancellation during retry backoff'
+        Assert-Fixture ($cancelMessage.Contains('Preparation cancelled during backoff.')) "Expected backoff cancellation message, got: $cancelMessage"
+        Assert-Fixture (-not [IO.File]::Exists($cancelDest)) 'Partial file retained after backoff cancellation'
+        $cancelHits = @((Get-FixtureRequestsSince $cancelOffset) | Where-Object { $_ -ceq '/cancel-backoff.zip' })
+        Assert-Fixture ($cancelHits.Count -eq 1) "Expected 1 request before cancellation during backoff, got $($cancelHits.Count)"
+        $script:VNotePreparationGuard = $savedGuard
+        # TLS policy: SystemDefault stays SystemDefault through Assert-VNoteRuntimePrerequisites;
+        # explicit legacy protocol lacking Tls12 gains Tls12.
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::SystemDefault
+        Assert-VNoteRuntimePrerequisites -MinisignPath $MinisignPath
+        Assert-Fixture ([Net.ServicePointManager]::SecurityProtocol -eq [Net.SecurityProtocolType]::SystemDefault) `
+            'Assert-VNoteRuntimePrerequisites overwrote SystemDefault SecurityProtocol'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls
+        Enable-VNoteTls
+        Assert-Fixture (([Net.ServicePointManager]::SecurityProtocol -band [Net.SecurityProtocolType]::Tls12) -ne 0) `
+            'Enable-VNoteTls did not add Tls12 to legacy protocol bitmask'
+    }
+    finally {
+        $script:VNoteDownloadRetryDelayMilliseconds = $savedRetryDelay
+        $script:VNoteZipDeadlineMilliseconds = $savedZipDeadline
+        $script:VNotePreparationGuard = $savedGuard
+        [Net.ServicePointManager]::SecurityProtocol = $savedProtocol
+    }
+    Pass-Fixture 'transient download retry from original URL, error classification/unwrapping, backoff deadline/cancellation and TLS SystemDefault preservation'
 
     # Full external-helper success: copy precisely the deployed helper files, then
     # dot-source that copy in a child. Its own Invoke performs HELLO, preparation,

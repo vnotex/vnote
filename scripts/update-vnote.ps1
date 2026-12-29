@@ -39,11 +39,14 @@ $script:VNoteTrustedKeys = @(
 $script:VNoteStageRoot = $null
 $script:VNoteInstallRoot = $null
 $script:VNotePreparationGuard = $null
+$script:VNoteActiveToken = $null
 # Tests may change these constants in a dot-sourced scope, never via CLI or environment.
 $script:VNoteRequestTimeoutMilliseconds = 30000
 $script:VNoteReadTimeoutMilliseconds = 30000
 $script:VNoteMetadataDeadlineMilliseconds = 30000
 $script:VNoteZipDeadlineMilliseconds = 1800000
+$script:VNoteDownloadMaxAttempts = 3
+$script:VNoteDownloadRetryDelayMilliseconds = 2000
 
 function Get-VNoteProperty {
     param(
@@ -187,6 +190,108 @@ function Assert-VNoteUrl {
     return $uri
 }
 
+function Enable-VNoteTls {
+    # Preserve SystemDefault (0) so .NET Framework 4.8+ lets Windows Schannel
+    # negotiate TLS 1.3 / TLS 1.2 per OS policy. Only add Tls12 when an explicit
+    # legacy protocol bitmask is active and lacks Tls12.
+    $current = [Net.ServicePointManager]::SecurityProtocol
+    if ($current -eq [Net.SecurityProtocolType]::SystemDefault) { return }
+    if (($current -band [Net.SecurityProtocolType]::Tls12) -eq 0) {
+        [Net.ServicePointManager]::SecurityProtocol = $current -bor [Net.SecurityProtocolType]::Tls12
+    }
+}
+
+function Format-VNoteSafeDiagnosticText {
+    param(
+        [AllowNull()][string]$Text,
+        [AllowNull()][string]$RedactToken = $script:VNoteActiveToken
+    )
+
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    $sanitized = [regex]::Replace($Text, '(?i)(https?://[^\s"<>?#]+)\?[^\s"<>#]+', '$1?<redacted>')
+    if (-not [string]::IsNullOrEmpty($RedactToken)) {
+        $sanitized = $sanitized.Replace($RedactToken, '<redacted>')
+    }
+    return $sanitized
+}
+
+function Get-VNoteErrorDetail {
+    param(
+        [Parameter(Mandatory = $true)]$ErrorRecord,
+        [AllowNull()][string]$RedactToken = $script:VNoteActiveToken
+    )
+
+    $parts = New-Object 'Collections.Generic.List[string]'
+    $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $exception = $ErrorRecord.Exception
+    while ($null -ne $exception) {
+        if ($exception -isnot [Management.Automation.MethodInvocationException] -and
+            $exception -isnot [AggregateException] -and
+            -not [string]::IsNullOrWhiteSpace($exception.Message)) {
+            $message = Format-VNoteSafeDiagnosticText -Text $exception.Message -RedactToken $RedactToken
+            if ($seen.Add($message)) { $parts.Add($message) }
+        }
+        $exception = $exception.InnerException
+    }
+    if ($parts.Count -eq 0 -and $null -ne $ErrorRecord.Exception) {
+        return Format-VNoteSafeDiagnosticText -Text ([string]$ErrorRecord.Exception.Message) -RedactToken $RedactToken
+    }
+    return [string]::Join(' -> ', $parts)
+}
+
+function Test-VNoteRetryableDownloadError {
+    param(
+        [Parameter(Mandatory = $true)]$ErrorRecord,
+        [Parameter(Mandatory = $true)][ValidateSet('None', 'ResponseHeaders', 'ResponseBody')][string]$Stage
+    )
+
+    if ($Stage -eq 'None') { return $false }
+    # Walk the exception chain: any security/TLS-trust/cancellation error disqualifies retry.
+    $exception = $ErrorRecord.Exception
+    $sawNetworkIo = $false
+    $sawWebException = $false
+    while ($null -ne $exception) {
+        if ($exception -is [Security.Authentication.AuthenticationException] -or
+            $exception -is [Security.Cryptography.CryptographicException] -or
+            $exception -is [UnauthorizedAccessException] -or
+            $exception -is [OperationCanceledException]) {
+            return $false
+        }
+        if ($exception -is [Net.WebException]) {
+            $sawWebException = $true
+            $status = $exception.Status
+            if ($status -in @(
+                    [Net.WebExceptionStatus]::ConnectionClosed,
+                    [Net.WebExceptionStatus]::KeepAliveFailure,
+                    [Net.WebExceptionStatus]::PipelineFailure,
+                    [Net.WebExceptionStatus]::ReceiveFailure,
+                    [Net.WebExceptionStatus]::SendFailure,
+                    [Net.WebExceptionStatus]::Timeout,
+                    [Net.WebExceptionStatus]::ConnectFailure,
+                    [Net.WebExceptionStatus]::NameResolutionFailure,
+                    [Net.WebExceptionStatus]::ProxyNameResolutionFailure,
+                    [Net.WebExceptionStatus]::UnknownError
+                )) {
+                $sawNetworkIo = $true
+            }
+            else {
+                return $false
+            }
+        }
+        elseif ($exception -is [Net.Sockets.SocketException]) {
+            $sawNetworkIo = $true
+        }
+        elseif ($exception -is [IO.IOException]) {
+            # During ResponseBody reads, Schannel mid-stream decryption failures
+            # (SEC_E_DECRYPT_FAILURE) and socket resets surface as IOException.
+            if ($Stage -eq 'ResponseBody') { $sawNetworkIo = $true }
+        }
+        $exception = $exception.InnerException
+    }
+    if ($sawWebException) { return $sawNetworkIo }
+    return $sawNetworkIo
+}
+
 function Wait-VNoteTask {
     param(
         [Parameter(Mandatory = $true)][Threading.Tasks.Task]$Task,
@@ -200,6 +305,30 @@ function Wait-VNoteTask {
     }
 }
 
+function Wait-VNoteRetryDelay {
+    param(
+        [Parameter(Mandatory = $true)][Diagnostics.Stopwatch]$Clock,
+        [Parameter(Mandatory = $true)][int64]$DeadlineMilliseconds,
+        [Parameter(Mandatory = $true)][int]$DelayMilliseconds
+    )
+
+    $target = $Clock.ElapsedMilliseconds + [int64]$DelayMilliseconds
+    while ($true) {
+        if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+        $remaining = $DeadlineMilliseconds - $Clock.ElapsedMilliseconds
+        if ($remaining -le 0) { throw 'The update download exceeded its overall deadline.' }
+        $left = $target - $Clock.ElapsedMilliseconds
+        if ($left -le 0) { break }
+        $slice = [int][Math]::Min([Math]::Min($left, $remaining), [int64]200)
+        if ($slice -le 0) { break }
+        Start-Sleep -Milliseconds $slice
+    }
+    if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+    if ($Clock.ElapsedMilliseconds -ge $DeadlineMilliseconds) {
+        throw 'The update download exceeded its overall deadline.'
+    }
+}
+
 function Receive-VNoteFile {
     param(
         [Parameter(Mandatory = $true)]$Url,
@@ -210,7 +339,9 @@ function Receive-VNoteFile {
     )
 
     Assert-VNoteInteger -Value $MaxBytes -Name 'download byte limit' -Minimum 1 -Maximum 4294967296
-    $uri = Assert-VNoteUrl -Url $Url -Source $Source
+    Assert-VNoteInteger -Value $script:VNoteDownloadMaxAttempts -Name 'download max attempts' -Minimum 1 -Maximum 10
+    Assert-VNoteInteger -Value $script:VNoteDownloadRetryDelayMilliseconds -Name 'download retry delay' -Minimum 0 -Maximum 60000
+    $initialUri = Assert-VNoteUrl -Url $Url -Source $Source
     if ([string]::IsNullOrWhiteSpace($script:VNoteStageRoot) -or
         -not [IO.Path]::IsPathRooted($script:VNoteStageRoot) -or
         -not [IO.Path]::IsPathRooted($Destination)) {
@@ -233,9 +364,9 @@ function Receive-VNoteFile {
         throw 'The private download directory does not exist.'
     }
 
-    $isZip = $uri.AbsolutePath.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) -or
+    $isZip = $initialUri.AbsolutePath.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase) -or
         $destinationPath.EndsWith('.zip', [StringComparison]::OrdinalIgnoreCase)
-    $isSignature = $uri.AbsolutePath.EndsWith('.minisig', [StringComparison]::OrdinalIgnoreCase) -or
+    $isSignature = $initialUri.AbsolutePath.EndsWith('.minisig', [StringComparison]::OrdinalIgnoreCase) -or
         $destinationPath.EndsWith('.minisig', [StringComparison]::OrdinalIgnoreCase)
     $limit = [int64]$MaxBytes
     $deadline = $script:VNoteZipDeadlineMilliseconds
@@ -244,137 +375,211 @@ function Receive-VNoteFile {
         if ($isSignature) { $limit = [Math]::Min($limit, [int64](64 * 1024)) }
         $deadline = $script:VNoteMetadataDeadlineMilliseconds
     }
-    [Net.ServicePointManager]::SecurityProtocol =
-        [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Enable-VNoteTls
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $request = $null
-    $response = $null
-    $inputStream = $null
-    $outputStream = $null
-    $created = $false
-    $complete = $false
+    $maxAttempts = [int]$script:VNoteDownloadMaxAttempts
     try {
-        if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
-        # CreateNew is important: a failed request must never remove someone else's file.
-        $outputStream = [IO.File]::Open($destinationPath, [IO.FileMode]::CreateNew,
-            [IO.FileAccess]::Write, [IO.FileShare]::None)
-        $created = $true
-        Write-Host ("Downloading {0} from {1}..." -f [IO.Path]::GetFileName($destinationPath), $uri.Host)
-        for ($hop = 0; $hop -le 5; ++$hop) {
-            if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
-            $uri = Assert-VNoteUrl -Url $uri.AbsoluteUri -Source $Source
-            $remaining = [int64]$deadline - $clock.ElapsedMilliseconds
-            if ($remaining -le 0) { throw 'The update download exceeded its overall deadline.' }
-            $timeout = [int][Math]::Min($remaining, $script:VNoteRequestTimeoutMilliseconds)
-            $request = [Net.HttpWebRequest]::Create($uri)
-            $request.Method = 'GET'
-            $request.AllowAutoRedirect = $false
-            $request.UserAgent = 'VNote-Updater'
-            $request.Accept = $script:VNoteOrigins[$Source].Accept
-            $request.Timeout = $timeout
-            $request.ReadWriteTimeout = $script:VNoteReadTimeoutMilliseconds
-            $request.AutomaticDecompression = [Net.DecompressionMethods]::None
-            $request.CachePolicy = New-Object System.Net.Cache.RequestCachePolicy ([Net.Cache.RequestCacheLevel]::NoCacheNoStore)
-            $pendingResponse = $request.GetResponseAsync()
-            if (-not (Wait-VNoteTask -Task $pendingResponse -TimeoutMilliseconds $timeout)) {
-                $request.Abort()
-                throw 'The update request timed out before response headers arrived.'
-            }
-            $response = [Net.HttpWebResponse]($pendingResponse.GetAwaiter().GetResult())
+        for ($attempt = 1; $attempt -le $maxAttempts; ++$attempt) {
+            $uri = $initialUri
+            $request = $null
+            $response = $null
+            $inputStream = $null
+            $outputStream = $null
+            $created = $false
+            $complete = $false
+            $stage = 'None'
+            $retryReason = $null
+            try {
+                if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+                Assert-VNoteNoReparse -Path $stageRoot
+                Assert-VNoteNoReparse -Path $destinationPath
+                # CreateNew is important: a failed request must never remove someone else's file.
+                $outputStream = [IO.File]::Open($destinationPath, [IO.FileMode]::CreateNew,
+                    [IO.FileAccess]::Write, [IO.FileShare]::None)
+                $created = $true
+                if ($attempt -eq 1) {
+                    Write-Host ("Downloading {0} from {1}..." -f [IO.Path]::GetFileName($destinationPath), $uri.Host)
+                }
+                for ($hop = 0; $hop -le 5; ++$hop) {
+                    if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+                    $uri = Assert-VNoteUrl -Url $uri.AbsoluteUri -Source $Source
+                    $remaining = [int64]$deadline - $clock.ElapsedMilliseconds
+                    if ($remaining -le 0) { throw 'The update download exceeded its overall deadline.' }
+                    $timeout = [int][Math]::Min($remaining, $script:VNoteRequestTimeoutMilliseconds)
+                    $request = [Net.HttpWebRequest]::Create($uri)
+                    $request.Method = 'GET'
+                    $request.AllowAutoRedirect = $false
+                    $request.UserAgent = 'VNote-Updater'
+                    $request.Accept = $script:VNoteOrigins[$Source].Accept
+                    $request.Timeout = $timeout
+                    $request.ReadWriteTimeout = $script:VNoteReadTimeoutMilliseconds
+                    $request.AutomaticDecompression = [Net.DecompressionMethods]::None
+                    $request.CachePolicy = New-Object System.Net.Cache.RequestCachePolicy ([Net.Cache.RequestCacheLevel]::NoCacheNoStore)
+                    $stage = 'ResponseHeaders'
+                    $pendingResponse = $request.GetResponseAsync()
+                    if (-not (Wait-VNoteTask -Task $pendingResponse -TimeoutMilliseconds $timeout)) {
+                        $request.Abort()
+                        if ($clock.ElapsedMilliseconds -ge $deadline) {
+                            $stage = 'None'
+                            throw 'The update download exceeded its overall deadline.'
+                        }
+                        $retryReason = 'The update request timed out before response headers arrived.'
+                        break
+                    }
+                    $response = [Net.HttpWebResponse]($pendingResponse.GetAwaiter().GetResult())
+                    $stage = 'None'
 
-            $status = [int]$response.StatusCode
-            if ($status -in @(301, 302, 303, 307, 308)) {
-                if ($hop -eq 5) { throw 'The update download exceeded five redirects.' }
-                $location = $response.Headers['Location']
-                if ([string]::IsNullOrWhiteSpace($location) -or $location -match '[\s\\]' -or
-                    $location -match '\A(?:[^:]+:)?//[^/?#]*@') {
-                    throw 'The update server returned an empty or malformed redirect.'
+                    $status = [int]$response.StatusCode
+                    if ($status -in @(301, 302, 303, 307, 308)) {
+                        if ($hop -eq 5) { throw 'The update download exceeded five redirects.' }
+                        $location = $response.Headers['Location']
+                        if ([string]::IsNullOrWhiteSpace($location) -or $location -match '[\s\\]' -or
+                            $location -match '\A(?:[^:]+:)?//[^/?#]*@') {
+                            throw 'The update server returned an empty or malformed redirect.'
+                        }
+                        $nextUri = $null
+                        if (-not [Uri]::TryCreate($uri, $location, [ref]$nextUri)) {
+                            throw 'The update server returned a malformed redirect.'
+                        }
+                        # Resolve relative locations without removing signed query parameters.
+                        $uri = Assert-VNoteUrl -Url $nextUri.AbsoluteUri -Source $Source
+                        $response.Close()
+                        $response = $null
+                        continue
+                    }
+                    if ($status -ne 200) { throw "The update server returned unexpected HTTP status $status." }
+                    if ($response.ContentLength -gt $limit -or
+                        ($isZip -and $response.ContentLength -ge 0 -and $response.ContentLength -ne $limit)) {
+                        throw 'The download length does not match its permitted or signed byte count.'
+                    }
+                    $inputStream = $response.GetResponseStream()
+                    $buffer = New-Object byte[] 65536
+                    $received = [int64]0
+                    $lastProgress = [int64]-1000
+                    while ($true) {
+                        if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+                        $remaining = [int64]$deadline - $clock.ElapsedMilliseconds
+                        if ($remaining -le 0) { throw 'The update download exceeded its overall deadline.' }
+                        $timeout = [int][Math]::Min($remaining, $script:VNoteReadTimeoutMilliseconds)
+                        # Async waits enforce an overall deadline even for a slow trickle stream.
+                        $stage = 'ResponseBody'
+                        $pendingRead = $inputStream.ReadAsync($buffer, 0, $buffer.Length)
+                        if (-not (Wait-VNoteTask -Task $pendingRead -TimeoutMilliseconds $timeout)) {
+                            $request.Abort()
+                            if ($clock.ElapsedMilliseconds -ge $deadline) {
+                                $stage = 'None'
+                                throw 'The update download exceeded its overall deadline.'
+                            }
+                            $retryReason = 'The update download stalled or exceeded its overall deadline.'
+                            break
+                        }
+                        $count = $pendingRead.GetAwaiter().GetResult()
+                        $stage = 'None'
+                        if ($clock.ElapsedMilliseconds -ge $deadline) {
+                            throw 'The update download exceeded its overall deadline.'
+                        }
+                        if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+                        if ($count -eq 0) { break }
+                        if ($count -gt $limit - $received) {
+                            $request.Abort()
+                            throw 'The update download exceeded its permitted or signed byte count.'
+                        }
+                        $outputStream.Write($buffer, 0, $count)
+                        $received += $count
+                        if ($clock.ElapsedMilliseconds - $lastProgress -ge 250) {
+                            $lastProgress = $clock.ElapsedMilliseconds
+                            Write-Progress -Id 1 -Activity 'Downloading VNote update' -Status "$received bytes received" `
+                                -PercentComplete ([int][Math]::Min(100, 100.0 * $received / $limit))
+                        }
+                    }
+                    if ($null -ne $retryReason) { break }
+                    if (($isZip -and $received -ne $limit) -or
+                        ($response.ContentLength -ge 0 -and $received -ne $response.ContentLength)) {
+                        $retryReason = 'The update download ended before the expected byte count was received.'
+                        break
+                    }
+                    $outputStream.Flush()
+                    if ($clock.ElapsedMilliseconds -ge $deadline) {
+                        throw 'The update download exceeded its overall deadline.'
+                    }
+                    $complete = $true
+                    if ($AllowNotFound) { return $true }
+                    return
                 }
-                $nextUri = $null
-                if (-not [Uri]::TryCreate($uri, $location, [ref]$nextUri)) {
-                    throw 'The update server returned a malformed redirect.'
+                if ($null -eq $retryReason) {
+                    throw 'The update download exceeded five redirects.'
                 }
-                # Resolve relative locations without removing signed query parameters.
-                $uri = Assert-VNoteUrl -Url $nextUri.AbsoluteUri -Source $Source
-                $response.Close()
-                $response = $null
-                continue
+                if ($attempt -ge $maxAttempts -or $clock.ElapsedMilliseconds -ge $deadline) {
+                    throw $retryReason
+                }
             }
-            if ($status -ne 200) { throw "The update server returned unexpected HTTP status $status." }
-            if ($response.ContentLength -gt $limit -or
-                ($isZip -and $response.ContentLength -ge 0 -and $response.ContentLength -ne $limit)) {
-                throw 'The download length does not match its permitted or signed byte count.'
-            }
-            $inputStream = $response.GetResponseStream()
-            $buffer = New-Object byte[] 65536
-            $received = [int64]0
-            $lastProgress = [int64]-1000
-            while ($true) {
-                if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
-                $remaining = [int64]$deadline - $clock.ElapsedMilliseconds
-                if ($remaining -le 0) { throw 'The update download exceeded its overall deadline.' }
-                $timeout = [int][Math]::Min($remaining, $script:VNoteReadTimeoutMilliseconds)
-                # Async waits enforce an overall deadline even for a slow trickle stream.
-                $pendingRead = $inputStream.ReadAsync($buffer, 0, $buffer.Length)
-                if (-not (Wait-VNoteTask -Task $pendingRead -TimeoutMilliseconds $timeout)) {
-                    $request.Abort()
-                    throw 'The update download stalled or exceeded its overall deadline.'
+            catch [Net.WebException] {
+                # PowerShell can match an inner WebException while retaining its method-
+                # invocation wrapper in ErrorRecord.Exception (including Wait-VNoteTask).
+                $webError = $_.Exception
+                while ($webError -isnot [Net.WebException] -and $null -ne $webError.InnerException) {
+                    $webError = $webError.InnerException
                 }
-                $count = $pendingRead.GetAwaiter().GetResult()
-                if ($clock.ElapsedMilliseconds -ge $deadline) {
-                    throw 'The update download exceeded its overall deadline.'
+                if ($webError -isnot [Net.WebException]) { throw }
+                if ($null -ne $webError.Response) {
+                    $response = $webError.Response
                 }
-                if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
-                if ($count -eq 0) { break }
-                if ($count -gt $limit - $received) {
-                    $request.Abort()
-                    throw 'The update download exceeded its permitted or signed byte count.'
+                # GetResponseAsync faults on HTTP errors. Only an eligible optional delta
+                # on the initial attempt may interpret an exact 404 as absence; never
+                # consume that response body or convert a prior transport failure into absence.
+                if ($AllowNotFound -and $attempt -eq 1 -and
+                    $null -ne $response -and [int]$response.StatusCode -eq 404) {
+                    if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+                    if ($clock.ElapsedMilliseconds -ge $deadline) { throw 'The update download exceeded its overall deadline.' }
+                    return $false
                 }
-                $outputStream.Write($buffer, 0, $count)
-                $received += $count
-                if ($clock.ElapsedMilliseconds - $lastProgress -ge 250) {
-                    $lastProgress = $clock.ElapsedMilliseconds
-                    Write-Progress -Id 1 -Activity 'Downloading VNote update' -Status "$received bytes received" `
-                        -PercentComplete ([int][Math]::Min(100, 100.0 * $received / $limit))
+                if ($attempt -lt $maxAttempts -and
+                    $clock.ElapsedMilliseconds -lt $deadline -and
+                    (Test-VNoteRetryableDownloadError -ErrorRecord $_ -Stage $stage)) {
+                    $retryReason = Get-VNoteErrorDetail -ErrorRecord $_
+                }
+                else {
+                    throw
                 }
             }
-            if (($isZip -and $received -ne $limit) -or
-                ($response.ContentLength -ge 0 -and $received -ne $response.ContentLength)) {
-                throw 'The update download ended before the expected byte count was received.'
+            catch {
+                if ($attempt -lt $maxAttempts -and
+                    $clock.ElapsedMilliseconds -lt $deadline -and
+                    (Test-VNoteRetryableDownloadError -ErrorRecord $_ -Stage $stage)) {
+                    $retryReason = Get-VNoteErrorDetail -ErrorRecord $_
+                }
+                else {
+                    throw
+                }
             }
-            $outputStream.Flush()
-            $complete = $true
-            if ($AllowNotFound) { return $true }
-            return
+            finally {
+                try {
+                    try { if ($null -ne $inputStream) { $inputStream.Dispose() } }
+                    finally {
+                        try { if ($null -ne $response) { $response.Close() } }
+                        finally { if ($null -ne $request) { $request.Abort() } }
+                    }
+                }
+                finally {
+                    try { if ($null -ne $outputStream) { $outputStream.Dispose() } }
+                    finally {
+                        Write-Progress -Id 1 -Activity 'Downloading VNote update' -Completed
+                        if ($created -and -not $complete) {
+                            Assert-VNoteNoReparse -Path $destinationPath
+                            if ([IO.File]::Exists($destinationPath)) {
+                                [IO.File]::Delete($destinationPath)
+                            }
+                        }
+                    }
+                }
+            }
+            Write-Host ("Download interrupted ({0}). Retrying ({1}/{2})..." -f $retryReason, ($attempt + 1), $maxAttempts)
+            Wait-VNoteRetryDelay -Clock $clock -DeadlineMilliseconds $deadline `
+                -DelayMilliseconds $script:VNoteDownloadRetryDelayMilliseconds
         }
-        throw 'The update download exceeded five redirects.'
-    }
-    catch [Net.WebException] {
-        # PowerShell can match an inner WebException while retaining its method-
-        # invocation wrapper in ErrorRecord.Exception (including Wait-VNoteTask).
-        $webError = $_.Exception
-        while ($webError -isnot [Net.WebException] -and $null -ne $webError.InnerException) {
-            $webError = $webError.InnerException
-        }
-        if ($webError -isnot [Net.WebException]) { throw }
-        $response = $webError.Response
-        # GetResponseAsync faults on HTTP errors. Only an eligible optional delta
-        # may interpret an exact 404 as absence; never consume that response body.
-        if ($AllowNotFound -and $null -ne $response -and [int]$response.StatusCode -eq 404) {
-            if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
-            if ($clock.ElapsedMilliseconds -ge $deadline) { throw 'The update download exceeded its overall deadline.' }
-            return $false
-        }
-        throw
     }
     finally {
-        if ($null -ne $inputStream) { $inputStream.Dispose() }
-        if ($null -ne $response) { $response.Close() }
-        if ($null -ne $request) { $request.Abort() }
-        if ($null -ne $outputStream) { $outputStream.Dispose() }
         $clock.Stop()
-        Write-Progress -Id 1 -Activity 'Downloading VNote update' -Completed
-        if ($created -and -not $complete) { [IO.File]::Delete($destinationPath) }
     }
 }
 
@@ -1621,7 +1826,7 @@ function Assert-VNoteRuntimePrerequisites {
         Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
         Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
         $null = [IO.Compression.ZipArchive]
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Enable-VNoteTls
         Initialize-VNoteNative
         Assert-VNoteNoReparse -Path $MinisignPath
         $savedPath = $env:PATH
@@ -1660,6 +1865,7 @@ function Invoke-VNoteUpdate {
     $failure = $null
     $scratch = [IO.Path]::GetDirectoryName($script:VNoteScriptPath)
     try {
+        $script:VNoteActiveToken = $Token
         Write-Host "Preparing VNote $Version from $Source. VNote will remain open until the update is verified."
         Assert-VNoteVersion -Version $Version
         Assert-VNoteVersion -Version $CurrentVersion
@@ -1700,9 +1906,10 @@ function Invoke-VNoteUpdate {
         $backup = Install-VNotePackage -InstallDir $root -PackageDir $packagePath -Manifest $manifest
         $started = Start-VNoteAfterUpdate -InstallDir $root -BackupPath $backup
     } catch {
-        $failure = $_.Exception.Message
+        $failure = Get-VNoteErrorDetail -ErrorRecord $_
     } finally {
         $script:VNotePreparationGuard = $null
+        $script:VNoteActiveToken = $null
         Close-VNoteParentSession -Session $session
         if ($null -ne $started) { $started.Dispose() }
         if ($null -ne $mutex) {
@@ -2386,7 +2593,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $result = Invoke-VNoteUpdate @PSBoundParameters
         exit $result
     } catch {
-        Write-Host "Automatic update is unavailable. Use Check Release to update manually. $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "Automatic update is unavailable. Use Check Release to update manually. $(Get-VNoteErrorDetail -ErrorRecord $_)" -ForegroundColor Red
         $null = Read-Host 'Press Enter to close this updater console / 按回车键关闭此更新窗口'
         exit 1
     }
