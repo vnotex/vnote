@@ -25,6 +25,7 @@ private slots:
   void testLastUpdateCheckTimeSurvives32BitRange();
   void testLastUpdateCheckTimeBackwardCompatibleParsing();
   void testUpdateCheckDue();
+  void testLastYearInReviewYearRoundTrip();
 
 private:
   MockConfigMgr m_mockMgr;
@@ -122,6 +123,30 @@ void TestSessionConfigStartup::testUpdateCheckDue() {
   // cannot wedge the user out of update checks.
   cfg.setLastUpdateCheckTime(now + day);
   QVERIFY(cfg.isUpdateCheckDue(now, day));
+}
+
+void TestSessionConfigStartup::testLastYearInReviewYearRoundTrip() {
+  SessionConfig sc(&m_mockMgr);
+  QCOMPARE(sc.getLastYearInReviewYear(), 0);
+
+  // Absent key preserves 0.
+  sc.fromJson(QJsonObject{{QStringLiteral("core"), QJsonObject()}});
+  QCOMPARE(sc.getLastYearInReviewYear(), 0);
+
+  // Negative values clamp to 0.
+  sc.setLastYearInReviewYear(-2026);
+  QCOMPARE(sc.getLastYearInReviewYear(), 0);
+
+  sc.setLastYearInReviewYear(2026);
+  QCOMPARE(sc.getLastYearInReviewYear(), 2026);
+
+  SessionConfig reloaded(&m_mockMgr);
+  const auto json = sc.toJson();
+  QCOMPARE(
+      json.value(QStringLiteral("core")).toObject().value(QStringLiteral("lastYearInReviewYear")),
+      QJsonValue(2026));
+  reloaded.fromJson(json);
+  QCOMPARE(reloaded.getLastYearInReviewYear(), 2026);
 }
 
 } // namespace tests

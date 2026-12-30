@@ -58,8 +58,10 @@
 #include <core/servicelocator.h>
 #include <core/services/bufferservice.h>
 #include <core/services/hookmanager.h>
+#include <core/services/memorybuffersource.h>
 #include <core/services/notebookcoreservice.h>
 #include <core/services/syncservice.h>
+#include <core/services/yearinreviewreportservice.h>
 #include <core/sessionconfig.h>
 #include <core/widgetconfig.h>
 #include <gui/services/navigationmodeservice.h>
@@ -924,6 +926,12 @@ void MainWindow2::setupViewArea() {
       } else {
         qWarning() << "Cannot open upgrade release notes: missing document or main workspace";
       }
+      constexpr int kYearInReviewTargetYear = 2026;
+      auto *cfgMgr = m_serviceLocator.get<ConfigMgr2>();
+      if (cfgMgr && QDate::currentDate().year() >= kYearInReviewTargetYear &&
+          cfgMgr->getSessionConfig().getLastYearInReviewYear() < kYearInReviewTargetYear) {
+        openYearInReviewReport(kYearInReviewTargetYear, true, true);
+      }
     }
 #if defined(Q_OS_WIN)
     if (m_dummyWebView) {
@@ -1587,6 +1595,171 @@ void MainWindow2::checkForUpdates() {
   if (m_updateController) {
     m_updateController->checkForUpdatesManually();
   }
+}
+
+void MainWindow2::openYearInReviewReport(int p_year, bool p_onlyIfHasData,
+                                         bool p_persistShownYear) {
+  const auto clearPendingPersist = [this, p_year]() {
+    if (m_pendingYearInReviewPersistYear == p_year) {
+      m_pendingYearInReviewPersistYear = 0;
+    }
+  };
+
+  if (!m_viewArea) {
+    clearPendingPersist();
+    return;
+  }
+
+  const bool shouldPersist = p_persistShownYear || (m_pendingYearInReviewPersistYear == p_year);
+  if (shouldPersist) {
+    m_pendingYearInReviewPersistYear = p_year;
+  }
+
+  const QString address = YearInReviewReportService::reportAddress(p_year);
+  auto *bufferSvc = m_serviceLocator.get<BufferService>();
+  auto *controller = m_viewArea->getController();
+
+  // If an existing report tab is already open in any workspace (main, hidden,
+  // or detached), focus it without mutating unrelated main workspaces.
+  if (bufferSvc && controller) {
+    for (const auto &entry : controller->listOpenWindows()) {
+      const auto buf = bufferSvc->getBufferHandle(entry.bufferId);
+      if (buf.isValid() && buf.nodeId().relativePath == address) {
+        const ID hostedWinId =
+            m_viewArea->findWindowIdByBufferId(entry.workspaceId, entry.bufferId);
+        if (hostedWinId != ViewAreaController::InvalidViewWindowId) {
+          // Already hosted in a visible main split OR a detached window:
+          // setCurrentBuffer activates and raises detached hosts directly
+          // without switching the main split's workspace.
+          m_viewArea->setCurrentBuffer(entry.workspaceId, entry.bufferId, true);
+        } else {
+          controller->focusWindow(entry.workspaceId, entry.bufferId);
+        }
+        const ID verifiedWinId =
+            m_viewArea->findWindowIdByBufferId(entry.workspaceId, entry.bufferId);
+        if (verifiedWinId != ViewAreaController::InvalidViewWindowId && shouldPersist) {
+          if (auto *cfgMgr = m_serviceLocator.get<ConfigMgr2>()) {
+            cfgMgr->getSessionConfig().setLastYearInReviewYear(p_year);
+          }
+        }
+        clearPendingPersist();
+        return;
+      }
+    }
+  }
+
+  auto *reportSvc = m_serviceLocator.get<YearInReviewReportService>();
+  if (!reportSvc || !bufferSvc) {
+    clearPendingPersist();
+    return;
+  }
+
+  YearInReviewReportService::WorkflowFootprint workflow;
+  if (auto *cfgMgr = m_serviceLocator.get<ConfigMgr2>()) {
+    const auto &sc = cfgMgr->getSessionConfig();
+    workflow.quickAccessCount = sc.getQuickAccessItems().size();
+    workflow.quickNoteSchemeCount = sc.getQuickNoteSchemes().size();
+    workflow.hasTodoSticker = !sc.getTodoStickerFilePath().isEmpty();
+    workflow.hasMomoSticker = !sc.getMomoStickerFilePath().isEmpty();
+  }
+
+  const QPointer<MainWindow2> self(this);
+  reportSvc->collectAsync(
+      p_year, workflow,
+      [self, p_year, p_onlyIfHasData, shouldPersist,
+       address](const YearInReviewReportService::YearInReviewStats &p_stats) {
+        if (!self) {
+          return;
+        }
+        const auto clearSelfPending = [&self, p_year]() {
+          if (self->m_pendingYearInReviewPersistYear == p_year) {
+            self->m_pendingYearInReviewPersistYear = 0;
+          }
+        };
+        if (!self->m_viewArea) {
+          clearSelfPending();
+          return;
+        }
+        const bool persistNow = shouldPersist || (self->m_pendingYearInReviewPersistYear == p_year);
+        if (p_onlyIfHasData && !p_stats.hasData()) {
+          clearSelfPending();
+          return;
+        }
+
+        // Pick a non-preview main split so the report is never opened into a
+        // transient preview workspace (which listOpenWindows() excludes).
+        ViewSplit2 *split = self->m_viewArea->getCurrentViewSplit();
+        if (split && split->isPreview()) {
+          split = nullptr;
+        }
+        if (!split) {
+          const auto splits = self->m_viewArea->getAllViewSplits();
+          for (auto *candidate : splits) {
+            if (candidate && candidate->isActive() && !candidate->isPreview()) {
+              split = candidate;
+              break;
+            }
+          }
+          if (!split) {
+            for (auto *candidate : splits) {
+              if (candidate && !candidate->isPreview()) {
+                split = candidate;
+                break;
+              }
+            }
+          }
+        }
+        if (!split) {
+          qWarning() << "Cannot open Year in Review report: missing main workspace";
+          clearSelfPending();
+          return;
+        }
+
+        const QString workspaceId = split->getWorkspaceId();
+        auto *bufSvc = self->m_serviceLocator.get<BufferService>();
+        if (!bufSvc) {
+          clearSelfPending();
+          return;
+        }
+
+        MemoryBufferSource source;
+        source.address = address;
+        source.displayName = tr("%1 Year in Review").arg(p_year);
+        source.editorType = QStringLiteral("markdown");
+        source.readOnly = true;
+        source.content = YearInReviewReportService::renderMarkdown(p_stats).toUtf8();
+
+        FileOpenSettings settings;
+        settings.m_readOnly = true;
+        settings.m_mode = ViewWindowMode::Read;
+        settings.m_forceMode = true;
+        settings.m_alwaysNewWindow = true;
+        settings.m_focus = true;
+        settings.m_targetWorkspaceId = workspaceId;
+
+        VxCoreError err = VXCORE_OK;
+        const auto buffer = bufSvc->openMemoryBuffer(std::move(source), settings, &err);
+        if (err != VXCORE_OK || !buffer.isValid()) {
+          qWarning() << "Failed to open Year in Review report:" << err;
+          clearSelfPending();
+          return;
+        }
+
+        const ID winId = self->m_viewArea->findWindowIdByBufferId(workspaceId, buffer.id());
+        if (winId == ViewAreaController::InvalidViewWindowId) {
+          qWarning() << "Year in Review report buffer was not admitted to workspace:"
+                     << workspaceId;
+          clearSelfPending();
+          return;
+        }
+
+        if (persistNow) {
+          if (auto *cfgMgr = self->m_serviceLocator.get<ConfigMgr2>()) {
+            cfgMgr->getSessionConfig().setLastYearInReviewYear(p_year);
+          }
+        }
+        clearSelfPending();
+      });
 }
 
 void MainWindow2::changeEvent(QEvent *p_event) {

@@ -60,6 +60,7 @@
 #include <core/services/updateservice.h>
 #include <core/services/vnote3migrationservice.h>
 #include <core/services/workspacecoreservice.h>
+#include <core/services/yearinreviewreportservice.h>
 #include <core/sessionconfig.h>
 #include <core/singleinstanceguard.h>
 #include <core/storageownership.h>
@@ -930,6 +931,11 @@ int main(int argc, char *argv[]) {
     ActivityStatsService activityStatsService(context);
     serviceLocator.registerService<ActivityStatsService>(&activityStatsService);
     qInfo() << "ActivityStatsService registered";
+
+    YearInReviewReportService yearInReviewReportService(&activityStatsService, &notebookService,
+                                                        &tagService);
+    serviceLocator.registerService<YearInReviewReportService>(&yearInReviewReportService);
+    qInfo() << "YearInReviewReportService registered";
 
     // Reconcile the launch-on-login registration (config is the intent).
     // Guarded primary or explicit testing bypass only.

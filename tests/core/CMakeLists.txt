@@ -56,6 +56,15 @@ add_qt_test(test_activitystatsservice
   GUILESS
 )
 
+add_qt_test(test_yearinreviewreportservice
+  SOURCES
+    test_yearinreviewreportservice.cpp
+  LINKS
+    core_services
+    vxcore
+  GUILESS
+)
+
 add_qt_test(test_notificationservice
   SOURCES
     test_notificationservice.cpp

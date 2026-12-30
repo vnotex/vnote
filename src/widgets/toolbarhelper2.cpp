@@ -610,6 +610,8 @@ void ToolBarHelper2::setupSettingsButton(QToolBar *p_toolBar) {
                   [openDoc]() { openDoc(QStringLiteral("shortcuts.md")); });
   menu->addAction(MainWindow2::tr("Markdown Guide"), menu,
                   [openDoc]() { openDoc(QStringLiteral("markdown_guide.md")); });
+  menu->addAction(MainWindow2::tr("2026 Year in Review"), menu,
+                  [this]() { m_mainWindow->openYearInReviewReport(2026, false, false); });
 
   menu->addSeparator();
 

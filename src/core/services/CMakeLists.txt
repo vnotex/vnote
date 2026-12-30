@@ -49,6 +49,7 @@ set(SERVICES_SOURCES
   eventbridge.cpp
   themepackageservice.cpp
   updateservice.cpp
+  yearinreviewreportservice.cpp
   ${CMAKE_SOURCE_DIR}/src/core/hookevents.cpp
   ${CMAKE_SOURCE_DIR}/src/core/storageownership.cpp
   ${CMAKE_SOURCE_DIR}/src/core/storageownership.h
@@ -123,6 +124,7 @@ set(SERVICES_HEADERS
   eventbridge.h
   themepackageservice.h
   updateservice.h
+  yearinreviewreportservice.h
   ${CMAKE_SOURCE_DIR}/src/core/logging.h
   ${CMAKE_SOURCE_DIR}/src/core/notebookresulttypes.h
   ${CMAKE_SOURCE_DIR}/src/utils/markdownlinkrewriter.h

@@ -191,6 +191,13 @@ public:
   // release and offers the release page; VNote downloads nothing itself.
   void checkForUpdates();
 
+  // Dynamically generate (or focus if already open) the Year in Review Markdown
+  // report for @p_year in Read mode. When @p_onlyIfHasData is true (upgrade path),
+  // skips opening if there is no activity or notebook data for @p_year. When
+  // @p_persistShownYear is true, persists @p_year to SessionConfig only after
+  // verifying the report view window was admitted to the workspace.
+  void openYearInReviewReport(int p_year = 2026, bool p_onlyIfHasData = false,
+                              bool p_persistShownYear = false);
   void showMainWindow();
 
   // Entry point for a macOS "Create Note in VNote" Service request. Queues the
@@ -457,6 +464,9 @@ private:
   // 0 and above: exit code.
   int m_requestQuit = -1;
 
+  // Tracks an in-flight automatic upgrade Year in Review persistence intent so
+  // an overlapping manual open for the same year does not lose it.
+  int m_pendingYearInReviewPersistYear = 0;
   Qt::WindowStates m_windowOldState = Qt::WindowMinimized;
 
   QWK::WidgetWindowAgent *m_windowAgent = nullptr;

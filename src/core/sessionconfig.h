@@ -245,6 +245,11 @@ public:
   // Default throttle between two automatic (startup) update checks.
   static constexpr qint64 c_updateCheckIntervalMs = 24LL * 60 * 60 * 1000;
 
+  // Most recent calendar year for which the automatic upgrade Year in Review
+  // report was successfully shown on this device. 0 means never shown.
+  int getLastYearInReviewYear() const;
+  void setLastYearInReviewYear(int p_year);
+
   const QStringList &getSearchHistory() const;
   void addSearchHistory(const QString &p_keyword);
   void setSearchHistory(const QStringList &p_history);
@@ -354,6 +359,9 @@ private:
 
   // Epoch ms (UTC) of the last started update check. 0 == never.
   qint64 m_lastUpdateCheckTime = 0;
+
+  // Last calendar year whose automatic upgrade Year in Review report was shown.
+  int m_lastYearInReviewYear = 0;
 
   // Keyword search history (most recent first, capped at 20).
   QStringList m_searchHistory;

@@ -252,6 +252,7 @@ void SessionConfig::loadCore(const QJsonObject &p_session) {
   m_lastToolTipDate = readString(coreObj, QStringLiteral("lastToolTipDate"));
   m_nextToolTipIndex = qMax(0, readInt(coreObj, QStringLiteral("nextToolTipIndex")));
   m_lastUpdateCheckTime = parseTimestamp(coreObj.value(QStringLiteral("lastUpdateCheckTime")));
+  m_lastYearInReviewYear = qMax(0, readInt(coreObj, QStringLiteral("lastYearInReviewYear")));
 }
 
 QJsonObject SessionConfig::saveCore() const {
@@ -271,6 +272,7 @@ QJsonObject SessionConfig::saveCore() const {
   coreObj[QStringLiteral("lastToolTipDate")] = m_lastToolTipDate;
   coreObj[QStringLiteral("nextToolTipIndex")] = m_nextToolTipIndex;
   coreObj[QStringLiteral("lastUpdateCheckTime")] = QString::number(m_lastUpdateCheckTime);
+  coreObj[QStringLiteral("lastYearInReviewYear")] = m_lastYearInReviewYear;
   return coreObj;
 }
 
@@ -874,6 +876,12 @@ bool SessionConfig::isUpdateCheckDue(qint64 p_nowMsSinceEpoch, qint64 p_interval
   }
 
   return (p_nowMsSinceEpoch - m_lastUpdateCheckTime) >= p_intervalMs;
+}
+
+int SessionConfig::getLastYearInReviewYear() const { return m_lastYearInReviewYear; }
+
+void SessionConfig::setLastYearInReviewYear(int p_year) {
+  updateConfig(m_lastYearInReviewYear, qMax(0, p_year), this);
 }
 
 const QStringList &SessionConfig::getSearchHistory() const { return m_searchHistory; }
