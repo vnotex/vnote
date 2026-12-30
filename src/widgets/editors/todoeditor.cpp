@@ -51,6 +51,7 @@
 #include <cmath>
 #include <functional>
 
+#include <controllers/todobackingfile.h>
 #include <controllers/todoviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
@@ -866,10 +867,12 @@ void TodoEditor::createUi() {
     if (!m_controller) {
       return options;
     }
-    forEachTaskDestination(*m_controller, quickAddDestination(),
-                           [&](const QString &p_label, const QString &p_key, bool p_checked) {
-                             options.append({p_label, p_key, p_checked});
-                           });
+    const auto destinations =
+        TodoBackingFile::buildListDestinations(m_controller->getDocument(), quickAddDestination());
+    options.reserve(destinations.size());
+    for (const auto &dest : destinations) {
+      options.append({dest.m_label, dest.m_key, dest.m_checked});
+    }
     return options;
   });
   m_quickAdd->setCanSubmitProvider([this]() { return canQuickAddTasks(); });
@@ -1603,11 +1606,10 @@ void TodoEditor::refreshQuickAdd() {
   const bool writable = !hideQuickAdd && canMutate();
   m_quickAdd->setWritable(writable);
   const auto destination = quickAddDestination();
-  const bool tasks = !m_controller || isTasksDestination(m_controller->getDocument(), destination);
-  const auto *list = tasks ? nullptr : m_controller->getDocument().findList(destination);
-  const auto listName = tasks  ? tr("Tasks")
-                        : list ? qualifiedListName(m_controller->getDocument(), *list)
-                               : tr("List no longer exists");
+  const auto listName =
+      m_controller
+          ? TodoBackingFile::destinationDisplayName(m_controller->getDocument(), destination)
+          : tr("Tasks");
   m_quickAdd->setSelectedListName(listName);
   if (projection) {
     m_quickAdd->setToday(projection->m_today);

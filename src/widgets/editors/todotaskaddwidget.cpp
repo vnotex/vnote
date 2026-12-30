@@ -143,6 +143,117 @@ void pasteSingleLine(QLineEdit *p_line, QClipboard::Mode p_mode) {
   insertSanitizedSingleLine(p_line, raw);
 }
 
+QMenu *popupTodoListMenu(QWidget *p_anchor, const QVector<TodoListOption> &p_options,
+                         const std::function<bool()> &p_stillValid,
+                         const std::function<void(const QString &)> &p_onSelected) {
+  if (!p_anchor || p_options.isEmpty()) {
+    return nullptr;
+  }
+  auto *menu = named(new QMenu(p_anchor), "todoSelectListMenu",
+                     QCoreApplication::translate("vnotex::TodoEditor", "Select List"));
+  menu->setAttribute(Qt::WA_DeleteOnClose);
+  auto *choices = new QActionGroup(menu);
+  for (const auto &opt : p_options) {
+    auto *action = menu->addAction(opt.m_label);
+    action->setData(opt.m_key);
+    action->setCheckable(true);
+    action->setChecked(opt.m_checked);
+    choices->addAction(action);
+    const QString key = opt.m_key;
+    QObject::connect(action, &QAction::triggered, p_anchor, [p_stillValid, p_onSelected, key]() {
+      if (!p_stillValid || p_stillValid()) {
+        p_onSelected(key);
+      }
+    });
+  }
+  menu->popup(p_anchor->mapToGlobal(QPoint(0, p_anchor->height())));
+  return menu;
+}
+
+QMenu *popupTodoDueMenu(QWidget *p_anchor, const QDate &p_today, const QDate &p_currentDue,
+                        bool p_hasExplicitDue, bool p_allowClear,
+                        const std::function<bool()> &p_stillValid,
+                        const std::function<void(const QDate &)> &p_onDatePicked,
+                        const std::function<void()> &p_onPickCustomDate) {
+  if (!p_anchor) {
+    return nullptr;
+  }
+  const QDate today = p_today.isValid() ? p_today : QDate::currentDate();
+  auto *menu = named(new QMenu(p_anchor), "todoAddDueMenu",
+                     QCoreApplication::translate("vnotex::TodoEditor", "Add Due Date"));
+  menu->setAttribute(Qt::WA_DeleteOnClose);
+  auto *choices = new QActionGroup(menu);
+  choices->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
+  const auto addDate = [&](const QString &p_label, const char *p_name, const QDate &p_date,
+                           bool p_preset) {
+    auto *action = menu->addAction(p_label);
+    action->setObjectName(QString::fromLatin1(p_name));
+    if (p_preset) {
+      action->setCheckable(true);
+      choices->addAction(action);
+      action->setChecked(p_currentDue.isValid() && p_currentDue == p_date);
+    }
+    QObject::connect(action, &QAction::triggered, p_anchor,
+                     [p_stillValid, p_onDatePicked, p_date]() {
+                       if (!p_stillValid || p_stillValid()) {
+                         p_onDatePicked(p_date);
+                       }
+                     });
+  };
+  addDate(QCoreApplication::translate("vnotex::TodoEditor", "Today"), "todoAddDueTodayAction",
+          today, true);
+  addDate(QCoreApplication::translate("vnotex::TodoEditor", "Tomorrow"), "todoAddDueTomorrowAction",
+          today.addDays(1), true);
+  addDate(QCoreApplication::translate("vnotex::TodoEditor", "Next Week"),
+          "todoAddDueNextWeekAction", today.addDays(7), true);
+  menu->addSeparator();
+  auto *pick = menu->addAction(QCoreApplication::translate("vnotex::TodoEditor", "Pick A Date"));
+  pick->setObjectName(QStringLiteral("todoPickAddDueDateAction"));
+  QObject::connect(pick, &QAction::triggered, p_anchor, [p_stillValid, p_onPickCustomDate]() {
+    if (!p_stillValid || p_stillValid()) {
+      p_onPickCustomDate();
+    }
+  });
+  if (p_hasExplicitDue && p_allowClear) {
+    menu->addSeparator();
+    addDate(QCoreApplication::translate("vnotex::TodoEditor", "Remove Due Date"),
+            "todoClearAddDueAction", {}, false);
+  }
+  menu->popup(p_anchor->mapToGlobal(QPoint(0, p_anchor->height())));
+  return menu;
+}
+
+QDialog *openTodoDueDatePicker(QWidget *p_parent, const QDate &p_today, const QDate &p_currentDue,
+                               const std::function<bool()> &p_stillValid,
+                               const std::function<void(const QDate &)> &p_onDatePicked) {
+  const QDate today = p_today.isValid() ? p_today : QDate::currentDate();
+  auto *dialog = named(new QDialog(p_parent), "todoAddDueDateDialog",
+                       QCoreApplication::translate("vnotex::TodoEditor", "Pick A Date"));
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->setWindowTitle(QCoreApplication::translate("vnotex::TodoEditor", "Pick A Date"));
+  auto *layout = new QVBoxLayout(dialog);
+  auto *calendar = named(new QCalendarWidget(dialog), "todoAddDueCalendar",
+                         QCoreApplication::translate("vnotex::TodoEditor", "New task due date"));
+  calendar->setSelectedDate(p_currentDue.isValid() ? p_currentDue : today);
+  layout->addWidget(calendar);
+  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+  named(buttons->button(QDialogButtonBox::Ok), "todoAddDueDateAccept",
+        QCoreApplication::translate("vnotex::TodoEditor", "Set due date"));
+  named(buttons->button(QDialogButtonBox::Cancel), "todoAddDueDateCancel",
+        QCoreApplication::translate("vnotex::TodoEditor", "Cancel due date"));
+  layout->addWidget(buttons);
+  QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  QObject::connect(dialog, &QDialog::accepted, p_parent,
+                   [p_stillValid, p_onDatePicked, calendar]() {
+                     if (!p_stillValid || p_stillValid()) {
+                       p_onDatePicked(calendar->selectedDate());
+                     }
+                   });
+  dialog->open();
+  return dialog;
+}
+
 TodoTaskAddWidget::TodoTaskAddWidget(ServiceLocator &p_services, QWidget *p_parent)
     : QWidget(p_parent), m_services(p_services) {
   named(this, "todoQuickAddArea", QCoreApplication::translate("vnotex::TodoEditor", "Add a task"));
@@ -286,7 +397,7 @@ void TodoTaskAddWidget::paste(QClipboard::Mode p_mode, std::optional<QPoint> p_c
   const QDate capturedDue = m_dueDate;
   QPointer<QMessageBox> box = new QMessageBox(
       QMessageBox::Question,
-      QCoreApplication::translate("vnotex::TodoEditor", "Paste multiple lines"),
+      QCoreApplication::translate("vnotex::TodoEditor", "Paste Multiple Lines"),
       QCoreApplication::translate(
           "vnotex::TodoEditor",
           "The clipboard contains %n lines. Add them as separate tasks or paste as one task?",
@@ -399,28 +510,9 @@ void TodoTaskAddWidget::showListMenu() {
     return;
   }
   const auto options = m_listOptionsProvider();
-  if (options.isEmpty()) {
-    return;
-  }
   const auto stillValid = captureContextGuard();
-  auto *menu = named(new QMenu(this), "todoSelectListMenu",
-                     QCoreApplication::translate("vnotex::TodoEditor", "Select List"));
-  menu->setAttribute(Qt::WA_DeleteOnClose);
-  auto *choices = new QActionGroup(menu);
-  for (const auto &opt : options) {
-    auto *action = menu->addAction(opt.m_label);
-    action->setData(opt.m_key);
-    action->setCheckable(true);
-    action->setChecked(opt.m_checked);
-    choices->addAction(action);
-    const QString key = opt.m_key;
-    connect(action, &QAction::triggered, this, [this, stillValid, key]() {
-      if (stillValid()) {
-        emit listSelected(key);
-      }
-    });
-  }
-  menu->popup(m_selectList->mapToGlobal(QPoint(0, m_selectList->height())));
+  popupTodoListMenu(m_selectList, options, stillValid,
+                    [this](const QString &p_key) { emit listSelected(p_key); });
 }
 
 void TodoTaskAddWidget::showDueMenu() {
@@ -428,49 +520,13 @@ void TodoTaskAddWidget::showDueMenu() {
     return;
   }
   const auto stillValid = captureContextGuard();
-  const QDate today = m_today.isValid() ? m_today : QDate::currentDate();
-  const QDate currentDue = effectiveDueDate();
-  auto *menu = named(new QMenu(this), "todoAddDueMenu",
-                     QCoreApplication::translate("vnotex::TodoEditor", "Add Due Date"));
-  menu->setAttribute(Qt::WA_DeleteOnClose);
-  auto *choices = new QActionGroup(menu);
-  choices->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
-  const auto addDate = [&](const QString &p_label, const char *p_name, const QDate &p_date,
-                           bool p_preset) {
-    auto *action = menu->addAction(p_label);
-    action->setObjectName(QString::fromLatin1(p_name));
-    if (p_preset) {
-      action->setCheckable(true);
-      choices->addAction(action);
-      action->setChecked(currentDue.isValid() && currentDue == p_date);
-    }
-    connect(action, &QAction::triggered, this, [this, stillValid, p_date]() {
-      if (stillValid()) {
+  popupTodoDueMenu(
+      m_addDue, m_today, effectiveDueDate(), m_dueDate.isValid(), m_allowClearDueDate, stillValid,
+      [this](const QDate &p_date) {
         setDueDate(p_date);
         emit dueDateChanged(m_dueDate);
-      }
-    });
-  };
-  addDate(QCoreApplication::translate("vnotex::TodoEditor", "Today"), "todoAddDueTodayAction",
-          today, true);
-  addDate(QCoreApplication::translate("vnotex::TodoEditor", "Tomorrow"), "todoAddDueTomorrowAction",
-          today.addDays(1), true);
-  addDate(QCoreApplication::translate("vnotex::TodoEditor", "Next Week"),
-          "todoAddDueNextWeekAction", today.addDays(7), true);
-  menu->addSeparator();
-  auto *pick = menu->addAction(QCoreApplication::translate("vnotex::TodoEditor", "Pick A Date"));
-  pick->setObjectName(QStringLiteral("todoPickAddDueDateAction"));
-  connect(pick, &QAction::triggered, this, [this, stillValid]() {
-    if (stillValid()) {
-      pickDueDate();
-    }
-  });
-  if (m_dueDate.isValid() && m_allowClearDueDate) {
-    menu->addSeparator();
-    addDate(QCoreApplication::translate("vnotex::TodoEditor", "Remove Due Date"),
-            "todoClearAddDueAction", {}, false);
-  }
-  menu->popup(m_addDue->mapToGlobal(QPoint(0, m_addDue->height())));
+      },
+      [this]() { pickDueDate(); });
 }
 
 void TodoTaskAddWidget::pickDueDate() {
@@ -478,32 +534,10 @@ void TodoTaskAddWidget::pickDueDate() {
     return;
   }
   const auto stillValid = captureContextGuard();
-  const QDate today = m_today.isValid() ? m_today : QDate::currentDate();
-  auto *dialog = named(new QDialog(this), "todoAddDueDateDialog",
-                       QCoreApplication::translate("vnotex::TodoEditor", "Pick A Date"));
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setWindowTitle(QCoreApplication::translate("vnotex::TodoEditor", "Pick A Date"));
-  auto *layout = new QVBoxLayout(dialog);
-  auto *calendar = named(new QCalendarWidget(dialog), "todoAddDueCalendar",
-                         QCoreApplication::translate("vnotex::TodoEditor", "New task due date"));
-  const QDate due = effectiveDueDate();
-  calendar->setSelectedDate(due.isValid() ? due : today);
-  layout->addWidget(calendar);
-  auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
-  named(buttons->button(QDialogButtonBox::Ok), "todoAddDueDateAccept",
-        QCoreApplication::translate("vnotex::TodoEditor", "Set due date"));
-  named(buttons->button(QDialogButtonBox::Cancel), "todoAddDueDateCancel",
-        QCoreApplication::translate("vnotex::TodoEditor", "Cancel due date"));
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  connect(dialog, &QDialog::accepted, this, [this, stillValid, calendar]() {
-    if (stillValid()) {
-      setDueDate(calendar->selectedDate());
-      emit dueDateChanged(m_dueDate);
-    }
+  openTodoDueDatePicker(this, m_today, effectiveDueDate(), stillValid, [this](const QDate &p_date) {
+    setDueDate(p_date);
+    emit dueDateChanged(m_dueDate);
   });
-  dialog->open();
 }
 
 bool TodoTaskAddWidget::canSubmitTasks() const {

@@ -17,6 +17,7 @@ target_sources(vnote PRIVATE
     dashboard/stickerdraggeometry.cpp dashboard/stickerdraggeometry.h
     dashboard/stickerdragoverlay.cpp dashboard/stickerdragoverlay.h
     dashboard/stickerdropindicator.cpp dashboard/stickerdropindicator.h
+    dialogs/addtodotasksdialog.cpp dialogs/addtodotasksdialog.h
     dialogs/dialog.cpp dialogs/dialog.h
     dialogs/exportdialog2.cpp dialogs/exportdialog2.h
     dialogs/folderfilesfilterwidget.cpp dialogs/folderfilesfilterwidget.h

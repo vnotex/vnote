@@ -73,6 +73,7 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#include <controllers/addtodotaskscontroller.h>
 #include <controllers/newnotecontroller.h>
 #include <controllers/todostickercontroller.h>
 #include <controllers/todoviewwindowcontroller.h>
@@ -117,6 +118,7 @@
 #include <widgets/attachmentpopup2.h>
 #include <widgets/dashboard/calendarsticker.h>
 #include <widgets/dashboard/todosticker.h>
+#include <widgets/dialogs/addtodotasksdialog.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
 #include <widgets/dialogs/newnotedialog2.h>
@@ -129,6 +131,7 @@
 #include <widgets/linkpreviewoverlay.h>
 #include <widgets/locationinputwithbrowsebutton.h>
 #include <widgets/plaintextedit.h>
+#include <widgets/textviewwindow2.h>
 #include <widgets/todoviewwindow.h>
 #include <widgets/viewarea2.h>
 #include <widgets/viewsplit2.h>
@@ -1026,6 +1029,9 @@ private slots:
   void pasteMultipleLinesAddsMultipleTasks_data();
   void pasteMultipleLinesAddsMultipleTasks();
   void taskAddWidgetStandaloneReuse();
+  void addTodoTasksControllerBackendAndSubmit();
+  void addTodoTasksDialogFromSelection();
+  void addAsTodoContextMenuAction();
   void pasteNewlineUndoAndSelectionBoundaries();
   void pasteNewlinesInDialogsAndSticker();
   void reportViewAndMoreMenuCopyExport();
@@ -10069,6 +10075,484 @@ void TestTodoViewWindow::taskAddWidgetStandaloneReuse() {
   }
   QCOMPARE(multiSpy.size(), 1);
   QCOMPARE(widget.text(), QStringLiteral("Part 1 Part 2"));
+}
+
+void TestTodoViewWindow::addTodoTasksControllerBackendAndSubmit() {
+  const QString defaultNb = m_notebooks->buildAbsolutePath(m_notebook, {});
+  QVERIFY(m_config->getSessionConfig().getTodoStickerFilePath().isEmpty());
+
+  // Default backend resolution creates and persists My TODOs.todo.
+  AddTodoTasksController controller(*m_services);
+  controller.setDefaultNotebookPathForTest(defaultNb);
+  QString error;
+  QVERIFY2(controller.loadBackend(&error), qPrintable(error));
+  QVERIFY(!controller.getFilePath().isEmpty());
+  QCOMPARE(m_config->getSessionConfig().getTodoStickerFilePath(), controller.getFilePath());
+  QVERIFY(!controller.getListDestinations().isEmpty());
+  QCOMPARE(controller.getListDestinations().first().m_key, QString());
+
+  // Switch to a configured .todo file with custom groups and root lists.
+  const QString customPath = absolute(QStringLiteral("add-todo-target.todo"));
+  {
+    QFile file(customPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(c_source);
+  }
+  m_config->getSessionConfig().setTodoStickerFilePath(customPath);
+
+  QVERIFY2(controller.loadBackend(&error), qPrintable(error));
+  QCOMPARE(QFileInfo(controller.getFilePath()).canonicalFilePath(),
+           QFileInfo(customPath).canonicalFilePath());
+  const auto dests = controller.getListDestinations();
+  QVERIFY(dests.size() >= 3);
+  QCOMPARE(dests.first().m_key, QString());
+
+  controller.setSelectedListKey(QStringLiteral("id:personal"));
+  const QDate due(2026, 7, 4);
+  controller.setDueDate(due);
+
+  QSignalSpy finished(&controller, &AddTodoTasksController::submitFinished);
+  QVERIFY2(controller.submitTasks({QStringLiteral("Batch A"), QStringLiteral("Batch B")}, &error),
+           qPrintable(error));
+  QTRY_COMPARE(finished.size(), 1);
+  QVERIFY(finished.first().at(0).toBool());
+  QVERIFY(finished.first().at(1).toBool());
+
+  // Verify tasks persisted to the configured .todo file.
+  QFile readBack(customPath);
+  QVERIFY(readBack.open(QIODevice::ReadOnly));
+  const auto updated = TodoDocument::parse(QString::fromUtf8(readBack.readAll()));
+  QVERIFY(updated.isValid());
+  const auto *personal = updated.findList(QStringLiteral("id:personal"));
+  QVERIFY(personal);
+  QVERIFY(personal->m_items.size() >= 2);
+  QCOMPARE(personal->m_items.at(personal->m_items.size() - 2).m_fields.m_title,
+           QStringLiteral("Batch A"));
+  QCOMPARE(personal->m_items.at(personal->m_items.size() - 2).m_fields.m_due, due);
+  QCOMPARE(personal->m_items.at(personal->m_items.size() - 1).m_fields.m_title,
+           QStringLiteral("Batch B"));
+  QCOMPARE(personal->m_items.at(personal->m_items.size() - 1).m_fields.m_due, due);
+
+  // Source note link formatting: relative (with/without leading dot), entity/special chars,
+  // and cross-notebook file:// URL.
+  {
+    auto &mdCfg = m_config->getEditorConfig().getMarkdownEditorConfig();
+    const QJsonObject origJson = mdCfg.toJson();
+    auto setPrependDot = [&](bool p_val) {
+      QJsonObject obj = mdCfg.toJson();
+      obj[QStringLiteral("prependDotInRelativeLink")] = p_val;
+      mdCfg.fromJson(obj);
+    };
+    const QString specialPath = absolute(QStringLiteral("A&amp;(1) [x].md"));
+    controller.setSourceFile(specialPath, m_notebook);
+
+    setPrependDot(false);
+    QCOMPARE(controller.buildSourceNote(),
+             QStringLiteral("Source: [A\\&amp;(1) \\[x\\].md](A%26amp%3B%281%29%20%5Bx%5D.md)"));
+
+    setPrependDot(true);
+    QCOMPARE(controller.buildSourceNote(),
+             QStringLiteral("Source: [A\\&amp;(1) \\[x\\].md](./A%26amp%3B%281%29%20%5Bx%5D.md)"));
+
+    mdCfg.fromJson(origJson);
+    controller.setSourceFile(specialPath, QStringLiteral("other-notebook-id"));
+    const QString crossNote = controller.buildSourceNote();
+    const QString crossPrefix = QStringLiteral("Source: [A\\&amp;(1) \\[x\\].md](");
+    QVERIFY(crossNote.startsWith(crossPrefix + QStringLiteral("file://")));
+    QVERIFY(crossNote.endsWith(QStringLiteral("/A%26amp;%281%29%20%5Bx%5D.md)")));
+    QVERIFY(!crossNote.contains(QStringLiteral("A&amp;")));
+    const QString crossUrlStr =
+        crossNote.mid(crossPrefix.size(), crossNote.size() - crossPrefix.size() - 1);
+    QCOMPARE(QDir::cleanPath(QUrl(crossUrlStr, QUrl::StrictMode).toLocalFile()),
+             QDir::cleanPath(specialPath));
+  }
+  // Stale snapshot: submitting again against the old loaded snapshot fails without installing.
+  finished.clear();
+  QVERIFY(controller.submitTasks({QStringLiteral("Stale task")}, &error));
+  QTRY_COMPARE(finished.size(), 1);
+  QVERIFY(!finished.first().at(0).toBool());
+  QVERIFY(!finished.first().at(1).toBool());
+  QVERIFY(!finished.first().at(2).toString().isEmpty());
+
+  // Resolving another notebook file must not evict the configured file's ownership.
+  const QString otherPath = absolute(QStringLiteral("other-candidate.todo"));
+  {
+    QFile file(otherPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(c_source);
+  }
+  NodeIdentifier otherNode;
+  QString otherCanonical;
+  QVERIFY(
+      TodoBackingFile::resolveFile(*m_services, otherPath, &otherNode, &otherCanonical, &error));
+
+  // Closed notebook reload is rejected repeatedly and across fresh controllers.
+  QVERIFY(m_notebooks->closeNotebook(m_notebook));
+  error.clear();
+  QVERIFY(!controller.loadBackend(&error));
+  QVERIFY(error.contains(QStringLiteral("closed"), Qt::CaseInsensitive));
+  error.clear();
+  QVERIFY(!controller.loadBackend(&error));
+  QVERIFY(error.contains(QStringLiteral("closed"), Qt::CaseInsensitive));
+  AddTodoTasksController freshController(*m_services);
+  error.clear();
+  QVERIFY(!freshController.loadBackend(&error));
+  QVERIFY(error.contains(QStringLiteral("closed"), Qt::CaseInsensitive));
+}
+
+void TestTodoViewWindow::addTodoTasksDialogFromSelection() {
+  const QString targetPath = absolute(QStringLiteral("dialog-target.todo"));
+  {
+    QFile file(targetPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(c_source);
+  }
+  m_config->getSessionConfig().setTodoStickerFilePath(targetPath);
+
+  auto readRaw = [&]() {
+    QFile file(targetPath);
+    const bool opened = file.open(QIODevice::ReadOnly);
+    return opened ? file.readAll() : QByteArray{};
+  };
+  auto readDoc = [&]() { return TodoDocument::parse(QString::fromUtf8(readRaw())); };
+  const QByteArray initialRaw = readRaw();
+  const int initialPersonal = readDoc().findList(QStringLiteral("id:personal"))->m_items.size();
+
+  // Multi-line Cancel aborts before opening the dialog.
+  {
+    DialogAnswers cancel({QMessageBox::Cancel});
+    QVERIFY(!AddTodoTasksDialog::runFromSelection(*m_services, QStringLiteral("Line 1\nLine 2"),
+                                                  nullptr));
+    QVERIFY(cancel.accepted());
+  }
+  QCOMPARE(readRaw(), initialRaw);
+  // Multi-line Yes -> choose Personal + Tomorrow, then Cancel dialog: 0 tasks created.
+  {
+    DialogAnswers yes({QMessageBox::Yes});
+    QTimer driver;
+    driver.setInterval(15);
+    bool handled = false;
+    connect(&driver, &QTimer::timeout, &driver, [&]() {
+      if (handled)
+        return;
+      for (auto *w : QApplication::topLevelWidgets()) {
+        auto *dlg = qobject_cast<AddTodoTasksDialog *>(w);
+        if (dlg && dlg->isVisible()) {
+          handled = true;
+          driver.stop();
+          auto *list = dlg->findChild<QListWidget *>(QStringLiteral("addTodoTasksList"));
+          QVERIFY(list && list->count() == 2);
+          dlg->reject();
+          return;
+        }
+      }
+    });
+    driver.start();
+    QVERIFY(
+        !AddTodoTasksDialog::runFromSelection(*m_services, QStringLiteral("One\n\nTwo"), nullptr));
+    QVERIFY(yes.accepted());
+    QVERIFY(handled);
+  }
+  QCOMPARE(readRaw(), initialRaw);
+  // Multi-line Yes -> pick Personal + Tomorrow and click OK: creates 2 tasks.
+  {
+    DialogAnswers yes({QMessageBox::Yes});
+    QTimer driver;
+    driver.setInterval(15);
+    bool handled = false;
+    connect(&driver, &QTimer::timeout, &driver, [&]() {
+      if (handled)
+        return;
+      for (auto *w : QApplication::topLevelWidgets()) {
+        auto *dlg = qobject_cast<AddTodoTasksDialog *>(w);
+        if (dlg && dlg->isVisible()) {
+          handled = true;
+          driver.stop();
+          auto *listBtn = dlg->findChild<QToolButton *>(QStringLiteral("addTodoSelectList"));
+          auto *dueBtn = dlg->findChild<QToolButton *>(QStringLiteral("addTodoDueDate"));
+          auto *okBtn = dlg->findChild<QPushButton *>(QStringLiteral("addTodoAccept"));
+          QVERIFY(listBtn && dueBtn && okBtn);
+          listBtn->click();
+          QTRY_VERIFY(qobject_cast<QMenu *>(QApplication::activePopupWidget()));
+          auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+          for (auto *act : menu->actions()) {
+            if (act->data().toString() == QStringLiteral("id:personal")) {
+              act->trigger();
+              break;
+            }
+          }
+          menu->close();
+          QVERIFY(chooseButtonMenu(dueBtn, "todoAddDueTomorrowAction"));
+          okBtn->click();
+          return;
+        }
+      }
+    });
+    driver.start();
+    QVERIFY(AddTodoTasksDialog::runFromSelection(*m_services, QStringLiteral("Alpha\r\n\r\nBeta"),
+                                                 nullptr));
+    QVERIFY(yes.accepted());
+    QVERIFY(handled);
+  }
+  {
+    const auto doc = readDoc();
+    const auto *personal = doc.findList(QStringLiteral("id:personal"));
+    QVERIFY(personal);
+    QCOMPARE(personal->m_items.size(), initialPersonal + 2);
+    QCOMPARE(personal->m_items.at(initialPersonal).m_fields.m_title, QStringLiteral("Alpha"));
+    QCOMPARE(personal->m_items.at(initialPersonal).m_fields.m_due, QDate::currentDate().addDays(1));
+    QCOMPARE(personal->m_items.at(initialPersonal + 1).m_fields.m_title, QStringLiteral("Beta"));
+  }
+
+  // Multi-line No ("One Task") -> 1 space-joined task in dialog; OK creates 1 task.
+  {
+    DialogAnswers one({QMessageBox::No});
+    QTimer driver;
+    driver.setInterval(15);
+    bool handled = false;
+    connect(&driver, &QTimer::timeout, &driver, [&]() {
+      if (handled)
+        return;
+      for (auto *w : QApplication::topLevelWidgets()) {
+        auto *dlg = qobject_cast<AddTodoTasksDialog *>(w);
+        if (dlg && dlg->isVisible()) {
+          handled = true;
+          driver.stop();
+          auto *list = dlg->findChild<QListWidget *>(QStringLiteral("addTodoTasksList"));
+          auto *okBtn = dlg->findChild<QPushButton *>(QStringLiteral("addTodoAccept"));
+          QVERIFY(list && okBtn);
+          QCOMPARE(list->count(), 1);
+          QCOMPARE(list->item(0)->text(), QStringLiteral("Part A Part B"));
+          okBtn->click();
+          return;
+        }
+      }
+    });
+    driver.start();
+    QVERIFY(AddTodoTasksDialog::runFromSelection(*m_services, QStringLiteral("Part A\nPart B"),
+                                                 nullptr));
+    QVERIFY(one.accepted());
+    QVERIFY(handled);
+  }
+  QVERIFY(QString::fromUtf8(readRaw()).contains(QStringLiteral("Part A Part B")));
+
+  // Cancelled before-save hook keeps dialog open (not installed) and allows retry.
+  {
+    bool blockSave = true;
+    const int hookId = m_hooks->addAction<BufferEvent>(
+        HookNames::FileBeforeSave, [&](HookContext &p_ctx, const BufferEvent &) {
+          if (blockSave) {
+            p_ctx.cancel();
+          }
+        });
+    const auto removeHook = qScopeGuard([&]() { m_hooks->removeAction(hookId); });
+    AddTodoTasksController controller(*m_services);
+    QString err;
+    QVERIFY2(controller.loadBackend(&err), qPrintable(err));
+    AddTodoTasksDialog dlg(*m_services, &controller, {QStringLiteral("Retryable task")});
+    auto *okBtn = dlg.findChild<QPushButton *>(QStringLiteral("addTodoAccept"));
+    auto *errLbl = dlg.findChild<QLabel *>(QStringLiteral("addTodoErrorLabel"));
+    QVERIFY(okBtn && errLbl);
+    int step = 0;
+    QTimer driver;
+    driver.setInterval(20);
+    connect(&driver, &QTimer::timeout, &driver, [&]() {
+      if (!dlg.isVisible())
+        return;
+      if (step == 0) {
+        step = 1;
+        okBtn->click();
+      } else if (step == 1 && errLbl->isVisible() && okBtn->isEnabled()) {
+        step = 2;
+        blockSave = false;
+        okBtn->click();
+        driver.stop();
+      }
+    });
+    driver.start();
+    QCOMPARE(dlg.exec(), QDialog::Accepted);
+    QCOMPARE(step, 2);
+    QVERIFY(QString::fromUtf8(readRaw()).contains(QStringLiteral("Retryable task")));
+  }
+
+  // Protected-note selection displays plaintext warning and rejects on protectedLockingChanged.
+  {
+    AddTodoTasksController controller(*m_services);
+    QString err;
+    QVERIFY2(controller.loadBackend(&err), qPrintable(err));
+    AddTodoTasksDialog dlg(*m_services, &controller, {QStringLiteral("Secret task")}, true);
+    auto *warn = dlg.findChild<QLabel *>(QStringLiteral("addTodoProtectedWarning"));
+    QVERIFY(warn);
+    QVERIFY(warn->text().contains(QStringLiteral("plain text"), Qt::CaseInsensitive));
+    QTimer::singleShot(30, this, [&]() {
+      QMetaObject::invokeMethod(m_buffers->asQObject(), "protectedLockingChanged",
+                                Q_ARG(bool, true));
+    });
+    QCOMPARE(dlg.exec(), QDialog::Rejected);
+    auto *list = dlg.findChild<QListWidget *>(QStringLiteral("addTodoTasksList"));
+    QCOMPARE(list->count(), 0);
+  }
+}
+
+void TestTodoViewWindow::addAsTodoContextMenuAction() {
+  const QString targetPath = absolute(QStringLiteral("ctx-target.todo"));
+  {
+    QFile file(targetPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(c_source);
+  }
+  m_config->getSessionConfig().setTodoStickerFilePath(targetPath);
+
+  createArea();
+  const Buffer2 textBuf =
+      openNote(QStringLiteral("notes.txt"), QByteArray("First line\nSecond line\n"));
+  QVERIFY(textBuf.isValid());
+  auto *textWin = qobject_cast<TextViewWindow2 *>(m_area->getCurrentViewWindow());
+  QVERIFY(textWin);
+  auto *textEdit = textWin->findChild<vte::VTextEdit *>();
+  QVERIFY(textEdit);
+
+  // Without selection, Add as TODO is absent.
+  {
+    bool hasAddTodo = false;
+    QTimer driver;
+    driver.setInterval(15);
+    connect(&driver, &QTimer::timeout, &driver, [&]() {
+      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+      if (!menu)
+        return;
+      driver.stop();
+      for (auto *act : menu->actions()) {
+        if (act->objectName() == QLatin1String("addAsTodo")) {
+          hasAddTodo = true;
+        }
+      }
+      menu->close();
+    });
+    driver.start();
+    const QPoint pt = textEdit->viewport()->rect().center();
+    QContextMenuEvent ev(QContextMenuEvent::Mouse, pt, textEdit->viewport()->mapToGlobal(pt));
+    QApplication::sendEvent(textEdit->viewport(), &ev);
+    QVERIFY(!hasAddTodo);
+  }
+
+  // Select "First line": Add as TODO appears directly after Promote as Attachment.
+  QTextCursor cursor = textEdit->textCursor();
+  cursor.setPosition(0);
+  cursor.setPosition(10, QTextCursor::KeepAnchor);
+  textEdit->setTextCursor(cursor);
+  QCOMPARE(textEdit->selectedText(), QStringLiteral("First line"));
+
+  bool directlyAfterPromote = false;
+  bool dialogConfirmed = false;
+  QTimer menuDriver;
+  menuDriver.setInterval(15);
+  connect(&menuDriver, &QTimer::timeout, &menuDriver, [&]() {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu)
+      return;
+    menuDriver.stop();
+    const auto actions = menu->actions();
+    int promoteIdx = -1;
+    int addTodoIdx = -1;
+    QAction *addTodoAct = nullptr;
+    for (int i = 0; i < actions.size(); ++i) {
+      if (actions.at(i)->objectName() == QLatin1String("promoteAsAttachment")) {
+        promoteIdx = i;
+      } else if (actions.at(i)->objectName() == QLatin1String("addAsTodo")) {
+        addTodoIdx = i;
+        addTodoAct = actions.at(i);
+      }
+    }
+    directlyAfterPromote = promoteIdx >= 0 && addTodoIdx == promoteIdx + 1;
+    if (addTodoAct) {
+      addTodoAct->trigger();
+    }
+    menu->close();
+  });
+  menuDriver.start();
+
+  QTimer dlgDriver;
+  dlgDriver.setInterval(15);
+  connect(&dlgDriver, &QTimer::timeout, &dlgDriver, [&]() {
+    for (auto *w : QApplication::topLevelWidgets()) {
+      auto *dlg = qobject_cast<AddTodoTasksDialog *>(w);
+      if (dlg && dlg->isVisible()) {
+        dlgDriver.stop();
+        dialogConfirmed = true;
+        auto *okBtn = dlg->findChild<QPushButton *>(QStringLiteral("addTodoAccept"));
+        QVERIFY(okBtn);
+        okBtn->click();
+        return;
+      }
+    }
+  });
+  dlgDriver.start();
+
+  const QPoint pt = textEdit->viewport()->rect().center();
+  QContextMenuEvent ev(QContextMenuEvent::Mouse, pt, textEdit->viewport()->mapToGlobal(pt));
+  QApplication::sendEvent(textEdit->viewport(), &ev);
+  QTRY_VERIFY(dialogConfirmed);
+  QVERIFY(directlyAfterPromote);
+
+  // Verify task was created AND editor selection was NOT deleted or modified.
+  QTRY_VERIFY([&]() {
+    QFile file(targetPath);
+    if (!file.open(QIODevice::ReadOnly))
+      return false;
+    return QString::fromUtf8(file.readAll()).contains(QStringLiteral("First line"));
+  }());
+  QCOMPARE(textEdit->selectedText(), QStringLiteral("First line"));
+  QCOMPARE(textEdit->toPlainText(), QStringLiteral("First line\nSecond line\n"));
+  {
+    QFile file(targetPath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto parsed = TodoDocument::parse(QString::fromUtf8(file.readAll()));
+    QVERIFY(parsed.isValid());
+    const TodoItem *created = nullptr;
+    for (const auto &l : parsed.m_lists) {
+      for (const auto &it : l.m_items) {
+        if (it.m_fields.m_title == QStringLiteral("First line")) {
+          created = &it;
+        }
+      }
+    }
+    QVERIFY(created);
+    QVERIFY(created->m_fields.m_note == QStringLiteral("Source: [notes.txt](notes.txt)") ||
+            created->m_fields.m_note == QStringLiteral("Source: [notes.txt](./notes.txt)"));
+  }
+
+  // Read-only TextViewWindow2 still exposes Add as TODO when selection is non-empty,
+  // while Promote as Attachment is absent.
+  auto *vteEditor = textWin->findChild<vte::VTextEditor *>();
+  QVERIFY(vteEditor);
+  vteEditor->setReadOnly(true);
+  {
+    bool hasPromote = false;
+    bool hasAddTodo = false;
+    QTimer driver;
+    driver.setInterval(15);
+    connect(&driver, &QTimer::timeout, &driver, [&]() {
+      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+      if (!menu)
+        return;
+      driver.stop();
+      for (auto *act : menu->actions()) {
+        if (act->objectName() == QLatin1String("promoteAsAttachment")) {
+          hasPromote = true;
+        } else if (act->objectName() == QLatin1String("addAsTodo")) {
+          hasAddTodo = true;
+        }
+      }
+      menu->close();
+    });
+    driver.start();
+    const QPoint pt2 = textEdit->viewport()->rect().center();
+    QContextMenuEvent ev2(QContextMenuEvent::Mouse, pt2, textEdit->viewport()->mapToGlobal(pt2));
+    QApplication::sendEvent(textEdit->viewport(), &ev2);
+    QVERIFY(!hasPromote);
+    QVERIFY(hasAddTodo);
+  }
 }
 
 void TestTodoViewWindow::pasteNewlineUndoAndSelectionBoundaries() {

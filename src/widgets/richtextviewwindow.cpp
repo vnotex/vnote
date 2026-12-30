@@ -40,6 +40,7 @@
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
 
+#include "dialogs/addtodotasksdialog.h"
 #include "promoteattachmenthelper.h"
 #include <QJsonObject>
 #include <controllers/attachmentcontroller.h>
@@ -3028,18 +3029,51 @@ void RichTextViewWindow::applyFileOpenSettings(const FileOpenSettings &p_setting
 }
 
 void RichTextViewWindow::addPromoteAttachmentAction(QMenu *p_menu) {
-  if (!p_menu || !canMutateForEpoch(m_operationEpoch) || !m_editor ||
-      !m_editor->getTextEdit()->hasSelection()) {
+  if (!p_menu || !m_editor || !m_editor->getTextEdit()->hasSelection()) {
     return;
   }
   const auto &buf = getBuffer();
-  if (!buf.isValid() || !buf.isAttachmentSupported() || buf.isReadOnly() || buf.isEncrypted()) {
+  const bool canPromote = canMutateForEpoch(m_operationEpoch) && buf.isValid() &&
+                          buf.isAttachmentSupported() && !buf.isReadOnly() && !buf.isEncrypted();
+  p_menu->addSeparator();
+  if (canPromote) {
+    auto *promoteAct = p_menu->addAction(tr("Promote as Attachment"), this,
+                                         &RichTextViewWindow::promoteSelectionAsAttachment);
+    promoteAct->setObjectName(QStringLiteral("promoteAsAttachment"));
+  }
+  auto *addTodoAct = p_menu->addAction(tr("Add as TODO"));
+  addTodoAct->setObjectName(QStringLiteral("addAsTodo"));
+  connect(addTodoAct, &QAction::triggered, this, &RichTextViewWindow::addSelectionAsTodo,
+          Qt::QueuedConnection);
+}
+
+void RichTextViewWindow::addSelectionAsTodo() {
+  const quint64 epoch = m_operationEpoch;
+  if (!m_editor) {
     return;
   }
-  p_menu->addSeparator();
-  auto *promoteAct = p_menu->addAction(tr("Promote as Attachment"), this,
-                                       &RichTextViewWindow::promoteSelectionAsAttachment);
-  promoteAct->setObjectName(QStringLiteral("promoteAsAttachment"));
+  auto *textEdit = m_editor->getTextEdit();
+  if (!textEdit || !textEdit->hasSelection()) {
+    return;
+  }
+  const auto buf = getBuffer();
+  auto *bufSvc = getServices().get<BufferService>();
+  if (buf.isValid() && buf.isEncrypted() && bufSvc && bufSvc->isProtectedLocking()) {
+    return;
+  }
+  const QString selectedText = PromoteAttachmentHelper::extractSelectedText(textEdit);
+  if (selectedText.trimmed().isEmpty()) {
+    return;
+  }
+  const QPointer<RichTextViewWindow> self(this);
+  AddTodoTasksDialog::SelectionOptions options;
+  options.m_fromProtectedNote = buf.isValid() && buf.isEncrypted();
+  if (buf.isValid() && buf.isFileBacked()) {
+    options.m_sourceFilePath = buf.resolvedPath();
+    options.m_sourceNotebookId = buf.nodeId().notebookId;
+  }
+  options.m_sourceValid = [self, epoch]() { return self && self->m_operationEpoch == epoch; };
+  AddTodoTasksDialog::runFromSelection(getServices(), selectedText, this, options);
 }
 
 void RichTextViewWindow::promoteSelectionAsAttachment() {

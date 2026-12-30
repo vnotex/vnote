@@ -29,6 +29,8 @@ target_sources(vnote PRIVATE
     todoviewwindowcontroller.cpp todoviewwindowcontroller.h
     momoviewwindowcontroller.cpp momoviewwindowcontroller.h
     todostickercontroller.cpp todostickercontroller.h
+    todobackingfile.cpp todobackingfile.h
+    addtodotaskscontroller.cpp addtodotaskscontroller.h
     momostickercontroller.cpp momostickercontroller.h
     typstviewwindowcontroller.cpp typstviewwindowcontroller.h
     commentcontroller.cpp commentcontroller.h

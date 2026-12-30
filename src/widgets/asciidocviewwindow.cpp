@@ -54,6 +54,7 @@
 #include <vtextedit/vasciidoceditor.h>
 #include <vtextedit/vtextedit.h>
 
+#include "dialogs/addtodotasksdialog.h"
 #include "dialogs/imagesizedialog.h"
 #include "dialogs/linkinsertdialog.h"
 #include "editors/asciidocpreviewhelper.h"
@@ -592,8 +593,9 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
       }
     });
     WidgetUtils::addActionShortcutText(snippet, settings.getShortcut(EditorConfig::ApplySnippet));
-    if (edit->hasSelection() && !edit->isViewportWidgetFocused() && getBuffer().isValid() &&
-        getBuffer().isAttachmentSupported() && !getBuffer().isReadOnly()) {
+    const bool hasSelection = edit->hasSelection() && !edit->isViewportWidgetFocused();
+    if (hasSelection && getBuffer().isValid() && getBuffer().isAttachmentSupported() &&
+        !getBuffer().isReadOnly()) {
       auto *promote = p_menu->addAction(tr("Promote as Attachment"), this, [this, current] {
         if (current()) {
           promoteSelectionAsAttachment();
@@ -601,6 +603,64 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
       });
       promote->setObjectName(QStringLiteral("promoteAsAttachment"));
     }
+    if (hasSelection) {
+      auto *addTodo = p_menu->addAction(tr("Add as TODO"));
+      addTodo->setObjectName(QStringLiteral("addAsTodo"));
+      connect(
+          addTodo, &QAction::triggered, this,
+          [this, edit, current] {
+            if (!current() || !edit || !edit->hasSelection() || edit->isViewportWidgetFocused()) {
+              return;
+            }
+            const auto buf = getBuffer();
+            auto *bufSvc = getServices().get<BufferService>();
+            if (buf.isValid() && buf.isEncrypted() && bufSvc && bufSvc->isProtectedLocking()) {
+              return;
+            }
+            const QString selectedText = PromoteAttachmentHelper::extractSelectedText(edit);
+            if (selectedText.trimmed().isEmpty()) {
+              return;
+            }
+            AddTodoTasksDialog::SelectionOptions options;
+            options.m_fromProtectedNote = buf.isValid() && buf.isEncrypted();
+            if (buf.isValid() && buf.isFileBacked()) {
+              options.m_sourceFilePath = buf.resolvedPath();
+              options.m_sourceNotebookId = buf.nodeId().notebookId;
+            }
+            options.m_sourceValid = current;
+            AddTodoTasksDialog::runFromSelection(getServices(), selectedText, this, options);
+          },
+          Qt::QueuedConnection);
+    }
+  } else if (edit->hasSelection() && !edit->isViewportWidgetFocused()) {
+    p_menu->addSeparator();
+    auto *addTodo = p_menu->addAction(tr("Add as TODO"));
+    addTodo->setObjectName(QStringLiteral("addAsTodo"));
+    connect(
+        addTodo, &QAction::triggered, this,
+        [this, edit, current] {
+          if (!current() || !edit || !edit->hasSelection() || edit->isViewportWidgetFocused()) {
+            return;
+          }
+          const auto buf = getBuffer();
+          auto *bufSvc = getServices().get<BufferService>();
+          if (buf.isValid() && buf.isEncrypted() && bufSvc && bufSvc->isProtectedLocking()) {
+            return;
+          }
+          const QString selectedText = PromoteAttachmentHelper::extractSelectedText(edit);
+          if (selectedText.trimmed().isEmpty()) {
+            return;
+          }
+          AddTodoTasksDialog::SelectionOptions options;
+          options.m_fromProtectedNote = buf.isValid() && buf.isEncrypted();
+          if (buf.isValid() && buf.isFileBacked()) {
+            options.m_sourceFilePath = buf.resolvedPath();
+            options.m_sourceNotebookId = buf.nodeId().notebookId;
+          }
+          options.m_sourceValid = current;
+          AddTodoTasksDialog::runFromSelection(getServices(), selectedText, this, options);
+        },
+        Qt::QueuedConnection);
   }
   if (edit->hasSelection()) {
     return;

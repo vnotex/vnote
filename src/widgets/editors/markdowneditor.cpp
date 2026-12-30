@@ -36,6 +36,7 @@
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
 
+#include <widgets/dialogs/addtodotasksdialog.h>
 #include <widgets/dialogs/imageinsertdialog.h>
 #include <widgets/dialogs/imagesizedialog.h>
 #include <widgets/dialogs/linkinsertdialog.h>
@@ -1978,12 +1979,20 @@ void MarkdownEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_
         menu->addAction(tr("Insert Snippet"), this, &MarkdownEditor::applySnippetRequested);
     WidgetUtils::addActionShortcutText(
         snippetAct, editorConfig.getShortcut(EditorConfig::Shortcut::ApplySnippet));
-    if (m_textEdit->hasSelection() && !isReadOnly() && !m_textEdit->isViewportWidgetFocused() &&
-        m_buffer2 && m_buffer2->isValid() && m_buffer2->isAttachmentSupported() &&
-        !m_buffer2->isReadOnly() && !(m_protectedBuffer && m_protectedResourcesRevoked)) {
+    const bool hasSelection = m_textEdit->hasSelection() &&
+                              !m_textEdit->isViewportWidgetFocused() &&
+                              !(m_protectedBuffer && m_protectedResourcesRevoked);
+    if (hasSelection && !isReadOnly() && m_buffer2 && m_buffer2->isValid() &&
+        m_buffer2->isAttachmentSupported() && !m_buffer2->isReadOnly()) {
       auto *promoteAct = menu->addAction(tr("Promote as Attachment"), this,
                                          &MarkdownEditor::promoteSelectionAsAttachment);
       promoteAct->setObjectName(QStringLiteral("promoteAsAttachment"));
+    }
+    if (hasSelection) {
+      auto *addTodoAct = menu->addAction(tr("Add as TODO"));
+      addTodoAct->setObjectName(QStringLiteral("addAsTodo"));
+      connect(addTodoAct, &QAction::triggered, this, &MarkdownEditor::addSelectionAsTodo,
+              Qt::QueuedConnection);
     }
   }
 
@@ -2011,6 +2020,34 @@ void MarkdownEditor::altPaste() {
 
   m_plainTextPasteAsked = false;
   m_richPasteAsked = false;
+}
+
+void MarkdownEditor::addSelectionAsTodo() {
+  if (!m_textEdit || !m_textEdit->hasSelection() || m_textEdit->isViewportWidgetFocused() ||
+      (m_protectedBuffer && m_protectedResourcesRevoked)) {
+    return;
+  }
+  auto *bufSvc = m_services.get<BufferService>();
+  if (m_protectedBuffer && bufSvc && bufSvc->isProtectedLocking()) {
+    return;
+  }
+  const QString selectedText = PromoteAttachmentHelper::extractSelectedText(m_textEdit);
+  if (selectedText.trimmed().isEmpty()) {
+    return;
+  }
+  const QPointer<MarkdownEditor> self(this);
+  const QString bufferId = m_buffer2 ? m_buffer2->id() : QString();
+  AddTodoTasksDialog::SelectionOptions options;
+  options.m_fromProtectedNote = m_protectedBuffer;
+  if (m_buffer2 && m_buffer2->isValid() && m_buffer2->isFileBacked()) {
+    options.m_sourceFilePath = m_buffer2->resolvedPath();
+    options.m_sourceNotebookId = m_buffer2->nodeId().notebookId;
+  }
+  options.m_sourceValid = [self, bufferId]() {
+    return self && !(self->m_protectedBuffer && self->m_protectedResourcesRevoked) &&
+           (bufferId.isEmpty() || (self->m_buffer2 && self->m_buffer2->id() == bufferId));
+  };
+  AddTodoTasksDialog::runFromSelection(m_services, selectedText, this, options);
 }
 
 void MarkdownEditor::promoteSelectionAsAttachment() {

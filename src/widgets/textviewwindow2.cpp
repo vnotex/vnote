@@ -29,6 +29,7 @@
 #include <gui/utils/widgetutils.h>
 #include <utils/pathutils.h>
 
+#include "dialogs/addtodotasksdialog.h"
 #include "editors/editorstatusbarbinder.h"
 #include "editors/texteditor.h"
 #include "encodingbutton.h"
@@ -199,19 +200,24 @@ void TextViewWindow2::connectEditorSignals() {
 
   connect(m_editor->getTextEdit(), &vte::VTextEdit::contextMenuEventRequested, this,
           [this](QContextMenuEvent *, bool *, QScopedPointer<QMenu> *p_menu) {
-            if (!p_menu || p_menu->isNull() || !m_sourceAvailable || m_editor->isReadOnly() ||
+            if (!p_menu || p_menu->isNull() || !m_sourceAvailable ||
                 !m_editor->getTextEdit()->hasSelection()) {
               return;
             }
             const auto &buf = getBuffer();
-            if (!buf.isValid() || !buf.isAttachmentSupported() || buf.isReadOnly()) {
-              return;
-            }
+            const bool canPromote = !m_editor->isReadOnly() && buf.isValid() &&
+                                    buf.isAttachmentSupported() && !buf.isReadOnly();
             auto *menu = p_menu->data();
             menu->addSeparator();
-            auto *promoteAct = menu->addAction(tr("Promote as Attachment"), this,
-                                               &TextViewWindow2::promoteSelectionAsAttachment);
-            promoteAct->setObjectName(QStringLiteral("promoteAsAttachment"));
+            if (canPromote) {
+              auto *promoteAct = menu->addAction(tr("Promote as Attachment"), this,
+                                                 &TextViewWindow2::promoteSelectionAsAttachment);
+              promoteAct->setObjectName(QStringLiteral("promoteAsAttachment"));
+            }
+            auto *addTodoAct = menu->addAction(tr("Add as TODO"));
+            addTodoAct->setObjectName(QStringLiteral("addAsTodo"));
+            connect(addTodoAct, &QAction::triggered, this, &TextViewWindow2::addSelectionAsTodo,
+                    Qt::QueuedConnection);
           });
 }
 
@@ -511,6 +517,37 @@ void TextViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_settings) 
     showFindResult(p_settings.m_searchHighlight.m_patterns, result.m_totalMatches,
                    result.m_currentMatchIndex);
   }
+}
+
+void TextViewWindow2::addSelectionAsTodo() {
+  if (!m_sourceAvailable || !m_editor) {
+    return;
+  }
+  auto *textEdit = m_editor->getTextEdit();
+  if (!textEdit || !textEdit->hasSelection()) {
+    return;
+  }
+  const auto buf = getBuffer();
+  auto *bufSvc = getServices().get<BufferService>();
+  if (buf.isValid() && buf.isEncrypted() && bufSvc && bufSvc->isProtectedLocking()) {
+    return;
+  }
+  const QString selectedText = PromoteAttachmentHelper::extractSelectedText(textEdit);
+  if (selectedText.trimmed().isEmpty()) {
+    return;
+  }
+  const QPointer<TextViewWindow2> self(this);
+  const auto generation = getBufferGeneration();
+  AddTodoTasksDialog::SelectionOptions options;
+  options.m_fromProtectedNote = buf.isValid() && buf.isEncrypted();
+  if (buf.isValid() && buf.isFileBacked()) {
+    options.m_sourceFilePath = buf.resolvedPath();
+    options.m_sourceNotebookId = buf.nodeId().notebookId;
+  }
+  options.m_sourceValid = [self, generation]() {
+    return self && self->m_sourceAvailable && self->getBufferGeneration() == generation;
+  };
+  AddTodoTasksDialog::runFromSelection(getServices(), selectedText, this, options);
 }
 
 void TextViewWindow2::promoteSelectionAsAttachment() {

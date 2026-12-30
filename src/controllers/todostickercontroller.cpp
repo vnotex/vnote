@@ -26,6 +26,7 @@
 #include <models/todomodels.h>
 #include <vxcore/notebook_json_keys.h>
 
+#include "todobackingfile.h"
 #include "todoviewwindowcontroller.h"
 
 using namespace vnotex;
@@ -38,29 +39,13 @@ constexpr auto c_pathSensitivity = Qt::CaseSensitive;
 #endif
 
 bool samePath(const QString &p_left, const QString &p_right) {
-  return QDir::cleanPath(p_left).compare(QDir::cleanPath(p_right), c_pathSensitivity) == 0;
+  return TodoBackingFile::samePath(p_left, p_right);
 }
 
 bool containsPath(const QString &p_parent, const QString &p_path, bool p_folder) {
   return samePath(p_parent, p_path) ||
          (p_folder && p_path.startsWith(p_parent + QLatin1Char('/'), c_pathSensitivity));
 }
-
-bool linkedPath(const QString &p_path) {
-  for (QFileInfo part(p_path);; part = QFileInfo(part.absolutePath())) {
-    if (part.isSymbolicLink() || part.isJunction()) {
-      return true;
-    }
-    if (part.isRoot()) {
-      return false;
-    }
-  }
-}
-
-// All resolution is on the GUI thread. Hooks may initialize another dashboard
-// synchronously while openNotebook/createFileWithContent is on the stack.
-QSet<const ConfigMgr2 *> s_resolvingDefaults;
-QSet<QString> s_ensuringFiles;
 } // namespace
 
 TodoStickerController::TodoStickerController(ServiceLocator &p_services, QObject *p_parent)
@@ -311,341 +296,33 @@ void TodoStickerController::unavailable(const QString &p_error) {
 bool TodoStickerController::resolveFile(const QString &p_path, NodeIdentifier *p_node,
                                         QString *p_canonical, QString *p_error,
                                         bool p_allowMissing) const {
-  const QFileInfo file(p_path);
-  if (!QDir::isAbsolutePath(p_path) ||
-      file.suffix().compare(QLatin1String("todo"), Qt::CaseInsensitive)) {
-    *p_error = tr("Choose an absolute path to a .todo file.");
-    return false;
-  }
-  if (linkedPath(p_path)) {
-    *p_error = tr("Linked TODO files or folders are unavailable. Choose a regular file.");
-    return false;
-  }
-  if (file.exists()) {
-    if (!file.isFile() || !file.isReadable()) {
-      *p_error = tr("The TODO file is not a readable regular file: %1").arg(p_path);
-      return false;
-    }
-    *p_canonical = file.canonicalFilePath();
-  } else {
-    if (!p_allowMissing) {
-      *p_error = tr("The TODO file is missing or unreadable: %1").arg(p_path);
-      return false;
-    }
-    const QFileInfo parent(file.absolutePath());
-    if (!parent.isDir() || parent.canonicalFilePath().isEmpty()) {
-      *p_error = tr("The TODO parent folder is missing or unavailable: %1").arg(parent.filePath());
-      return false;
-    }
-    *p_canonical = QDir(parent.canonicalFilePath()).filePath(file.fileName());
-  }
-  if (p_canonical->isEmpty()) {
-    *p_error = tr("The TODO file path cannot be resolved: %1").arg(p_path);
-    return false;
-  }
-  // The native resolver compares root components literally, including a trailing
-  // slash. Resolve canonical Qt paths instead, keeping nested notebooks distinct.
-  const auto contained = [](const QString &p_root, const QString &p_absolute) {
-    const auto relative = QDir(p_root).relativeFilePath(p_absolute);
-    return !QDir::isAbsolutePath(relative) && relative != QLatin1String("..") &&
-           !relative.startsWith(QLatin1String("../"));
-  };
-  *p_node = {{}, *p_canonical};
-  QString enclosingRoot;
-  auto *notebooks = m_services.get<NotebookCoreService>();
-  for (const auto &entry : notebooks->listNotebooks()) {
-    const auto notebook = entry.toObject();
-    const auto root =
-        QFileInfo(notebook.value(QLatin1String(vxcore::kJsonKeyRootFolder)).toString())
-            .canonicalFilePath();
-    const auto id = notebook.value(QLatin1String(vxcore::kJsonKeyId)).toString();
-    if (!root.isEmpty() && !id.isEmpty() && root.size() > enclosingRoot.size() &&
-        contained(root, *p_canonical)) {
-      enclosingRoot = root;
-      *p_node = {id, QDir(root).relativeFilePath(*p_canonical)};
-    }
-  }
-  if (!m_notebookRoot.isEmpty() && samePath(p_path, m_filePath)) {
-    const auto knownRoot = QFileInfo(m_notebookRoot).canonicalFilePath();
-    if (!knownRoot.isEmpty() && knownRoot.size() > enclosingRoot.size() &&
-        contained(knownRoot, *p_canonical)) {
-      *p_error = tr("The TODO notebook is closed. Reopen it or choose another file.");
-      return false;
-    }
-  }
-  return true;
+  return TodoBackingFile::resolveFile(m_services, p_path, p_node, p_canonical, p_error,
+                                      p_allowMissing, m_notebookRoot, m_filePath);
 }
 
 bool TodoStickerController::ensureBackingFile(const QString &p_path, NodeIdentifier *p_node,
                                               QString *p_canonical, QString *p_error) {
-  if (!resolveFile(p_path, p_node, p_canonical, p_error, true)) {
-    return false;
-  }
-  const auto node = *p_node;
-  const auto path = *p_canonical;
-  auto *notebooks = m_services.get<NotebookCoreService>();
-  // Remember ownership even if creation or the subsequent snapshot is denied.
-  // A later close must not turn this known notebook path into an external file.
-  m_node = node;
-  m_notebookRoot =
-      node.notebookId.isEmpty() ? QString() : notebooks->buildAbsolutePath(node.notebookId, {});
-  const auto key = c_pathSensitivity == Qt::CaseInsensitive ? path.toCaseFolded() : path;
-  if (s_ensuringFiles.contains(key)) {
-    *p_error = tr("The TODO file is being initialized by another dashboard.");
-    return false;
-  }
-  s_ensuringFiles.insert(key);
-  const auto ensuring = qScopeGuard([key]() { s_ensuringFiles.remove(key); });
   const QPointer<TodoStickerController> self(this);
   const auto generation = m_generation;
-  auto *buffers = m_services.get<BufferService>();
-  const QFileInfo file(path);
-  QString parent =
-      node.notebookId.isEmpty() ? file.absolutePath() : QFileInfo(node.relativePath).path();
-  if (parent == QLatin1String(".")) {
-    parent.clear();
-  }
-  if (file.exists()) {
-    if (node.notebookId.isEmpty() || notebooks->getNotebookConfig(node.notebookId)
-                                             .value(QLatin1String(vxcore::kJsonKeyType))
-                                             .toString() != QLatin1String("bundled")) {
-      // Raw reads reconcile their index themselves; indexNode is unsupported.
-      return true;
-    }
-    VxCoreError listingError = VXCORE_OK;
-    const auto children = notebooks->listFolderChildren(node.notebookId, parent, &listingError);
-    if (listingError != VXCORE_OK) {
-      *p_error = tr("The TODO notebook folder cannot be read.");
-      return false;
-    }
-    for (const auto &entry : children.m_files) {
-      if (entry.m_name.compare(file.fileName(), c_pathSensitivity) == 0) {
-        return true;
-      }
-    }
-    for (const auto &entry : children.m_folders) {
-      if (entry.m_name.compare(file.fileName(), c_pathSensitivity) == 0) {
-        *p_error = tr("A notebook folder already occupies the TODO file path.");
-        return false;
-      }
-    }
-  }
-  if ((!node.notebookId.isEmpty() && notebooks->isNotebookReadOnly(node.notebookId)) ||
-      !QFileInfo(file.absolutePath()).isWritable()) {
-    *p_error = tr("The TODO location is read-only; the file cannot be created or indexed.");
-    return false;
-  }
-  SyncWorkQueueManager::MaintenanceLease maintenance;
-  auto *gate = m_services.get<NotebookIoGate>();
-  if (!node.notebookId.isEmpty()) {
-    auto *queues = m_services.get<SyncWorkQueueManager>();
-    if (!queues || !gate) {
-      *p_error = tr("The notebook maintenance service is unavailable.");
-      return false;
-    }
-    maintenance = queues->tryAcquireMaintenance({node.notebookId});
-    if (!maintenance) {
-      *p_error = tr("The notebook is busy syncing. Try again after sync finishes.");
-      return false;
-    }
-  }
-  if (file.exists()) {
-    // Index existing bundled bytes without ever substituting the initial body.
-    NotebookIoGate::ScopedTryLock lock(*gate, node.notebookId, 50);
-    if (!lock.isLocked() || linkedPath(path) || !QFileInfo(path).isFile() ||
-        notebooks->isNotebookReadOnly(node.notebookId) ||
-        !notebooks->indexNode(node.notebookId, node.relativePath)) {
-      *p_error = tr("The existing TODO file could not be indexed safely.");
-      return false;
-    }
-    return true;
-  }
-  // No notebook child/file-info query is allowed before recreating a missing
-  // raw body: raw reconciliation would remove the original UUID and metadata.
-  Buffer2 live;
-  for (const auto &entry : buffers->listBuffers()) {
-    const auto info = entry.toObject();
-    const auto id = info.value(QLatin1String(vxcore::kJsonKeyId)).toString();
-    const auto notebookId = info.value(QLatin1String(vxcore::kJsonKeyNotebookId)).toString();
-    const auto relativePath = info.value(QStringLiteral("filePath")).toString();
-    const auto absolute = notebookId.isEmpty()
-                              ? relativePath
-                              : notebooks->buildAbsolutePath(notebookId, relativePath);
-    if (!samePath(absolute, path)) {
-      continue;
-    }
-    if (live.isValid() && live.id() != id) {
-      *p_error = tr("The TODO file has competing open buffers. Close the extra views and retry.");
-      return false;
-    }
-    live = buffers->getBufferHandle(id);
-    if (!live.isValid() || live.nodeId().notebookId != node.notebookId ||
-        !samePath(live.resolvedPath(), path) || !live.isFileBacked() || live.isMemoryBacked() ||
-        live.isEncrypted() || live.isReadOnly() || !live.canSave()) {
-      *p_error =
-          tr("The open TODO buffer cannot safely recreate this file. Save it from its editor.");
-      return false;
-    }
-  }
-  if (live.isValid()) {
-    const auto publication = buffers->snapshotPublication(live.id());
-    if (!publication.live || publication.busy || buffers->isContentReplacementActive(live.id())) {
-      *p_error =
-          tr("The open TODO buffer is busy. Try again after the current operation finishes.");
-      return false;
-    }
-    // Capture even legacy writers. Buffer2::save() then uses the service's
-    // worker queue; never hold NotebookIoGate while waiting for that worker.
-    const bool captured = buffers->pullActiveWriterContent(live.id());
-    if (!self || generation != m_generation) {
-      return false;
-    }
-    if (!captured) {
-      *p_error = tr("The current TODO draft could not be captured. Save it from its editor.");
-      return false;
-    }
-    const auto current = buffers->snapshotPublication(live.id());
-    live = buffers->getBufferHandle(live.id());
-    if (!current.live || current.busy || current.bufferEpoch != publication.bufferEpoch ||
-        buffers->isContentReplacementActive(live.id()) || !live.isValid() ||
-        live.nodeId().notebookId != node.notebookId || !samePath(live.resolvedPath(), path) ||
-        !live.isFileBacked() || live.isMemoryBacked() || live.isEncrypted() || live.isReadOnly() ||
-        !live.canSave() || linkedPath(path) ||
-        !samePath(QFileInfo(file.absolutePath()).canonicalFilePath(), file.absolutePath()) ||
-        (!node.notebookId.isEmpty() && notebooks->isNotebookReadOnly(node.notebookId))) {
-      *p_error = tr("The open TODO buffer changed or became unavailable before it could be saved.");
-      return false;
-    }
-    if (QFileInfo::exists(path)) {
-      // Another actor restored the body during writer capture; leave its bytes alone.
-      return resolveFile(path, p_node, p_canonical, p_error);
-    }
-    VxCoreError saveError = VXCORE_OK;
-    const bool saved = live.save(&saveError);
-    if (!self || generation != m_generation) {
-      return false;
-    }
-    if (!saved) {
-      *p_error = saveError == VXCORE_ERR_CANCELLED
-                     ? tr("Saving the TODO draft was denied or cancelled. Save it from its editor.")
-                     : tr("The TODO draft could not be saved to recreate its file (error %1). "
-                          "The draft remains open in its editor.")
-                           .arg(static_cast<int>(saveError));
-      return false;
-    }
-  } else {
-    const auto resourcePath = QStringLiteral(":/vnotex/data/extra/default-notebook/My TODOs.todo");
-    const auto resourceBundle = QStringLiteral("app:vnote_extra.rcc");
-    const bool mounted =
-        !QFileInfo::exists(resourcePath) && QResource::registerResource(resourceBundle);
-    const auto unmount = qScopeGuard([&]() {
-      if (mounted) {
-        QResource::unregisterResource(resourceBundle);
-      }
-    });
-    QFile resource(resourcePath);
-    if (!resource.open(QIODevice::ReadOnly)) {
-      *p_error = tr("The bundled initial TODO document is unavailable.");
-      return false;
-    }
-    const auto initial = resource.readAll();
-    if (resource.error() != QFileDevice::NoError || initial.isEmpty()) {
-      *p_error = tr("The bundled initial TODO document could not be read.");
-      return false;
-    }
-    const auto created =
-        notebooks->createFileWithContent(node.notebookId, parent, file.fileName(), initial, true);
-    if (!self || generation != m_generation) {
-      return false;
-    }
-    if (!created.saved || !created.errorCode.isEmpty()) {
-      *p_error = created.errorMessage.isEmpty() ? tr("The TODO file could not be created.")
-                                                : created.errorMessage;
-      return false;
-    }
-    if (!samePath(created.relativePath, node.relativePath)) {
-      *p_error =
-          tr("The TODO destination changed during creation. No alternate file was selected.");
-      return false;
-    }
-  }
-  NodeIdentifier resolved;
-  QString canonical;
-  if (!resolveFile(path, &resolved, &canonical, p_error) || resolved != node ||
-      !samePath(canonical, path)) {
-    if (p_error->isEmpty()) {
-      *p_error = tr("The TODO file changed while it was being recreated. Refresh and try again.");
-    }
-    return false;
-  }
-  *p_canonical = canonical;
-  return true;
+  TodoBackingFile::EnsureCallbacks callbacks;
+  callbacks.m_onOwnershipResolved = [this](const NodeIdentifier &p_resolvedNode,
+                                           const QString &p_notebookRoot) {
+    // Remember ownership even if creation or the subsequent snapshot is denied.
+    // A later close must not turn this known notebook path into an external file.
+    m_node = p_resolvedNode;
+    m_notebookRoot = p_notebookRoot;
+  };
+  callbacks.m_isStillValid = [self, generation]() {
+    return self && self->m_generation == generation;
+  };
+  return TodoBackingFile::ensureBackingFile(m_services, p_path, p_node, p_canonical, p_error,
+                                            callbacks, m_notebookRoot, m_filePath);
 }
 
 QString TodoStickerController::resolveDefault(QString *p_error) {
-  auto *config = m_services.get<ConfigMgr2>();
-  auto *notebooks = m_services.get<NotebookCoreService>();
-  if (s_resolvingDefaults.contains(config)) {
-    *p_error = tr("The default TODO file is being initialized by another dashboard.");
-    return {};
-  }
-  s_resolvingDefaults.insert(config);
-  const auto resolving = qScopeGuard([config]() { s_resolvingDefaults.remove(config); });
   const QPointer<TodoStickerController> self(this);
-  const auto defaultPath = m_defaultNotebookPathForTest.isEmpty()
-                               ? ConfigMgr2::getDefaultNotebookPath()
-                               : m_defaultNotebookPathForTest;
-  const auto canonicalDefault = QFileInfo(defaultPath).canonicalFilePath();
-  const auto opened = notebooks->listNotebooks();
-  QString notebookId;
-  const auto current = config->getSessionConfig().getCurrentNotebook();
-  for (const auto &entry : opened) {
-    const auto notebook = entry.toObject();
-    const auto id = notebook.value(QLatin1String(vxcore::kJsonKeyId)).toString();
-    const auto root = notebook.value(QLatin1String(vxcore::kJsonKeyRootFolder)).toString();
-    if (!canonicalDefault.isEmpty() &&
-        samePath(QFileInfo(root).canonicalFilePath(), canonicalDefault)) {
-      notebookId = id;
-      break;
-    }
-    if (notebookId.isEmpty() || id == current) {
-      notebookId = id;
-    }
-  }
-  if (notebookId.isEmpty()) {
-    notebookId = notebooks->openNotebook(defaultPath);
-    if (!self) {
-      return {};
-    }
-    if (notebookId.isEmpty()) {
-      *p_error = tr("No notebook is available. Open a notebook or choose a TODO file in Settings.");
-      return {};
-    }
-  }
-  // Hooks may have selected an explicit file while the notebook opened.
-  if (!config->getSessionConfig().getTodoStickerFilePath().isEmpty()) {
-    return config->getSessionConfig().getTodoStickerFilePath();
-  }
-  const auto root = notebooks->buildAbsolutePath(notebookId, {});
-  const auto name = QStringLiteral("My TODOs.todo");
-  auto path = QDir(root).filePath(name);
-  const QFileInfo rootInfo(root);
-  if (root.isEmpty() || !rootInfo.isDir() || linkedPath(path)) {
-    *p_error = tr("The default TODO location is missing or contains a linked path.");
-    return {};
-  }
-#ifdef Q_OS_WIN
-  // Windows treats differently cased spellings as the same logical path.
-  const auto entries = QDir(root).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System |
-                                                QDir::NoDotAndDotDot);
-  for (const auto &entry : entries) {
-    if (entry.fileName().compare(name, Qt::CaseInsensitive) == 0) {
-      path = entry.absoluteFilePath();
-      break;
-    }
-  }
-#endif
-  return path;
+  return TodoBackingFile::resolveDefault(m_services, m_defaultNotebookPathForTest, p_error,
+                                         [self]() { return !self.isNull(); });
 }
 
 void TodoStickerController::refresh() {

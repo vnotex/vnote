@@ -112,6 +112,7 @@ private:
   void connectEditorSignals();
 
   void promoteSelectionAsAttachment();
+  void addSelectionAsTodo();
 
   void updateEditorFromConfig();
 

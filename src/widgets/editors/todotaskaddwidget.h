@@ -16,6 +16,8 @@ class QKeyEvent;
 class QLineEdit;
 class QToolButton;
 
+class QDialog;
+class QMenu;
 namespace vnotex {
 class ServiceLocator;
 
@@ -25,15 +27,28 @@ QStringList splitTaskLines(const QString &p_text);
 QClipboard::Mode pasteModeForKey(const QKeyEvent *p_key);
 void insertSanitizedSingleLine(QLineEdit *p_line, const QString &p_raw);
 void pasteSingleLine(QLineEdit *p_line, QClipboard::Mode p_mode = QClipboard::Clipboard);
+struct TodoListOption {
+  QString m_label;
+  QString m_key;
+  bool m_checked = false;
+};
+
+QMenu *popupTodoListMenu(QWidget *p_anchor, const QVector<TodoListOption> &p_options,
+                         const std::function<bool()> &p_stillValid,
+                         const std::function<void(const QString &)> &p_onSelected);
+QMenu *popupTodoDueMenu(QWidget *p_anchor, const QDate &p_today, const QDate &p_currentDue,
+                        bool p_hasExplicitDue, bool p_allowClear,
+                        const std::function<bool()> &p_stillValid,
+                        const std::function<void(const QDate &)> &p_onDatePicked,
+                        const std::function<void()> &p_onPickCustomDate);
+QDialog *openTodoDueDatePicker(QWidget *p_parent, const QDate &p_today, const QDate &p_currentDue,
+                               const std::function<bool()> &p_stillValid,
+                               const std::function<void(const QDate &)> &p_onDatePicked);
 
 class TodoTaskAddWidget : public QWidget {
   Q_OBJECT
 public:
-  struct ListOption {
-    QString m_label;
-    QString m_key;
-    bool m_checked = false;
-  };
+  using ListOption = TodoListOption;
 
   using ContextGuard = std::function<bool()>;
 

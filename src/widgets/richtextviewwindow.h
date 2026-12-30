@@ -178,6 +178,7 @@ private:
   void insertLinkAtCursor(const QString &p_url, const QString &p_text);
   void addPromoteAttachmentAction(QMenu *p_menu);
   void promoteSelectionAsAttachment();
+  void addSelectionAsTodo();
   bool openLinkInsertDialog(const QString &p_title, const QString &p_initialText,
                             const QString &p_initialUrl, bool p_allowRelativeBaseDir,
                             bool p_editExistingLink,
