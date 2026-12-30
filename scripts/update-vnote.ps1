@@ -115,6 +115,37 @@ function Compare-VNoteVersion {
     return 0
 }
 
+function Format-VNoteByteSize {
+    param([Parameter(Mandatory = $true)][int64]$Bytes)
+
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    if ($Bytes -ge 1073741824) {
+        return ([string]::Format($culture, '{0:0.00} GB', ($Bytes / 1073741824.0)))
+    }
+    if ($Bytes -ge 1048576) {
+        return ([string]::Format($culture, '{0:0.00} MB', ($Bytes / 1048576.0)))
+    }
+    if ($Bytes -ge 1024) {
+        return ([string]::Format($culture, '{0:0.0} KB', ($Bytes / 1024.0)))
+    }
+    return ([string]::Format($culture, '{0} B', $Bytes))
+}
+
+function Write-VNoteLog {
+    param(
+        [Parameter(Mandatory = $true)][string]$Message,
+        [AllowNull()]$ForegroundColor = $null
+    )
+
+    $line = ('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $Message)
+    if ($null -ne $ForegroundColor) {
+        Write-Host $line -ForegroundColor $ForegroundColor
+    }
+    else {
+        Write-Host $line
+    }
+}
+
 function Get-VNoteUri {
     param([Parameter(Mandatory = $true)][AllowNull()]$Url)
 
@@ -398,7 +429,13 @@ function Receive-VNoteFile {
                     [IO.FileAccess]::Write, [IO.FileShare]::None)
                 $created = $true
                 if ($attempt -eq 1) {
-                    Write-Host ("Downloading {0} from {1}..." -f [IO.Path]::GetFileName($destinationPath), $uri.Host)
+                    $fileName = [IO.Path]::GetFileName($destinationPath)
+                    if ($isZip) {
+                        Write-VNoteLog ("Downloading {0} ({1}) from {2}..." -f $fileName, (Format-VNoteByteSize -Bytes $limit), $uri.Host)
+                    }
+                    else {
+                        Write-VNoteLog ("Downloading {0} from {1}..." -f $fileName, $uri.Host)
+                    }
                 }
                 for ($hop = 0; $hop -le 5; ++$hop) {
                     if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
@@ -443,6 +480,7 @@ function Receive-VNoteFile {
                         }
                         # Resolve relative locations without removing signed query parameters.
                         $uri = Assert-VNoteUrl -Url $nextUri.AbsoluteUri -Source $Source
+                        Write-VNoteLog ("Redirected ({0}) to {1}..." -f $status, $uri.Host)
                         $response.Close()
                         $response = $null
                         continue
@@ -488,8 +526,17 @@ function Receive-VNoteFile {
                         $received += $count
                         if ($clock.ElapsedMilliseconds - $lastProgress -ge 250) {
                             $lastProgress = $clock.ElapsedMilliseconds
-                            Write-Progress -Id 1 -Activity 'Downloading VNote update' -Status "$received bytes received" `
-                                -PercentComplete ([int][Math]::Min(100, 100.0 * $received / $limit))
+                            $expectedTotal = if ($isZip) { $limit } elseif ($response.ContentLength -gt 0) { [int64]$response.ContentLength } else { [int64]0 }
+                            if ($expectedTotal -gt 0) {
+                                $progressStatus = ('{0} / {1}' -f (Format-VNoteByteSize -Bytes $received), (Format-VNoteByteSize -Bytes $expectedTotal))
+                                $percentComplete = [int][Math]::Min(100, 100.0 * $received / $expectedTotal)
+                            }
+                            else {
+                                $progressStatus = ('{0} received' -f (Format-VNoteByteSize -Bytes $received))
+                                $percentComplete = [int][Math]::Min(100, 100.0 * $received / $limit)
+                            }
+                            Write-Progress -Id 1 -Activity 'Downloading VNote update' -Status $progressStatus `
+                                -PercentComplete $percentComplete
                         }
                     }
                     if ($null -ne $retryReason) { break }
@@ -503,6 +550,17 @@ function Receive-VNoteFile {
                         throw 'The update download exceeded its overall deadline.'
                     }
                     $complete = $true
+                    $elapsedSeconds = $clock.Elapsed.TotalSeconds
+                    $culture = [Globalization.CultureInfo]::InvariantCulture
+                    $sizeText = Format-VNoteByteSize -Bytes $received
+                    $timeText = [string]::Format($culture, '{0:0.0}s', $elapsedSeconds)
+                    if ($received -ge 102400 -and $elapsedSeconds -ge 0.1) {
+                        $speedText = Format-VNoteByteSize -Bytes ([int64]($received / $elapsedSeconds))
+                        Write-VNoteLog ("Downloaded {0} ({1} in {2}, {3}/s)." -f [IO.Path]::GetFileName($destinationPath), $sizeText, $timeText, $speedText)
+                    }
+                    else {
+                        Write-VNoteLog ("Downloaded {0} ({1} in {2})." -f [IO.Path]::GetFileName($destinationPath), $sizeText, $timeText)
+                    }
                     if ($AllowNotFound) { return $true }
                     return
                 }
@@ -573,7 +631,7 @@ function Receive-VNoteFile {
                     }
                 }
             }
-            Write-Host ("Download interrupted ({0}). Retrying ({1}/{2})..." -f $retryReason, ($attempt + 1), $maxAttempts)
+            Write-VNoteLog ("Download interrupted ({0}). Retrying ({1}/{2})..." -f $retryReason, ($attempt + 1), $maxAttempts)
             Wait-VNoteRetryDelay -Clock $clock -DeadlineMilliseconds $deadline `
                 -DelayMilliseconds $script:VNoteDownloadRetryDelayMilliseconds
         }
@@ -874,7 +932,7 @@ function Read-VerifiedVNoteManifest {
         $manifestArgument = Resolve-Path -LiteralPath $Path -Relative
         $signatureArgument = Resolve-Path -LiteralPath $SignaturePath -Relative
         $verified = $false
-        Write-Host 'Authenticating the signed release manifest...'
+        Write-VNoteLog 'Authenticating signed release manifest with bundled minisign...'
         foreach ($key in $TrustedKeys) {
             if ([string]::IsNullOrWhiteSpace($key)) { throw 'A trusted VNote signing key is empty.' }
             if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
@@ -901,7 +959,11 @@ function Read-VerifiedVNoteManifest {
         $manifestStream.Position = 0
         $reader = New-Object IO.StreamReader ($manifestStream, [Text.Encoding]::UTF8, $true)
         $manifest = ConvertFrom-Json -InputObject ($reader.ReadToEnd()) -ErrorAction Stop
-        return (Assert-VNoteManifest -Manifest $manifest -Version $Version -CurrentVersion $CurrentVersion)
+        $verifiedManifest = Assert-VNoteManifest -Manifest $manifest -Version $Version -CurrentVersion $CurrentVersion
+        $shortCommit = if ($verifiedManifest.commit.Length -gt 8) { $verifiedManifest.commit.Substring(0, 8) } else { $verifiedManifest.commit }
+        Write-VNoteLog ("Manifest signature verified (version {0}, channel {1}, commit {2}, {3} target files)." -f `
+                $verifiedManifest.version, $verifiedManifest.channel, $shortCommit, $verifiedManifest.files.Count)
+        return $verifiedManifest
     }
     finally {
         $ErrorActionPreference = $savedPreference
@@ -1075,6 +1137,7 @@ function Expand-VerifiedVNotePackage {
         $actualArchiveHash = (Get-FileHash -InputStream $archiveStream -Algorithm SHA256 -ErrorAction Stop).Hash
         if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
         if ($actualArchiveHash -ine $archiveHash) { throw 'The ZIP SHA-256 differs from its signed hash.' }
+        Write-VNoteLog ("Archive SHA-256 verified ({0}, {1})." -f $asset, (Format-VNoteByteSize -Bytes $archiveSize))
         $archiveStream.Position = 0
         $zip = [System.IO.Compression.ZipArchive]::new($archiveStream, [System.IO.Compression.ZipArchiveMode]::Read, $true)
         $wrapper = "VNote-$version-win64"
@@ -1296,6 +1359,7 @@ function Expand-VerifiedVNotePackage {
         }
         if ($payloadWritten -ne $listedPayloadSize) { throw 'The extracted payload is incomplete.' }
         if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+        Write-VNoteLog ("Extracted {0} file(s) ({1}) and verified per-file SHA-256 hashes." -f $entriesToExtract.Count, (Format-VNoteByteSize -Bytes $payloadWritten))
         return $destinationFullPath
     } catch {
         $failure = $_
@@ -1351,13 +1415,20 @@ function Complete-VNoteDeltaPackage {
         [string]::Equals($root, $packageRoot, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Delta reconstruction requires a private package directory separate from the installation.'
     }
+    Write-VNoteLog 'Reconstructing full target payload from installed files...'
+    $fromDeltaCount = 0
+    $reusedCount = 0
+    [long]$reusedBytes = 0
     $buffer = New-Object byte[] 65536
     foreach ($file in $Manifest.files) {
         if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
         $relative = $file.path.Replace('/', '\')
         $destination = [IO.Path]::Combine($packageRoot, $relative)
         Assert-VNoteNoReparse -Path $destination
-        if ([IO.File]::Exists($destination)) { continue }
+        if ([IO.File]::Exists($destination)) {
+            ++$fromDeltaCount
+            continue
+        }
         $source = [IO.Path]::Combine($root, $relative)
         Assert-VNoteNoReparse -Path $source
         $inputStream = $null
@@ -1371,13 +1442,18 @@ function Complete-VNoteDeltaPackage {
                     [IO.FileAccess]::Read, [IO.FileShare]::Read)
             } catch [IO.FileNotFoundException] {
                 if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+                Write-VNoteLog ("Delta reuse skipped: installed file '{0}' is missing." -f $file.path)
                 return $false
             } catch [IO.DirectoryNotFoundException] {
                 if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
+                Write-VNoteLog ("Delta reuse skipped: installed file '{0}' is missing." -f $file.path)
                 return $false
             }
             if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
-            if ($inputStream.Length -ne [long]$file.size) { return $false }
+            if ($inputStream.Length -ne [long]$file.size) {
+                Write-VNoteLog ("Delta reuse skipped: installed file '{0}' size mismatch (expected {1}, found {2})." -f $file.path, $file.size, $inputStream.Length)
+                return $false
+            }
             $parent = [IO.Path]::GetDirectoryName($destination)
             Assert-VNoteNoReparse -Path $parent
             $null = [IO.Directory]::CreateDirectory($parent)
@@ -1389,16 +1465,27 @@ function Complete-VNoteDeltaPackage {
                 if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
                 $count = $inputStream.Read($buffer, 0, $buffer.Length)
                 if ($count -eq 0) { break }
-                if ($count -gt [long]$file.size - $written) { return $false }
+                if ($count -gt [long]$file.size - $written) {
+                    Write-VNoteLog ("Delta reuse skipped: installed file '{0}' grew beyond expected size ({1} bytes)." -f $file.path, $file.size)
+                    return $false
+                }
                 $outputStream.Write($buffer, 0, $count)
                 $written += $count
             }
-            if ($written -ne [long]$file.size) { return $false }
+            if ($written -ne [long]$file.size) {
+                Write-VNoteLog ("Delta reuse skipped: installed file '{0}' read size mismatch (expected {1}, read {2})." -f $file.path, $file.size, $written)
+                return $false
+            }
             $outputStream.Flush()
             $outputStream.Position = 0
             $hash = (Get-FileHash -InputStream $outputStream -Algorithm SHA256 -ErrorAction Stop).Hash
             if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
-            if ($hash -ine $file.sha256) { return $false }
+            if ($hash -ine $file.sha256) {
+                Write-VNoteLog ("Delta reuse skipped: installed file '{0}' SHA-256 differs from signed target." -f $file.path)
+                return $false
+            }
+            ++$reusedCount
+            $reusedBytes += $written
         } finally {
             if ($null -ne $outputStream) { $outputStream.Dispose() }
             if ($null -ne $inputStream) { $inputStream.Dispose() }
@@ -1428,6 +1515,8 @@ function Complete-VNoteDeltaPackage {
         if ($null -ne $writer) { $writer.Dispose() }
         if ($null -ne $stream) { $stream.Dispose() }
     }
+    Write-VNoteLog ("Delta payload reconstructed: {0} file(s) from delta, {1} unchanged file(s) reused ({2}), {3} total target files." -f `
+            $fromDeltaCount, $reusedCount, (Format-VNoteByteSize -Bytes $reusedBytes), $Manifest.files.Count)
     return $true
 }
 
@@ -1442,14 +1531,30 @@ function Receive-VNotePackage {
 
     $null = Assert-VNoteManifest -Manifest $Manifest -Version $Manifest.version -CurrentVersion $CurrentVersion
     $delta = Get-VNoteDelta -Manifest $Manifest
+    $fullSizeText = Format-VNoteByteSize -Bytes ([long]$Manifest.fullPackage.size)
     $useDelta = $null -ne $delta -and $delta.baseVersion -ceq $CurrentVersion -and
         [long]$delta.size -lt [long]$Manifest.fullPackage.size
+    if ($useDelta) {
+        Write-VNoteLog ("Delta update eligible: base {0} -> {1} ({2} vs {3} full package)." -f `
+                $CurrentVersion, $Manifest.version, (Format-VNoteByteSize -Bytes ([long]$delta.size)), $fullSizeText)
+    }
+    elseif ($null -eq $delta) {
+        Write-VNoteLog ("No delta package declared in manifest; using signed full package ({0})." -f $fullSizeText)
+    }
+    elseif ($delta.baseVersion -cne $CurrentVersion) {
+        Write-VNoteLog ("Delta package is for base {0} (running {1}); using signed full package ({2})." -f `
+                $delta.baseVersion, $CurrentVersion, $fullSizeText)
+    }
+    else {
+        Write-VNoteLog ("Delta package ({0}) is not smaller than full package ({1}); using signed full package." -f `
+                (Format-VNoteByteSize -Bytes ([long]$delta.size)), $fullSizeText)
+    }
     foreach ($isDelta in @($true, $false)) {
         if ($isDelta -and -not $useDelta) { continue }
         if ($null -ne $script:VNotePreparationGuard) { $null = & $script:VNotePreparationGuard }
         $url = Get-VNoteArchiveUrl -Source $Source -Version $Manifest.version -Assets $Assets -Delta:$isDelta
         if ($null -eq $url) {
-            Write-Host 'The selected source does not offer the delta. Using the signed full package.'
+            Write-VNoteLog ("The selected source does not offer {0}. Falling back to signed full package ({1})." -f $delta.asset, $fullSizeText)
             continue
         }
         Assert-VNoteInstallReady -InstallDir $InstallDir -Manifest $Manifest -PreparingDownload -Delta:$isDelta
@@ -1458,12 +1563,12 @@ function Receive-VNotePackage {
         $received = Receive-VNoteFile -Url $url -Destination $archivePath -Source $Source `
             -MaxBytes $reference.size -AllowNotFound:$isDelta
         if ($isDelta -and -not $received) {
-            Write-Host 'The selected source returned 404 for the delta. Using the signed full package.'
+            Write-VNoteLog ("The selected source returned HTTP 404 for {0}. Falling back to signed full package ({1})." -f $delta.asset, $fullSizeText)
             continue
         }
         $packageName = if ($isDelta) { 'package-delta' } else { 'package' }
         $kind = if ($isDelta) { 'delta' } else { 'full' }
-        Write-Host "Verifying and extracting the $kind update package..."
+        Write-VNoteLog "Verifying and extracting the $kind update package..."
         $packagePath = [IO.Path]::Combine($script:VNoteStageRoot, $packageName)
         [VNoteUpdate.Native]::CreateDirectoryExclusive($packagePath)
         $null = Expand-VerifiedVNotePackage -ArchivePath $archivePath -Destination $packagePath -Manifest $Manifest -Delta:$isDelta
@@ -1473,9 +1578,10 @@ function Receive-VNotePackage {
             Remove-VNoteOwnedTree -Path $packagePath
             Assert-VNoteNoReparse -Path $archivePath
             [IO.File]::Delete($archivePath)
-            Write-Host 'Reusable installed files differ from the signed target. Using the signed full package.'
+            Write-VNoteLog ("Reusable installed files differ from the signed target. Falling back to signed full package ({0})." -f $fullSizeText)
             continue
         }
+        Write-VNoteLog 'Running installation preflight checks (permissions, disk space, paths)...'
         Assert-VNoteInstallReady -InstallDir $InstallDir -PackageDir $packagePath -Manifest $Manifest
         return $packagePath
     }
@@ -1665,18 +1771,20 @@ function Request-VNoteShutdown {
     param([Parameter(Mandatory = $true)]$Session)
     Assert-VNoteParentPreparing -Session $Session
     $Session.ReadySent = $true
-    Write-Host 'Update verified. Waiting for VNote to save and close...'
+    Write-VNoteLog 'Update verified. Waiting for VNote to save and close...'
     Write-VNotePipeFrame -Session $Session -Frame "READY $($Session.Token)"
     $reply = Read-VNotePipeFrame -Session $Session -TimeoutMilliseconds $script:VNoteCloseTimeoutMilliseconds
     if ($reply -cne 'ACCEPTED') {
         throw 'VNote did not accept shutdown. Nothing was installed; use Update Now to retry.'
     }
     $Session.Accepted = $true
+    Write-VNoteLog 'VNote accepted shutdown.'
 }
 
 function Wait-VNoteParentExit {
     param([Parameter(Mandatory = $true)]$Session)
     if (-not $Session.Accepted) { throw 'Explicit ACCEPTED authorization is required before installation.' }
+    Write-VNoteLog ("Waiting for VNote (PID {0}) to exit..." -f $Session.ParentProcess.Id)
     if (-not $Session.ParentProcess.WaitForExit($script:VNoteExitTimeoutMilliseconds)) {
         throw 'VNote has not finished shutting down. Nothing was installed; no process was terminated.'
     }
@@ -1716,6 +1824,7 @@ function Start-VNoteAfterUpdate {
         Assert-VNoteNoTargetProcesses -InstallDir $root
         $executable = [IO.Path]::Combine($root, 'vnote.exe')
         # No shell verbs, elevation, token changes, or replayed file arguments.
+        Write-VNoteLog ("Launching updated VNote ({0}) and verifying startup..." -f $executable)
         $process = Start-Process -FilePath $executable -WorkingDirectory $root -PassThru -ErrorAction Stop
         $null = $process.Handle
         if ($process.WaitForExit($script:VNoteRelaunchObservationMilliseconds) -or
@@ -1723,8 +1832,8 @@ function Start-VNoteAfterUpdate {
                 [StringComparison]::OrdinalIgnoreCase) -or $process.HasExited) {
             throw 'The launched process exited immediately or did not retain the updated executable identity.'
         }
-        Write-Host "Update installed; VNote started (PID $($process.Id))."
-        Write-Host "Recovery backup retained at: $BackupPath"
+        Write-VNoteLog "Update installed; VNote started (PID $($process.Id))."
+        Write-VNoteLog "Recovery backup retained at: $BackupPath"
         return $process
     } catch {
         if ($null -ne $process) { $process.Dispose() }
@@ -1866,7 +1975,9 @@ function Invoke-VNoteUpdate {
     $scratch = [IO.Path]::GetDirectoryName($script:VNoteScriptPath)
     try {
         $script:VNoteActiveToken = $Token
-        Write-Host "Preparing VNote $Version from $Source. VNote will remain open until the update is verified."
+        Write-VNoteLog ("Preparing VNote update: {0} -> {1} (source: {2})." -f $CurrentVersion, $Version, $Source)
+        Write-VNoteLog ("Installation directory: {0}" -f $InstallDir)
+        Write-VNoteLog 'VNote will remain open until the update package is verified.'
         Assert-VNoteVersion -Version $Version
         Assert-VNoteVersion -Version $CurrentVersion
         if ((Compare-VNoteVersion -Left $Version -Right $CurrentVersion) -le 0) {
@@ -1874,11 +1985,14 @@ function Invoke-VNoteUpdate {
         }
         $script:VNoteInstallRoot = $InstallDir
         $minisign = [IO.Path]::Combine($scratch, 'minisign.exe')
+        Write-VNoteLog 'Checking runtime prerequisites and bundled minisign verifier...'
         Assert-VNoteRuntimePrerequisites -MinisignPath $minisign
         $root = Get-VNoteInstallRoot -InstallDir $InstallDir
         $script:VNoteInstallRoot = $root
+        Write-VNoteLog ("Connecting to running VNote (PID {0})..." -f $ParentProcessId)
         $session = Connect-VNoteParent -InstallDir $root -ParentProcessId $ParentProcessId -PipeName $PipeName -Token $Token
         $mutex = Enter-VNoteUpdateMutex -InstallDir $root
+        Write-VNoteLog 'Connected to VNote and acquired update lock.'
         $script:VNotePreparationGuard = { Assert-VNoteParentPreparing -Session $session }.GetNewClosure()
         Assert-VNoteParentPreparing -Session $session
         # The controller transfers scratch ownership before replying OK. Never
@@ -1888,6 +2002,7 @@ function Invoke-VNoteUpdate {
         [VNoteUpdate.Native]::CreateDirectoryExclusive($candidate)
         $stage = $candidate
         $script:VNoteStageRoot = $stage
+        Write-VNoteLog ("Resolving release assets for v{0} from {1}..." -f $Version, $Source)
         $assets = Get-VNoteReleaseAssets -Source $Source -Version $Version
         $manifestPath = [IO.Path]::Combine($stage, 'release.manifest.json')
         $signaturePath = $manifestPath + '.minisig'
@@ -1901,8 +2016,9 @@ function Invoke-VNoteUpdate {
         $script:VNotePreparationGuard = $null
         Request-VNoteShutdown -Session $session
         Wait-VNoteParentExit -Session $session
+        Write-VNoteLog 'VNote has exited. Waiting for installation files to unlock...'
         Wait-VNoteInstallUnlocked -InstallDir $root
-        Write-Host 'VNote has fully exited. Preparing the replacement installation...'
+        Write-VNoteLog 'Installation files unlocked. Preparing the replacement installation...'
         $backup = Install-VNotePackage -InstallDir $root -PackageDir $packagePath -Manifest $manifest
         $started = Start-VNoteAfterUpdate -InstallDir $root -BackupPath $backup
     } catch {
@@ -1917,16 +2033,16 @@ function Invoke-VNoteUpdate {
         }
         if ($null -ne $stage) {
             try { Remove-VNoteOwnedTree -Path $stage }
-            catch { Write-Host "Temporary update files retained at $stage`: $($_.Exception.Message)" }
+            catch { Write-VNoteLog "Temporary update files retained at $stage`: $($_.Exception.Message)" }
         }
         try { Remove-VNoteCopiedHelper -ScratchDir $scratch }
-        catch { Write-Host "Temporary updater files retained at $scratch`: $($_.Exception.Message)" }
+        catch { Write-VNoteLog "Temporary updater files retained at $scratch`: $($_.Exception.Message)" }
         $script:VNoteStageRoot = $null
     }
     if ($null -ne $failure) {
-        Write-Host "Automatic update failed: $failure" -ForegroundColor Red
-        Write-Host 'Use Check Release to update manually. If VNote has closed, reopen it from the installation folder.'
-        if ($null -ne $backup) { Write-Host "Recovery backup retained at: $backup" }
+        Write-VNoteLog "Automatic update failed: $failure" -ForegroundColor Red
+        Write-VNoteLog 'Use Check Release to update manually. If VNote has closed, reopen it from the installation folder.'
+        if ($null -ne $backup) { Write-VNoteLog "Recovery backup retained at: $backup" }
         # All locks and the pipe have been released: this visible prompt cannot
         # keep the application's attempt active or prevent an explicit retry.
         $null = Read-Host 'Press Enter to close this updater console / 按回车键关闭此更新窗口'
@@ -2481,6 +2597,9 @@ function Install-VNotePackage {
         Assert-VNoteNoReparse -Path $staging
         [VNoteUpdate.Native]::CreateDirectoryExclusive($staging)
         $stageOwned = $true
+        Write-VNoteLog 'Cloning existing installation into replacement staging (preserving portable config and unowned files)...'
+        $clonedFileCount = 0
+        $clonedDirCount = 0
         $directoryMetadata = [Collections.Generic.List[object]]::new()
         $directoryMetadata.Add([pscustomobject]@{ Source = [IO.DirectoryInfo]::new($root); Destination = $staging })
         foreach ($entry in (Get-VNoteTree -Root $root)) {
@@ -2494,10 +2613,15 @@ function Install-VNotePackage {
             if (($entry.Attributes -band [IO.FileAttributes]::Directory) -ne 0) {
                 [VNoteUpdate.Native]::CreateDirectoryExclusive($destination)
                 $directoryMetadata.Add([pscustomobject]@{ Source = $entry; Destination = $destination })
+                ++$clonedDirCount
             } else {
                 [IO.File]::Copy($entry.FullName, $destination, $false)
+                ++$clonedFileCount
             }
         }
+        $dirWord = if ($clonedDirCount -eq 1) { 'directory' } else { 'directories' }
+        Write-VNoteLog ("Cloned {0} file(s) and {1} {2}. Overlaying {3} verified update file(s)..." -f `
+                $clonedFileCount, $clonedDirCount, $dirWord, ($Manifest.files.Count + 1))
         $payloadPaths = [Collections.Generic.List[string]]::new()
         foreach ($file in $Manifest.files) { $payloadPaths.Add($file.path) }
         $payloadPaths.Add('manifest.json')
@@ -2515,6 +2639,7 @@ function Install-VNotePackage {
             Assert-VNoteNoReparse -Path $destination
             [IO.File]::Copy($source, $destination, $true)
         }
+        Write-VNoteLog 'Verifying staged installation contents and copied portable config...'
         Assert-VNotePackageContents -Root $staging -Manifest $Manifest -AllowUnowned
         Assert-VNoteCopiedConfig -OriginalDir $root -ReplacementDir $staging
         # Apply directory metadata after all child writes. File.Copy already
@@ -2528,10 +2653,10 @@ function Install-VNotePackage {
             [IO.File]::SetAttributes($record.Destination, $record.Source.Attributes)
         }
         Wait-VNoteInstallUnlocked -InstallDir $root
-        Write-Host "Original installation: $root"
-        Write-Host "Replacement staging: $staging"
-        Write-Host "Recovery backup: $backup"
-        Write-Host 'If interrupted between renames, close VNote and rename the recovery backup to the original installation path.'
+        Write-VNoteLog "Original installation: $root"
+        Write-VNoteLog "Replacement staging: $staging"
+        Write-VNoteLog "Recovery backup: $backup"
+        Write-VNoteLog 'If interrupted between renames, close VNote and rename the recovery backup to the original installation path.'
         if (-not [string]::Equals((Get-VNoteInstallRoot -InstallDir $root), $root, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'The installation path changed before replacement.'
         }
@@ -2539,6 +2664,7 @@ function Install-VNotePackage {
         Assert-VNoteNoTargetProcesses -InstallDir $root
         Assert-VNoteNoTargetProcesses -InstallDir $staging
         Assert-VNoteBinaryFilesUnlocked -InstallDir $root
+        Write-VNoteLog 'Swapping installation directories...'
         Move-VNoteDirectory -Source $root -Destination $backup
         try {
             Assert-VNoteNoReparse -Path $root
@@ -2570,6 +2696,7 @@ function Install-VNotePackage {
             }
             throw "The replacement rename failed; the complete original installation was restored at $root. $($replacementFailure.Exception.Message)"
         }
+        Write-VNoteLog 'Installation directory swap complete.'
         return $backup
     } finally {
         if ($stageOwned) {
@@ -2593,7 +2720,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         $result = Invoke-VNoteUpdate @PSBoundParameters
         exit $result
     } catch {
-        Write-Host "Automatic update is unavailable. Use Check Release to update manually. $(Get-VNoteErrorDetail -ErrorRecord $_)" -ForegroundColor Red
+        Write-VNoteLog "Automatic update is unavailable. Use Check Release to update manually. $(Get-VNoteErrorDetail -ErrorRecord $_)" -ForegroundColor Red
         $null = Read-Host 'Press Enter to close this updater console / 按回车键关闭此更新窗口'
         exit 1
     }
