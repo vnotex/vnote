@@ -6295,6 +6295,14 @@ Trust is remembered until you close this notebook.</source>
         <source>View</source>
         <translation>表示</translation>
     </message>
+    <message>
+        <source>%1 Year in Review</source>
+        <translation>%1 年の振り返り</translation>
+    </message>
+    <message>
+        <source>2026 Year in Review</source>
+        <translation>2026 年の振り返り</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::ManageNotebooksController</name>
@@ -19352,6 +19360,586 @@ Continue?</source>
         <location line="+1"/>
         <source>Fit Page</source>
         <translation>ページに合わせる</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::YearInReviewReportService</name>
+    <message>
+        <location filename="../../../core/services/yearinreviewreportservice.cpp" line="+34"/>
+        <source>Jan</source>
+        <translation>1月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Feb</source>
+        <translation>2月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Mar</source>
+        <translation>3月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Apr</source>
+        <translation>4月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>May</source>
+        <translation>5月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Jun</source>
+        <translation>6月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Jul</source>
+        <translation>7月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Aug</source>
+        <translation>8月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sep</source>
+        <translation>9月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Oct</source>
+        <translation>10月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Nov</source>
+        <translation>11月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Dec</source>
+        <translation>12月</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Monday</source>
+        <translation>月曜日</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Tuesday</source>
+        <translation>火曜日</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Wednesday</source>
+        <translation>水曜日</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Thursday</source>
+        <translation>木曜日</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Friday</source>
+        <translation>金曜日</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Saturday</source>
+        <translation>土曜日</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sunday</source>
+        <translation>日曜日</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <location line="+76"/>
+        <source>Other</source>
+        <translation>その他</translation>
+    </message>
+    <message>
+        <location line="-56"/>
+        <source>Mind Map</source>
+        <translation>マインドマップ</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Text (.txt)</source>
+        <translation>テキスト (.txt)</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Protected (.vne)</source>
+        <translation>保護されたノート (.vne)</translation>
+    </message>
+    <message>
+        <location line="+55"/>
+        <source>Item</source>
+        <translation>項目</translation>
+    </message>
+    <message>
+        <location line="+460"/>
+        <location line="+6"/>
+        <source>Protected note</source>
+        <translation>保護されたノート</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Archived or removed note</source>
+        <translation>アーカイブまたは削除されたノート</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Closed notebook</source>
+        <translation>閉じられたノートブック</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Unverified note</source>
+        <translation>未確認のノート</translation>
+    </message>
+    <message>
+        <location line="+127"/>
+        <source>0m</source>
+        <translation>0分</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>&lt; 1m</source>
+        <translation>&lt; 1分</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1m</source>
+        <translation>%1分</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>%1h</source>
+        <translation>%1時間</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1h %2m</source>
+        <translation>%1時間 %2分</translation>
+    </message>
+    <message>
+        <location line="+76"/>
+        <source>%1 Year in Review</source>
+        <translation>%1 年の振り返り</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Generated on %1</source>
+        <translation>生成日：%1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Device activity tracked from %1 to %2</source>
+        <translation>このデバイスの記録期間：%1 ～ %2</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Note: Scanning stopped at the folder traversal limit and %1 folders were skipped (symlink, depth limit, or read error).</source>
+        <translation>注：フォルダ走査の上限に達したためスキャンを停止し、%1 個のフォルダをスキップしました（シンボリックリンク、階層上限、または読み取りエラー）。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Note: Scanning stopped at the folder traversal limit; totals reflect the scanned portion of your notebooks.</source>
+        <translation>注：フォルダ走査の上限に達したためスキャンを停止しました。集計値はスキャン済みの範囲を反映しています。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Note: %1 folders were skipped during scanning (symlink, depth limit, or read error).</source>
+        <translation>注：スキャン中に %1 個のフォルダをスキップしました（シンボリックリンク、階層上限、または読み取りエラー）。</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>No activity or notebook changes were found in the scanned portion of %1.</source>
+        <translation>%1 年のスキャン済み範囲ではアクティビティやノートブックの変更が見つかりませんでした。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>No activity or notebook changes were recorded for %1 yet.</source>
+        <translation>%1 年のアクティビティやノートブックの変更はまだ記録されていません。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>As you create, read, and edit notes in VNote, your Year in Review will automatically summarize your focus time, writing cadence, notebooks, and tags.</source>
+        <translation>VNote でノートを作成・閲覧・編集していくと、年間の振り返りに集中時間、執筆ペース、ノートブック、タグが自動的にまとまります。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Highlights</source>
+        <translation>ハイライト</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Metric</source>
+        <translation>指標</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Value</source>
+        <translation>値</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Focused Time (this device)</source>
+        <translation>集中時間（このデバイス）</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+76"/>
+        <location line="+31"/>
+        <location line="+12"/>
+        <source>Active Days</source>
+        <translation>アクティブ日数</translation>
+    </message>
+    <message>
+        <location line="-118"/>
+        <source>avg per active day</source>
+        <translation>アクティブ日平均</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Notes Read (this device)</source>
+        <translation>閲覧ノート数（このデバイス）</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Notes Edited (this device)</source>
+        <translation>編集ノート数（このデバイス）</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 reads per write</source>
+        <translation>書き込み 1 回あたり閲覧 %1 回</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Read-focused</source>
+        <translation>閲覧中心</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Read / Write Balance</source>
+        <translation>閲覧 / 執筆バランス</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Notes Created in %1 (all open notebooks)</source>
+        <translation>%1 年に作成したノート（開いている全ノートブック）</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Notes Modified in %1 (all open notebooks)</source>
+        <translation>%1 年に更新したノート（開いている全ノートブック）</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Longest Active Streak</source>
+        <translation>最長連続アクティブ日数</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 days</source>
+        <translation>%1 日</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Peak Focus Day</source>
+        <translation>最も集中した日</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Monthly Rhythm</source>
+        <translation>月別リズム</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Monthly Focused Hours (%1)</source>
+        <translation>月別集中時間 (%1)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Monthly Notes Created (%1)</source>
+        <translation>月別作成ノート数 (%1)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Hours</source>
+        <translation>時間</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+219"/>
+        <source>Notes</source>
+        <translation>ノート数</translation>
+    </message>
+    <message>
+        <location line="-205"/>
+        <location line="+13"/>
+        <source>Month</source>
+        <translation>月</translation>
+    </message>
+    <message>
+        <location line="-13"/>
+        <location line="+31"/>
+        <source>Focused Time</source>
+        <translation>集中時間</translation>
+    </message>
+    <message>
+        <location line="-31"/>
+        <location line="+31"/>
+        <source>Created (Notebooks)</source>
+        <translation>作成（ノートブック）</translation>
+    </message>
+    <message>
+        <location line="-30"/>
+        <location line="+31"/>
+        <source>Edited</source>
+        <translation>編集</translation>
+    </message>
+    <message>
+        <location line="-31"/>
+        <source>Read</source>
+        <translation>閲覧</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Notes Created</source>
+        <translation>作成ノート数</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Habits &amp; Cadence</source>
+        <translation>習慣とペース</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Quarterly Pace</source>
+        <translation>四半期ペース</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Quarter</source>
+        <translation>四半期</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Day-of-Week Rhythm</source>
+        <translation>曜日別リズム</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Day</source>
+        <translation>曜日</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Total Focused Time</source>
+        <translation>合計集中時間</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Avg / Active Day</source>
+        <translation>アクティブ日平均</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+144"/>
+        <source>Edits</source>
+        <translation>編集回数</translation>
+    </message>
+    <message>
+        <location line="-119"/>
+        <source>Weekday average: **%1** across %2 active days · Weekend average: **%3** across %4 active days.</source>
+        <translation>平日平均：**%1**（%2 アクティブ日）· 週末平均：**%3**（%4 アクティブ日）。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Busiest month: **%1** (%2).</source>
+        <translation>最も忙しかった月：**%1**（%2）。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Peak editing day: **%1** (%2 edits).</source>
+        <translation>編集が最も多かった日：**%1**（%2 回編集）。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Longest break (within tracked period): **%1 days** (%2 -&gt; %3).</source>
+        <translation>最長休止期間（記録範囲内）：**%1 日**（%2 -&gt; %3）。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Notebooks &amp; Formats</source>
+        <translation>ノートブックと形式</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <location line="+89"/>
+        <source>Notebook</source>
+        <translation>ノートブック</translation>
+    </message>
+    <message>
+        <location line="-89"/>
+        <source>Type</source>
+        <translation>種類</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Created in %1</source>
+        <translation>%1 作成</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Modified in %1</source>
+        <translation>%1 更新</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Active in %1</source>
+        <translation>%1 アクティブ</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Total Notes</source>
+        <translation>総ノート数</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Bundled</source>
+        <translation>バンドル</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Raw</source>
+        <translation>通常フォルダ</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Synced</source>
+        <translation>同期済み</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Read-Only</source>
+        <translation>読み取り専用</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Active Notes by Notebook (%1)</source>
+        <translation>ノートブック別アクティブノート (%1)</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Note Formats in %1</source>
+        <translation>%1 年のノート形式</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Tag coverage on %1 active notes: **%2%** (%3 / %4)</source>
+        <translation>%1 年のアクティブノートのタグ付与率：**%2%**（%3 / %4）</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Attachments on %1 active notes: **%2**</source>
+        <translation>%1 年のアクティブノートの添付ファイル数：**%2**</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Protected notes active in %1: **%2** (titles withheld for privacy)</source>
+        <translation>%1 年にアクティブだった保護ノート：**%2**（プライバシー保護のためタイトル非表示）</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Top Notes, Tags &amp; Milestones</source>
+        <translation>よく使ったノート・タグ・マイルストーン</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Most Revisited &amp; Edited Notes (this device)</source>
+        <translation>最も閲覧・編集されたノート（このデバイス）</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Note</source>
+        <translation>ノート</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Reads</source>
+        <translation>閲覧回数</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Top Tags (All-Time across open notebooks)</source>
+        <translation>人気タグ（開いている全ノートブックの全期間）</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Top Tags in %1</source>
+        <translation>%1 年の人気タグ</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Tag</source>
+        <translation>タグ</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Milestones</source>
+        <translation>マイルストーン</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>First note created in %1</source>
+        <translation>%1 年に最初に作成したノート</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Latest note updated in %1</source>
+        <translation>%1 年に最後に更新したノート</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Your VNote Setup</source>
+        <translation>VNote の利用環境</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Open notebooks: **%1** (%2 bundled, %3 raw, %4 sync-enabled)</source>
+        <translation>開いているノートブック：**%1**（バンドル %2、通常フォルダ %3、同期有効 %4）</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Quick Access pins: **%1** · Quick Note schemes: **%2**</source>
+        <translation>クイックアクセス固定数：**%1** · クイックノート設定数：**%2**</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>TODO</source>
+        <translation>TODO</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Momo</source>
+        <translation>Momo</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Active dashboard stickers: **%1**</source>
+        <translation>有効なダッシュボードステッカー：**%1**</translation>
     </message>
 </context>
 </TS>

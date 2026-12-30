@@ -196,10 +196,12 @@ add_subdirectory(integrations/httpapi)
 if((Qt6Widgets_VERSION VERSION_GREATER_EQUAL 6.7.0))
     qt_add_lupdate(TS_FILES ${VX_TS_FILES}
         SOURCE_TARGETS vnote vnote_httpapi
-        SOURCES core/services/syncsettings.cpp)
+        SOURCES core/services/syncsettings.cpp
+                core/services/yearinreviewreportservice.cpp)
 else()
     qt_add_lupdate(vnote TS_FILES ${VX_TS_FILES}
-        SOURCES core/services/syncsettings.cpp)
+        SOURCES core/services/syncsettings.cpp
+                core/services/yearinreviewreportservice.cpp)
 endif()
 
 add_subdirectory(gui)

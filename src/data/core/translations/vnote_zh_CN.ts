@@ -6295,6 +6295,14 @@ Trust is remembered until you close this notebook.</source>
         <source>View</source>
         <translation>视图</translation>
     </message>
+    <message>
+        <source>%1 Year in Review</source>
+        <translation>%1 年度回顾</translation>
+    </message>
+    <message>
+        <source>2026 Year in Review</source>
+        <translation>2026 年度回顾</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::ManageNotebooksController</name>
@@ -19352,6 +19360,586 @@ Continue?</source>
         <location line="+1"/>
         <source>Fit Page</source>
         <translation>适应页面</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::YearInReviewReportService</name>
+    <message>
+        <location filename="../../../core/services/yearinreviewreportservice.cpp" line="+34"/>
+        <source>Jan</source>
+        <translation>1月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Feb</source>
+        <translation>2月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Mar</source>
+        <translation>3月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Apr</source>
+        <translation>4月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>May</source>
+        <translation>5月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Jun</source>
+        <translation>6月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Jul</source>
+        <translation>7月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Aug</source>
+        <translation>8月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sep</source>
+        <translation>9月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Oct</source>
+        <translation>10月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Nov</source>
+        <translation>11月</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Dec</source>
+        <translation>12月</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Monday</source>
+        <translation>星期一</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Tuesday</source>
+        <translation>星期二</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Wednesday</source>
+        <translation>星期三</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Thursday</source>
+        <translation>星期四</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Friday</source>
+        <translation>星期五</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Saturday</source>
+        <translation>星期六</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sunday</source>
+        <translation>星期日</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <location line="+76"/>
+        <source>Other</source>
+        <translation>其他</translation>
+    </message>
+    <message>
+        <location line="-56"/>
+        <source>Mind Map</source>
+        <translation>思维导图</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Text (.txt)</source>
+        <translation>文本 (.txt)</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Protected (.vne)</source>
+        <translation>受保护笔记 (.vne)</translation>
+    </message>
+    <message>
+        <location line="+55"/>
+        <source>Item</source>
+        <translation>项目</translation>
+    </message>
+    <message>
+        <location line="+460"/>
+        <location line="+6"/>
+        <source>Protected note</source>
+        <translation>受保护笔记</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Archived or removed note</source>
+        <translation>已归档或已移除笔记</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Closed notebook</source>
+        <translation>已关闭笔记本</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Unverified note</source>
+        <translation>未验证笔记</translation>
+    </message>
+    <message>
+        <location line="+127"/>
+        <source>0m</source>
+        <translation>0分钟</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>&lt; 1m</source>
+        <translation>&lt; 1分钟</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1m</source>
+        <translation>%1分钟</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>%1h</source>
+        <translation>%1小时</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1h %2m</source>
+        <translation>%1小时 %2分钟</translation>
+    </message>
+    <message>
+        <location line="+76"/>
+        <source>%1 Year in Review</source>
+        <translation>%1 年度回顾</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Generated on %1</source>
+        <translation>生成日期：%1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Device activity tracked from %1 to %2</source>
+        <translation>本设备活动记录范围：%1 至 %2</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Note: Scanning stopped at the folder traversal limit and %1 folders were skipped (symlink, depth limit, or read error).</source>
+        <translation>注：扫描在达到文件夹遍历上限时停止，且跳过了 %1 个文件夹（符号链接、深度限制或读取错误）。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Note: Scanning stopped at the folder traversal limit; totals reflect the scanned portion of your notebooks.</source>
+        <translation>注：扫描在达到文件夹遍历上限时停止；统计结果反映笔记本中已扫描的部分。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Note: %1 folders were skipped during scanning (symlink, depth limit, or read error).</source>
+        <translation>注：扫描期间跳过了 %1 个文件夹（符号链接、深度限制或读取错误）。</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>No activity or notebook changes were found in the scanned portion of %1.</source>
+        <translation>在 %1 已扫描的部分中未发现活动或笔记本变更记录。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>No activity or notebook changes were recorded for %1 yet.</source>
+        <translation>暂未记录到 %1 的活动或笔记本变更。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>As you create, read, and edit notes in VNote, your Year in Review will automatically summarize your focus time, writing cadence, notebooks, and tags.</source>
+        <translation>随着你在 VNote 中创建、阅读和编辑笔记，年度回顾会自动汇总你的专注时长、写作节奏、笔记本与标签数据。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Highlights</source>
+        <translation>年度亮点</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Metric</source>
+        <translation>指标</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Value</source>
+        <translation>数值</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Focused Time (this device)</source>
+        <translation>专注时长（本设备）</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+76"/>
+        <location line="+31"/>
+        <location line="+12"/>
+        <source>Active Days</source>
+        <translation>活跃天数</translation>
+    </message>
+    <message>
+        <location line="-118"/>
+        <source>avg per active day</source>
+        <translation>每个活跃日平均</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Notes Read (this device)</source>
+        <translation>阅读笔记次数（本设备）</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Notes Edited (this device)</source>
+        <translation>编辑笔记次数（本设备）</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 reads per write</source>
+        <translation>每写 1 次对应阅读 %1 次</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Read-focused</source>
+        <translation>偏重阅读</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Read / Write Balance</source>
+        <translation>读写比例</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Notes Created in %1 (all open notebooks)</source>
+        <translation>%1 新建笔记数（所有已打开笔记本）</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Notes Modified in %1 (all open notebooks)</source>
+        <translation>%1 修改笔记数（所有已打开笔记本）</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Longest Active Streak</source>
+        <translation>最长连续活跃</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 days</source>
+        <translation>%1 天</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Peak Focus Day</source>
+        <translation>最专注的一天</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Monthly Rhythm</source>
+        <translation>月度节奏</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Monthly Focused Hours (%1)</source>
+        <translation>月度专注小时数 (%1)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Monthly Notes Created (%1)</source>
+        <translation>月度新建笔记数 (%1)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Hours</source>
+        <translation>小时</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+219"/>
+        <source>Notes</source>
+        <translation>笔记</translation>
+    </message>
+    <message>
+        <location line="-205"/>
+        <location line="+13"/>
+        <source>Month</source>
+        <translation>月份</translation>
+    </message>
+    <message>
+        <location line="-13"/>
+        <location line="+31"/>
+        <source>Focused Time</source>
+        <translation>专注时长</translation>
+    </message>
+    <message>
+        <location line="-31"/>
+        <location line="+31"/>
+        <source>Created (Notebooks)</source>
+        <translation>新建（笔记本）</translation>
+    </message>
+    <message>
+        <location line="-30"/>
+        <location line="+31"/>
+        <source>Edited</source>
+        <translation>编辑</translation>
+    </message>
+    <message>
+        <location line="-31"/>
+        <source>Read</source>
+        <translation>阅读</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Notes Created</source>
+        <translation>新建笔记</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Habits &amp; Cadence</source>
+        <translation>习惯与节律</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Quarterly Pace</source>
+        <translation>季度节奏</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Quarter</source>
+        <translation>季度</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Day-of-Week Rhythm</source>
+        <translation>每周节律</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Day</source>
+        <translation>星期</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Total Focused Time</source>
+        <translation>总专注时长</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Avg / Active Day</source>
+        <translation>活跃日均值</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+144"/>
+        <source>Edits</source>
+        <translation>编辑次数</translation>
+    </message>
+    <message>
+        <location line="-119"/>
+        <source>Weekday average: **%1** across %2 active days · Weekend average: **%3** across %4 active days.</source>
+        <translation>工作日平均：**%1**（%2 个活跃日）· 周末平均：**%3**（%4 个活跃日）。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Busiest month: **%1** (%2).</source>
+        <translation>最忙碌的月份：**%1**（%2）。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Peak editing day: **%1** (%2 edits).</source>
+        <translation>编辑最多的一天：**%1**（%2 次编辑）。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Longest break (within tracked period): **%1 days** (%2 -&gt; %3).</source>
+        <translation>最长休整间隔（记录范围内）：**%1 天**（%2 -&gt; %3）。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Notebooks &amp; Formats</source>
+        <translation>笔记本与格式</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <location line="+89"/>
+        <source>Notebook</source>
+        <translation>笔记本</translation>
+    </message>
+    <message>
+        <location line="-89"/>
+        <source>Type</source>
+        <translation>类型</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Created in %1</source>
+        <translation>%1 新建</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Modified in %1</source>
+        <translation>%1 修改</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Active in %1</source>
+        <translation>%1 活跃</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Total Notes</source>
+        <translation>笔记总数</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Bundled</source>
+        <translation>捆绑</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Raw</source>
+        <translation>原始</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Synced</source>
+        <translation>已同步</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Read-Only</source>
+        <translation>只读</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Active Notes by Notebook (%1)</source>
+        <translation>各笔记本活跃笔记占比 (%1)</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Note Formats in %1</source>
+        <translation>%1 笔记格式分布</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Tag coverage on %1 active notes: **%2%** (%3 / %4)</source>
+        <translation>%1 活跃笔记标签覆盖率：**%2%**（%3 / %4）</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Attachments on %1 active notes: **%2**</source>
+        <translation>%1 活跃笔记附件数：**%2**</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Protected notes active in %1: **%2** (titles withheld for privacy)</source>
+        <translation>%1 活跃的受保护笔记：**%2**（出于隐私不显示标题）</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Top Notes, Tags &amp; Milestones</source>
+        <translation>热门笔记、标签与里程碑</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Most Revisited &amp; Edited Notes (this device)</source>
+        <translation>最常回顾与编辑的笔记（本设备）</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Note</source>
+        <translation>笔记</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Reads</source>
+        <translation>阅读次数</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Top Tags (All-Time across open notebooks)</source>
+        <translation>热门标签（所有已打开笔记本历史总计）</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Top Tags in %1</source>
+        <translation>%1 热门标签</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Tag</source>
+        <translation>标签</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Milestones</source>
+        <translation>里程碑</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>First note created in %1</source>
+        <translation>%1 创建的第一篇笔记</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Latest note updated in %1</source>
+        <translation>%1 最后更新的笔记</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Your VNote Setup</source>
+        <translation>你的 VNote 使用配置</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Open notebooks: **%1** (%2 bundled, %3 raw, %4 sync-enabled)</source>
+        <translation>已打开笔记本：**%1**（%2 个捆绑，%3 个原始，%4 个已开启同步）</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Quick Access pins: **%1** · Quick Note schemes: **%2**</source>
+        <translation>快速访问固定项：**%1** · 快速笔记方案：**%2**</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>TODO</source>
+        <translation>待办</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Momo</source>
+        <translation>Momo</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Active dashboard stickers: **%1**</source>
+        <translation>已启用的主页贴纸：**%1**</translation>
     </message>
 </context>
 </TS>

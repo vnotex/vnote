@@ -28,35 +28,53 @@ constexpr int kMaxFolderDepth = 64;
 constexpr int kHotFilesLimit = 10;
 constexpr int kTopTagsLimit = 10;
 
-QString trText(const char *p_text) {
-  return QCoreApplication::translate("vnotex::YearInReviewReportService", p_text);
-}
-
 QString monthShortName(int p_month) {
-  static const char *const kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  if (p_month < 1 || p_month > 12) {
+  switch (p_month) {
+  case 1:
+    return YearInReviewReportService::tr("Jan");
+  case 2:
+    return YearInReviewReportService::tr("Feb");
+  case 3:
+    return YearInReviewReportService::tr("Mar");
+  case 4:
+    return YearInReviewReportService::tr("Apr");
+  case 5:
+    return YearInReviewReportService::tr("May");
+  case 6:
+    return YearInReviewReportService::tr("Jun");
+  case 7:
+    return YearInReviewReportService::tr("Jul");
+  case 8:
+    return YearInReviewReportService::tr("Aug");
+  case 9:
+    return YearInReviewReportService::tr("Sep");
+  case 10:
+    return YearInReviewReportService::tr("Oct");
+  case 11:
+    return YearInReviewReportService::tr("Nov");
+  case 12:
+    return YearInReviewReportService::tr("Dec");
+  default:
     return QString();
   }
-  return QString::fromLatin1(kMonths[p_month - 1]);
 }
 
 QString dayOfWeekName(int p_dow) {
   switch (p_dow) {
   case 1:
-    return trText("Monday");
+    return YearInReviewReportService::tr("Monday");
   case 2:
-    return trText("Tuesday");
+    return YearInReviewReportService::tr("Tuesday");
   case 3:
-    return trText("Wednesday");
+    return YearInReviewReportService::tr("Wednesday");
   case 4:
-    return trText("Thursday");
+    return YearInReviewReportService::tr("Thursday");
   case 5:
-    return trText("Friday");
+    return YearInReviewReportService::tr("Friday");
   case 6:
-    return trText("Saturday");
+    return YearInReviewReportService::tr("Saturday");
   case 7:
-    return trText("Sunday");
+    return YearInReviewReportService::tr("Sunday");
   default:
     return QString();
   }
@@ -92,7 +110,7 @@ bool isProtectedEntry(const FolderEntry &p_entry) {
 QString classifyFormatLabel(const QString &p_fileName) {
   const int dotIdx = p_fileName.lastIndexOf(QLatin1Char('.'));
   if (dotIdx <= 0 || dotIdx + 1 >= p_fileName.size()) {
-    return trText("Other");
+    return YearInReviewReportService::tr("Other");
   }
   const QString ext = p_fileName.mid(dotIdx + 1).toLower();
   if (ext == QLatin1String("md") || ext == QLatin1String("markdown") ||
@@ -112,16 +130,16 @@ QString classifyFormatLabel(const QString &p_fileName) {
     return QStringLiteral("AsciiDoc (.adoc)");
   }
   if (ext == QLatin1String("mm") || ext == QLatin1String("vmm")) {
-    return QStringLiteral("Mind Map");
+    return YearInReviewReportService::tr("Mind Map");
   }
   if (ext == QLatin1String("pdf")) {
     return QStringLiteral("PDF (.pdf)");
   }
   if (ext == QLatin1String("txt")) {
-    return QStringLiteral("Text (.txt)");
+    return YearInReviewReportService::tr("Text (.txt)");
   }
   if (ext == QLatin1String("vne")) {
-    return trText("Protected (.vne)");
+    return YearInReviewReportService::tr("Protected (.vne)");
   }
   return QStringLiteral(".%1").arg(ext);
 }
@@ -167,12 +185,20 @@ preparePieSlices(const QVector<YearInReviewReportService::LabelCount> &p_items, 
     }
   }
   if (otherTotal > 0) {
-    slices.append({YearInReviewReportService::sanitizeMermaidLabel(trText("Other")), otherTotal});
+    slices.append(
+        {YearInReviewReportService::sanitizeMermaidLabel(YearInReviewReportService::tr("Other")),
+         otherTotal});
   }
 
   QSet<QString> used;
   for (auto &slice : slices) {
-    QString base = slice.first.isEmpty() ? QStringLiteral("Item") : slice.first;
+    QString base =
+        slice.first.isEmpty()
+            ? YearInReviewReportService::sanitizeMermaidLabel(YearInReviewReportService::tr("Item"))
+            : slice.first;
+    if (base.isEmpty()) {
+      base = QStringLiteral("Item");
+    }
     QString candidate = base;
     int suffix = 2;
     while (used.contains(candidate)) {
@@ -628,22 +654,22 @@ void YearInReviewReportService::finishCollection(CollectionState &p_state) const
       const bool pathLooksProtected = hf.path.endsWith(QLatin1String(".vne"), Qt::CaseInsensitive);
       if (pathLooksProtected) {
         entry.isProtected = true;
-        entry.displayPath = trText("Protected note");
+        entry.displayPath = tr("Protected note");
       } else if (!entry.notebookName.isEmpty() && m_notebookService) {
         const QString resolvedPath = m_notebookService->getNodePathById(hf.notebookId, hf.fileId);
         const LiveNoteStatus status = verifyLiveNote(hf.notebookId, resolvedPath);
         if (status == LiveNoteStatus::Protected) {
           entry.isProtected = true;
-          entry.displayPath = trText("Protected note");
+          entry.displayPath = tr("Protected note");
         } else if (status == LiveNoteStatus::Ordinary) {
           entry.displayPath = resolvedPath;
         } else {
-          entry.displayPath = trText("Archived or removed note");
+          entry.displayPath = tr("Archived or removed note");
         }
       } else {
         // Closed notebook: cannot verify encryption status, so anonymize.
-        entry.notebookName = trText("Closed notebook");
-        entry.displayPath = trText("Unverified note");
+        entry.notebookName = tr("Closed notebook");
+        entry.displayPath = tr("Unverified note");
       }
 
       stats.hotNotes.append(entry);
@@ -770,21 +796,21 @@ void YearInReviewReportService::analyzeActivityRange(
 
 QString YearInReviewReportService::formatDuration(qint64 p_ms) {
   if (p_ms <= 0) {
-    return QStringLiteral("0m");
+    return tr("0m");
   }
   const qint64 totalMinutes = (p_ms + 30000) / 60000;
   if (totalMinutes < 1) {
-    return QStringLiteral("< 1m");
+    return tr("< 1m");
   }
   const qint64 hours = totalMinutes / 60;
   const qint64 mins = totalMinutes % 60;
   if (hours == 0) {
-    return QStringLiteral("%1m").arg(mins);
+    return tr("%1m").arg(mins);
   }
   if (mins == 0) {
-    return QStringLiteral("%1h").arg(hours);
+    return tr("%1h").arg(hours);
   }
-  return QStringLiteral("%1h %2m").arg(hours).arg(mins);
+  return tr("%1h %2m").arg(hours).arg(mins);
 }
 
 QString YearInReviewReportService::escapeMarkdownText(const QString &p_text) {
@@ -860,17 +886,16 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
   md.reserve(8192);
 
   const QString yearStr = QString::number(p_stats.year);
-  md += QStringLiteral("# %1\n\n").arg(trText("%1 Year in Review").arg(yearStr));
+  md += QStringLiteral("# %1\n\n").arg(tr("%1 Year in Review").arg(yearStr));
 
   // Subtitle / coverage banner.
   QStringList subtitleParts;
   if (p_stats.generatedDate.isValid()) {
-    subtitleParts.append(
-        trText("Generated on %1").arg(p_stats.generatedDate.toString(Qt::ISODate)));
+    subtitleParts.append(tr("Generated on %1").arg(p_stats.generatedDate.toString(Qt::ISODate)));
   }
   if (p_stats.hasActivityData && p_stats.activityCoverageFrom.isValid() &&
       p_stats.activityCoverageTo.isValid()) {
-    subtitleParts.append(trText("Device activity tracked from %1 to %2")
+    subtitleParts.append(tr("Device activity tracked from %1 to %2")
                              .arg(p_stats.activityCoverageFrom.toString(Qt::ISODate),
                                   p_stats.activityCoverageTo.toString(Qt::ISODate)));
   }
@@ -881,19 +906,19 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
   const auto formatTraversalWarning = [&p_stats]() -> QString {
     if (p_stats.truncatedTraversal && p_stats.skippedFolders > 0) {
       return QStringLiteral("> %1\n\n")
-          .arg(trText("Note: Scanning stopped at the folder traversal limit and %1 folders "
-                      "were skipped (symlink, depth limit, or read error).")
+          .arg(tr("Note: Scanning stopped at the folder traversal limit and %1 folders "
+                  "were skipped (symlink, depth limit, or read error).")
                    .arg(formatNumber(p_stats.skippedFolders)));
     }
     if (p_stats.truncatedTraversal) {
       return QStringLiteral("> %1\n\n")
-          .arg(trText("Note: Scanning stopped at the folder traversal limit; totals reflect "
-                      "the scanned portion of your notebooks."));
+          .arg(tr("Note: Scanning stopped at the folder traversal limit; totals reflect "
+                  "the scanned portion of your notebooks."));
     }
     if (p_stats.skippedFolders > 0) {
       return QStringLiteral("> %1\n\n")
-          .arg(trText("Note: %1 folders were skipped during scanning (symlink, depth limit, "
-                      "or read error).")
+          .arg(tr("Note: %1 folders were skipped during scanning (symlink, depth limit, "
+                  "or read error).")
                    .arg(formatNumber(p_stats.skippedFolders)));
     }
     return QString();
@@ -903,65 +928,65 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
     const QString warning = formatTraversalWarning();
     if (!warning.isEmpty()) {
       md += warning;
-      md += trText("No activity or notebook changes were found in the scanned portion of %1.")
+      md += tr("No activity or notebook changes were found in the scanned portion of %1.")
                 .arg(yearStr);
       md += QStringLiteral("\n");
       return md;
     }
-    md += trText("No activity or notebook changes were recorded for %1 yet.").arg(yearStr);
+    md += tr("No activity or notebook changes were recorded for %1 yet.").arg(yearStr);
     md += QStringLiteral("\n\n");
-    md += trText("As you create, read, and edit notes in VNote, your Year in Review will "
-                 "automatically summarize your focus time, writing cadence, notebooks, and tags.");
+    md += tr("As you create, read, and edit notes in VNote, your Year in Review will "
+             "automatically summarize your focus time, writing cadence, notebooks, and tags.");
     md += QStringLiteral("\n");
     return md;
   }
   // 1. Highlights.
-  md += QStringLiteral("## %1\n\n").arg(trText("Highlights"));
-  md += QStringLiteral("| %1 | %2 |\n| --- | --- |\n").arg(trText("Metric"), trText("Value"));
+  md += QStringLiteral("## %1\n\n").arg(tr("Highlights"));
+  md += QStringLiteral("| %1 | %2 |\n| --- | --- |\n").arg(tr("Metric"), tr("Value"));
   if (p_stats.hasActivityData) {
     md += QStringLiteral("| %1 | **%2** |\n")
-              .arg(trText("Focused Time (this device)"), formatDuration(p_stats.totalActiveMs));
+              .arg(tr("Focused Time (this device)"), formatDuration(p_stats.totalActiveMs));
     md += QStringLiteral("| %1 | **%2** (%3 / %4) |\n")
-              .arg(trText("Active Days"), formatNumber(p_stats.activeDays),
-                   formatDuration(p_stats.avgActiveMsPerActiveDay), trText("avg per active day"));
+              .arg(tr("Active Days"), formatNumber(p_stats.activeDays),
+                   formatDuration(p_stats.avgActiveMsPerActiveDay), tr("avg per active day"));
     md += QStringLiteral("| %1 | **%2** |\n")
-              .arg(trText("Notes Read (this device)"), formatNumber(p_stats.activityNotesRead));
+              .arg(tr("Notes Read (this device)"), formatNumber(p_stats.activityNotesRead));
     md += QStringLiteral("| %1 | **%2** |\n")
-              .arg(trText("Notes Edited (this device)"), formatNumber(p_stats.activityNotesEdited));
+              .arg(tr("Notes Edited (this device)"), formatNumber(p_stats.activityNotesEdited));
     const int writes = p_stats.activityNotesCreated + p_stats.activityNotesEdited;
     if (p_stats.activityNotesRead > 0 || writes > 0) {
       const QString ratioStr =
-          writes > 0 ? trText("%1 reads per write")
+          writes > 0 ? tr("%1 reads per write")
                            .arg(formatDecimal(static_cast<double>(p_stats.activityNotesRead) /
                                               static_cast<double>(writes)))
-                     : trText("Read-focused");
-      md += QStringLiteral("| %1 | %2 |\n").arg(trText("Read / Write Balance"), ratioStr);
+                     : tr("Read-focused");
+      md += QStringLiteral("| %1 | %2 |\n").arg(tr("Read / Write Balance"), ratioStr);
     }
   }
   if (p_stats.openNotebookCount > 0) {
     md += QStringLiteral("| %1 | **%2** |\n")
-              .arg(trText("Notes Created in %1 (all open notebooks)").arg(yearStr),
+              .arg(tr("Notes Created in %1 (all open notebooks)").arg(yearStr),
                    formatNumber(p_stats.notesCreatedInYear));
     md += QStringLiteral("| %1 | **%2** |\n")
-              .arg(trText("Notes Modified in %1 (all open notebooks)").arg(yearStr),
+              .arg(tr("Notes Modified in %1 (all open notebooks)").arg(yearStr),
                    formatNumber(p_stats.notesModifiedInYear));
   }
   if (p_stats.longestStreak.days > 0) {
     md += QStringLiteral("| %1 | **%2** (%3 -> %4) |\n")
-              .arg(trText("Longest Active Streak"),
-                   trText("%1 days").arg(formatNumber(p_stats.longestStreak.days)),
+              .arg(tr("Longest Active Streak"),
+                   tr("%1 days").arg(formatNumber(p_stats.longestStreak.days)),
                    p_stats.longestStreak.startDate.toString(Qt::ISODate),
                    p_stats.longestStreak.endDate.toString(Qt::ISODate));
   }
   if (p_stats.peakFocusDate.isValid() && p_stats.peakFocusMs > 0) {
     md += QStringLiteral("| %1 | **%2** (%3) |\n")
-              .arg(trText("Peak Focus Day"), formatDuration(p_stats.peakFocusMs),
+              .arg(tr("Peak Focus Day"), formatDuration(p_stats.peakFocusMs),
                    p_stats.peakFocusDate.toString(Qt::ISODate));
   }
   md += QLatin1Char('\n');
 
   // 2. Monthly Rhythm (Mermaid xychart-beta + table).
-  md += QStringLiteral("## %1\n\n").arg(trText("Monthly Rhythm"));
+  md += QStringLiteral("## %1\n\n").arg(tr("Monthly Rhythm"));
   {
     QStringList xLabels;
     QStringList barValues;
@@ -969,7 +994,7 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
     const bool useFocusHours = p_stats.hasActivityData && p_stats.totalActiveMs > 0;
 
     for (const auto &mb : p_stats.monthly) {
-      xLabels.append(monthShortName(mb.month));
+      xLabels.append(QStringLiteral("\"%1\"").arg(sanitizeMermaidLabel(monthShortName(mb.month))));
       const double v = useFocusHours ? (static_cast<double>(mb.activeMs) / 3600000.0)
                                      : static_cast<double>(mb.metadataNotesCreated);
       if (v > maxVal) {
@@ -982,9 +1007,9 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
     if (maxVal > 0.0) {
       const double yMax = useFocusHours ? std::max(1.0, std::ceil(maxVal * 1.15))
                                         : std::max(1.0, std::ceil(maxVal * 1.2));
-      const QString chartTitle = useFocusHours ? trText("Monthly Focused Hours (%1)").arg(yearStr)
-                                               : trText("Monthly Notes Created (%1)").arg(yearStr);
-      const QString yLabel = useFocusHours ? trText("Hours") : trText("Notes");
+      const QString chartTitle = useFocusHours ? tr("Monthly Focused Hours (%1)").arg(yearStr)
+                                               : tr("Monthly Notes Created (%1)").arg(yearStr);
+      const QString yLabel = useFocusHours ? tr("Hours") : tr("Notes");
 
       md += QStringLiteral("```mermaid\nxychart-beta\n");
       md += QStringLiteral("    title \"%1\"\n").arg(sanitizeMermaidLabel(chartTitle));
@@ -998,8 +1023,8 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
     if (p_stats.hasActivityData) {
       md += QStringLiteral(
                 "| %1 | %2 | %3 | %4 | %5 | %6 |\n| --- | ---: | ---: | ---: | ---: | ---: |\n")
-                .arg(trText("Month"), trText("Active Days"), trText("Focused Time"),
-                     trText("Created (Notebooks)"), trText("Edited"), trText("Read"));
+                .arg(tr("Month"), tr("Active Days"), tr("Focused Time"), tr("Created (Notebooks)"),
+                     tr("Edited"), tr("Read"));
       for (const auto &mb : p_stats.monthly) {
         if (mb.activeDays == 0 && mb.metadataNotesCreated == 0) {
           continue;
@@ -1011,8 +1036,7 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
       }
       md += QLatin1Char('\n');
     } else if (p_stats.notesCreatedInYear > 0) {
-      md += QStringLiteral("| %1 | %2 |\n| --- | ---: |\n")
-                .arg(trText("Month"), trText("Notes Created"));
+      md += QStringLiteral("| %1 | %2 |\n| --- | ---: |\n").arg(tr("Month"), tr("Notes Created"));
       for (const auto &mb : p_stats.monthly) {
         if (mb.metadataNotesCreated == 0) {
           continue;
@@ -1026,12 +1050,12 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
 
   // 3. Habits & Cadence (Quarterly + Day of Week + Streaks/Peaks).
   if (p_stats.hasActivityData) {
-    md += QStringLiteral("## %1\n\n").arg(trText("Habits & Cadence"));
+    md += QStringLiteral("## %1\n\n").arg(tr("Habits & Cadence"));
 
-    md += QStringLiteral("### %1\n\n").arg(trText("Quarterly Pace"));
+    md += QStringLiteral("### %1\n\n").arg(tr("Quarterly Pace"));
     md += QStringLiteral("| %1 | %2 | %3 | %4 | %5 |\n| --- | ---: | ---: | ---: | ---: |\n")
-              .arg(trText("Quarter"), trText("Active Days"), trText("Focused Time"),
-                   trText("Created (Notebooks)"), trText("Edited"));
+              .arg(tr("Quarter"), tr("Active Days"), tr("Focused Time"), tr("Created (Notebooks)"),
+                   tr("Edited"));
     for (const auto &qb : p_stats.quarterly) {
       md += QStringLiteral("| Q%1 | %2 | %3 | %4 | %5 |\n")
                 .arg(qb.quarter)
@@ -1040,10 +1064,10 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
     }
     md += QLatin1Char('\n');
 
-    md += QStringLiteral("### %1\n\n").arg(trText("Day-of-Week Rhythm"));
+    md += QStringLiteral("### %1\n\n").arg(tr("Day-of-Week Rhythm"));
     md += QStringLiteral("| %1 | %2 | %3 | %4 | %5 |\n| --- | ---: | ---: | ---: | ---: |\n")
-              .arg(trText("Day"), trText("Active Days"), trText("Total Focused Time"),
-                   trText("Avg / Active Day"), trText("Edits"));
+              .arg(tr("Day"), tr("Active Days"), tr("Total Focused Time"), tr("Avg / Active Day"),
+                   tr("Edits"));
     qint64 weekdayMs = 0;
     int weekdayDays = 0;
     qint64 weekendMs = 0;
@@ -1068,24 +1092,24 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
       const qint64 weekdayAvg = weekdayDays > 0 ? (weekdayMs / weekdayDays) : 0;
       const qint64 weekendAvg = weekendDays > 0 ? (weekendMs / weekendDays) : 0;
       md += QStringLiteral("- %1\n").arg(
-          trText("Weekday average: **%1** across %2 active days · Weekend average: "
-                 "**%3** across %4 active days.")
+          tr("Weekday average: **%1** across %2 active days · Weekend average: "
+             "**%3** across %4 active days.")
               .arg(formatDuration(weekdayAvg), formatNumber(weekdayDays),
                    formatDuration(weekendAvg), formatNumber(weekendDays)));
     }
     if (p_stats.busiestMonth >= 1 && p_stats.busiestMonth <= 12) {
-      md += QStringLiteral("- %1\n").arg(trText("Busiest month: **%1** (%2).")
+      md += QStringLiteral("- %1\n").arg(tr("Busiest month: **%1** (%2).")
                                              .arg(monthShortName(p_stats.busiestMonth),
                                                   formatDuration(p_stats.busiestMonthActiveMs)));
     }
     if (p_stats.peakEditDate.isValid() && p_stats.peakEditCount > 0) {
-      md += QStringLiteral("- %1\n").arg(trText("Peak editing day: **%1** (%2 edits).")
+      md += QStringLiteral("- %1\n").arg(tr("Peak editing day: **%1** (%2 edits).")
                                              .arg(p_stats.peakEditDate.toString(Qt::ISODate),
                                                   formatNumber(p_stats.peakEditCount)));
     }
     if (p_stats.longestQuietGap.days > 0) {
       md += QStringLiteral("- %1\n").arg(
-          trText("Longest break (within tracked period): **%1 days** (%2 -> %3).")
+          tr("Longest break (within tracked period): **%1 days** (%2 -> %3).")
               .arg(formatNumber(p_stats.longestQuietGap.days),
                    p_stats.longestQuietGap.startDate.toString(Qt::ISODate),
                    p_stats.longestQuietGap.endDate.toString(Qt::ISODate)));
@@ -1095,20 +1119,20 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
 
   // 4. Notebooks & Format Mix.
   if (!p_stats.notebooks.isEmpty()) {
-    md += QStringLiteral("## %1\n\n").arg(trText("Notebooks & Formats"));
+    md += QStringLiteral("## %1\n\n").arg(tr("Notebooks & Formats"));
     md += QStringLiteral(
               "| %1 | %2 | %3 | %4 | %5 | %6 |\n| --- | --- | ---: | ---: | ---: | ---: |\n")
-              .arg(trText("Notebook"), trText("Type"), trText("Created in %1").arg(yearStr),
-                   trText("Modified in %1").arg(yearStr), trText("Active in %1").arg(yearStr),
-                   trText("Total Notes"));
+              .arg(tr("Notebook"), tr("Type"), tr("Created in %1").arg(yearStr),
+                   tr("Modified in %1").arg(yearStr), tr("Active in %1").arg(yearStr),
+                   tr("Total Notes"));
     for (const auto &nb : p_stats.notebooks) {
       QStringList flags;
-      flags.append(nb.isBundled ? trText("Bundled") : trText("Raw"));
+      flags.append(nb.isBundled ? tr("Bundled") : tr("Raw"));
       if (nb.syncEnabled) {
-        flags.append(trText("Synced"));
+        flags.append(tr("Synced"));
       }
       if (nb.readOnly) {
-        flags.append(trText("Read-Only"));
+        flags.append(tr("Read-Only"));
       }
       md += QStringLiteral("| %1 | %2 | %3 | %4 | %5 | %6 |\n")
                 .arg(escapeMarkdownTableCell(nb.name), flags.join(QStringLiteral(", ")),
@@ -1129,7 +1153,7 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
       if (slices.size() >= 2) {
         md += QStringLiteral("```mermaid\npie showData\n");
         md += QStringLiteral("    title %1\n")
-                  .arg(sanitizeMermaidLabel(trText("Active Notes by Notebook (%1)").arg(yearStr)));
+                  .arg(sanitizeMermaidLabel(tr("Active Notes by Notebook (%1)").arg(yearStr)));
         for (const auto &s : slices) {
           md += QStringLiteral("    \"%1\" : %2\n").arg(s.first).arg(s.second);
         }
@@ -1143,7 +1167,7 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
       if (slices.size() >= 2) {
         md += QStringLiteral("```mermaid\npie showData\n");
         md += QStringLiteral("    title %1\n")
-                  .arg(sanitizeMermaidLabel(trText("Note Formats in %1").arg(yearStr)));
+                  .arg(sanitizeMermaidLabel(tr("Note Formats in %1").arg(yearStr)));
         for (const auto &s : slices) {
           md += QStringLiteral("    \"%1\" : %2\n").arg(s.first).arg(s.second);
         }
@@ -1157,17 +1181,17 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
       if (p_stats.notesTouchedInYear > 0) {
         const double tagPct = 100.0 * static_cast<double>(p_stats.taggedNotesInYear) /
                               static_cast<double>(p_stats.notesTouchedInYear);
-        notes.append(trText("Tag coverage on %1 active notes: **%2%** (%3 / %4)")
+        notes.append(tr("Tag coverage on %1 active notes: **%2%** (%3 / %4)")
                          .arg(yearStr, formatDecimal(tagPct, 0),
                               formatNumber(p_stats.taggedNotesInYear),
                               formatNumber(p_stats.notesTouchedInYear)));
       }
       if (p_stats.attachmentsInYear > 0) {
-        notes.append(trText("Attachments on %1 active notes: **%2**")
+        notes.append(tr("Attachments on %1 active notes: **%2**")
                          .arg(yearStr, formatNumber(p_stats.attachmentsInYear)));
       }
       if (p_stats.protectedNotesInYear > 0) {
-        notes.append(trText("Protected notes active in %1: **%2** (titles withheld for privacy)")
+        notes.append(tr("Protected notes active in %1: **%2** (titles withheld for privacy)")
                          .arg(yearStr, formatNumber(p_stats.protectedNotesInYear)));
       }
       for (const auto &line : notes) {
@@ -1182,12 +1206,12 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
   // 5. Top Notes, Tags & Milestones.
   if (!p_stats.hotNotes.isEmpty() || !p_stats.topTags.isEmpty() ||
       p_stats.firstCreatedNote.isValid() || p_stats.latestModifiedNote.isValid()) {
-    md += QStringLiteral("## %1\n\n").arg(trText("Top Notes, Tags & Milestones"));
+    md += QStringLiteral("## %1\n\n").arg(tr("Top Notes, Tags & Milestones"));
 
     if (!p_stats.hotNotes.isEmpty()) {
-      md += QStringLiteral("### %1\n\n").arg(trText("Most Revisited & Edited Notes (this device)"));
+      md += QStringLiteral("### %1\n\n").arg(tr("Most Revisited & Edited Notes (this device)"));
       md += QStringLiteral("| # | %1 | %2 | %3 | %4 |\n| ---: | --- | --- | ---: | ---: |\n")
-                .arg(trText("Note"), trText("Notebook"), trText("Reads"), trText("Edits"));
+                .arg(tr("Note"), tr("Notebook"), tr("Reads"), tr("Edits"));
       for (int i = 0; i < p_stats.hotNotes.size(); ++i) {
         const auto &hn = p_stats.hotNotes.at(i);
         md += QStringLiteral("| %1 | %2 | %3 | %4 | %5 |\n")
@@ -1201,10 +1225,10 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
 
     if (!p_stats.topTags.isEmpty()) {
       const QString tagHeading = p_stats.tagsAreAllTimeFallback
-                                     ? trText("Top Tags (All-Time across open notebooks)")
-                                     : trText("Top Tags in %1").arg(yearStr);
+                                     ? tr("Top Tags (All-Time across open notebooks)")
+                                     : tr("Top Tags in %1").arg(yearStr);
       md += QStringLiteral("### %1\n\n").arg(tagHeading);
-      md += QStringLiteral("| %1 | %2 |\n| --- | ---: |\n").arg(trText("Tag"), trText("Notes"));
+      md += QStringLiteral("| %1 | %2 |\n| --- | ---: |\n").arg(tr("Tag"), tr("Notes"));
       for (const auto &t : p_stats.topTags) {
         md += QStringLiteral("| %1 | %2 |\n")
                   .arg(escapeMarkdownTableCell(t.label), formatNumber(t.count));
@@ -1213,17 +1237,17 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
     }
 
     if (p_stats.firstCreatedNote.isValid() || p_stats.latestModifiedNote.isValid()) {
-      md += QStringLiteral("### %1\n\n").arg(trText("Milestones"));
+      md += QStringLiteral("### %1\n\n").arg(tr("Milestones"));
       if (p_stats.firstCreatedNote.isValid()) {
         md += QStringLiteral("- **%1**: %2 (%3, %4)\n")
-                  .arg(trText("First note created in %1").arg(yearStr),
+                  .arg(tr("First note created in %1").arg(yearStr),
                        escapeMarkdownText(p_stats.firstCreatedNote.name),
                        escapeMarkdownText(p_stats.firstCreatedNote.notebookName),
                        p_stats.firstCreatedNote.date.toString(Qt::ISODate));
       }
       if (p_stats.latestModifiedNote.isValid()) {
         md += QStringLiteral("- **%1**: %2 (%3, %4)\n")
-                  .arg(trText("Latest note updated in %1").arg(yearStr),
+                  .arg(tr("Latest note updated in %1").arg(yearStr),
                        escapeMarkdownText(p_stats.latestModifiedNote.name),
                        escapeMarkdownText(p_stats.latestModifiedNote.notebookName),
                        p_stats.latestModifiedNote.date.toString(Qt::ISODate));
@@ -1233,26 +1257,25 @@ QString YearInReviewReportService::renderMarkdown(const YearInReviewStats &p_sta
   }
 
   // 6. Your VNote Setup (SessionConfig workflow footprint).
-  md += QStringLiteral("## %1\n\n").arg(trText("Your VNote Setup"));
+  md += QStringLiteral("## %1\n\n").arg(tr("Your VNote Setup"));
   md += QStringLiteral("- %1\n").arg(
-      trText("Open notebooks: **%1** (%2 bundled, %3 raw, %4 sync-enabled)")
+      tr("Open notebooks: **%1** (%2 bundled, %3 raw, %4 sync-enabled)")
           .arg(formatNumber(p_stats.openNotebookCount), formatNumber(p_stats.bundledNotebookCount),
                formatNumber(p_stats.rawNotebookCount),
                formatNumber(p_stats.syncEnabledNotebookCount)));
-  md +=
-      QStringLiteral("- %1\n").arg(trText("Quick Access pins: **%1** · Quick Note schemes: **%2**")
-                                       .arg(formatNumber(p_stats.workflow.quickAccessCount),
-                                            formatNumber(p_stats.workflow.quickNoteSchemeCount)));
+  md += QStringLiteral("- %1\n").arg(tr("Quick Access pins: **%1** · Quick Note schemes: **%2**")
+                                         .arg(formatNumber(p_stats.workflow.quickAccessCount),
+                                              formatNumber(p_stats.workflow.quickNoteSchemeCount)));
   if (p_stats.workflow.hasTodoSticker || p_stats.workflow.hasMomoSticker) {
     QStringList stickers;
     if (p_stats.workflow.hasTodoSticker) {
-      stickers.append(trText("TODO"));
+      stickers.append(tr("TODO"));
     }
     if (p_stats.workflow.hasMomoSticker) {
-      stickers.append(trText("Momo"));
+      stickers.append(tr("Momo"));
     }
     md += QStringLiteral("- %1\n").arg(
-        trText("Active dashboard stickers: **%1**").arg(stickers.join(QStringLiteral(", "))));
+        tr("Active dashboard stickers: **%1**").arg(stickers.join(QStringLiteral(", "))));
   }
 
   return md;

@@ -6295,6 +6295,14 @@ Trust is remembered until you close this notebook.</source>
         <source>Restart</source>
         <translation>다시 시작</translation>
     </message>
+    <message>
+        <source>%1 Year in Review</source>
+        <translation>%1 연말 결산</translation>
+    </message>
+    <message>
+        <source>2026 Year in Review</source>
+        <translation>2026 연말 결산</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::ManageNotebooksController</name>
@@ -19352,6 +19360,586 @@ Continue?</source>
         <location line="+1"/>
         <source>Fit Page</source>
         <translation>페이지에 맞추기</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::YearInReviewReportService</name>
+    <message>
+        <location filename="../../../core/services/yearinreviewreportservice.cpp" line="+34"/>
+        <source>Jan</source>
+        <translation>1월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Feb</source>
+        <translation>2월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Mar</source>
+        <translation>3월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Apr</source>
+        <translation>4월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>May</source>
+        <translation>5월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Jun</source>
+        <translation>6월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Jul</source>
+        <translation>7월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Aug</source>
+        <translation>8월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sep</source>
+        <translation>9월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Oct</source>
+        <translation>10월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Nov</source>
+        <translation>11월</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Dec</source>
+        <translation>12월</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Monday</source>
+        <translation>월요일</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Tuesday</source>
+        <translation>화요일</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Wednesday</source>
+        <translation>수요일</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Thursday</source>
+        <translation>목요일</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Friday</source>
+        <translation>금요일</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Saturday</source>
+        <translation>토요일</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Sunday</source>
+        <translation>일요일</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <location line="+76"/>
+        <source>Other</source>
+        <translation>기타</translation>
+    </message>
+    <message>
+        <location line="-56"/>
+        <source>Mind Map</source>
+        <translation>마인드맵</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Text (.txt)</source>
+        <translation>텍스트 (.txt)</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Protected (.vne)</source>
+        <translation>보호된 노트 (.vne)</translation>
+    </message>
+    <message>
+        <location line="+55"/>
+        <source>Item</source>
+        <translation>항목</translation>
+    </message>
+    <message>
+        <location line="+460"/>
+        <location line="+6"/>
+        <source>Protected note</source>
+        <translation>보호된 노트</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Archived or removed note</source>
+        <translation>보관되거나 삭제된 노트</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Closed notebook</source>
+        <translation>닫힌 노트북</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Unverified note</source>
+        <translation>확인되지 않은 노트</translation>
+    </message>
+    <message>
+        <location line="+127"/>
+        <source>0m</source>
+        <translation>0분</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>&lt; 1m</source>
+        <translation>&lt; 1분</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1m</source>
+        <translation>%1분</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>%1h</source>
+        <translation>%1시간</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1h %2m</source>
+        <translation>%1시간 %2분</translation>
+    </message>
+    <message>
+        <location line="+76"/>
+        <source>%1 Year in Review</source>
+        <translation>%1 연말 결산</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Generated on %1</source>
+        <translation>생성일: %1</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Device activity tracked from %1 to %2</source>
+        <translation>이 기기의 활동 기록 기간: %1 ~ %2</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Note: Scanning stopped at the folder traversal limit and %1 folders were skipped (symlink, depth limit, or read error).</source>
+        <translation>참고: 폴더 탐색 한도에 도달하여 스캔이 중단되었고 %1개 폴더를 건너뛰었습니다(심볼릭 링크, 깊이 제한 또는 읽기 오류).</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Note: Scanning stopped at the folder traversal limit; totals reflect the scanned portion of your notebooks.</source>
+        <translation>참고: 폴더 탐색 한도에 도달하여 스캔이 중단되었습니다. 합계는 노트북의 스캔된 부분만 반영합니다.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Note: %1 folders were skipped during scanning (symlink, depth limit, or read error).</source>
+        <translation>참고: 스캔 중 %1개 폴더를 건너뛰었습니다(심볼릭 링크, 깊이 제한 또는 읽기 오류).</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>No activity or notebook changes were found in the scanned portion of %1.</source>
+        <translation>%1년 스캔된 범위에서 활동이나 노트북 변경 사항을 찾지 못했습니다.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>No activity or notebook changes were recorded for %1 yet.</source>
+        <translation>%1년에 기록된 활동이나 노트북 변경 사항이 아직 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>As you create, read, and edit notes in VNote, your Year in Review will automatically summarize your focus time, writing cadence, notebooks, and tags.</source>
+        <translation>VNote에서 노트를 만들고 읽고 편집하면 연말 결산이 집중 시간, 작성 리듬, 노트북 및 태그를 자동으로 요약합니다.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Highlights</source>
+        <translation>하이라이트</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Metric</source>
+        <translation>항목</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Value</source>
+        <translation>값</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Focused Time (this device)</source>
+        <translation>집중 시간 (이 기기)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+76"/>
+        <location line="+31"/>
+        <location line="+12"/>
+        <source>Active Days</source>
+        <translation>활동 일수</translation>
+    </message>
+    <message>
+        <location line="-118"/>
+        <source>avg per active day</source>
+        <translation>활동일 평균</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Notes Read (this device)</source>
+        <translation>읽은 노트 수 (이 기기)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Notes Edited (this device)</source>
+        <translation>편집한 노트 수 (이 기기)</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 reads per write</source>
+        <translation>작성 1회당 읽기 %1회</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Read-focused</source>
+        <translation>읽기 중심</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Read / Write Balance</source>
+        <translation>읽기 / 쓰기 비율</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Notes Created in %1 (all open notebooks)</source>
+        <translation>%1년 생성된 노트 (열린 모든 노트북)</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Notes Modified in %1 (all open notebooks)</source>
+        <translation>%1년 수정된 노트 (열린 모든 노트북)</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Longest Active Streak</source>
+        <translation>최장 연속 활동</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 days</source>
+        <translation>%1일</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Peak Focus Day</source>
+        <translation>가장 집중한 날</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Monthly Rhythm</source>
+        <translation>월별 리듬</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Monthly Focused Hours (%1)</source>
+        <translation>월별 집중 시간 (%1)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Monthly Notes Created (%1)</source>
+        <translation>월별 생성 노트 수 (%1)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Hours</source>
+        <translation>시간</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+219"/>
+        <source>Notes</source>
+        <translation>노트</translation>
+    </message>
+    <message>
+        <location line="-205"/>
+        <location line="+13"/>
+        <source>Month</source>
+        <translation>월</translation>
+    </message>
+    <message>
+        <location line="-13"/>
+        <location line="+31"/>
+        <source>Focused Time</source>
+        <translation>집중 시간</translation>
+    </message>
+    <message>
+        <location line="-31"/>
+        <location line="+31"/>
+        <source>Created (Notebooks)</source>
+        <translation>생성 (노트북)</translation>
+    </message>
+    <message>
+        <location line="-30"/>
+        <location line="+31"/>
+        <source>Edited</source>
+        <translation>편집</translation>
+    </message>
+    <message>
+        <location line="-31"/>
+        <source>Read</source>
+        <translation>읽기</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Notes Created</source>
+        <translation>생성된 노트</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Habits &amp; Cadence</source>
+        <translation>습관 및 리듬</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Quarterly Pace</source>
+        <translation>분기별 추이</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Quarter</source>
+        <translation>분기</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Day-of-Week Rhythm</source>
+        <translation>요일별 리듬</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Day</source>
+        <translation>요일</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Total Focused Time</source>
+        <translation>총 집중 시간</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Avg / Active Day</source>
+        <translation>활동일 평균</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+144"/>
+        <source>Edits</source>
+        <translation>편집 수</translation>
+    </message>
+    <message>
+        <location line="-119"/>
+        <source>Weekday average: **%1** across %2 active days · Weekend average: **%3** across %4 active days.</source>
+        <translation>평일 평균: **%1** (%2 활동일) · 주말 평균: **%3** (%4 활동일).</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Busiest month: **%1** (%2).</source>
+        <translation>가장 바빴던 달: **%1** (%2).</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Peak editing day: **%1** (%2 edits).</source>
+        <translation>편집이 가장 많았던 날: **%1** (%2회 편집).</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Longest break (within tracked period): **%1 days** (%2 -&gt; %3).</source>
+        <translation>가장 긴 휴식 기간 (기록 범위 내): **%1일** (%2 -&gt; %3).</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Notebooks &amp; Formats</source>
+        <translation>노트북 및 형식</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <location line="+89"/>
+        <source>Notebook</source>
+        <translation>노트북</translation>
+    </message>
+    <message>
+        <location line="-89"/>
+        <source>Type</source>
+        <translation>유형</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Created in %1</source>
+        <translation>%1 생성</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Modified in %1</source>
+        <translation>%1 수정</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Active in %1</source>
+        <translation>%1 활동</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Total Notes</source>
+        <translation>전체 노트</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Bundled</source>
+        <translation>번들</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Raw</source>
+        <translation>일반 폴더</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Synced</source>
+        <translation>동기화됨</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Read-Only</source>
+        <translation>읽기 전용</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Active Notes by Notebook (%1)</source>
+        <translation>노트북별 활동 노트 (%1)</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Note Formats in %1</source>
+        <translation>%1년 노트 형식</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Tag coverage on %1 active notes: **%2%** (%3 / %4)</source>
+        <translation>%1년 활동 노트 태그 적용률: **%2%** (%3 / %4)</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Attachments on %1 active notes: **%2**</source>
+        <translation>%1년 활동 노트 첨부파일 수: **%2**</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Protected notes active in %1: **%2** (titles withheld for privacy)</source>
+        <translation>%1년 활동한 보호 노트: **%2** (개인정보 보호를 위해 제목 숨김)</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Top Notes, Tags &amp; Milestones</source>
+        <translation>주요 노트, 태그 및 마일스톤</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Most Revisited &amp; Edited Notes (this device)</source>
+        <translation>가장 많이 읽고 편집한 노트 (이 기기)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Note</source>
+        <translation>노트</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Reads</source>
+        <translation>읽기 수</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Top Tags (All-Time across open notebooks)</source>
+        <translation>인기 태그 (열린 모든 노트북 전체 기간)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Top Tags in %1</source>
+        <translation>%1년 인기 태그</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Tag</source>
+        <translation>태그</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Milestones</source>
+        <translation>마일스톤</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>First note created in %1</source>
+        <translation>%1년에 처음 만든 노트</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Latest note updated in %1</source>
+        <translation>%1년에 마지막으로 수정한 노트</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Your VNote Setup</source>
+        <translation>나의 VNote 설정</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Open notebooks: **%1** (%2 bundled, %3 raw, %4 sync-enabled)</source>
+        <translation>열린 노트북: **%1** (번들 %2, 일반 폴더 %3, 동기화 사용 %4)</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Quick Access pins: **%1** · Quick Note schemes: **%2**</source>
+        <translation>빠른 액세스 고정: **%1** · 빠른 노트 구성: **%2**</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>TODO</source>
+        <translation>할 일</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Momo</source>
+        <translation>Momo</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Active dashboard stickers: **%1**</source>
+        <translation>활성 대시보드 스티커: **%1**</translation>
     </message>
 </context>
 </TS>
