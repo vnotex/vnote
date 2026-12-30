@@ -44,6 +44,8 @@
 #include <vtextedit/vtexteditor.h>
 #include <vxcore/vxcore.h>
 
+#include "promoteattachmenthelper.h"
+#include <controllers/attachmentcontroller.h>
 #include <controllers/outlinesectioneditor.h>
 #include <controllers/typstviewwindowcontroller.h>
 #include <core/configmgr2.h>
@@ -1951,6 +1953,19 @@ void TypstViewWindow::connectEditorSignals() {
                     applySnippet();
                 },
                 Qt::QueuedConnection);
+            if (selected && canInsert() && !m_insertion && getBuffer().isValid() &&
+                getBuffer().isAttachmentSupported() && !getBuffer().isReadOnly()) {
+              auto *promote = menu->addAction(tr("Promote as Attachment"));
+              promote->setObjectName(QStringLiteral("promoteAsAttachment"));
+              connect(
+                  promote, &QAction::triggered, this,
+                  [this, generation] {
+                    if (generation == m_resourceGeneration && canInsert() && !m_insertion) {
+                      promoteSelectionAsAttachment();
+                    }
+                  },
+                  Qt::QueuedConnection);
+            }
           });
   connect(source, &vte::VTextEdit::canInsertFromMimeDataRequested, this,
           [this](const QMimeData *p_source, bool *p_handled, bool *p_allowed) {
@@ -3581,5 +3596,90 @@ void TypstViewWindow::applyFileOpenSettings(const FileOpenSettings &p_settings) 
     }
     showFindResult(p_settings.m_searchHighlight.m_patterns, result.m_totalMatches,
                    result.m_currentMatchIndex);
+  }
+}
+
+void TypstViewWindow::promoteSelectionAsAttachment() {
+  if (!canInsert() || m_insertion || !m_editor) {
+    return;
+  }
+  auto *source = m_editor->getTextEdit();
+  if (!source || !source->hasSelection()) {
+    return;
+  }
+  const auto effectiveSelection = source->getSelection();
+  if (!effectiveSelection.isValid()) {
+    return;
+  }
+  QTextCursor targetCursor = source->textCursor();
+  targetCursor.setPosition(effectiveSelection.start());
+  targetCursor.setPosition(effectiveSelection.end(), QTextCursor::KeepAnchor);
+
+  Insertion operation(this, targetCursor);
+  if (!operation.current() || !operation.buffer.isAttachmentSupported() ||
+      operation.buffer.isReadOnly() ||
+      (operation.buffer.isEncrypted() && operation.buffers->isProtectedLocking())) {
+    return;
+  }
+
+  const QString selectedText = PromoteAttachmentHelper::extractSelectedText(source);
+  const QByteArray expectedUtf8 = selectedText.toUtf8();
+  QPointer<QDialog> dialog(PromoteAttachmentHelper::createPromptDialog(
+      this, operation.buffers, operation.buffer.isEncrypted()));
+  const auto cleanupDialog = qScopeGuard([dialog]() { delete dialog.data(); });
+  if (operation.exec(dialog.data()) != QDialog::Accepted || !dialog) {
+    return;
+  }
+  const QString fileName = PromoteAttachmentHelper::dialogFileName(dialog.data());
+  if (fileName.isEmpty() || !operation.current() ||
+      !(source->getSelection() == effectiveSelection)) {
+    return;
+  }
+
+  const auto result = AttachmentController::createAttachmentWithContent(
+      operation.services, operation.buffer, fileName, selectedText);
+  const QString createdFilename = result.filename;
+  const QString bufferId = operation.buffer.id();
+  const NodeIdentifier nodeId = operation.buffer.nodeId();
+  const QString resolvedPath = operation.path;
+  ServiceLocator *services = operation.services;
+  const QPointer<QObject> bufSvcGuard(operation.serviceLifetime);
+  const auto guard = operation.view;
+  const auto rollbackAttachment = qScopeGuard([&]() {
+    if (operation.committed || createdFilename.isEmpty() || !bufSvcGuard) {
+      return;
+    }
+    if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                         createdFilename, expectedUtf8) &&
+        guard) {
+      showMessage(tr("Unable to clean up uncommitted attachment: %1").arg(createdFilename));
+    }
+  });
+  if (!operation.current() || !(source->getSelection() == effectiveSelection)) {
+    return;
+  }
+  if (!result.isSuccess()) {
+    if (!result.errorMessage.isEmpty()) {
+      showMessage(result.errorMessage);
+    }
+    return;
+  }
+  if (!AttachmentController::verifyCreatedAttachmentMatches(
+          services, bufferId, nodeId, resolvedPath, createdFilename, expectedUtf8)) {
+    return;
+  }
+
+  QString error;
+  const QString destination = m_controller->linkDestination(result.absolutePath, true, &error);
+  if (destination.isEmpty()) {
+    if (!error.isEmpty()) {
+      showMessage(error);
+    }
+    return;
+  }
+  operation.text = TypstViewWindowController::linkMarkup(destination, createdFilename);
+  if (operation.commit() == InsertionResult::Inserted && guard && m_editor &&
+      m_editor->getTextEdit()) {
+    m_editor->getTextEdit()->clearOverriddenSelection();
   }
 }

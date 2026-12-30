@@ -111,6 +111,8 @@ private:
 
   void connectEditorSignals();
 
+  void promoteSelectionAsAttachment();
+
   void updateEditorFromConfig();
 
   int getEditorMaxContentWidth() const;

@@ -140,6 +140,7 @@ private:
   void scroll(bool p_up);
   void setZoom(int p_steps);
   void insertTable(const QSize &p_size);
+  void promoteSelectionAsAttachment();
 
   AsciiDocViewWindowController *m_controller = nullptr;
   AsciiDocRenderController *m_render = nullptr;

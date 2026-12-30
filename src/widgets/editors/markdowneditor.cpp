@@ -43,9 +43,11 @@
 #include <widgets/editors/imagesizeedits.h>
 #include <widgets/editors/imageuploadplaceholder.h>
 #include <widgets/messageboxhelper.h>
+#include <widgets/promoteattachmenthelper.h>
 
 #include <widgets/dialogs/selectdialog.h>
 
+#include <controllers/attachmentcontroller.h>
 #include <controllers/imagehostcontroller.h>
 #include <controllers/markdowneditorcontroller.h>
 #include <core/clipboarddata.h>
@@ -1976,6 +1978,13 @@ void MarkdownEditor::handleContextMenuEvent(QContextMenuEvent *p_event, bool *p_
         menu->addAction(tr("Insert Snippet"), this, &MarkdownEditor::applySnippetRequested);
     WidgetUtils::addActionShortcutText(
         snippetAct, editorConfig.getShortcut(EditorConfig::Shortcut::ApplySnippet));
+    if (m_textEdit->hasSelection() && !isReadOnly() && !m_textEdit->isViewportWidgetFocused() &&
+        m_buffer2 && m_buffer2->isValid() && m_buffer2->isAttachmentSupported() &&
+        !m_buffer2->isReadOnly() && !(m_protectedBuffer && m_protectedResourcesRevoked)) {
+      auto *promoteAct = menu->addAction(tr("Promote as Attachment"), this,
+                                         &MarkdownEditor::promoteSelectionAsAttachment);
+      promoteAct->setObjectName(QStringLiteral("promoteAsAttachment"));
+    }
   }
 
   appendSpellCheckMenu(p_event, menu);
@@ -2002,6 +2011,94 @@ void MarkdownEditor::altPaste() {
 
   m_plainTextPasteAsked = false;
   m_richPasteAsked = false;
+}
+
+void MarkdownEditor::promoteSelectionAsAttachment() {
+  if (isReadOnly() || m_textEdit->isViewportWidgetFocused() || !m_textEdit->hasSelection() ||
+      !m_buffer2 || !m_buffer2->isValid() || !m_buffer2->isAttachmentSupported() ||
+      m_buffer2->isReadOnly() || (m_protectedBuffer && m_protectedResourcesRevoked)) {
+    return;
+  }
+
+  ServiceLocator *services = &m_services;
+  auto *bufSvc = services->get<BufferService>();
+  if (!bufSvc) {
+    return;
+  }
+
+  Buffer2 bufferSnapshot = *m_buffer2;
+  const QString bufferId = bufferSnapshot.id();
+  const NodeIdentifier nodeId = bufferSnapshot.nodeId();
+  const QString resolvedPath = bufferSnapshot.resolvedPath();
+  const QString baseDir =
+      m_contentPath.isEmpty() ? bufferSnapshot.getResourceBasePath() : m_contentPath;
+  const bool prependDot = m_config.getPrependDotInRelativeLink();
+  const bool protectedBuffer = m_protectedBuffer;
+  const auto selection = m_textEdit->getSelection();
+  const QString selectedText = PromoteAttachmentHelper::extractSelectedText(m_textEdit);
+  if (!selection.isValid() || baseDir.isEmpty()) {
+    return;
+  }
+
+  const QPointer<MarkdownEditor> guard(this);
+  const QPointer<QObject> bufSvcGuard(bufSvc->asQObject());
+  bool contentChanged = false;
+  const auto watch = connect(m_textEdit, &vte::VTextEdit::contentsChanged, this,
+                             [&contentChanged]() { contentChanged = true; });
+  const auto unwatch = qScopeGuard([&]() { QObject::disconnect(watch); });
+
+  const auto current = [&]() {
+    if (!guard || !bufSvcGuard || contentChanged || isReadOnly() ||
+        m_textEdit->isViewportWidgetFocused() || !m_buffer2 || m_buffer2->id() != bufferId ||
+        (m_protectedBuffer && m_protectedResourcesRevoked) ||
+        !(m_textEdit->getSelection() == selection)) {
+      return false;
+    }
+    const Buffer2 live = bufSvc->getBufferHandle(bufferId);
+    return live.isValid() && live.isAttachmentSupported() && !live.isReadOnly() &&
+           live.nodeId() == nodeId && live.resolvedPath() == resolvedPath;
+  };
+
+  const QString fileName =
+      PromoteAttachmentHelper::promptForAttachmentFileName(this, bufSvc, protectedBuffer);
+  if (fileName.isEmpty() || !current()) {
+    return;
+  }
+
+  const QByteArray expectedUtf8 = selectedText.toUtf8();
+  const auto result = AttachmentController::createAttachmentWithContent(services, bufferSnapshot,
+                                                                        fileName, selectedText);
+  if (!result.isSuccess()) {
+    if (!result.filename.isEmpty() && bufSvcGuard) {
+      if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                           result.filename, expectedUtf8) &&
+          guard) {
+        emit statusMessageRequested(
+            tr("Unable to clean up uncommitted attachment: %1").arg(result.filename));
+      }
+    }
+    if (guard && !result.errorMessage.isEmpty()) {
+      emit statusMessageRequested(result.errorMessage);
+    }
+    return;
+  }
+
+  const QString link = AttachmentController::formatMarkdownAttachmentLink(
+      baseDir, result.absolutePath, result.filename, prependDot);
+  const bool verified = AttachmentController::verifyCreatedAttachmentMatches(
+      services, bufferId, nodeId, resolvedPath, result.filename, expectedUtf8);
+  if (!current() || !verified || link.isEmpty() ||
+      !PromoteAttachmentHelper::replaceSelection(this, link)) {
+    if (bufSvcGuard) {
+      if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                           result.filename, expectedUtf8) &&
+          guard) {
+        emit statusMessageRequested(
+            tr("Unable to clean up uncommitted attachment: %1").arg(result.filename));
+      }
+    }
+    return;
+  }
 }
 
 void MarkdownEditor::setupShortcuts() {

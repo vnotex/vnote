@@ -142,6 +142,7 @@ private:
   void typeLink();
   void typeTable(int p_bodyRows = -1, int p_columns = 0);
   void pastePlainText();
+  void promoteSelectionAsAttachment();
   bool canInsert() const;
   void invalidateInsertion();
   void syncInsertionActions();

@@ -4,6 +4,7 @@
 #include <QModelIndex>
 #include <QObject>
 #include <QStringList>
+#include <core/nodeidentifier.h>
 
 namespace vnotex {
 
@@ -17,6 +18,14 @@ class AttachmentController : public QObject {
   Q_OBJECT
 
 public:
+  struct PromoteAttachmentResult {
+    QString filename;
+    QString absolutePath;
+    QString errorMessage;
+
+    bool isSuccess() const { return !filename.isEmpty() && !absolutePath.isEmpty(); }
+  };
+
   explicit AttachmentController(ServiceLocator &p_services, QObject *p_parent = nullptr);
 
   // Set the current buffer whose attachments are managed.
@@ -45,6 +54,40 @@ public:
 
   // Copy full paths of attachments to the system clipboard.
   void copyAttachmentPaths(const QStringList &p_filenames);
+
+  // Normalize Qt selection text (ParagraphSeparator/LineSeparator -> '\n').
+  static QString normalizeSelectedTextForAttachment(const QString &p_selectedText);
+
+  // Validate a candidate attachment filename (single legal basename, not "."/"..",
+  // and not the reserved comment sidecar filename).
+  static bool isValidAttachmentFileName(const QString &p_name);
+
+  // Format a Markdown link `[escapedDisplay](encodedRelativePath)` to an attachment.
+  static QString formatMarkdownAttachmentLink(const QString &p_baseDir,
+                                              const QString &p_attachmentAbsPath,
+                                              const QString &p_displayName, bool p_prependDot);
+
+  // Create a new attachment on @p_buffer with UTF-8 encoded @p_content and requested @p_fileName.
+  // On partial failure after insertion, result.filename is still populated so the caller can
+  // roll back the created attachment.
+  static PromoteAttachmentResult createAttachmentWithContent(ServiceLocator *p_services,
+                                                             Buffer2 &p_buffer,
+                                                             const QString &p_fileName,
+                                                             const QString &p_content);
+
+  // Verify that the created attachment still exists, is indexed on the original note,
+  // and matches @p_expectedUtf8.
+  static bool verifyCreatedAttachmentMatches(ServiceLocator *p_services, const QString &p_bufferId,
+                                             const NodeIdentifier &p_nodeId,
+                                             const QString &p_resolvedPath,
+                                             const QString &p_filename,
+                                             const QByteArray &p_expectedUtf8);
+
+  // Ownership- and content-checked rollback for an attachment created by promote-as-attachment.
+  static bool rollbackCreatedAttachment(ServiceLocator *p_services, const QString &p_bufferId,
+                                        const NodeIdentifier &p_nodeId,
+                                        const QString &p_resolvedPath, const QString &p_filename,
+                                        const QByteArray &p_expectedUtf8);
 
 signals:
   void renameRequested(const QModelIndex &p_index);

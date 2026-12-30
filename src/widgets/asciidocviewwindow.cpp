@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDropEvent>
 #include <QFormLayout>
 #include <QImageReader>
@@ -35,6 +36,7 @@
 #include <controllers/asciidocrendercontroller.h>
 #include <controllers/asciidocresourcecontroller.h>
 #include <controllers/asciidocviewwindowcontroller.h>
+#include <controllers/attachmentcontroller.h>
 #include <controllers/locationinputsearchcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
@@ -61,6 +63,7 @@
 #include "imageviewer.h"
 #include "markdowncomments.h"
 #include "outlinepopup.h"
+#include "promoteattachmenthelper.h"
 #include "propertydefs.h"
 #include "tableinsertpopup.h"
 #include "textviewwindowhelper.h"
@@ -588,6 +591,15 @@ void AsciiDocViewWindow::extendEditorMenu(QMenu *p_menu, QContextMenuEvent *p_ev
       }
     });
     WidgetUtils::addActionShortcutText(snippet, settings.getShortcut(EditorConfig::ApplySnippet));
+    if (edit->hasSelection() && !edit->isViewportWidgetFocused() && getBuffer().isValid() &&
+        getBuffer().isAttachmentSupported() && !getBuffer().isReadOnly()) {
+      auto *promote = p_menu->addAction(tr("Promote as Attachment"), this, [this, current] {
+        if (current()) {
+          promoteSelectionAsAttachment();
+        }
+      });
+      promote->setObjectName(QStringLiteral("promoteAsAttachment"));
+    }
   }
   if (edit->hasSelection()) {
     return;
@@ -1951,5 +1963,113 @@ void AsciiDocViewWindow::printDocument(const QSharedPointer<QPrinter> &p_printer
   } else {
     m_pendingPrinter = p_printer;
     requestRender();
+  }
+}
+
+void AsciiDocViewWindow::promoteSelectionAsAttachment() {
+  if (!writable() || !m_editor || m_imageViewer || m_resizeDialog) {
+    return;
+  }
+  auto *edit = m_editor->getTextEdit();
+  if (!edit || !edit->hasSelection() || edit->isViewportWidgetFocused()) {
+    return;
+  }
+
+  ServiceLocator *services = &getServices();
+  auto *bufSvc = services->get<BufferService>();
+  if (!bufSvc) {
+    return;
+  }
+
+  Buffer2 bufferSnapshot = getBuffer();
+  if (!bufferSnapshot.isValid() || !bufferSnapshot.isAttachmentSupported() ||
+      bufferSnapshot.isReadOnly() ||
+      (bufferSnapshot.isEncrypted() && bufSvc->isProtectedLocking())) {
+    return;
+  }
+
+  const quint64 epoch = m_sourceEpoch;
+  const QString bufferId = bufferSnapshot.id();
+  const NodeIdentifier nodeId = bufferSnapshot.nodeId();
+  const QString resolvedPath = bufferSnapshot.resolvedPath();
+  const QString baseDir = bufferSnapshot.getResourceBasePath();
+  const bool encrypted = bufferSnapshot.isEncrypted();
+  const auto selection = edit->getSelection();
+  const QString selectedText = PromoteAttachmentHelper::extractSelectedText(edit);
+  if (!selection.isValid() || baseDir.isEmpty()) {
+    return;
+  }
+
+  const QPointer<AsciiDocViewWindow> guard(this);
+  const QPointer<QObject> bufSvcGuard(bufSvc->asQObject());
+  bool contentChanged = false;
+  const auto watch = connect(edit, &vte::VTextEdit::contentsChanged, this,
+                             [&contentChanged]() { contentChanged = true; });
+  const auto unwatch = qScopeGuard([&]() { QObject::disconnect(watch); });
+
+  const auto current = [&]() {
+    if (!guard || !bufSvcGuard || contentChanged || epoch != m_sourceEpoch || !m_sourceAvailable ||
+        m_mode != ViewWindowMode::Edit || m_suspended || !isEnabled() || !m_editor ||
+        m_imageViewer || m_resizeDialog || !writable() || edit->isViewportWidgetFocused() ||
+        getBuffer().id() != bufferId || !(edit->getSelection() == selection)) {
+      return false;
+    }
+    const Buffer2 live = bufSvc->getBufferHandle(bufferId);
+    return live.isValid() && live.isAttachmentSupported() && !live.isReadOnly() &&
+           (!live.isEncrypted() || !bufSvc->isProtectedLocking()) && live.nodeId() == nodeId &&
+           live.resolvedPath() == resolvedPath;
+  };
+
+  const QString fileName =
+      PromoteAttachmentHelper::promptForAttachmentFileName(this, bufSvc, encrypted);
+  if (fileName.isEmpty() || !current() || !settlePendingEdits() || !current()) {
+    return;
+  }
+
+  const QByteArray expectedUtf8 = selectedText.toUtf8();
+  const auto result = AttachmentController::createAttachmentWithContent(services, bufferSnapshot,
+                                                                        fileName, selectedText);
+  if (!result.isSuccess()) {
+    if (!result.filename.isEmpty() && bufSvcGuard) {
+      if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                           result.filename, expectedUtf8) &&
+          guard) {
+        showMessage(tr("Unable to clean up uncommitted attachment: %1").arg(result.filename));
+      }
+    }
+    if (guard && !result.errorMessage.isEmpty()) {
+      showMessage(result.errorMessage);
+    }
+    return;
+  }
+
+  const QString relPath = QDir(baseDir).relativeFilePath(result.absolutePath);
+  const QString encoded = QDir::isRelativePath(relPath)
+                              ? QString::fromLatin1(QUrl::toPercentEncoding(relPath, "/"))
+                              : QString();
+  const bool verified = AttachmentController::verifyCreatedAttachmentMatches(
+      services, bufferId, nodeId, resolvedPath, result.filename, expectedUtf8);
+  bool inserted = false;
+  if (current() && verified && !encoded.isEmpty()) {
+    auto editBlockCursor = edit->textCursor();
+    editBlockCursor.beginEditBlock();
+    edit->removeSelectedText();
+    edit->clearOverriddenSelection();
+    inserted = m_editor->handleTypeAction(vte::AsciiDocAction::Link,
+                                          QStringList{result.filename, encoded});
+    editBlockCursor.endEditBlock();
+    if (!inserted && guard && m_editor) {
+      edit->undo();
+    }
+  }
+  if (!inserted) {
+    if (bufSvcGuard) {
+      if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                           result.filename, expectedUtf8) &&
+          guard) {
+        showMessage(tr("Unable to clean up uncommitted attachment: %1").arg(result.filename));
+      }
+    }
+    return;
   }
 }

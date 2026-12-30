@@ -216,6 +216,7 @@ private slots:
   void altPaste();
 
   void parseToMarkdownAndPaste();
+  void promoteSelectionAsAttachment();
 
   void onUploadFinished(int p_token, const ImageHostAsyncResult &p_result);
 

@@ -2220,6 +2220,19 @@ add_qt_test(test_viewpositionhistory
     core_services
 )
 
+add_qt_test(test_promoteattachmenthelper
+  SOURCES
+    test_promoteattachmenthelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/controllers/attachmentcontroller.cpp
+    ${CMAKE_SOURCE_DIR}/src/utils/clipboardutils.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/promoteattachmenthelper.cpp
+  LINKS
+    core_services
+    vxcore
+    VTextEdit
+  ARGS -nocrashhandler
+)
+
 if(WIN32)
   # Every widget executable uses this directory. Serialize the two DLL copies,
   # and refresh them even when building one already-linked test target.

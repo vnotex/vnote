@@ -1,10 +1,13 @@
 #include "textviewwindow2.h"
 
 #include <QAction>
+#include <QDir>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPointer>
 #include <QPrinter>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTextDocument>
@@ -13,20 +16,24 @@
 #include <stdexcept>
 #include <vtextedit/vtextedit.h>
 
+#include <controllers/attachmentcontroller.h>
 #include <controllers/textviewwindowcontroller.h>
 #include <core/configmgr2.h>
 #include <core/editorconfig.h>
 #include <core/servicelocator.h>
+#include <core/services/bufferservice.h>
 #include <core/texteditorconfig.h>
 #include <core/widgetconfig.h>
 #include <gui/services/themeservice.h>
 #include <gui/utils/widgetutils.h>
+#include <utils/pathutils.h>
 
 #include "editors/editorstatusbarbinder.h"
 #include "editors/texteditor.h"
 #include "encodingbutton.h"
 #include "findandreplacewidget2.h"
 #include "presentationtoolbareffect.h"
+#include "promoteattachmenthelper.h"
 #include "textviewwindowhelper.h"
 #include "viewwindowtoolbarhelper2.h"
 
@@ -188,6 +195,23 @@ void TextViewWindow2::connectEditorSignals() {
 
   connect(m_editor, &TextEditor::applySnippetRequested, this,
           QOverload<>::of(&TextViewWindow2::applySnippet));
+
+  connect(m_editor->getTextEdit(), &vte::VTextEdit::contextMenuEventRequested, this,
+          [this](QContextMenuEvent *, bool *, QScopedPointer<QMenu> *p_menu) {
+            if (!p_menu || p_menu->isNull() || !m_sourceAvailable || m_editor->isReadOnly() ||
+                !m_editor->getTextEdit()->hasSelection()) {
+              return;
+            }
+            const auto &buf = getBuffer();
+            if (!buf.isValid() || !buf.isAttachmentSupported() || buf.isReadOnly()) {
+              return;
+            }
+            auto *menu = p_menu->data();
+            menu->addSeparator();
+            auto *promoteAct = menu->addAction(tr("Promote as Attachment"), this,
+                                               &TextViewWindow2::promoteSelectionAsAttachment);
+            promoteAct->setObjectName(QStringLiteral("promoteAsAttachment"));
+          });
 }
 
 void TextViewWindow2::syncEditorFromBuffer() {
@@ -485,5 +509,98 @@ void TextViewWindow2::applyFileOpenSettings(const FileOpenSettings &p_settings) 
         p_settings.m_searchHighlight.m_currentMatchLine);
     showFindResult(p_settings.m_searchHighlight.m_patterns, result.m_totalMatches,
                    result.m_currentMatchIndex);
+  }
+}
+
+void TextViewWindow2::promoteSelectionAsAttachment() {
+  if (!m_sourceAvailable || !m_editor || m_editor->isReadOnly()) {
+    return;
+  }
+  auto *textEdit = m_editor->getTextEdit();
+  if (!textEdit || !textEdit->hasSelection()) {
+    return;
+  }
+
+  ServiceLocator *services = &getServices();
+  auto *bufSvc = services->get<BufferService>();
+  if (!bufSvc) {
+    return;
+  }
+
+  Buffer2 bufferSnapshot = getBuffer();
+  if (!bufferSnapshot.isValid() || !bufferSnapshot.isAttachmentSupported() ||
+      bufferSnapshot.isReadOnly() ||
+      (bufferSnapshot.isEncrypted() && bufSvc->isProtectedLocking())) {
+    return;
+  }
+
+  const auto generation = getBufferGeneration();
+  const QString bufferId = bufferSnapshot.id();
+  const NodeIdentifier nodeId = bufferSnapshot.nodeId();
+  const QString resolvedPath = bufferSnapshot.resolvedPath();
+  const QString baseDir = bufferSnapshot.getResourceBasePath();
+  const bool encrypted = bufferSnapshot.isEncrypted();
+  const auto selection = textEdit->getSelection();
+  const QString selectedText = PromoteAttachmentHelper::extractSelectedText(textEdit);
+  if (!selection.isValid() || baseDir.isEmpty()) {
+    return;
+  }
+
+  const QPointer<TextViewWindow2> guard(this);
+  const QPointer<QObject> bufSvcGuard(bufSvc->asQObject());
+  bool contentChanged = false;
+  const auto watch = connect(textEdit, &vte::VTextEdit::contentsChanged, this,
+                             [&contentChanged]() { contentChanged = true; });
+  const auto unwatch = qScopeGuard([&]() { QObject::disconnect(watch); });
+
+  const auto current = [&]() {
+    if (!guard || !bufSvcGuard || contentChanged || !m_sourceAvailable || !m_editor ||
+        m_editor->isReadOnly() || getBufferGeneration() != generation ||
+        getBuffer().id() != bufferId || !(textEdit->getSelection() == selection)) {
+      return false;
+    }
+    const Buffer2 live = bufSvc->getBufferHandle(bufferId);
+    return live.isValid() && live.isAttachmentSupported() && !live.isReadOnly() &&
+           (!live.isEncrypted() || !bufSvc->isProtectedLocking()) && live.nodeId() == nodeId &&
+           live.resolvedPath() == resolvedPath;
+  };
+
+  const QString fileName =
+      PromoteAttachmentHelper::promptForAttachmentFileName(this, bufSvc, encrypted);
+  if (fileName.isEmpty() || !current()) {
+    return;
+  }
+
+  const QByteArray expectedUtf8 = selectedText.toUtf8();
+  const auto result = AttachmentController::createAttachmentWithContent(services, bufferSnapshot,
+                                                                        fileName, selectedText);
+  if (!result.isSuccess()) {
+    if (!result.filename.isEmpty() && bufSvcGuard) {
+      if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                           result.filename, expectedUtf8) &&
+          guard) {
+        showMessage(tr("Unable to clean up uncommitted attachment: %1").arg(result.filename));
+      }
+    }
+    if (guard && !result.errorMessage.isEmpty()) {
+      showMessage(result.errorMessage);
+    }
+    return;
+  }
+
+  const QString relLink =
+      QDir::fromNativeSeparators(PathUtils::relativePath(baseDir, result.absolutePath));
+  const bool verified = AttachmentController::verifyCreatedAttachmentMatches(
+      services, bufferId, nodeId, resolvedPath, result.filename, expectedUtf8);
+  if (!current() || !verified || relLink.isEmpty() ||
+      !PromoteAttachmentHelper::replaceSelection(m_editor, relLink)) {
+    if (bufSvcGuard) {
+      if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                           result.filename, expectedUtf8) &&
+          guard) {
+        showMessage(tr("Unable to clean up uncommitted attachment: %1").arg(result.filename));
+      }
+    }
+    return;
   }
 }

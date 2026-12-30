@@ -176,6 +176,8 @@ private:
   RichTextViewWindowController::InsertionIdentity captureInsertionIdentity() const;
   bool isOperationCurrent(const RichTextViewWindowController::InsertionIdentity &p_op) const;
   void insertLinkAtCursor(const QString &p_url, const QString &p_text);
+  void addPromoteAttachmentAction(QMenu *p_menu);
+  void promoteSelectionAsAttachment();
   bool openLinkInsertDialog(const QString &p_title, const QString &p_initialText,
                             const QString &p_initialUrl, bool p_allowRelativeBaseDir,
                             bool p_editExistingLink,

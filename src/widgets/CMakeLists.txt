@@ -151,6 +151,7 @@ target_sources(vnote PRIVATE
     pdfviewertoolbar.cpp pdfviewertoolbar.h
     presentationtoolbareffect.cpp presentationtoolbareffect.h
     pdfviewwindow2.cpp pdfviewwindow2.h
+    promoteattachmenthelper.cpp promoteattachmenthelper.h
     propertydefs.cpp propertydefs.h
     quickselector.cpp quickselector.h
     searchpanel2.cpp searchpanel2.h

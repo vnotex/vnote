@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QPrinter>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSet>
@@ -39,7 +40,9 @@
 #include <vtextedit/theme.h>
 #include <vtextedit/vtextedit.h>
 
+#include "promoteattachmenthelper.h"
 #include <QJsonObject>
+#include <controllers/attachmentcontroller.h>
 #include <controllers/locationinputsearchcontroller.h>
 #include <controllers/richtextviewwindowcontroller.h>
 #include <core/configmgr2.h>
@@ -521,6 +524,7 @@ void RichTextViewWindow::connectEditorSignals() {
             if (p_menu && *p_menu) {
               addHeadingLinkAction(p_event, p_menu->data());
               addPastePlainTextAction(p_menu->data());
+              addPromoteAttachmentAction(p_menu->data());
             }
           });
   connect(m_editor->getTextEdit(), &vte::VTextEdit::contentsChanged, this, [this]() {
@@ -3021,4 +3025,117 @@ void RichTextViewWindow::applyFileOpenSettings(const FileOpenSettings &p_setting
     showFindResult(p_settings.m_searchHighlight.m_patterns, result.m_totalMatches,
                    result.m_currentMatchIndex);
   }
+}
+
+void RichTextViewWindow::addPromoteAttachmentAction(QMenu *p_menu) {
+  if (!p_menu || !canMutateForEpoch(m_operationEpoch) || !m_editor ||
+      !m_editor->getTextEdit()->hasSelection()) {
+    return;
+  }
+  const auto &buf = getBuffer();
+  if (!buf.isValid() || !buf.isAttachmentSupported() || buf.isReadOnly() || buf.isEncrypted()) {
+    return;
+  }
+  p_menu->addSeparator();
+  auto *promoteAct = p_menu->addAction(tr("Promote as Attachment"), this,
+                                       &RichTextViewWindow::promoteSelectionAsAttachment);
+  promoteAct->setObjectName(QStringLiteral("promoteAsAttachment"));
+}
+
+void RichTextViewWindow::promoteSelectionAsAttachment() {
+  const quint64 epoch = m_operationEpoch;
+  if (!canMutateForEpoch(epoch) || !m_editor) {
+    return;
+  }
+  auto *textEdit = m_editor->getTextEdit();
+  if (!textEdit || !textEdit->hasSelection()) {
+    return;
+  }
+
+  ServiceLocator *services = &getServices();
+  auto *bufSvc = services->get<BufferService>();
+  if (!bufSvc) {
+    return;
+  }
+
+  // Capture buffer identity without calling Buffer2::getAttachmentsFolder(), which creates
+  // the assets directory on disk even if the user cancels the dialog.
+  Buffer2 bufferSnapshot = getBuffer();
+  const QString bufferId = bufferSnapshot.id();
+  const NodeIdentifier nodeId = bufferSnapshot.nodeId();
+  const QString resolvedPath = bufferSnapshot.resolvedPath();
+  const QString resourceBasePath = bufferSnapshot.getResourceBasePath();
+  if (!bufferSnapshot.isValid() || !bufferSnapshot.isAttachmentSupported() ||
+      bufferSnapshot.isReadOnly() || bufferSnapshot.isEncrypted() || resourceBasePath.isEmpty()) {
+    return;
+  }
+
+  const auto selection = textEdit->getSelection();
+  const QString selectedText = PromoteAttachmentHelper::extractSelectedText(textEdit);
+  if (!selection.isValid()) {
+    return;
+  }
+
+  const QPointer<RichTextViewWindow> guard(this);
+  const QPointer<QObject> bufSvcGuard(bufSvc->asQObject());
+  bool contentChanged = false;
+  const auto watch = connect(textEdit, &vte::VTextEdit::contentsChanged, this,
+                             [&contentChanged]() { contentChanged = true; });
+  const auto unwatch = qScopeGuard([&]() { QObject::disconnect(watch); });
+
+  const auto current = [&]() {
+    if (!guard || !bufSvcGuard || contentChanged || !canMutateForEpoch(epoch) ||
+        getBuffer().id() != bufferId || getBuffer().nodeId() != nodeId ||
+        getBuffer().resolvedPath() != resolvedPath || !(textEdit->getSelection() == selection)) {
+      return false;
+    }
+    const Buffer2 live = bufSvc->getBufferHandle(bufferId);
+    return live.isValid() && live.isAttachmentSupported() && !live.isReadOnly() &&
+           !live.isEncrypted() && live.nodeId() == nodeId && live.resolvedPath() == resolvedPath;
+  };
+
+  const QString fileName =
+      PromoteAttachmentHelper::promptForAttachmentFileName(this, bufSvc, false);
+  if (fileName.isEmpty() || !current()) {
+    return;
+  }
+
+  const QByteArray expectedUtf8 = selectedText.toUtf8();
+  const auto result = AttachmentController::createAttachmentWithContent(services, bufferSnapshot,
+                                                                        fileName, selectedText);
+  if (!result.isSuccess()) {
+    if (!result.filename.isEmpty() && bufSvcGuard) {
+      if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                           result.filename, expectedUtf8) &&
+          guard) {
+        showMessage(tr("Unable to clean up uncommitted attachment: %1").arg(result.filename));
+      }
+    }
+    if (guard && !result.errorMessage.isEmpty()) {
+      showMessage(result.errorMessage);
+    }
+    return;
+  }
+
+  const QString relLink =
+      RichTextViewWindowController::getRelativeLink(resourceBasePath, result.absolutePath);
+  const bool verified = AttachmentController::verifyCreatedAttachmentMatches(
+      services, bufferId, nodeId, resolvedPath, result.filename, expectedUtf8);
+  if (!current() || !verified || relLink.isEmpty()) {
+    if (bufSvcGuard) {
+      if (!AttachmentController::rollbackCreatedAttachment(services, bufferId, nodeId, resolvedPath,
+                                                           result.filename, expectedUtf8) &&
+          guard) {
+        showMessage(tr("Unable to clean up uncommitted attachment: %1").arg(result.filename));
+      }
+    }
+    return;
+  }
+
+  auto selCur = textEdit->textCursor();
+  selCur.setPosition(selection.start());
+  selCur.setPosition(selection.end(), QTextCursor::KeepAnchor);
+  textEdit->setTextCursor(selCur);
+  textEdit->clearOverriddenSelection();
+  insertLinkAtCursor(relLink, result.filename);
 }

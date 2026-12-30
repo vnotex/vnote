@@ -20,6 +20,7 @@
 #include <vxcore/vxcore.h>
 
 #include <controllers/attachmentcontroller.h>
+#include <core/fileopensettings.h>
 #include <core/hooknames.h>
 #include <core/servicelocator.h>
 #include <core/services/buffer2.h>
@@ -68,6 +69,13 @@ private slots:
   void testDeleteAttachmentsWithoutBufferIsNoOp();
   void testDeleteAttachmentsWithInvalidBufferIsNoOp();
   void testDeleteAttachmentsWithEmptyListIsNoOp();
+  void testNormalizeSelectedTextForAttachment();
+  void testIsValidAttachmentFileName();
+  void testFormatMarkdownAttachmentLink();
+  void testCreateAttachmentWithContentAndCollision();
+  void testCreateAttachmentWithContentRejectsInvalidAndUnsupported();
+  void testCreateAttachmentWithContentRejectsBusyNotebook();
+  void testRollbackCreatedAttachmentOwnershipChecked();
 
 private:
   void reopenCleanBuffer();
@@ -154,8 +162,8 @@ void TestAttachmentController::reopenCleanBuffer() {
     m_buffer = vnotex::Buffer2();
   }
 
-  m_buffer = m_bufferService->openBuffer(
-      vnotex::NodeIdentifier{m_notebookId, QStringLiteral("test.md")});
+  m_buffer =
+      m_bufferService->openBuffer(vnotex::NodeIdentifier{m_notebookId, QStringLiteral("test.md")});
   QVERIFY(m_buffer.isValid());
 
   const QJsonArray attachments = m_buffer.listAttachments();
@@ -735,6 +743,189 @@ void TestAttachmentController::testDeleteAttachmentsWithEmptyListIsNoOp() {
 
   QCOMPARE(deletedSpy.count(), 0);
   QVERIFY(currentAttachments().contains(name));
+}
+
+void TestAttachmentController::testNormalizeSelectedTextForAttachment() {
+  QString raw = QStringLiteral("line1");
+  raw.append(QChar::ParagraphSeparator);
+  raw.append(QStringLiteral("line2"));
+  raw.append(QChar::LineSeparator);
+  raw.append(QStringLiteral("line3\nline4"));
+  QCOMPARE(vnotex::AttachmentController::normalizeSelectedTextForAttachment(raw),
+           QStringLiteral("line1\nline2\nline3\nline4"));
+}
+
+void TestAttachmentController::testIsValidAttachmentFileName() {
+  using vnotex::AttachmentController;
+  QVERIFY(AttachmentController::isValidAttachmentFileName(QStringLiteral("snippet.txt")));
+  QVERIFY(AttachmentController::isValidAttachmentFileName(QStringLiteral("note#1].md")));
+  QVERIFY(AttachmentController::isValidAttachmentFileName(QStringLiteral("附件 (1).py")));
+
+  QVERIFY(!AttachmentController::isValidAttachmentFileName(QString()));
+  QVERIFY(!AttachmentController::isValidAttachmentFileName(QStringLiteral(".")));
+  QVERIFY(!AttachmentController::isValidAttachmentFileName(QStringLiteral("..")));
+  QVERIFY(!AttachmentController::isValidAttachmentFileName(QStringLiteral("sub/file.txt")));
+  QVERIFY(!AttachmentController::isValidAttachmentFileName(QStringLiteral("sub\\file.txt")));
+  QVERIFY(!AttachmentController::isValidAttachmentFileName(QStringLiteral("comments.json")));
+  QVERIFY(!AttachmentController::isValidAttachmentFileName(QStringLiteral("COMMENTS.JSON")));
+}
+
+void TestAttachmentController::testFormatMarkdownAttachmentLink() {
+  using vnotex::AttachmentController;
+  const QString base = m_tempDir.filePath(QStringLiteral("note_dir"));
+  const QString attPath =
+      QDir(base).filePath(QStringLiteral("vx_attachments/1234/report #1](a).txt"));
+
+  const QString link = AttachmentController::formatMarkdownAttachmentLink(
+      base, attPath, QStringLiteral("report #1](a).txt"), false);
+  QCOMPARE(link, QStringLiteral(
+                     "[report #1\\](a).txt](vx_attachments/1234/report%20%231%5D%28a%29.txt)"));
+
+  const QString dotLink = AttachmentController::formatMarkdownAttachmentLink(
+      base, attPath, QStringLiteral("report #1](a).txt"), true);
+  QCOMPARE(
+      dotLink,
+      QStringLiteral("[report #1\\](a).txt](./vx_attachments/1234/report%20%231%5D%28a%29.txt)"));
+
+  QVERIFY(AttachmentController::formatMarkdownAttachmentLink(QString(), attPath,
+                                                             QStringLiteral("a.txt"), false)
+              .isEmpty());
+}
+
+void TestAttachmentController::testCreateAttachmentWithContentAndCollision() {
+  reopenCleanBuffer();
+
+  const QString content1 = QStringLiteral("Line 1\n中文内容\nLine 3");
+  const auto res1 = vnotex::AttachmentController::createAttachmentWithContent(
+      &m_services, m_buffer, QStringLiteral("  snippet.txt  "), content1);
+  QVERIFY2(res1.isSuccess(), qPrintable(res1.errorMessage));
+  QCOMPARE(res1.filename, QStringLiteral("snippet.txt"));
+  QVERIFY(QFileInfo::exists(res1.absolutePath));
+  QVERIFY(currentAttachments().contains(res1.filename));
+  {
+    QFile f(res1.absolutePath);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(f.readAll()), content1);
+  }
+
+  // Second creation with the same filename receives a collision-resolved name.
+  const QString content2 = QStringLiteral("Second snippet");
+  const auto res2 = vnotex::AttachmentController::createAttachmentWithContent(
+      &m_services, m_buffer, QStringLiteral("snippet.txt"), content2);
+  QVERIFY2(res2.isSuccess(), qPrintable(res2.errorMessage));
+  QVERIFY(res2.filename != res1.filename);
+  QVERIFY(QFileInfo::exists(res2.absolutePath));
+  QVERIFY(currentAttachments().contains(res2.filename));
+  {
+    QFile f(res2.absolutePath);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(f.readAll()), content2);
+  }
+}
+
+void TestAttachmentController::testCreateAttachmentWithContentRejectsInvalidAndUnsupported() {
+  reopenCleanBuffer();
+
+  // Invalid filename and reserved comment sidecar name.
+  const auto badName = vnotex::AttachmentController::createAttachmentWithContent(
+      &m_services, m_buffer, QStringLiteral("bad/name.txt"), QStringLiteral("abc"));
+  QVERIFY(!badName.isSuccess());
+  QVERIFY(badName.filename.isEmpty());
+
+  const auto reserved = vnotex::AttachmentController::createAttachmentWithContent(
+      &m_services, m_buffer, QStringLiteral("comments.json"), QStringLiteral("abc"));
+  QVERIFY(!reserved.isSuccess());
+  QVERIFY(reserved.filename.isEmpty());
+
+  // Read-only buffer.
+  m_bufferService->closeBuffer(m_buffer.id());
+  m_buffer = vnotex::Buffer2();
+  vnotex::FileOpenSettings roSettings;
+  roSettings.m_readOnly = true;
+  vnotex::Buffer2 roBuffer = m_bufferService->openBuffer(
+      vnotex::NodeIdentifier{m_notebookId, QStringLiteral("test.md")}, roSettings);
+  QVERIFY(roBuffer.isValid());
+  QVERIFY(roBuffer.isReadOnly());
+  const auto roRes = vnotex::AttachmentController::createAttachmentWithContent(
+      &m_services, roBuffer, QStringLiteral("ro.txt"), QStringLiteral("abc"));
+  QVERIFY(!roRes.isSuccess());
+  QVERIFY(roRes.filename.isEmpty());
+  m_bufferService->closeBuffer(roBuffer.id());
+
+  // Raw notebook (attachments unsupported).
+  const QString rawPath = m_tempDir.filePath(QStringLiteral("raw_nb_promote"));
+  const QString rawNbId = m_notebookService->createNotebook(
+      rawPath, QStringLiteral(R"({"name":"Raw","description":"Raw","version":"1"})"),
+      vnotex::NotebookType::Raw);
+  QVERIFY(!rawNbId.isEmpty());
+  QVERIFY(!m_notebookService->createFile(rawNbId, QString(), QStringLiteral("plain.md")).isEmpty());
+  vnotex::Buffer2 rawBuf =
+      m_bufferService->openBuffer(vnotex::NodeIdentifier{rawNbId, QStringLiteral("plain.md")});
+  QVERIFY(rawBuf.isValid());
+  QVERIFY(!rawBuf.isAttachmentSupported());
+  const auto rawRes = vnotex::AttachmentController::createAttachmentWithContent(
+      &m_services, rawBuf, QStringLiteral("x.txt"), QStringLiteral("abc"));
+  QVERIFY(!rawRes.isSuccess());
+  QVERIFY(rawRes.filename.isEmpty());
+  m_bufferService->closeBuffer(rawBuf.id());
+}
+
+void TestAttachmentController::testCreateAttachmentWithContentRejectsBusyNotebook() {
+  reopenCleanBuffer();
+
+  QSemaphore locked;
+  QSemaphore release;
+  std::thread holder([this, &locked, &release]() {
+    vnotex::NotebookIoGate::ScopedLock lock(m_ioGate, m_notebookId);
+    locked.release();
+    release.acquire();
+  });
+  locked.acquire();
+  const auto releaseHolder = qScopeGuard([&release, &holder]() {
+    release.release();
+    holder.join();
+  });
+
+  const auto res = vnotex::AttachmentController::createAttachmentWithContent(
+      &m_services, m_buffer, QStringLiteral("busy.txt"), QStringLiteral("hello"));
+  QVERIFY(!res.isSuccess());
+  QVERIFY(res.filename.isEmpty());
+}
+
+void TestAttachmentController::testRollbackCreatedAttachmentOwnershipChecked() {
+  reopenCleanBuffer();
+
+  const QByteArray expectedUtf8 = QByteArrayLiteral("temp");
+  const auto res = vnotex::AttachmentController::createAttachmentWithContent(
+      &m_services, m_buffer, QStringLiteral("rollback.txt"), QStringLiteral("temp"));
+  QVERIFY(res.isSuccess());
+  QVERIFY(currentAttachments().contains(res.filename));
+  QVERIFY(vnotex::AttachmentController::verifyCreatedAttachmentMatches(
+      &m_services, m_buffer.id(), m_buffer.nodeId(), m_buffer.resolvedPath(), res.filename,
+      expectedUtf8));
+
+  // Mismatched nodeId, resolvedPath, or content refuses to delete.
+  QVERIFY(!vnotex::AttachmentController::rollbackCreatedAttachment(
+      &m_services, m_buffer.id(), vnotex::NodeIdentifier{m_notebookId, QStringLiteral("other.md")},
+      m_buffer.resolvedPath(), res.filename, expectedUtf8));
+  QVERIFY(currentAttachments().contains(res.filename));
+
+  QVERIFY(!vnotex::AttachmentController::rollbackCreatedAttachment(
+      &m_services, m_buffer.id(), m_buffer.nodeId(), QStringLiteral("/wrong/path.md"), res.filename,
+      expectedUtf8));
+  QVERIFY(currentAttachments().contains(res.filename));
+
+  QVERIFY(!vnotex::AttachmentController::rollbackCreatedAttachment(
+      &m_services, m_buffer.id(), m_buffer.nodeId(), m_buffer.resolvedPath(), res.filename,
+      QByteArrayLiteral("different")));
+  QVERIFY(currentAttachments().contains(res.filename));
+
+  // Matching identity and content rolls back cleanly.
+  QVERIFY(vnotex::AttachmentController::rollbackCreatedAttachment(
+      &m_services, m_buffer.id(), m_buffer.nodeId(), m_buffer.resolvedPath(), res.filename,
+      expectedUtf8));
+  QVERIFY(!currentAttachments().contains(res.filename));
+  QVERIFY(!QFileInfo::exists(res.absolutePath));
 }
 
 } // namespace tests
