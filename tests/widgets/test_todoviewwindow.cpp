@@ -3361,6 +3361,25 @@ void TestTodoViewWindow::taskMenuTogglesAndDueDates() {
     window->undo();
     QCOMPARE(window->getLatestContent(), original);
   }
+  QPointer<QMenu> noDueMenu = openTaskMenu(window, key);
+  const auto closeNoDueMenu = qScopeGuard([&] {
+    if (noDueMenu)
+      noDueMenu->close();
+  });
+  QVERIFY(noDueMenu);
+  QVERIFY(!control<QAction>(noDueMenu, "todoClearDueAction"));
+  noDueMenu->close();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+  QVERIFY(chooseTaskMenu(window, key, "todoDueTodayAction"));
+  QCOMPARE(fields().m_due, today);
+  const auto dueSource = window->getLatestContent();
+  QVERIFY(chooseTaskMenu(window, key, "todoClearDueAction"));
+  QVERIFY(!fields().m_due.isValid());
+  window->undo();
+  QCOMPARE(window->getLatestContent(), dueSource);
+  window->undo();
+  QCOMPARE(window->getLatestContent(), original);
 
   QPointer<QDialog> dialog;
   const auto closePicker = qScopeGuard([&] {
@@ -3488,20 +3507,24 @@ void TestTodoViewWindow::taskMenuMoveOwnershipAndAdmission() {
   QVERIFY(window->save());
   QVERIFY(!window->isModified());
 
+  auto withDue = controller->getDocument().findItem(QStringLiteral("id:alpha"))->m_fields;
+  withDue.m_due = QDate(2040, 3, 1);
+  QVERIFY(controller->updateTask(QStringLiteral("id:alpha"), withDue));
+  const auto readOnlySource = window->getLatestContent().toUtf8();
   window->setMode(ViewWindowMode::Read);
   menu = openTaskMenu(window, QStringLiteral("id:alpha"));
   QVERIFY(menu);
   for (const char *name :
        {"todoToggleMyDayAction", "todoToggleImportantAction", "todoToggleCompletedAction",
         "todoDueTodayAction", "todoDueTomorrowAction", "todoDueNextWeekAction",
-        "todoPickDueDateAction", "todoMoveTaskAction", "todoDuplicateTaskAction",
-        "todoDeleteTaskAction"}) {
+        "todoPickDueDateAction", "todoClearDueAction", "todoMoveTaskAction",
+        "todoDuplicateTaskAction", "todoDeleteTaskAction"}) {
     auto *action = control<QAction>(menu, name);
     QVERIFY(action && !action->isEnabled());
   }
   auto *copyTitle = control<QAction>(menu, "todoCopyTaskTitleAction");
   QVERIFY(copyTitle && copyTitle->isEnabled());
-  QCOMPARE(window->getLatestContent().toUtf8(), source);
+  QCOMPARE(window->getLatestContent().toUtf8(), readOnlySource);
   menu->close();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 
@@ -3623,7 +3646,7 @@ void TestTodoViewWindow::taskMenuGoToList() {
                                 QStringLiteral("Due Today"), QStringLiteral("Due Tomorrow"),
                                 QStringLiteral("Due Next Week"), QStringLiteral("Pick a Date"),
                                 QStringLiteral("Go to List"), QStringLiteral("Move Task to..."),
-                                QStringLiteral("Duplicate"), QStringLiteral("Copy Task Title"),
+                                QStringLiteral("Duplicate"), QStringLiteral("Copy Title"),
                                 QStringLiteral("Delete Task")}));
   const auto actions = menu->actions();
   QCOMPARE(actions.at(actions.indexOf(goToList) + 1), control<QAction>(menu, "todoMoveTaskAction"));
@@ -3732,11 +3755,16 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
   QVERIFY(window);
   auto *controller = window->getController();
   const auto key = QStringLiteral("id:alpha");
+  auto dueFields = controller->getDocument().findItem(key)->m_fields;
+  dueFields.m_due = QDate(2040, 3, 1);
+  QVERIFY(controller->updateTask(key, dueFields));
+  QVERIFY(window->save());
+  const auto dueSource = window->getLatestContent().toUtf8();
   for (const char *name :
        {"todoToggleMyDayAction", "todoToggleImportantAction", "todoToggleCompletedAction",
         "todoDueTodayAction", "todoDueTomorrowAction", "todoDueNextWeekAction",
-        "todoPickDueDateAction", "todoMoveTaskAction", "todoDuplicateTaskAction",
-        "todoDeleteTaskAction"}) {
+        "todoPickDueDateAction", "todoClearDueAction", "todoMoveTaskAction",
+        "todoDuplicateTaskAction", "todoDeleteTaskAction"}) {
     for (int change = 0; change < 5; ++change) {
       qInfo() << "Stale task menu gesture:" << name << "transition:" << change;
       QVERIFY(selectView(window, TodoViewKind::List, QStringLiteral("id:work")));
@@ -3771,7 +3799,7 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
         QVERIFY(action && action->isEnabled());
       }
 
-      auto expected = source;
+      auto expected = dueSource;
       if (change == 0) {
         expected.replace("Alpha", "Foreign replacement Alpha");
         QVERIFY(writeBytes(absolute(filename), expected));
@@ -3808,7 +3836,7 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
       QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 
       if (change == 0) {
-        QVERIFY(writeBytes(absolute(filename), source));
+        QVERIFY(writeBytes(absolute(filename), dueSource));
         QVERIFY(window->reload());
       } else if (change == 3) {
         window->setMode(ViewWindowMode::Edit);
@@ -3818,8 +3846,8 @@ void TestTodoViewWindow::taskMenuGesturesRejectStaleOwner() {
         QVERIFY(window->save());
       }
       controller->setSelectedGroupKey(QString());
-      QCOMPARE(window->getLatestContent().toUtf8(), source);
-      QCOMPARE(readBytes(absolute(filename)), source);
+      QCOMPARE(window->getLatestContent().toUtf8(), dueSource);
+      QCOMPARE(readBytes(absolute(filename)), dueSource);
       QVERIFY(!window->isModified());
     }
   }

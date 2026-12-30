@@ -920,7 +920,7 @@ local date; legacy tasks show "Creation date unknown" without backfilling metada
 icon reuses task deletion's default-No confirmation and stale-gesture guards. The date wraps
 rather than pushing the icon offscreen; no separator is drawn above the footer.
 Task context menus group My Day, importance and completion toggles; Due Today, Due Tomorrow,
-Due Next Week and Pick a Date; Go to List (search results only), Move Task to...; then Delete Task. Toggle labels
+Due Next Week, Pick a Date and, when set, Remove Due Date; Go to List (search results only), Move Task to...; then Delete Task. Toggle labels
 reflect the current task, with My Day membership determined by the projection's today. An offered
 My Day add/remove keeps that intent across a date rollover; adding resolves the local date when triggered, not
 when the menu opens. Date actions share the existing picker and source-history commands.

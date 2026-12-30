@@ -3096,6 +3096,7 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
   bool important = false;
   bool completed = false;
   bool hasTitle = false;
+  bool hasDue = false;
   QString ownerKey;
   {
     const auto *item = selectedItem();
@@ -3107,6 +3108,7 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
     completed = item->m_fields.m_checked;
     ownerKey = item->m_listKey;
     hasTitle = !item->m_fields.m_title.isEmpty();
+    hasDue = item->m_fields.m_due.isValid();
   }
   auto *menu = named(new QMenu(this), "todoTaskMenu", tr("Task actions"));
   menu->setAttribute(Qt::WA_DeleteOnClose);
@@ -3164,6 +3166,10 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
       });
   add(menu, icon(QStringLiteral("calendar_days.svg")), tr("Pick a Date"), "todoPickDueDateAction",
       [this]() { pickDueDate(); });
+  if (hasDue) {
+    add(menu, icon(QStringLiteral("close.svg")), tr("Remove Due Date"), "todoClearDueAction",
+        [this]() { updateTask([](TodoTaskFields &p_fields) { p_fields.m_due = QDate(); }); });
+  }
   menu->addSeparator();
   const auto &projection = controller->getProjection();
   if (!projection.m_search.isEmpty() || !projection.m_tag.isEmpty()) {
@@ -3224,7 +3230,7 @@ void TodoEditor::showTaskMenu(const QString &p_key, const QPoint &p_globalPositi
   destinations->menuAction()->setEnabled(canMutate() && !destinations->isEmpty());
   add(menu, icon(QStringLiteral("copy_path.svg")), tr("Duplicate"), "todoDuplicateTaskAction",
       [this, p_key]() { duplicateTask(p_key); });
-  auto *copyTitle = menu->addAction(icon(QStringLiteral("copy_path.svg")), tr("Copy Task Title"));
+  auto *copyTitle = menu->addAction(icon(QStringLiteral("copy_path.svg")), tr("Copy Title"));
   copyTitle->setObjectName(QStringLiteral("todoCopyTaskTitleAction"));
   copyTitle->setEnabled(hasTitle);
   connect(copyTitle, &QAction::triggered, this, [this, token, p_key]() {
