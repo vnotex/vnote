@@ -293,7 +293,8 @@ Trust is remembered until you close this notebook.</source>
     <name>QLineEdit</name>
     <message>
         <location filename="../../../widgets/dashboard/todosticker.cpp" line="+155"/>
-        <location filename="../../../widgets/editors/todoeditor.cpp" line="+742"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+674"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+471"/>
         <source>&amp;Paste</source>
         <translation>貼り付け(&amp;P)</translation>
     </message>
@@ -325,7 +326,7 @@ Trust is remembered until you close this notebook.</source>
     <name>QObject</name>
     <message>
         <location filename="../../../controllers/markdownviewwindowcontroller.cpp" line="+31"/>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="+1092"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="+1095"/>
         <source>&amp;Edit</source>
         <translation>編集(&amp;E)</translation>
     </message>
@@ -1249,6 +1250,19 @@ Trust is remembered until you close this notebook.</source>
     </message>
 </context>
 <context>
+    <name>TodoDocument</name>
+    <message>
+        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="+1463"/>
+        <source>The source snapshot no longer matches the requested edit.</source>
+        <translation>ソースのスナップショットが要求された編集と一致しなくなりました。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Overlapping source edits are not permitted.</source>
+        <translation>重複するソース編集は許可されていません。</translation>
+    </message>
+</context>
+<context>
     <name>WebUtils</name>
     <message>
         <location filename="../../../utils/webutils.cpp" line="+117"/>
@@ -1454,6 +1468,133 @@ Trust is remembered until you close this notebook.</source>
     </message>
 </context>
 <context>
+    <name>vnotex::AddTodoTasksController</name>
+    <message>
+        <location filename="../../../controllers/addtodotaskscontroller.cpp" line="+79"/>
+        <source>Source: [%1](%2)</source>
+        <translation>出典: [%1](%2)</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <location line="+140"/>
+        <source>The TODO services are unavailable.</source>
+        <translation>TODO サービスを利用できません。</translation>
+    </message>
+    <message>
+        <location line="-71"/>
+        <source>The TODO file is temporarily unavailable. Try again after the current operation finishes.</source>
+        <translation>TODO ファイルを一時的に利用できません。現在の操作が完了してから再試行してください。</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>The TODO file has a syntax error (Line %1: %2).</source>
+        <translation>TODO ファイルに構文エラーがあります（%1 行目: %2）。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>The TODO file is invalid.</source>
+        <translation>TODO ファイルが無効です。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The TODO file is read-only: %1</source>
+        <translation>TODO ファイルは読み取り専用です: %1</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>The TODO target is not ready.</source>
+        <translation>TODO の追加先の準備ができていません。</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>Enter at least one non-empty task.</source>
+        <translation>空でないタスクを 1 つ以上入力してください。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Choose an existing destination list.</source>
+        <translation>既存の追加先リストを選択してください。</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>The TODO operation was cancelled.</source>
+        <translation>TODO 操作がキャンセルされました。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The TODO source cannot be edited without changing unrelated text.</source>
+        <translation>無関係なテキストを変更せずに TODO ソースを編集することはできません。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>The tasks could not be added.</source>
+        <translation>タスクを追加できませんでした。</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>The TODO change could not be saved.</source>
+        <translation>TODO の変更を保存できませんでした。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The TODO file is busy or unavailable. Try again.</source>
+        <translation>TODO ファイルが使用中か利用できません。再試行してください。</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AddTodoTasksDialog</name>
+    <message>
+        <location filename="../../../widgets/dialogs/addtodotasksdialog.cpp" line="+34"/>
+        <source>Add as TODO</source>
+        <translation>TODO として追加</translation>
+    </message>
+    <message>
+        <location line="+40"/>
+        <source>This note is encrypted. Tasks added to the TODO file will be stored as plain text.</source>
+        <translation>このノートは暗号化されています。TODO ファイルに追加されるタスクは平文で保存されます。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Tasks to create</source>
+        <translation>作成するタスク</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+71"/>
+        <source>Tasks to create (%n)</source>
+        <translation>
+            <numerusform>作成するタスク（%n）</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+120"/>
+        <location line="+23"/>
+        <source>The tasks could not be added.</source>
+        <translation>タスクを追加できませんでした。</translation>
+    </message>
+    <message>
+        <location line="-5"/>
+        <source>The tasks were added but could not be saved.</source>
+        <translation>タスクは追加されましたが、保存できませんでした。</translation>
+    </message>
+    <message>
+        <location line="+44"/>
+        <source>Add Multiple Tasks</source>
+        <translation>複数のタスクを追加</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>The selected text contains %n lines. Create separate tasks or one task?</source>
+        <translation>
+            <numerusform>選択したテキストには %n 行が含まれています。別々のタスクとして作成しますか、それとも 1 つのタスクにしますか？</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+46"/>
+        <source>The TODO file could not be loaded.</source>
+        <translation>TODO ファイルを読み込めませんでした。</translation>
+    </message>
+</context>
+<context>
     <name>vnotex::AppearancePage</name>
     <message>
         <location filename="../../../widgets/dialogs/settings/appearancepage.cpp" line="+37"/>
@@ -1619,14 +1760,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::AsciiDocViewWindow</name>
     <message>
-        <location filename="../../../widgets/asciidocviewwindow.cpp" line="+217"/>
+        <location filename="../../../widgets/asciidocviewwindow.cpp" line="+222"/>
         <location line="+297"/>
-        <location line="+369"/>
+        <location line="+438"/>
         <source>Unable to render AsciiDoc</source>
         <translation>AsciiDoc を描画できません</translation>
     </message>
     <message>
-        <location line="-558"/>
+        <location line="-627"/>
         <source>Unable to read the AsciiDoc source</source>
         <translation>AsciiDoc のソースを読み込めません</translation>
     </message>
@@ -1636,12 +1777,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>続行する前に現在の編集を完了してください</translation>
     </message>
     <message>
-        <location line="+495"/>
+        <location line="+564"/>
         <source>Unable to load the AsciiDoc reader</source>
         <translation>AsciiDoc ビューアーを読み込めません</translation>
     </message>
     <message>
-        <location line="-569"/>
+        <location line="-638"/>
         <source>Relative links and images were preserved, not rewritten</source>
         <translation>相対リンクと画像は書き換えずに保持しました</translation>
     </message>
@@ -1661,12 +1802,23 @@ Trust is remembered until you close this notebook.</source>
         <translation>スニペットを挿入</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+9"/>
+        <source>Promote as Attachment</source>
+        <translation>添付ファイルに昇格</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+30"/>
+        <source>Add as TODO</source>
+        <translation>TODO として追加</translation>
+    </message>
+    <message>
+        <location line="+47"/>
         <source>&amp;Read</source>
         <translation>読み取り(&amp;R)</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+21"/>
         <source>Copy In-Place Preview</source>
         <translation>インラインプレビューをコピー</translation>
     </message>
@@ -1808,6 +1960,12 @@ Trust is remembered until you close this notebook.</source>
         <source>Rows</source>
         <translation>行数</translation>
     </message>
+    <message>
+        <location line="+493"/>
+        <location line="+33"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>未確定の添付ファイルをクリーンアップできません: %1</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::AsciiDocViewWindowController</name>
@@ -1816,6 +1974,40 @@ Trust is remembered until you close this notebook.</source>
         <location line="+11"/>
         <source>Link target is unavailable</source>
         <translation>リンク先を利用できません</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AttachmentController</name>
+    <message>
+        <location filename="../../../controllers/attachmentcontroller.cpp" line="+231"/>
+        <source>Invalid attachment file name.</source>
+        <translation>添付ファイル名が無効です。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Attachments cannot be created for this note.</source>
+        <translation>このノートには添付ファイルを作成できません。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+9"/>
+        <source>Failed to prepare temporary file for attachment &quot;%1&quot;.</source>
+        <translation>添付ファイル「%1」の一時ファイルの準備に失敗しました。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Failed to write temporary file for attachment &quot;%1&quot;.</source>
+        <translation>添付ファイル「%1」の一時ファイルの書き込みに失敗しました。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Failed to create attachment &quot;%1&quot;.</source>
+        <translation>添付ファイル「%1」の作成に失敗しました。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Unable to resolve created attachment path.</source>
+        <translation>作成した添付ファイルのパスを解決できません。</translation>
     </message>
 </context>
 <context>
@@ -3559,13 +3751,13 @@ Trust is remembered until you close this notebook.</source>
         <translation>ネイティブの構文テーマを解決できませんでした。</translation>
     </message>
     <message>
-        <location line="+462"/>
+        <location line="+467"/>
         <location line="+59"/>
         <source>Failed to create temporary directory for custom export.</source>
         <translation>カスタムエクスポート用の一時ディレクトリを作成できませんでした。</translation>
     </message>
     <message>
-        <location line="+127"/>
+        <location line="+131"/>
         <source>The syntax stylesheet workspace is unavailable.</source>
         <translation>構文スタイルシートの作業ディレクトリを利用できません。</translation>
     </message>
@@ -3580,7 +3772,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>構文スタイルシート（%1）を書き込めませんでした: %2</translation>
     </message>
     <message>
-        <location line="-527"/>
+        <location line="-531"/>
         <location line="+61"/>
         <source>Failed to create output folder (%1).</source>
         <translation>出力フォルダー (%1) の作成に失敗しました。</translation>
@@ -3594,12 +3786,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>(%1) の下に出力フォルダーを作成できませんでした。</translation>
     </message>
     <message>
-        <location line="-385"/>
+        <location line="-390"/>
         <source>Failed to read file (%1): %2</source>
         <translation>ファイル (%1) の読み込みに失敗しました: %2</translation>
     </message>
     <message>
-        <location line="+571"/>
+        <location line="+576"/>
         <source>Failed to copy attachment folder (%1): %2</source>
         <translation>添付フォルダのコピーに失敗しました (%1): %2</translation>
     </message>
@@ -3622,7 +3814,13 @@ Trust is remembered until you close this notebook.</source>
         <translation>不明なターゲットフォーマット %1 。</translation>
     </message>
     <message>
-        <location line="-168"/>
+        <location line="-183"/>
+        <location line="+569"/>
+        <source>Custom export scheme is not configured.</source>
+        <translation>カスタムエクスポートスキームが設定されていません。</translation>
+    </message>
+    <message>
+        <location line="-554"/>
         <source>All-in-one PDF is not supported for this selection.</source>
         <translation>この選択では単一 PDF への結合に対応していません。</translation>
     </message>
@@ -3654,12 +3852,17 @@ Trust is remembered until you close this notebook.</source>
         <translation>(%1) 用のエクスポートレンダラーが登録されていません。</translation>
     </message>
     <message>
-        <location line="+118"/>
+        <location line="+123"/>
+        <source>Custom command is empty.</source>
+        <translation>カスタムコマンドが空です。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Custom command: %1</source>
         <translation>カスタムコマンド: %1</translation>
     </message>
     <message>
-        <location line="-299"/>
+        <location line="-309"/>
         <location line="+52"/>
         <source>Failed to create temporary directory to hold HTML files.</source>
         <translation>HTML ファイルを格納する一時ディレクトリの作成に失敗しました。</translation>
@@ -6037,7 +6240,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MainWindow2</name>
     <message>
-        <location filename="../../../widgets/mainwindow2.cpp" line="+150"/>
+        <location filename="../../../widgets/mainwindow2.cpp" line="+152"/>
         <location line="+25"/>
         <source>Unlock Protected Notes</source>
         <translation>保護されたノートのロックを解除</translation>
@@ -6100,7 +6303,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>暗号化されたノートのエクスポートはサポートされていません。</translation>
     </message>
     <message>
-        <location line="+223"/>
+        <location line="+229"/>
         <location line="+14"/>
         <source>Tools</source>
         <translation>ツール</translation>
@@ -6112,7 +6315,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>グローバル</translation>
     </message>
     <message>
-        <location line="+401"/>
+        <location line="+566"/>
         <source>Applying stylesheet...</source>
         <translation>スタイルシートを適用中...</translation>
     </message>
@@ -6128,12 +6331,12 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+40"/>
-        <location filename="../../../widgets/toolbarhelper2.cpp" line="+74"/>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="+76"/>
         <source>Quit</source>
         <translation>終了</translation>
     </message>
     <message>
-        <location filename="../../../widgets/toolbarhelper2.cpp" line="-535"/>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="-537"/>
         <source>File</source>
         <translation>ファイル</translation>
     </message>
@@ -6164,9 +6367,9 @@ Trust is remembered until you close this notebook.</source>
         <translation>フォルダをインポート</translation>
     </message>
     <message>
-        <location filename="../../../widgets/mainwindow2.cpp" line="-1012"/>
+        <location filename="../../../widgets/mainwindow2.cpp" line="-1183"/>
         <location line="+22"/>
-        <location line="+343"/>
+        <location line="+349"/>
         <location filename="../../../widgets/toolbarhelper2.cpp" line="+90"/>
         <source>Export</source>
         <translation>エクスポート</translation>
@@ -6265,7 +6468,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>ログファイルが見つかりません。</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+32"/>
         <location line="+6"/>
         <source>About</source>
         <translation>バージョン情報</translation>
@@ -6291,15 +6494,17 @@ Trust is remembered until you close this notebook.</source>
         <translation>再起動</translation>
     </message>
     <message>
-        <location line="-171"/>
+        <location line="-173"/>
         <source>View</source>
         <translation>表示</translation>
     </message>
     <message>
+        <location filename="../../../widgets/mainwindow2.cpp" line="+538"/>
         <source>%1 Year in Review</source>
         <translation>%1 年の振り返り</translation>
     </message>
     <message>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="+156"/>
         <source>2026 Year in Review</source>
         <translation>2026 年の振り返り</translation>
     </message>
@@ -6374,7 +6579,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownComments</name>
     <message>
-        <location filename="../../../widgets/markdowncomments.cpp" line="+245"/>
+        <location filename="../../../widgets/markdowncomments.cpp" line="+244"/>
         <source>Unable to load comments while the previous save is pending</source>
         <translation>前回の保存が完了するまでコメントを読み込めません</translation>
     </message>
@@ -6384,7 +6589,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>ハイライト</translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+61"/>
         <source>Wait for the preview to finish updating</source>
         <translation>プレビューの更新が完了するまでお待ちください</translation>
     </message>
@@ -6397,7 +6602,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownEditor</name>
     <message>
-        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+286"/>
+        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+289"/>
         <location line="+1177"/>
         <source>Insert Link</source>
         <translation>リンクを挿入</translation>
@@ -6577,14 +6782,30 @@ Trust is remembered until you close this notebook.</source>
         <translation>リッチ貼り付け</translation>
     </message>
     <message>
-        <location line="+629"/>
+        <location line="+28"/>
+        <source>Promote as Attachment</source>
+        <translation>添付ファイルに昇格</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Add as TODO</source>
+        <translation>TODO として追加</translation>
+    </message>
+    <message>
+        <location line="+122"/>
+        <location line="+20"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>未確定の添付ファイルをクリーンアップできません: %1</translation>
+    </message>
+    <message>
+        <location line="+585"/>
         <location line="+54"/>
         <source>Copy Ima&amp;ge</source>
         <translation>画像をコピー(&amp;G)</translation>
     </message>
     <message>
-        <location line="-191"/>
-        <location line="+144"/>
+        <location line="-192"/>
+        <location line="+145"/>
         <source>This image is blocked or unavailable</source>
         <translation>この画像はブロックされているか、利用できません</translation>
     </message>
@@ -6600,12 +6821,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>画像のアドレスをコピー</translation>
     </message>
     <message>
-        <location line="+548"/>
+        <location line="+532"/>
         <source>Use the image menu to copy an embedded image</source>
         <translation>埋め込み画像をコピーするには画像メニューを使用してください</translation>
     </message>
     <message>
-        <location line="-2224"/>
+        <location line="-2339"/>
         <location line="+969"/>
         <source>Paste as Plain Text</source>
         <translation>プレーンテキストとして貼り付け</translation>
@@ -6621,7 +6842,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>スニペットを挿入</translation>
     </message>
     <message>
-        <location line="+600"/>
+        <location line="+731"/>
         <location line="+56"/>
         <source>&amp;View Image</source>
         <translation>画像を表示(&amp;V)</translation>
@@ -6637,7 +6858,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-350"/>
-        <location line="+417"/>
+        <location line="+401"/>
         <source>Copy In-Place Preview</source>
         <translation>インラインプレビューをコピー</translation>
     </message>
@@ -6653,12 +6874,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>リンクをコピー</translation>
     </message>
     <message>
-        <location line="-939"/>
+        <location line="-923"/>
         <source>Fetching images to local...</source>
         <translation>ローカルにイメージを取得しています...</translation>
     </message>
     <message>
-        <location line="-1474"/>
+        <location line="-1605"/>
         <source>Image insertion from local file is not supported without a buffer.</source>
         <translation>バッファーなしではローカルファイルからの画像挿入はサポートされていません。</translation>
     </message>
@@ -6678,7 +6899,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>データからの画像挿入に失敗しました。</translation>
     </message>
     <message>
-        <location line="+1410"/>
+        <location line="+1541"/>
         <source>Abort</source>
         <translation>中止</translation>
     </message>
@@ -7187,7 +7408,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewWindow2</name>
     <message>
-        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1157"/>
+        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1203"/>
         <source>None</source>
         <translation>なし</translation>
     </message>
@@ -7227,7 +7448,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>対応する Markdown マーカーとリンク構文を隠し、長い画像・参照の URL を短縮表示。リンク構文はカーソルが入ると表示</translation>
     </message>
     <message>
-        <location line="-750"/>
+        <location line="-767"/>
         <source>Choose Markdown Editing Experience</source>
         <translation>Markdown の編集体験を選択</translation>
     </message>
@@ -7267,12 +7488,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>右上のツールバーメニューから、いつでも Markdown の編集体験を変更できます。</translation>
     </message>
     <message>
-        <location line="-260"/>
+        <location line="-289"/>
         <source>Unable to convert HTML to Markdown</source>
         <translation>HTML を Markdown に変換できません</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="+94"/>
         <source>Update moved note links?</source>
         <translation>移動したノートのリンクを更新しますか？</translation>
     </message>
@@ -7318,12 +7539,12 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+44"/>
-        <location line="+5108"/>
+        <location line="+5166"/>
         <source>The Markdown destination changed; no repair was applied</source>
         <translation>Markdown のリンク先が変更されたため、修復は適用されませんでした</translation>
     </message>
     <message>
-        <location line="-4709"/>
+        <location line="-4767"/>
         <source>Converting HTML to Markdown...</source>
         <translation>HTML を Markdown に変換しています...</translation>
     </message>
@@ -7335,17 +7556,17 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+99"/>
         <location line="+37"/>
-        <location line="+740"/>
+        <location line="+765"/>
         <source>Unable to start presentation</source>
         <translation>プレゼンテーションを開始できません</translation>
     </message>
     <message>
-        <location line="-565"/>
+        <location line="-573"/>
         <source>Printing encrypted notes is not supported</source>
         <translation>暗号化されたノートの印刷はサポートされていません</translation>
     </message>
     <message>
-        <location line="+209"/>
+        <location line="+217"/>
         <source>Unable to parse Markdown</source>
         <translation>Markdown を解析できません</translation>
     </message>
@@ -7372,7 +7593,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-3"/>
-        <location line="+3029"/>
+        <location line="+3055"/>
         <location line="+17"/>
         <location line="+76"/>
         <location line="+14"/>
@@ -7380,7 +7601,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>プレビューを読み込めません</translation>
     </message>
     <message>
-        <location line="-2085"/>
+        <location line="-2111"/>
         <location line="+5"/>
         <location line="+23"/>
         <location line="+5"/>
@@ -7403,18 +7624,18 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+66"/>
-        <location line="+743"/>
-        <location line="+770"/>
+        <location line="+744"/>
+        <location line="+795"/>
         <source>Unable to load note content</source>
         <translation>ノートの内容を読み込めません</translation>
     </message>
     <message>
-        <location line="-1369"/>
+        <location line="-1395"/>
         <source>Unable to read the editor content</source>
         <translation>エディタの内容を読み取れません</translation>
     </message>
     <message>
-        <location line="+212"/>
+        <location line="+213"/>
         <source>Unable to open preview</source>
         <translation>プレビューを開けません</translation>
     </message>
@@ -7424,7 +7645,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>プレビューを開けません。エディタは引き続き使用できます</translation>
     </message>
     <message>
-        <location line="+1549"/>
+        <location line="+1581"/>
         <source>Printing completed</source>
         <translation>印刷が完了しました</translation>
     </message>
@@ -7434,18 +7655,18 @@ Trust is remembered until you close this notebook.</source>
         <translation>印刷に失敗しました</translation>
     </message>
     <message>
-        <location line="-906"/>
+        <location line="-938"/>
         <source>Section numbers could not be restored now. Auto section numbering remains off. Make this note current and editable, then turn Allow Auto Section Number on and off to retry.</source>
         <translation>現在、セクション番号を復元できませんでした。セクション番号の自動付与はオフのままです。このノートを現在のノートにして編集可能な状態にし、「セクション番号の自動付与を許可」をオンにしてからオフにして再試行してください。</translation>
     </message>
     <message>
-        <location line="-4196"/>
-        <location line="+1637"/>
+        <location line="-4251"/>
+        <location line="+1691"/>
         <source>Unable to render Markdown</source>
         <translation>Markdown を描画できません</translation>
     </message>
     <message>
-        <location line="+3022"/>
+        <location line="+3048"/>
         <location line="+9"/>
         <source>Replace is not supported in read mode</source>
         <translation>置換は読み取りモードではサポートされていません</translation>
@@ -7457,7 +7678,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>読み取りモードではスニペットの挿入はサポートされていません</translation>
     </message>
     <message>
-        <location line="+466"/>
+        <location line="+473"/>
         <source>Failed to save the preference.</source>
         <translation>設定の保存に失敗しました。</translation>
     </message>
@@ -8105,6 +8326,588 @@ Trust is remembered until you close this notebook.</source>
         <location line="+39"/>
         <source>Unable to open the link</source>
         <translation>リンクを開けません</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoBrowseWidget</name>
+    <message>
+        <location filename="../../../widgets/momobrowsewidget.cpp" line="+352"/>
+        <source>Filters</source>
+        <translation>フィルター</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Tags</source>
+        <translation>タグ</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>You have an unfinished memo draft</source>
+        <translation>未完成のメモ下書きがあります</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Resume Draft</source>
+        <translation>下書きを再開</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Search memos...</source>
+        <translation>メモを検索...</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Newest first</source>
+        <translation>新しい順</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Oldest first</source>
+        <translation>古い順</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Sort By</source>
+        <translation>並べ替え</translation>
+    </message>
+    <message>
+        <location line="+59"/>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <location line="+194"/>
+        <source>The memo being edited was removed externally; unsaved text was preserved</source>
+        <translation>編集中のメモが外部で削除されました。未保存のテキストは保持されています</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>This memo changed externally; save was blocked to prevent overwriting</source>
+        <translation>このメモは外部で変更されました。上書きを防ぐため保存を中止しました</translation>
+    </message>
+    <message>
+        <location line="+54"/>
+        <source>Save or cancel the current edit before editing another memo</source>
+        <translation>別のメモを編集する前に、現在の編集を保存またはキャンセルしてください</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Editing memo · %1</source>
+        <translation>メモを編集中 · %1</translation>
+    </message>
+    <message>
+        <location line="+156"/>
+        <source>Delete this memo and discard its unsaved changes?</source>
+        <translation>このメモを削除し、未保存の変更を破棄しますか？</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Delete this memo? This cannot be undone.</source>
+        <translation>このメモを削除しますか？この操作は元に戻せません。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Delete Memo</source>
+        <translation>メモを削除</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>This memo changed externally; delete was cancelled</source>
+        <translation>このメモは外部で変更されました。削除はキャンセルされました</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Memo cannot be empty</source>
+        <translation>メモを空にすることはできません</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Memo copied to clipboard</source>
+        <translation>メモをクリップボードにコピーしました</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Edit</source>
+        <translation>編集</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Copy</source>
+        <translation>コピー</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Delete</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>All Memos</source>
+        <translation>すべてのメモ</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Today</source>
+        <translation>今日</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Last 7 Days</source>
+        <translation>過去 7 日間</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Untagged</source>
+        <translation>タグなし</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+60"/>
+        <source>%n memo(s)</source>
+        <translation>
+            <numerusform>%n 件のメモ</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoCardDelegate</name>
+    <message>
+        <location line="-967"/>
+        <location line="+115"/>
+        <source>Delete</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <location line="-113"/>
+        <location line="+106"/>
+        <source>Copied</source>
+        <translation>コピー済み</translation>
+    </message>
+    <message>
+        <location line="-106"/>
+        <location line="+109"/>
+        <source>Copy</source>
+        <translation>コピー</translation>
+    </message>
+    <message>
+        <location line="-107"/>
+        <location line="+98"/>
+        <source>Edit</source>
+        <translation>編集</translation>
+    </message>
+    <message>
+        <location line="-16"/>
+        <source>edited</source>
+        <translation>編集済み</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoSticker</name>
+    <message>
+        <location filename="../../../widgets/dashboard/momosticker.cpp" line="+33"/>
+        <source>Capture a thought, idea, or moment</source>
+        <translation>思いつきやアイデア、その瞬間を記録</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+1"/>
+        <source>Settings</source>
+        <translation>設定</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+94"/>
+        <location line="+1"/>
+        <source>Choose an existing Momo file</source>
+        <translation>既存の Momo ファイルを選択</translation>
+    </message>
+    <message>
+        <location line="-82"/>
+        <source>Write a memo (Ctrl+Enter to record)</source>
+        <translation>メモを入力（Ctrl+Enter で記録）</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Momo editor</source>
+        <translation>Momo エディター</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>Momo</source>
+        <translation>Momo</translation>
+    </message>
+    <message>
+        <location line="+51"/>
+        <source>Recording memo...</source>
+        <translation>メモを記録中...</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+2"/>
+        <source>Loading Momo...</source>
+        <translation>Momo を読み込み中...</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Choose Momo File</source>
+        <translation>Momo ファイルを選択</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Momo files (*.momo)</source>
+        <translation>Momo ファイル (*.momo)</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoStickerController</name>
+    <message>
+        <location filename="../../../controllers/momostickercontroller.cpp" line="+153"/>
+        <location line="+215"/>
+        <source>The Momo notebook is closed. Reopen it or choose another file.</source>
+        <translation>Momo のノートブックが閉じられています。再度開くか別のファイルを選択してください。</translation>
+    </message>
+    <message>
+        <location line="-182"/>
+        <source>The Momo file was deleted. Refresh to recreate it.</source>
+        <translation>Momo ファイルが削除されました。更新して再作成してください。</translation>
+    </message>
+    <message>
+        <location line="+129"/>
+        <source>Choose an absolute path to a .momo file.</source>
+        <translation>.momo ファイルの絶対パスを選択してください。</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Linked Momo files or folders are unavailable. Choose a regular file.</source>
+        <translation>リンクされた Momo ファイルやフォルダーは利用できません。通常のファイルを選択してください。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The Momo file is not a readable regular file: %1</source>
+        <translation>Momo ファイルは読み取り可能な通常ファイルではありません: %1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The Momo file is missing or unreadable: %1</source>
+        <translation>Momo ファイルが見つからないか読み取れません: %1</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The Momo parent folder is missing or unavailable: %1</source>
+        <translation>Momo の親フォルダーが見つからないか利用できません: %1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The Momo file path cannot be resolved: %1</source>
+        <translation>Momo ファイルパスを解決できません: %1</translation>
+    </message>
+    <message>
+        <location line="+52"/>
+        <source>The Momo notebook folder cannot be read.</source>
+        <translation>Momo ノートブックフォルダーを読み取れません。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>A notebook folder already occupies the Momo file path.</source>
+        <translation>Momo ファイルパスはすでにノートブックフォルダーによって占有されています。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The Momo location is read-only; the file cannot be indexed.</source>
+        <translation>Momo の場所は読み取り専用のため、ファイルをインデックスできません。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <location line="+60"/>
+        <source>The notebook maintenance service is unavailable.</source>
+        <translation>ノートブックのメンテナンスサービスを利用できません。</translation>
+    </message>
+    <message>
+        <location line="-55"/>
+        <location line="+60"/>
+        <source>The notebook is busy syncing. Try again after sync finishes.</source>
+        <translation>ノートブックを同期中です。同期が完了してから再試行してください。</translation>
+    </message>
+    <message>
+        <location line="-53"/>
+        <source>The existing Momo file could not be indexed safely.</source>
+        <translation>既存の Momo ファイルを安全にインデックスできませんでした。</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>The Momo file is being initialized by another dashboard.</source>
+        <translation>別のダッシュボードが Momo ファイルを初期化しています。</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>The Momo location is read-only; the file cannot be created.</source>
+        <translation>Momo の場所は読み取り専用のため、ファイルを作成できません。</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>The Momo file has competing open buffers. Close the extra views and retry.</source>
+        <translation>Momo ファイルに競合する開かれたバッファーがあります。余分なビューを閉じて再試行してください。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The open Momo buffer cannot safely recreate this file. Save it from its editor.</source>
+        <translation>開いている Momo バッファーではこのファイルを安全に再作成できません。エディターから保存してください。</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The open Momo buffer is busy. Try again after the current operation finishes.</source>
+        <translation>開いている Momo バッファーが使用中です。現在の操作が完了してから再試行してください。</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>The current Momo draft could not be captured. Save it from its editor.</source>
+        <translation>現在の Momo 下書きを取得できませんでした。エディターから保存してください。</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The open Momo buffer changed or became unavailable before it could be saved.</source>
+        <translation>保存前に、開いている Momo バッファーが変更されたか利用できなくなりました。</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Saving the Momo draft was denied or cancelled. Save it from its editor.</source>
+        <translation>Momo 下書きの保存が拒否またはキャンセルされました。エディターから保存してください。</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The Momo draft could not be saved to recreate its file (error %1). The draft remains open in its editor.</source>
+        <translation>ファイルを再作成するために Momo 下書きを保存できませんでした（エラー %1）。下書きはエディターで開いたままです。</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The Momo file could not be created.</source>
+        <translation>Momo ファイルを作成できませんでした。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The Momo destination changed during creation. No alternate file was selected.</source>
+        <translation>作成中に Momo の保存先が変更されました。代替ファイルは選択されていません。</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>The Momo file changed while it was being recreated. Refresh and try again.</source>
+        <translation>再作成中に Momo ファイルが変更されました。更新して再試行してください。</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The default Momo file is being initialized by another dashboard.</source>
+        <translation>別のダッシュボードがデフォルトの Momo ファイルを初期化しています。</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>No notebook is available. Open a notebook or choose a Momo file in Settings.</source>
+        <translation>利用可能なノートブックがありません。ノートブックを開くか、設定で Momo ファイルを選択してください。</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>The default Momo location is missing or contains a linked path.</source>
+        <translation>デフォルトの Momo の場所が見つからないか、リンクされたパスが含まれています。</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <location line="+104"/>
+        <location line="+79"/>
+        <source>The Momo services are unavailable.</source>
+        <translation>Momo サービスを利用できません。</translation>
+    </message>
+    <message>
+        <location line="-127"/>
+        <location line="+146"/>
+        <source>The Momo file is temporarily unavailable. Try again after the current operation finishes.</source>
+        <translation>Momo ファイルを一時的に利用できません。現在の操作が完了してから再試行してください。</translation>
+    </message>
+    <message>
+        <location line="-122"/>
+        <source>Momo</source>
+        <translation>Momo</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Momo sticker is using %1</source>
+        <translation>Momo ステッカーは %1 を使用しています</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Wait for the current Momo operation to finish.</source>
+        <translation>現在の Momo 操作が完了するまでお待ちください。</translation>
+    </message>
+    <message>
+        <location line="+49"/>
+        <source>The selected Momo file cannot be read right now.</source>
+        <translation>選択した Momo ファイルを今すぐ読み取ることはできません。</translation>
+    </message>
+    <message>
+        <location line="+64"/>
+        <source>The Momo file is read-only.</source>
+        <translation>Momo ファイルは読み取り専用です。</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>The Momo selection changed before the operation could finish.</source>
+        <translation>操作が完了する前に Momo の選択が変更されました。</translation>
+    </message>
+    <message>
+        <location line="+45"/>
+        <source>The memo could not be saved.</source>
+        <translation>メモを保存できませんでした。</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>The memo could not be recorded. Refresh and try again.</source>
+        <translation>メモを記録できませんでした。更新して再試行してください。</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoViewWindow</name>
+    <message>
+        <location filename="../../../widgets/momoviewwindow.cpp" line="+149"/>
+        <source>Capture a thought, idea, or moment</source>
+        <translation>思いつきやアイデア、その瞬間を記録</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Record</source>
+        <translation>記録</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Record memo (Ctrl+Enter)</source>
+        <translation>メモを記録（Ctrl+Enter）</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Capture</source>
+        <translation>記録</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Quickly capture a new memo</source>
+        <translation>新しいメモをすばやく記録</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Browse</source>
+        <translation>ブラウズ</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Browse and search existing memos</source>
+        <translation>既存のメモを閲覧・検索</translation>
+    </message>
+    <message>
+        <location line="+83"/>
+        <location line="+252"/>
+        <location line="+58"/>
+        <source>The document changed in another view. Please try again.</source>
+        <translation>別のビューでドキュメントが変更されました。再試行してください。</translation>
+    </message>
+    <message>
+        <location line="-299"/>
+        <source>Failed to format memo</source>
+        <translation>メモの整形に失敗しました</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Memo recorded</source>
+        <translation>メモを記録しました</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Memo added to buffer; save failed or cancelled</source>
+        <translation>メモをバッファーに追加しましたが、保存に失敗またはキャンセルされました</translation>
+    </message>
+    <message>
+        <location line="+48"/>
+        <source>Failed to read Momo document</source>
+        <translation>Momo ドキュメントの読み込みに失敗しました</translation>
+    </message>
+    <message>
+        <location line="+154"/>
+        <source>Failed to parse Momo document</source>
+        <translation>Momo ドキュメントの解析に失敗しました</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Memo cannot be empty</source>
+        <translation>メモを空にすることはできません</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <location line="+12"/>
+        <source>This memo changed externally; save was blocked to prevent overwriting</source>
+        <translation>このメモは外部で変更されました。上書きを防ぐため保存を中止しました</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Failed to update memo</source>
+        <translation>メモの更新に失敗しました</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Memo updated</source>
+        <translation>メモを更新しました</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Memo updated in buffer; save failed or cancelled</source>
+        <translation>バッファー内のメモを更新しましたが、保存に失敗またはキャンセルされました</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>Failed to delete memo</source>
+        <translation>メモの削除に失敗しました</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Memo deleted</source>
+        <translation>メモを削除しました</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Memo deleted in buffer; save failed or cancelled</source>
+        <translation>バッファーからメモを削除しましたが、保存に失敗またはキャンセルされました</translation>
+    </message>
+    <message>
+        <location line="+206"/>
+        <source>The linked file does not exist</source>
+        <translation>リンク先のファイルが存在しません</translation>
+    </message>
+    <message>
+        <location line="+119"/>
+        <source>Draft</source>
+        <translation>下書き</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoViewWindowController</name>
+    <message>
+        <location filename="../../../controllers/momoviewwindowcontroller.cpp" line="+30"/>
+        <location line="+53"/>
+        <location line="+30"/>
+        <location line="+29"/>
+        <location line="+36"/>
+        <location line="+30"/>
+        <source>Invalid destination pointer</source>
+        <translation>無効な宛先ポインターです</translation>
+    </message>
+    <message>
+        <location line="-150"/>
+        <source>Unexpected JSON response from Momo draft reader</source>
+        <translation>Momo 下書きリーダーから予期しない JSON 応答が返されました</translation>
+    </message>
+    <message>
+        <location line="+107"/>
+        <source>Unexpected JSON response from Momo parser</source>
+        <translation>Momo パーサーから予期しない JSON 応答が返されました</translation>
     </message>
 </context>
 <context>
@@ -12100,6 +12903,24 @@ The legacy notebook would be kept for data backup.</source>
     </message>
 </context>
 <context>
+    <name>vnotex::PromoteAttachmentHelper</name>
+    <message>
+        <location filename="../../../widgets/promoteattachmenthelper.cpp" line="+55"/>
+        <source>Promote as Attachment</source>
+        <translation>添付ファイルに昇格</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Attachment file name (stored unencrypted)</source>
+        <translation>添付ファイル名（暗号化せずに保存されます）</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Attachment file name</source>
+        <translation>添付ファイル名</translation>
+    </message>
+</context>
+<context>
     <name>vnotex::QuickAccessPage</name>
     <message>
         <location filename="../../../widgets/dialogs/settings/quickaccesspage.cpp" line="+43"/>
@@ -12579,7 +13400,7 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::RichTextViewWindow</name>
     <message>
-        <location filename="../../../widgets/richtextviewwindow.cpp" line="+328"/>
+        <location filename="../../../widgets/richtextviewwindow.cpp" line="+332"/>
         <location line="+425"/>
         <source>Fonts</source>
         <translation>フォント</translation>
@@ -12761,7 +13582,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>プレーンテキストとして貼り付け</translation>
     </message>
     <message>
-        <location line="+95"/>
+        <location line="+104"/>
         <source>Protected Note</source>
         <translation>保護されたノート</translation>
     </message>
@@ -12770,11 +13591,27 @@ The legacy notebook would be kept for data backup.</source>
         <source>Printing encrypted notes is not supported.</source>
         <translation>暗号化されたノートの印刷はサポートされていません。</translation>
     </message>
+    <message>
+        <location line="+1038"/>
+        <source>Promote as Attachment</source>
+        <translation>添付ファイルに昇格</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Add as TODO</source>
+        <translation>TODO として追加</translation>
+    </message>
+    <message>
+        <location line="+101"/>
+        <location line="+18"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>未確定の添付ファイルをクリーンアップできません: %1</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::RichTextViewWindowController</name>
     <message>
-        <location filename="../../../controllers/richtextviewwindowcontroller.cpp" line="+387"/>
+        <location filename="../../../controllers/richtextviewwindowcontroller.cpp" line="+462"/>
         <location line="+46"/>
         <source>Cannot insert image into a read-only or unavailable note.</source>
         <translation>読み取り専用または利用できないノートには画像を挿入できません。</translation>
@@ -15024,7 +15861,7 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::TextViewWindow2</name>
     <message>
-        <location filename="../../../widgets/textviewwindow2.cpp" line="+124"/>
+        <location filename="../../../widgets/textviewwindow2.cpp" line="+133"/>
         <source>Presentation Mode</source>
         <translation>プレゼンテーションモード</translation>
     </message>
@@ -15037,6 +15874,22 @@ This removes the file and any sub-tasks it contains: %2</source>
         <location line="+1"/>
         <source>Printing encrypted notes is not supported.</source>
         <translation>暗号化されたノートの印刷はサポートされていません。</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>Promote as Attachment</source>
+        <translation>添付ファイルに昇格</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Add as TODO</source>
+        <translation>TODO として追加</translation>
+    </message>
+    <message>
+        <location line="+403"/>
+        <location line="+19"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>未確定の添付ファイルをクリーンアップできません: %1</translation>
     </message>
 </context>
 <context>
@@ -15592,7 +16445,7 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::ThemePage</name>
     <message>
-        <location filename="../../../widgets/dialogs/settings/themepage.cpp" line="+62"/>
+        <location filename="../../../widgets/dialogs/settings/themepage.cpp" line="+64"/>
         <location line="+77"/>
         <source>Overwrite existing theme(s) from &quot;%1&quot;?</source>
         <translation>「%1」の既存のテーマを上書きしますか？</translation>
@@ -15600,43 +16453,43 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="-76"/>
         <location line="+77"/>
-        <location line="+223"/>
+        <location line="+239"/>
         <source>The following custom theme(s) already exist and will be replaced:
 %1</source>
         <translation>次のカスタムテーマはすでに存在するため、置き換えられます:
 %1</translation>
     </message>
     <message>
-        <location line="-291"/>
-        <location line="+325"/>
+        <location line="-307"/>
+        <location line="+341"/>
         <source>Update Themes</source>
         <translation>テーマを更新</translation>
     </message>
     <message>
-        <location line="-325"/>
-        <location line="+325"/>
+        <location line="-341"/>
+        <location line="+341"/>
         <source>Updating remote themes...</source>
         <translation>リモートテーマを更新しています...</translation>
     </message>
     <message>
-        <location line="-311"/>
+        <location line="-327"/>
         <source>Theme installed successfully.</source>
         <translation>テーマをインストールしました。</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+296"/>
+        <location line="+312"/>
         <source>Installed theme(s): %1</source>
         <translation>インストールしたテーマ: %1</translation>
     </message>
     <message>
-        <location line="-290"/>
-        <location line="+293"/>
+        <location line="-306"/>
+        <location line="+309"/>
         <source>Failed to add theme.</source>
         <translation>テーマを追加できませんでした。</translation>
     </message>
     <message>
-        <location line="-285"/>
+        <location line="-301"/>
         <source>No remote themes are configured.</source>
         <translation>リモートテーマが設定されていません。</translation>
     </message>
@@ -15691,7 +16544,7 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>オンラインテーマを閲覧</translation>
     </message>
     <message>
-        <location line="+133"/>
+        <location line="+132"/>
         <source>Cancel</source>
         <translation>キャンセル</translation>
     </message>
@@ -15738,8 +16591,8 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>テーマを削除できませんでした。</translation>
     </message>
     <message>
-        <location line="-272"/>
-        <location line="+66"/>
+        <location line="-288"/>
+        <location line="+82"/>
         <location line="+25"/>
         <source>Theme</source>
         <translation>テーマ</translation>
@@ -15799,34 +16652,37 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::TodoEditor</name>
     <message>
-        <location filename="../../../widgets/editors/todoeditor.cpp" line="-654"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="+41"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-584"/>
         <source>Untitled group</source>
         <translation>無題のグループ</translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+814"/>
+        <location line="+6"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+4"/>
+        <location line="+740"/>
         <source>Untitled list</source>
         <translation>無題のリスト</translation>
     </message>
     <message>
-        <location line="-808"/>
+        <location line="+6"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-734"/>
         <source>%1 / %2</source>
         <translation>%1 / %2</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+36"/>
         <source>No group</source>
         <translation>グループなし</translation>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+966"/>
+        <location line="+920"/>
         <source>Untitled task</source>
         <translation>無題のタスク</translation>
     </message>
     <message>
-        <location line="-340"/>
+        <location line="-364"/>
         <source>TODO planner</source>
         <translation>TODO プランナー</translation>
     </message>
@@ -15874,52 +16730,54 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+1598"/>
+        <location line="+1525"/>
         <location line="+199"/>
         <source>New List</source>
         <translation>新しいリスト</translation>
     </message>
     <message>
-        <location line="-1797"/>
-        <location line="+1597"/>
+        <location line="-1724"/>
+        <location line="+1524"/>
         <source>New list</source>
         <translation>新しいリスト</translation>
     </message>
     <message>
-        <location line="-1596"/>
+        <location line="-1523"/>
         <location line="+1"/>
-        <location line="+1657"/>
+        <location line="+1584"/>
         <source>New group</source>
         <translation>新しいグループ</translation>
     </message>
     <message>
-        <location line="-1654"/>
-        <location line="+566"/>
-        <location line="+1122"/>
+        <location line="-1581"/>
+        <location line="+590"/>
+        <location line="+1025"/>
         <source>Archive Completed Tasks</source>
         <translation>完了したタスクをアーカイブ</translation>
     </message>
     <message>
-        <location line="-1651"/>
+        <location line="-1582"/>
         <source>Tasks or details</source>
         <translation>タスクまたは詳細</translation>
     </message>
     <message>
-        <location line="-761"/>
-        <location line="+762"/>
-        <location line="+539"/>
-        <location line="+232"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="+461"/>
+        <location line="+11"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-687"/>
+        <location line="+688"/>
+        <location line="+567"/>
+        <location line="+228"/>
         <source>Tasks</source>
         <translation>タスク</translation>
     </message>
     <message>
-        <location line="-763"/>
-        <location line="+1816"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-787"/>
+        <location line="+1747"/>
         <source>Add list icon</source>
         <translation>リストのアイコンを追加</translation>
     </message>
     <message>
-        <location line="-1808"/>
+        <location line="-1739"/>
         <source>List title</source>
         <translation>リストのタイトル</translation>
     </message>
@@ -15930,29 +16788,41 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+1769"/>
+        <location line="+1700"/>
         <source>List description</source>
         <translation>リストの説明</translation>
     </message>
     <message>
-        <location line="-1759"/>
+        <location line="-1690"/>
         <source>Tasks; Enter opens details, Space completes</source>
         <translation>タスク: Enter キーで詳細を開き、Space キーで完了にします</translation>
     </message>
     <message>
-        <location line="+861"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-235"/>
         <source>New task due date</source>
         <translation>新しいタスクの期限</translation>
     </message>
     <message>
-        <location line="-853"/>
-        <location line="+4"/>
+        <location line="+23"/>
+        <location line="+7"/>
         <location line="+1"/>
         <source>Add a task</source>
         <translation>タスクを追加</translation>
     </message>
     <message>
-        <location line="+144"/>
+        <location line="+133"/>
+        <source>Paste Multiple Lines</source>
+        <translation>複数行の貼り付け</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>The clipboard contains %n lines. Add them as separate tasks or paste as one task?</source>
+        <translation>
+            <numerusform>クリップボードに %n 行含まれています。別々のタスクとして追加しますか、それとも 1 つのタスクとして貼り付けますか？</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+185"/>
         <location line="+4"/>
         <source>Task details</source>
         <translation>タスクの詳細</translation>
@@ -16001,19 +16871,19 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="-37"/>
         <location line="+426"/>
-        <location line="+1738"/>
+        <location line="+1643"/>
         <source>Add to My Day</source>
         <translation>今日の予定に追加</translation>
     </message>
     <message>
-        <location line="-2124"/>
-        <location line="+1201"/>
+        <location line="-2029"/>
+        <location line="+1104"/>
         <location line="+47"/>
         <source>Task due date</source>
         <translation>タスクの期限</translation>
     </message>
     <message>
-        <location line="-1122"/>
+        <location line="-1025"/>
         <location line="+1"/>
         <source>Task note in Markdown</source>
         <translation>Markdown 形式のタスクのメモ</translation>
@@ -16031,12 +16901,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="+6"/>
         <location line="+4"/>
-        <location line="+1633"/>
+        <location line="+1536"/>
         <source>Delete task</source>
         <translation>タスクを削除</translation>
     </message>
     <message>
-        <location line="-1389"/>
+        <location line="-1292"/>
         <source>Archive Completed Tasks (requires completed tasks in an editable file)</source>
         <translation>完了したタスクをアーカイブ（編集可能なファイル内に完了したタスクが必要）</translation>
     </message>
@@ -16066,12 +16936,12 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>重要マークを付ける</translation>
     </message>
     <message>
-        <location line="+1495"/>
+        <location line="+1398"/>
         <source>Added to My Day</source>
         <translation>今日の予定に追加済み</translation>
     </message>
     <message>
-        <location line="-1488"/>
+        <location line="-1391"/>
         <source>My Day: %1</source>
         <translation>今日の予定: %1</translation>
     </message>
@@ -16081,15 +16951,18 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>タスクを今日の予定に含める</translation>
     </message>
     <message>
-        <location line="-598"/>
-        <location line="+602"/>
-        <location line="+122"/>
-        <location line="+70"/>
+        <location filename="../../../widgets/dialogs/addtodotasksdialog.cpp" line="-275"/>
+        <location line="+64"/>
+        <location line="+3"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+4"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-218"/>
+        <location line="+91"/>
+        <location line="+229"/>
         <source>Add Due Date</source>
         <translation>期限を追加</translation>
     </message>
     <message>
-        <location line="-154"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+38"/>
         <source>Step title</source>
         <translation>ステップのタイトル</translation>
     </message>
@@ -16101,12 +16974,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="-17"/>
-        <location line="+725"/>
+        <location line="+628"/>
         <source>Step options</source>
         <translation>ステップのオプション</translation>
     </message>
     <message>
-        <location line="-707"/>
+        <location line="-610"/>
         <source>Complete step: %1</source>
         <translation>ステップを完了にする: %1</translation>
     </message>
@@ -16116,24 +16989,24 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>ステップのオプション: %1</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+44"/>
         <source>Choose a due date before adding to Planned</source>
         <translation>「予定」に追加する前に期限を選択してください</translation>
     </message>
     <message>
-        <location line="+659"/>
-        <location line="+959"/>
+        <location line="+565"/>
+        <location line="+961"/>
         <source>Mark as Not Completed</source>
         <translation>未完了にする</translation>
     </message>
     <message>
-        <location line="-959"/>
-        <location line="+959"/>
+        <location line="-961"/>
+        <location line="+961"/>
         <source>Mark as Completed</source>
         <translation>完了にする</translation>
     </message>
     <message>
-        <location line="-954"/>
+        <location line="-956"/>
         <source>Promote to Task</source>
         <translation>タスクに昇格</translation>
     </message>
@@ -16144,80 +17017,98 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>削除</translation>
     </message>
     <message>
-        <location line="-1332"/>
-        <location line="+613"/>
+        <location line="-719"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-300"/>
         <source>Today</source>
         <translation>今日</translation>
     </message>
     <message>
-        <location line="-1460"/>
+        <location line="-1391"/>
         <location line="+1"/>
-        <location line="+2054"/>
+        <location line="+1985"/>
         <source>More</source>
         <translation>その他</translation>
     </message>
     <message>
-        <location line="-2023"/>
-        <location line="+766"/>
+        <location filename="../../../widgets/dialogs/addtodotasksdialog.cpp" line="-75"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-50"/>
+        <location line="+119"/>
         <source>Select List</source>
         <translation>リストを選択</translation>
     </message>
     <message>
-        <location line="-47"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="-6"/>
         <source>List no longer exists</source>
         <translation>リストはすでに存在しません</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location filename="../../../widgets/dialogs/addtodotasksdialog.cpp" line="+64"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+61"/>
         <source>Select List
 %1</source>
         <translation>リストを選択
 %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+12"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+171"/>
         <source>Add Due Date
 %1</source>
         <translation>期限を追加
 %1</translation>
     </message>
+    <message numerus="yes">
+        <location line="+166"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-96"/>
+        <source>Add %n Tasks</source>
+        <translation>
+            <numerusform>%n 件のタスクを追加</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+91"/>
-        <location line="+613"/>
+        <location line="+3"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+3"/>
+        <source>One Task</source>
+        <translation>1 つのタスク</translation>
+    </message>
+    <message>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-594"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-206"/>
         <source>Tomorrow</source>
         <translation>明日</translation>
     </message>
     <message>
-        <location line="-612"/>
-        <location line="+613"/>
+        <location line="+1"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+2"/>
         <source>Next Week</source>
         <translation>来週</translation>
     </message>
     <message>
-        <location line="-611"/>
-        <location line="+22"/>
         <location line="+2"/>
-        <location line="+589"/>
         <location line="+20"/>
+        <location line="+2"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+3"/>
+        <location line="+21"/>
         <location line="+2"/>
         <source>Pick A Date</source>
         <translation>日付を選択</translation>
     </message>
     <message>
-        <location line="-623"/>
-        <location line="+610"/>
+        <location line="-13"/>
+        <location line="+927"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-14"/>
         <source>Remove Due Date</source>
         <translation>期限を削除</translation>
     </message>
     <message>
-        <location line="-590"/>
-        <location line="+610"/>
+        <location line="-907"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+22"/>
         <source>Set due date</source>
         <translation>期限を設定</translation>
     </message>
     <message>
-        <location line="-609"/>
-        <location line="+610"/>
+        <location line="+1"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+2"/>
         <source>Cancel due date</source>
         <translation>期限の設定をキャンセル</translation>
     </message>
@@ -16382,12 +17273,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+278"/>
+        <location line="+284"/>
         <source>Duplicate</source>
         <translation>複製</translation>
     </message>
     <message>
-        <location line="-259"/>
+        <location line="-265"/>
         <source>Copy as Markdown</source>
         <translation>Markdown としてコピー</translation>
     </message>
@@ -16446,19 +17337,19 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>HTML ファイル (*.html *.htm);;すべてのファイル (*)</translation>
     </message>
     <message>
-        <location line="-2046"/>
-        <location line="+2092"/>
+        <location line="-1949"/>
+        <location line="+1997"/>
         <source>Task actions</source>
         <translation>タスクの操作</translation>
     </message>
     <message>
-        <location line="-1715"/>
-        <location line="+1738"/>
+        <location line="-1620"/>
+        <location line="+1643"/>
         <source>Remove from My Day</source>
         <translation>今日の予定から除外</translation>
     </message>
     <message>
-        <location line="-735"/>
+        <location line="-737"/>
         <source>Archive all completed tasks in this file?
 
 They will be moved, with their group and list hierarchy, to a new .archived.todo file in the same folder. All groups and lists will remain in this file, even if empty.
@@ -16471,7 +17362,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 参照先の添付ファイルと画像もタスクと一緒に移動します。共有ファイルはここにも残ります。元に戻せるよう、最後のビューを閉じるまで元のファイルを保持します。</translation>
     </message>
     <message>
-        <location line="+756"/>
+        <location line="+758"/>
         <source>Due Today</source>
         <translation>期限を今日に設定</translation>
     </message>
@@ -16491,17 +17382,12 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>日付を選択</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+48"/>
         <source>Move Task to...</source>
         <translation>タスクの移動先...</translation>
     </message>
     <message>
-        <location line="+18"/>
-        <source>Copy Task Title</source>
-        <translation>タスクのタイトルをコピー</translation>
-    </message>
-    <message>
-        <location line="+33"/>
+        <location line="+51"/>
         <source>Undo</source>
         <translation>元に戻す</translation>
     </message>
@@ -16516,23 +17402,28 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>切り取り</translation>
     </message>
     <message>
-        <location line="-328"/>
-        <location line="+344"/>
+        <location line="-334"/>
+        <location line="+350"/>
         <source>Copy</source>
         <translation>コピー</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-82"/>
+        <source>Copy Title</source>
+        <translation>タイトルをコピー</translation>
+    </message>
+    <message>
+        <location line="+91"/>
         <source>Paste</source>
         <translation>貼り付け</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+21"/>
         <source>Select All</source>
         <translation>すべて選択</translation>
     </message>
     <message>
-        <location line="-193"/>
+        <location line="-201"/>
         <source>Remove Importance</source>
         <translation>重要マークを解除</translation>
     </message>
@@ -16542,7 +17433,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>重要マークを付ける</translation>
     </message>
     <message>
-        <location line="+100"/>
+        <location line="+104"/>
         <source>Delete Task</source>
         <translation>タスクを削除</translation>
     </message>
@@ -16742,128 +17633,128 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::TodoStickerController</name>
     <message>
-        <location filename="../../../controllers/todostickercontroller.cpp" line="+162"/>
-        <location line="+210"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="-367"/>
+        <location filename="../../../controllers/todostickercontroller.cpp" line="+147"/>
         <source>The TODO notebook is closed. Reopen it or choose another file.</source>
         <translation>TODO のノートブックは閉じられています。開き直すか、別のファイルを選択してください。</translation>
     </message>
     <message>
-        <location line="-177"/>
+        <location filename="../../../controllers/todostickercontroller.cpp" line="+33"/>
         <source>The TODO file was deleted. Refresh to recreate it.</source>
         <translation>TODO ファイルは削除されました。更新すると再作成されます。</translation>
     </message>
     <message>
-        <location line="+122"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="-70"/>
         <source>Choose an absolute path to a .todo file.</source>
         <translation>.todo ファイルの絶対パスを選択してください。</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Linked TODO files or folders are unavailable. Choose a regular file.</source>
         <translation>リンクされた TODO ファイルやフォルダーは使用できません。通常のファイルを選択してください。</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>The TODO file is not a readable regular file: %1</source>
         <translation>TODO ファイルは読み取り可能な通常のファイルではありません: %1</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>The TODO file is missing or unreadable: %1</source>
         <translation>TODO ファイルが存在しないか、読み取れません: %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>The TODO parent folder is missing or unavailable: %1</source>
         <translation>TODO の親フォルダーが存在しないか、利用できません: %1</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>The TODO file path cannot be resolved: %1</source>
         <translation>TODO ファイルのパスを解決できません: %1</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+91"/>
         <source>The TODO file is being initialized by another dashboard.</source>
         <translation>別のダッシュボードが TODO ファイルを初期化しています。</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+23"/>
         <source>The TODO notebook folder cannot be read.</source>
         <translation>TODO のノートブックフォルダーを読み取れません。</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>A notebook folder already occupies the TODO file path.</source>
         <translation>TODO ファイルのパスには既にノートブックのフォルダーがあります。</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>The TODO location is read-only; the file cannot be created or indexed.</source>
         <translation>TODO の保存先は読み取り専用のため、ファイルを作成または登録できません。</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <source>The notebook maintenance service is unavailable.</source>
         <translation>ノートブックのメンテナンスサービスを利用できません。</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>The notebook is busy syncing. Try again after sync finishes.</source>
         <translation>ノートブックを同期中です。同期が完了してから再試行してください。</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>The existing TODO file could not be indexed safely.</source>
         <translation>既存の TODO ファイルを安全に登録できませんでした。</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+21"/>
         <source>The TODO file has competing open buffers. Close the extra views and retry.</source>
         <translation>TODO ファイルの開いているバッファーが競合しています。余分なビューを閉じて再試行してください。</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>The open TODO buffer cannot safely recreate this file. Save it from its editor.</source>
         <translation>開いている TODO バッファーからこのファイルを安全に再作成できません。エディターで保存してください。</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>The open TODO buffer is busy. Try again after the current operation finishes.</source>
         <translation>開いている TODO バッファーは処理中です。現在の操作が完了してから再試行してください。</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>The current TODO draft could not be captured. Save it from its editor.</source>
         <translation>現在の TODO 下書きを取得できませんでした。エディターで保存してください。</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+14"/>
         <source>The open TODO buffer changed or became unavailable before it could be saved.</source>
         <translation>保存する前に、開いている TODO バッファーが変更されたか利用できなくなりました。</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+18"/>
         <source>Saving the TODO draft was denied or cancelled. Save it from its editor.</source>
         <translation>TODO 下書きの保存が拒否またはキャンセルされました。エディターで保存してください。</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>The TODO draft could not be saved to recreate its file (error %1). The draft remains open in its editor.</source>
         <translation>ファイルを再作成するための TODO 下書きの保存に失敗しました（エラー %1）。下書きはエディターに残っています。</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <source>The bundled initial TODO document is unavailable.</source>
         <translation>同梱の初期 TODO ドキュメントを利用できません。</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>The bundled initial TODO document could not be read.</source>
         <translation>同梱の初期 TODO ドキュメントを読み取れませんでした。</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>The TODO file could not be created.</source>
         <translation>TODO ファイルを作成できませんでした。</translation>
     </message>
@@ -16873,27 +17764,27 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>作成中に TODO の保存先が変更されました。代わりのファイルは選択していません。</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>The TODO file changed while it was being recreated. Refresh and try again.</source>
         <translation>再作成中に TODO ファイルが変更されました。更新してから再試行してください。</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+17"/>
         <source>The default TODO file is being initialized by another dashboard.</source>
         <translation>別のダッシュボードがデフォルトの TODO ファイルを初期化しています。</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>No notebook is available. Open a notebook or choose a TODO file in Settings.</source>
         <translation>利用可能なノートブックがありません。ノートブックを開くか、「設定」で TODO ファイルを選択してください。</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+15"/>
         <source>The default TODO location is missing or contains a linked path.</source>
         <translation>デフォルトの TODO 保存先が存在しないか、リンクされたパスが含まれています。</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location filename="../../../controllers/todostickercontroller.cpp" line="+156"/>
         <location line="+150"/>
         <source>The TODO services are unavailable.</source>
         <translation>TODO サービスを利用できません。</translation>
@@ -17161,7 +18052,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>このドキュメントを変更するには、タスクの項目を編集してください。</translation>
     </message>
     <message>
-        <location line="+493"/>
+        <location line="+497"/>
         <source>The linked file does not exist</source>
         <translation>リンクされたファイルが存在しません</translation>
     </message>
@@ -17169,38 +18060,42 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::TodoViewWindowController</name>
     <message>
-        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="+125"/>
+        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="-1381"/>
+        <location line="+1311"/>
         <source>Line %1: %2</source>
         <translation>%1 行目: %2</translation>
     </message>
     <message>
-        <location line="+123"/>
-        <location line="+2070"/>
+        <location line="-1305"/>
+        <location line="+1699"/>
         <source>Untitled task</source>
         <translation>無題のタスク</translation>
     </message>
     <message>
-        <location line="-2045"/>
+        <location line="-1674"/>
         <source>Untitled step</source>
         <translation>無題のステップ</translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+206"/>
         <location line="+12"/>
         <location line="+15"/>
-        <location line="+1667"/>
-        <location line="+106"/>
-        <location line="+19"/>
+        <location line="+1089"/>
         <source>The task no longer exists.</source>
         <translation>タスクはもう存在しません。</translation>
     </message>
     <message>
-        <location line="-1714"/>
+        <location line="-1012"/>
+        <source>Failed to build the completed task archive.</source>
+        <translation>完了済みタスクのアーカイブ作成に失敗しました。</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>There are no completed tasks to archive.</source>
         <translation>アーカイブする完了済みのタスクがありません。</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>The TODO document changed in another view. Try archiving again.</source>
         <translation>別のビューで TODO ドキュメントが変更されました。アーカイブを再試行してください。</translation>
     </message>
@@ -17227,7 +18122,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 %2</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+16"/>
         <source>The archive was written to %1, but the original document changed. Its tasks were not removed.</source>
         <translation>アーカイブを %1 に書き込みましたが、元のドキュメントが変更されました。元のドキュメントのタスクは削除されていません。</translation>
     </message>
@@ -17317,134 +18212,128 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>完了済み</translation>
     </message>
     <message>
-        <location line="+160"/>
-        <location line="+411"/>
-        <location line="+258"/>
+        <location line="+58"/>
         <source>Conflicting source edits were rejected.</source>
         <translation>競合するソースの編集は拒否されました。</translation>
     </message>
     <message>
-        <location line="-662"/>
+        <location line="+79"/>
+        <location line="+91"/>
+        <location line="+123"/>
         <source>The source snapshot is out of date.</source>
         <translation>ソースのスナップショットが古くなっています。</translation>
     </message>
     <message>
-        <location line="+102"/>
-        <location line="+59"/>
+        <location line="-290"/>
         <source>A new group needs a nonempty, single-line title.</source>
         <translation>新しいグループには、空でなく改行を含まないタイトルが必要です。</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="+3"/>
         <source>The group is missing or its title contains a line break.</source>
         <translation>グループが存在しないか、タイトルに改行が含まれています。</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+3"/>
         <source>Choose an existing custom group to ungroup.</source>
         <translation>グループ化を解除する既存のカスタムグループを選択してください。</translation>
     </message>
     <message>
-        <location line="+68"/>
+        <location line="+3"/>
         <source>The source or destination group no longer exists.</source>
         <translation>移動元または移動先のグループはもう存在しません。</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+3"/>
         <source>A new list needs a nonempty, single-line title.</source>
         <translation>新しいリストには、空でなく改行を含まないタイトルが必要です。</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
         <source>Choose an existing destination group.</source>
         <translation>既存の追加先グループを選択してください。</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+3"/>
         <source>The list is missing or its title contains a line break.</source>
         <translation>リストが存在しないか、タイトルに改行が含まれています。</translation>
     </message>
     <message>
-        <location line="+21"/>
-        <location line="+56"/>
-        <location line="+18"/>
+        <location line="+3"/>
         <source>The list no longer exists.</source>
         <translation>リストはもう存在しません。</translation>
     </message>
     <message>
-        <location line="-44"/>
+        <location line="+3"/>
         <source>The list is missing or its icon contains a line break.</source>
         <translation>リストが存在しないか、アイコンに改行が含まれています。</translation>
     </message>
     <message>
-        <location line="-720"/>
+        <location line="-305"/>
         <location line="+12"/>
-        <location line="+758"/>
+        <location line="+523"/>
         <source>Untitled list</source>
         <translation>無題のリスト</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+265"/>
+        <location line="+134"/>
         <source>%1 (copy)</source>
         <translation>%1（コピー）</translation>
     </message>
     <message>
-        <location line="-217"/>
+        <location line="-362"/>
         <source>The source or destination list/group no longer exists.</source>
         <translation>移動元または移動先のリストまたはグループはもう存在しません。</translation>
     </message>
     <message>
-        <location line="+44"/>
-        <location line="+12"/>
-        <location line="+314"/>
+        <location line="+3"/>
         <source>A new task needs a nonempty, single-line title.</source>
         <translation>新しいタスクには、空でなく改行を含まないタイトルが必要です。</translation>
     </message>
     <message>
-        <location line="-321"/>
+        <location line="+3"/>
         <source>Choose an existing destination list.</source>
         <translation>既存の追加先リストを選択してください。</translation>
     </message>
     <message>
-        <location line="-846"/>
+        <location line="-292"/>
         <location line="+4"/>
         <source>Tasks</source>
         <translation>タスク</translation>
     </message>
     <message>
-        <location line="+901"/>
+        <location line="+294"/>
         <source>The task is missing or its title contains a line break.</source>
         <translation>タスクが存在しないか、タイトルに改行が含まれています。</translation>
     </message>
     <message>
-        <location line="+153"/>
+        <location line="+3"/>
         <source>The task or its move destination no longer exists.</source>
         <translation>タスクまたはその移動先はもう存在しません。</translation>
     </message>
     <message>
-        <location line="+39"/>
-        <location line="+8"/>
+        <location line="+3"/>
         <source>A new step needs an existing task and a nonempty, single-line title.</source>
         <translation>新しいステップには、既存のタスクと、空でなく改行を含まないタイトルが必要です。</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+3"/>
         <source>The step no longer exists or its title contains a line break.</source>
         <translation>ステップが存在しないか、タイトルに改行が含まれています。</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+3"/>
         <source>The step no longer exists.</source>
         <translation>ステップはもう存在しません。</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+3"/>
         <source>Only an existing, incomplete step can be promoted.</source>
         <translation>既存の未完了のステップのみタスクに昇格できます。</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+3"/>
         <source>The step move is out of range.</source>
         <translation>ステップの移動先が範囲外です。</translation>
     </message>
@@ -17650,12 +18539,12 @@ Referenced attachments and images will move with the tasks. Shared files stay he
     </message>
     <message>
         <location line="+11"/>
-        <location line="+710"/>
+        <location line="+716"/>
         <source>Copy Link</source>
         <translation>リンクをコピー</translation>
     </message>
     <message>
-        <location line="-593"/>
+        <location line="-599"/>
         <source>The image source changed or cannot be resized safely</source>
         <translation>画像の参照元が変更されたか、安全にサイズを変更できません</translation>
     </message>
@@ -17685,7 +18574,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>次のページ</translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+64"/>
         <source>Theme Style in Preview</source>
         <translation>プレビューのテーマスタイル</translation>
     </message>
@@ -17700,12 +18589,23 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>読み取り(&amp;R)</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+21"/>
+        <location line="+65"/>
+        <source>Add as TODO</source>
+        <translation>TODO として追加</translation>
+    </message>
+    <message>
+        <location line="-26"/>
         <source>Insert Snippet</source>
         <translation>スニペットを挿入</translation>
     </message>
     <message>
-        <location line="+231"/>
+        <location line="+14"/>
+        <source>Promote as Attachment</source>
+        <translation>添付ファイルに昇格</translation>
+    </message>
+    <message>
+        <location line="+262"/>
         <source>Unable to read the Typst source: %1</source>
         <translation>Typst ソースを読み込めません: %1</translation>
     </message>
@@ -17722,7 +18622,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>Typst ソースの該当箇所を開けません</translation>
     </message>
     <message>
-        <location line="+246"/>
+        <location line="+255"/>
         <source>Presentation Mode</source>
         <translation>プレゼンテーションモード</translation>
     </message>
@@ -17730,6 +18630,11 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <location line="+139"/>
         <source>Typst source is unavailable</source>
         <translation>Typst ソースを利用できません</translation>
+    </message>
+    <message>
+        <location line="+276"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>未確定の添付ファイルをクリーンアップできません: %1</translation>
     </message>
 </context>
 <context>
@@ -17936,7 +18841,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::UnitedEntry</name>
     <message>
-        <location filename="../../../unitedentry/unitedentry.cpp" line="+78"/>
+        <location filename="../../../unitedentry/unitedentry.cpp" line="+84"/>
         <location line="+76"/>
         <source>United Entry</source>
         <translation>ユナイテッドエントリー</translation>
@@ -17957,7 +18862,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>不明なエントリー: %1</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+27"/>
         <source>Entry</source>
         <translation>エントリー</translation>
     </message>
@@ -18338,7 +19243,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::ViewAreaController</name>
     <message>
-        <location filename="../../../controllers/viewareacontroller.cpp" line="+323"/>
+        <location filename="../../../controllers/viewareacontroller.cpp" line="+327"/>
         <source>The note encryption services are unavailable.</source>
         <translation>ノート暗号化サービスが利用できません。</translation>
     </message>
@@ -19072,7 +19977,7 @@ Continue?</source>
         <translation>別のノートを開けません: コメントを保存できませんでした</translation>
     </message>
     <message>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="-1218"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="-1503"/>
         <location filename="../../../widgets/viewwindow2.cpp" line="+77"/>
         <location line="+5"/>
         <location line="+912"/>
@@ -19108,12 +20013,12 @@ Continue?</source>
 <context>
     <name>vnotex::WebViewExporter</name>
     <message>
-        <location filename="../../../export/webviewexporter.cpp" line="+689"/>
+        <location filename="../../../export/webviewexporter.cpp" line="+728"/>
         <source>Failed or cancelled while exporting AsciiDoc for (%1).</source>
         <translation>AsciiDoc (%1) のエクスポートに失敗したかキャンセルされました。</translation>
     </message>
     <message>
-        <location line="+213"/>
+        <location line="+254"/>
         <source>Native syntax rendering failed: %1</source>
         <translation>ネイティブ構文の描画に失敗しました: %1</translation>
     </message>
@@ -19128,12 +20033,12 @@ Continue?</source>
         <translation>エクスポートするスタイルシート（%1）を書き込めませんでした: %2</translation>
     </message>
     <message>
-        <location line="-390"/>
+        <location line="-431"/>
         <source>Source export format is not supported by this renderer.</source>
         <translation>このレンダラーはソース形式でのエクスポートに対応していません。</translation>
     </message>
     <message>
-        <location line="-339"/>
+        <location line="-340"/>
         <source>Failed to collect AsciiDoc images.</source>
         <translation>AsciiDoc の画像を収集できませんでした。</translation>
     </message>
@@ -19143,7 +20048,7 @@ Continue?</source>
         <translation>見つからない画像または安全でない画像をスキップしました（%1）。</translation>
     </message>
     <message>
-        <location line="+336"/>
+        <location line="+337"/>
         <location line="+264"/>
         <source>Failed to write file (%1): %2</source>
         <translation>ファイルの書き込みに失敗しました (%1): %2</translation>
@@ -19171,12 +20076,12 @@ Continue?</source>
         <translation>(%1) の HTML の準備中に失敗したか、キャンセルされました。</translation>
     </message>
     <message>
-        <location line="+239"/>
+        <location line="+268"/>
         <source>Failed or cancelled while serializing HTML.</source>
         <translation>HTML のシリアル化中に失敗したか、キャンセルされました。</translation>
     </message>
     <message>
-        <location line="+78"/>
+        <location line="+90"/>
         <source>Failed to write exported HTML file (%1): %2</source>
         <translation>エクスポートした HTML ファイル (%1) の書き込みに失敗しました: %2</translation>
     </message>
@@ -19332,34 +20237,6 @@ Continue?</source>
         <location line="+4"/>
         <source>Characters (with spaces)</source>
         <translation>文字数 (空白を含む)</translation>
-    </message>
-</context>
-<context>
-    <name>vnotex::ZoomToolBar</name>
-    <message>
-        <location filename="../../../widgets/zoomtoolbar.cpp" line="+24"/>
-        <source>Zoom In</source>
-        <translation>拡大</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Zoom Out</source>
-        <translation>縮小</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Zoom</source>
-        <translation>ズーム</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Fit Width</source>
-        <translation>幅に合わせる</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Fit Page</source>
-        <translation>ページに合わせる</translation>
     </message>
 </context>
 <context>
@@ -19940,6 +20817,34 @@ Continue?</source>
         <location line="+3"/>
         <source>Active dashboard stickers: **%1**</source>
         <translation>有効なダッシュボードステッカー：**%1**</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::ZoomToolBar</name>
+    <message>
+        <location filename="../../../widgets/zoomtoolbar.cpp" line="+24"/>
+        <source>Zoom In</source>
+        <translation>拡大</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Zoom Out</source>
+        <translation>縮小</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Zoom</source>
+        <translation>ズーム</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Fit Width</source>
+        <translation>幅に合わせる</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fit Page</source>
+        <translation>ページに合わせる</translation>
     </message>
 </context>
 </TS>

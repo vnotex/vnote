@@ -31,6 +31,7 @@ VNote runs on **Linux**, **Windows**, and **macOS**, and requires **Qt 6.9+**. Q
 * **Typst** (`.typst`): write and edit typeset documents with the native Typst editor and live PDF preview
 * **Plain text and source code** (`.txt`, `.log`, `.py`, `.cpp`, `.js`, `.json`, `.yaml`, and more): edit text notes, logs, code, and configuration files
 * **TODO lists** (`.todo`): organize tasks into lists, set due dates, and track progress with checklists
+* **Momo** (`.momo`): quickly capture, tag, filter, and browse Markdown-backed memos
 * **Mind maps** (`.mmm`, `.emind`): create and edit mind maps with the native mind-map editor
 * **PDF** (`.pdf`): read PDF documents with the built-in viewer
 * **Images** (`.png`, `.jpg`, and more): open images in the built-in viewer

@@ -293,7 +293,8 @@ Trust is remembered until you close this notebook.</source>
     <name>QLineEdit</name>
     <message>
         <location filename="../../../widgets/dashboard/todosticker.cpp" line="+155"/>
-        <location filename="../../../widgets/editors/todoeditor.cpp" line="+742"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+674"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+471"/>
         <source>&amp;Paste</source>
         <translation>붙여넣기(&amp;P)</translation>
     </message>
@@ -325,7 +326,7 @@ Trust is remembered until you close this notebook.</source>
     <name>QObject</name>
     <message>
         <location filename="../../../controllers/markdownviewwindowcontroller.cpp" line="+31"/>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="+1092"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="+1095"/>
         <source>&amp;Edit</source>
         <translation>편집(&amp;E)</translation>
     </message>
@@ -1249,6 +1250,19 @@ Trust is remembered until you close this notebook.</source>
     </message>
 </context>
 <context>
+    <name>TodoDocument</name>
+    <message>
+        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="+1463"/>
+        <source>The source snapshot no longer matches the requested edit.</source>
+        <translation>원본 스냅샷이 요청된 편집과 더 이상 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Overlapping source edits are not permitted.</source>
+        <translation>겹치는 원본 편집은 허용되지 않습니다.</translation>
+    </message>
+</context>
+<context>
     <name>WebUtils</name>
     <message>
         <location filename="../../../utils/webutils.cpp" line="+117"/>
@@ -1454,6 +1468,133 @@ Trust is remembered until you close this notebook.</source>
     </message>
 </context>
 <context>
+    <name>vnotex::AddTodoTasksController</name>
+    <message>
+        <location filename="../../../controllers/addtodotaskscontroller.cpp" line="+79"/>
+        <source>Source: [%1](%2)</source>
+        <translation>출처: [%1](%2)</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <location line="+140"/>
+        <source>The TODO services are unavailable.</source>
+        <translation>TODO 서비스를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="-71"/>
+        <source>The TODO file is temporarily unavailable. Try again after the current operation finishes.</source>
+        <translation>TODO 파일을 일시적으로 사용할 수 없습니다. 현재 작업이 끝난 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>The TODO file has a syntax error (Line %1: %2).</source>
+        <translation>TODO 파일에 구문 오류가 있습니다(%1행: %2).</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>The TODO file is invalid.</source>
+        <translation>TODO 파일이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The TODO file is read-only: %1</source>
+        <translation>TODO 파일이 읽기 전용입니다: %1</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>The TODO target is not ready.</source>
+        <translation>TODO 대상이 준비되지 않았습니다.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>Enter at least one non-empty task.</source>
+        <translation>비어 있지 않은 작업을 하나 이상 입력하세요.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Choose an existing destination list.</source>
+        <translation>기존 대상 목록을 선택하세요.</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>The TODO operation was cancelled.</source>
+        <translation>TODO 작업이 취소되었습니다.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The TODO source cannot be edited without changing unrelated text.</source>
+        <translation>관련 없는 텍스트를 변경하지 않고 TODO 원본을 편집할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>The tasks could not be added.</source>
+        <translation>작업을 추가할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>The TODO change could not be saved.</source>
+        <translation>TODO 변경 사항을 저장할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The TODO file is busy or unavailable. Try again.</source>
+        <translation>TODO 파일이 사용 중이거나 사용할 수 없습니다. 다시 시도하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AddTodoTasksDialog</name>
+    <message>
+        <location filename="../../../widgets/dialogs/addtodotasksdialog.cpp" line="+34"/>
+        <source>Add as TODO</source>
+        <translation>TODO로 추가</translation>
+    </message>
+    <message>
+        <location line="+40"/>
+        <source>This note is encrypted. Tasks added to the TODO file will be stored as plain text.</source>
+        <translation>이 노트는 암호화되어 있습니다. TODO 파일에 추가되는 작업은 일반 텍스트로 저장됩니다.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Tasks to create</source>
+        <translation>생성할 작업</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+71"/>
+        <source>Tasks to create (%n)</source>
+        <translation>
+            <numerusform>생성할 작업 (%n)</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+120"/>
+        <location line="+23"/>
+        <source>The tasks could not be added.</source>
+        <translation>작업을 추가할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="-5"/>
+        <source>The tasks were added but could not be saved.</source>
+        <translation>작업이 추가되었지만 저장할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+44"/>
+        <source>Add Multiple Tasks</source>
+        <translation>여러 작업 추가</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>The selected text contains %n lines. Create separate tasks or one task?</source>
+        <translation>
+            <numerusform>선택한 텍스트에 %n줄이 포함되어 있습니다. 별도의 작업으로 만들까요, 아니면 하나의 작업으로 만들까요?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+46"/>
+        <source>The TODO file could not be loaded.</source>
+        <translation>TODO 파일을 불러올 수 없습니다.</translation>
+    </message>
+</context>
+<context>
     <name>vnotex::AppearancePage</name>
     <message>
         <location filename="../../../widgets/dialogs/settings/appearancepage.cpp" line="+32"/>
@@ -1619,14 +1760,14 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::AsciiDocViewWindow</name>
     <message>
-        <location filename="../../../widgets/asciidocviewwindow.cpp" line="+217"/>
+        <location filename="../../../widgets/asciidocviewwindow.cpp" line="+222"/>
         <location line="+297"/>
-        <location line="+369"/>
+        <location line="+438"/>
         <source>Unable to render AsciiDoc</source>
         <translation>AsciiDoc을 렌더링할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-558"/>
+        <location line="-627"/>
         <source>Unable to read the AsciiDoc source</source>
         <translation>AsciiDoc 원본을 읽을 수 없습니다</translation>
     </message>
@@ -1636,12 +1777,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>계속하려면 현재 편집을 완료하세요</translation>
     </message>
     <message>
-        <location line="+495"/>
+        <location line="+564"/>
         <source>Unable to load the AsciiDoc reader</source>
         <translation>AsciiDoc 뷰어를 불러올 수 없습니다</translation>
     </message>
     <message>
-        <location line="-569"/>
+        <location line="-638"/>
         <source>Relative links and images were preserved, not rewritten</source>
         <translation>상대 링크와 이미지를 변경하지 않고 유지했습니다</translation>
     </message>
@@ -1661,12 +1802,23 @@ Trust is remembered until you close this notebook.</source>
         <translation>스니펫 삽입</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+9"/>
+        <source>Promote as Attachment</source>
+        <translation>첨부 파일로 승격</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+30"/>
+        <source>Add as TODO</source>
+        <translation>TODO로 추가</translation>
+    </message>
+    <message>
+        <location line="+47"/>
         <source>&amp;Read</source>
         <translation>읽기(&amp;R)</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+21"/>
         <source>Copy In-Place Preview</source>
         <translation>본문 내 미리 보기 복사</translation>
     </message>
@@ -1808,6 +1960,12 @@ Trust is remembered until you close this notebook.</source>
         <source>Rows</source>
         <translation>행 수</translation>
     </message>
+    <message>
+        <location line="+493"/>
+        <location line="+33"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>커밋되지 않은 첨부 파일을 정리할 수 없습니다: %1</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::AsciiDocViewWindowController</name>
@@ -1816,6 +1974,40 @@ Trust is remembered until you close this notebook.</source>
         <location line="+11"/>
         <source>Link target is unavailable</source>
         <translation>링크 대상을 사용할 수 없습니다</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::AttachmentController</name>
+    <message>
+        <location filename="../../../controllers/attachmentcontroller.cpp" line="+231"/>
+        <source>Invalid attachment file name.</source>
+        <translation>유효하지 않은 첨부 파일 이름입니다.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Attachments cannot be created for this note.</source>
+        <translation>이 노트에는 첨부 파일을 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+9"/>
+        <source>Failed to prepare temporary file for attachment &quot;%1&quot;.</source>
+        <translation>첨부 파일 &quot;%1&quot;의 임시 파일을 준비하지 못했습니다.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Failed to write temporary file for attachment &quot;%1&quot;.</source>
+        <translation>첨부 파일 &quot;%1&quot;의 임시 파일을 쓰지 못했습니다.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Failed to create attachment &quot;%1&quot;.</source>
+        <translation>첨부 파일 &quot;%1&quot;을(를) 만들지 못했습니다.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Unable to resolve created attachment path.</source>
+        <translation>생성된 첨부 파일 경로를 확인할 수 없습니다.</translation>
     </message>
 </context>
 <context>
@@ -3559,13 +3751,13 @@ Trust is remembered until you close this notebook.</source>
         <translation>네이티브 구문 테마를 확인하지 못했습니다.</translation>
     </message>
     <message>
-        <location line="+462"/>
+        <location line="+467"/>
         <location line="+59"/>
         <source>Failed to create temporary directory for custom export.</source>
         <translation>사용자 지정 내보내기용 임시 디렉터리를 만들지 못했습니다.</translation>
     </message>
     <message>
-        <location line="+127"/>
+        <location line="+131"/>
         <source>The syntax stylesheet workspace is unavailable.</source>
         <translation>구문 스타일시트 작업 디렉터리를 사용할 수 없습니다.</translation>
     </message>
@@ -3580,7 +3772,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>구문 스타일시트(%1)를 쓰지 못했습니다: %2</translation>
     </message>
     <message>
-        <location line="-527"/>
+        <location line="-531"/>
         <location line="+61"/>
         <source>Failed to create output folder (%1).</source>
         <translation>출력 폴더(%1)를 만들지 못했습니다.</translation>
@@ -3594,12 +3786,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>(%1) 아래에 출력 폴더를 만들지 못했습니다.</translation>
     </message>
     <message>
-        <location line="-385"/>
+        <location line="-390"/>
         <source>Failed to read file (%1): %2</source>
         <translation>파일(%1)을 읽지 못했습니다: %2</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+22"/>
         <location line="+178"/>
         <source>Unknown target format %1.</source>
         <translation>알 수 없는 대상 형식 %1입니다.</translation>
@@ -3627,7 +3819,13 @@ Trust is remembered until you close this notebook.</source>
         <translation>HTML 파일을 저장할 임시 디렉터리를 만들지 못했습니다.</translation>
     </message>
     <message>
-        <location line="-327"/>
+        <location line="-342"/>
+        <location line="+569"/>
+        <source>Custom export scheme is not configured.</source>
+        <translation>사용자 지정 내보내기 구성표가 설정되지 않았습니다.</translation>
+    </message>
+    <message>
+        <location line="-554"/>
         <source>All-in-one PDF is not supported for this selection.</source>
         <translation>현재 선택 항목은 단일 PDF로 합치기를 지원하지 않습니다.</translation>
     </message>
@@ -3665,7 +3863,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>중지 요청을 받았습니다. 작업을 중단합니다.</translation>
     </message>
     <message>
-        <location line="+81"/>
+        <location line="+86"/>
+        <source>Custom command is empty.</source>
+        <translation>사용자 지정 명령이 비어 있습니다.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Custom command: %1</source>
         <translation>사용자 지정 명령: %1</translation>
     </message>
@@ -6037,7 +6240,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MainWindow2</name>
     <message>
-        <location filename="../../../widgets/mainwindow2.cpp" line="+150"/>
+        <location filename="../../../widgets/mainwindow2.cpp" line="+152"/>
         <location line="+25"/>
         <source>Unlock Protected Notes</source>
         <translation>보호된 노트 잠금 해제</translation>
@@ -6097,18 +6300,18 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+54"/>
         <location line="+22"/>
-        <location line="+343"/>
+        <location line="+349"/>
         <location filename="../../../widgets/toolbarhelper2.cpp" line="-320"/>
         <source>Export</source>
         <translation>내보내기</translation>
     </message>
     <message>
-        <location line="-365"/>
+        <location line="-371"/>
         <source>Exporting encrypted notes is not supported.</source>
         <translation>암호화된 노트 내보내기는 지원하지 않습니다.</translation>
     </message>
     <message>
-        <location line="+223"/>
+        <location line="+229"/>
         <location line="+14"/>
         <source>Tools</source>
         <translation>도구</translation>
@@ -6120,7 +6323,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>전역</translation>
     </message>
     <message>
-        <location line="+401"/>
+        <location line="+566"/>
         <source>Applying stylesheet...</source>
         <translation>스타일시트 적용 중...</translation>
     </message>
@@ -6142,12 +6345,12 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+33"/>
-        <location filename="../../../widgets/toolbarhelper2.cpp" line="+508"/>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="+510"/>
         <source>Quit</source>
         <translation>종료</translation>
     </message>
     <message>
-        <location filename="../../../widgets/toolbarhelper2.cpp" line="-535"/>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="-537"/>
         <source>File</source>
         <translation>파일</translation>
     </message>
@@ -6270,7 +6473,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>Markdown 안내서</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <location line="+6"/>
         <source>About</source>
         <translation>정보</translation>
@@ -6296,10 +6499,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>다시 시작</translation>
     </message>
     <message>
+        <location filename="../../../widgets/mainwindow2.cpp" line="-274"/>
         <source>%1 Year in Review</source>
         <translation>%1 연말 결산</translation>
     </message>
     <message>
+        <location filename="../../../widgets/toolbarhelper2.cpp" line="-17"/>
         <source>2026 Year in Review</source>
         <translation>2026 연말 결산</translation>
     </message>
@@ -6374,7 +6579,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownComments</name>
     <message>
-        <location filename="../../../widgets/markdowncomments.cpp" line="+245"/>
+        <location filename="../../../widgets/markdowncomments.cpp" line="+244"/>
         <source>Unable to load comments while the previous save is pending</source>
         <translation>이전 저장이 완료될 때까지 주석을 불러올 수 없습니다</translation>
     </message>
@@ -6384,7 +6589,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>강조</translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+61"/>
         <source>Wait for the preview to finish updating</source>
         <translation>미리 보기 업데이트가 완료될 때까지 기다리세요</translation>
     </message>
@@ -6397,7 +6602,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownEditor</name>
     <message>
-        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+286"/>
+        <location filename="../../../widgets/editors/markdowneditor.cpp" line="+289"/>
         <location line="+1177"/>
         <source>Insert Link</source>
         <translation>링크 삽입</translation>
@@ -6613,7 +6818,23 @@ Trust is remembered until you close this notebook.</source>
         <translation>스니펫 삽입</translation>
     </message>
     <message>
-        <location line="+138"/>
+        <location line="+8"/>
+        <source>Promote as Attachment</source>
+        <translation>첨부 파일로 승격</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Add as TODO</source>
+        <translation>TODO로 추가</translation>
+    </message>
+    <message>
+        <location line="+122"/>
+        <location line="+20"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>커밋되지 않은 첨부 파일을 정리할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <location line="+114"/>
         <source>Fetching images to local...</source>
         <translation>이미지를 로컬로 가져오는 중...</translation>
     </message>
@@ -6639,8 +6860,8 @@ Trust is remembered until you close this notebook.</source>
         <translation>이미지 복사(&amp;g)</translation>
     </message>
     <message>
-        <location line="-191"/>
-        <location line="+144"/>
+        <location line="-192"/>
+        <location line="+145"/>
         <source>This image is blocked or unavailable</source>
         <translation>이 이미지는 차단되었거나 사용할 수 없습니다</translation>
     </message>
@@ -6672,7 +6893,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-84"/>
-        <location line="+417"/>
+        <location line="+401"/>
         <source>Copy In-Place Preview</source>
         <translation>본문 내 미리 보기 복사</translation>
     </message>
@@ -7187,7 +7408,7 @@ Trust is remembered until you close this notebook.</source>
 <context>
     <name>vnotex::MarkdownViewWindow2</name>
     <message>
-        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1157"/>
+        <location filename="../../../widgets/markdownviewwindow2.cpp" line="+1203"/>
         <source>None</source>
         <translation>없음</translation>
     </message>
@@ -7227,7 +7448,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>지원되는 Markdown 마커와 링크 구문을 숨기고 긴 이미지 및 참조 URL을 줄여 표시하며, 커서가 들어가면 링크 구문을 표시</translation>
     </message>
     <message>
-        <location line="-750"/>
+        <location line="-767"/>
         <source>Choose Markdown Editing Experience</source>
         <translation>Markdown 편집 환경 선택</translation>
     </message>
@@ -7267,12 +7488,12 @@ Trust is remembered until you close this notebook.</source>
         <translation>오른쪽 위의 도구 모음 메뉴에서 언제든지 Markdown 편집 환경을 변경할 수 있습니다.</translation>
     </message>
     <message>
-        <location line="-260"/>
+        <location line="-289"/>
         <source>Unable to convert HTML to Markdown</source>
         <translation>HTML을 Markdown으로 변환할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="+94"/>
         <source>Update moved note links?</source>
         <translation>이동된 노트 링크를 업데이트할까요?</translation>
     </message>
@@ -7318,12 +7539,12 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+44"/>
-        <location line="+5108"/>
+        <location line="+5166"/>
         <source>The Markdown destination changed; no repair was applied</source>
         <translation>Markdown 대상이 변경되어 복구가 적용되지 않았습니다</translation>
     </message>
     <message>
-        <location line="-4709"/>
+        <location line="-4767"/>
         <source>Converting HTML to Markdown...</source>
         <translation>HTML을 Markdown으로 변환하는 중...</translation>
     </message>
@@ -7335,17 +7556,17 @@ Trust is remembered until you close this notebook.</source>
     <message>
         <location line="+99"/>
         <location line="+37"/>
-        <location line="+740"/>
+        <location line="+765"/>
         <source>Unable to start presentation</source>
         <translation>프레젠테이션을 시작할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-565"/>
+        <location line="-573"/>
         <source>Printing encrypted notes is not supported</source>
         <translation>암호화된 노트는 인쇄할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+209"/>
+        <location line="+217"/>
         <source>Unable to parse Markdown</source>
         <translation>Markdown을 구문 분석할 수 없습니다</translation>
     </message>
@@ -7372,7 +7593,7 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="-3"/>
-        <location line="+3029"/>
+        <location line="+3055"/>
         <location line="+17"/>
         <location line="+76"/>
         <location line="+14"/>
@@ -7380,7 +7601,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>미리 보기를 불러올 수 없습니다</translation>
     </message>
     <message>
-        <location line="-2085"/>
+        <location line="-2111"/>
         <location line="+5"/>
         <location line="+23"/>
         <location line="+5"/>
@@ -7403,18 +7624,18 @@ Trust is remembered until you close this notebook.</source>
     </message>
     <message>
         <location line="+66"/>
-        <location line="+743"/>
-        <location line="+770"/>
+        <location line="+744"/>
+        <location line="+795"/>
         <source>Unable to load note content</source>
         <translation>노트 내용을 불러올 수 없습니다</translation>
     </message>
     <message>
-        <location line="-1369"/>
+        <location line="-1395"/>
         <source>Unable to read the editor content</source>
         <translation>편집기 내용을 읽을 수 없습니다</translation>
     </message>
     <message>
-        <location line="+212"/>
+        <location line="+213"/>
         <source>Unable to open preview</source>
         <translation>미리 보기를 열 수 없습니다</translation>
     </message>
@@ -7424,7 +7645,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>미리 보기를 열 수 없지만 편집기는 계속 사용할 수 있습니다</translation>
     </message>
     <message>
-        <location line="+1549"/>
+        <location line="+1581"/>
         <source>Printing completed</source>
         <translation>인쇄가 완료되었습니다</translation>
     </message>
@@ -7434,25 +7655,25 @@ Trust is remembered until you close this notebook.</source>
         <translation>인쇄하지 못했습니다</translation>
     </message>
     <message>
-        <location line="-443"/>
+        <location line="-450"/>
         <location line="+9"/>
         <source>Replace is not supported in read mode</source>
         <translation>읽기 모드에서는 바꾸기를 사용할 수 없습니다</translation>
     </message>
     <message>
-        <location line="-4668"/>
-        <location line="+1637"/>
+        <location line="-4748"/>
+        <location line="+1691"/>
         <source>Unable to render Markdown</source>
         <translation>Markdown을 렌더링할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+3126"/>
+        <location line="+3152"/>
         <location line="+8"/>
         <source>Snippet insertion is not supported in read mode</source>
         <translation>읽기 모드에서는 스니펫을 삽입할 수 없습니다</translation>
     </message>
     <message>
-        <location line="+466"/>
+        <location line="+473"/>
         <source>Failed to save the preference.</source>
         <translation>환경 설정을 저장하지 못했습니다.</translation>
     </message>
@@ -7479,7 +7700,7 @@ Trust is remembered until you close this notebook.</source>
         <translation>로컬</translation>
     </message>
     <message>
-        <location line="-1447"/>
+        <location line="-1479"/>
         <source>Section numbers could not be restored now. Auto section numbering remains off. Make this note current and editable, then turn Allow Auto Section Number on and off to retry.</source>
         <translation>지금은 섹션 번호를 복원할 수 없습니다. 자동 섹션 번호 매기기는 꺼진 상태로 유지됩니다. 이 노트를 현재 노트로 선택하고 편집 가능한 상태로 만든 다음, 자동 섹션 번호 허용을 켰다가 꺼서 다시 시도하세요.</translation>
     </message>
@@ -8105,6 +8326,588 @@ Trust is remembered until you close this notebook.</source>
         <location line="+39"/>
         <source>Unable to open the link</source>
         <translation>링크를 열 수 없습니다</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoBrowseWidget</name>
+    <message>
+        <location filename="../../../widgets/momobrowsewidget.cpp" line="+352"/>
+        <source>Filters</source>
+        <translation>필터</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Tags</source>
+        <translation>태그</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>You have an unfinished memo draft</source>
+        <translation>작성 중인 메모 초안이 있습니다</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Resume Draft</source>
+        <translation>초안 계속 작성</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Search memos...</source>
+        <translation>메모 검색...</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Newest first</source>
+        <translation>최신순</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Oldest first</source>
+        <translation>오래된순</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Sort By</source>
+        <translation>정렬 기준</translation>
+    </message>
+    <message>
+        <location line="+59"/>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <location line="+194"/>
+        <source>The memo being edited was removed externally; unsaved text was preserved</source>
+        <translation>편집 중인 메모가 외부에서 삭제되었습니다. 저장되지 않은 텍스트는 유지되었습니다</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>This memo changed externally; save was blocked to prevent overwriting</source>
+        <translation>이 메모가 외부에서 변경되어 덮어쓰기를 방지하기 위해 저장이 차단되었습니다</translation>
+    </message>
+    <message>
+        <location line="+54"/>
+        <source>Save or cancel the current edit before editing another memo</source>
+        <translation>다른 메모를 편집하기 전에 현재 편집 내용을 저장하거나 취소하세요</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Editing memo · %1</source>
+        <translation>메모 편집 중 · %1</translation>
+    </message>
+    <message>
+        <location line="+156"/>
+        <source>Delete this memo and discard its unsaved changes?</source>
+        <translation>이 메모를 삭제하고 저장되지 않은 변경 사항을 버릴까요?</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Delete this memo? This cannot be undone.</source>
+        <translation>이 메모를 삭제할까요? 이 작업은 되돌릴 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Delete Memo</source>
+        <translation>메모 삭제</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>This memo changed externally; delete was cancelled</source>
+        <translation>이 메모가 외부에서 변경되어 삭제가 취소되었습니다</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Memo cannot be empty</source>
+        <translation>메모는 비워 둘 수 없습니다</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>Memo copied to clipboard</source>
+        <translation>메모가 클립보드에 복사되었습니다</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Edit</source>
+        <translation>편집</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Copy</source>
+        <translation>복사</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Delete</source>
+        <translation>삭제</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>All Memos</source>
+        <translation>모든 메모</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Today</source>
+        <translation>오늘</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Last 7 Days</source>
+        <translation>최근 7일</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Untagged</source>
+        <translation>태그 없음</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+60"/>
+        <source>%n memo(s)</source>
+        <translation>
+            <numerusform>메모 %n개</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoCardDelegate</name>
+    <message>
+        <location line="-967"/>
+        <location line="+115"/>
+        <source>Delete</source>
+        <translation>삭제</translation>
+    </message>
+    <message>
+        <location line="-113"/>
+        <location line="+106"/>
+        <source>Copied</source>
+        <translation>복사됨</translation>
+    </message>
+    <message>
+        <location line="-106"/>
+        <location line="+109"/>
+        <source>Copy</source>
+        <translation>복사</translation>
+    </message>
+    <message>
+        <location line="-107"/>
+        <location line="+98"/>
+        <source>Edit</source>
+        <translation>편집</translation>
+    </message>
+    <message>
+        <location line="-16"/>
+        <source>edited</source>
+        <translation>수정됨</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoSticker</name>
+    <message>
+        <location filename="../../../widgets/dashboard/momosticker.cpp" line="+33"/>
+        <source>Capture a thought, idea, or moment</source>
+        <translation>생각, 아이디어 또는 순간을 기록하세요</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+1"/>
+        <source>Settings</source>
+        <translation>설정</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+94"/>
+        <location line="+1"/>
+        <source>Choose an existing Momo file</source>
+        <translation>기존 Momo 파일 선택</translation>
+    </message>
+    <message>
+        <location line="-82"/>
+        <source>Write a memo (Ctrl+Enter to record)</source>
+        <translation>메모 작성 (Ctrl+Enter로 기록)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Momo editor</source>
+        <translation>Momo 편집기</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>Momo</source>
+        <translation>Momo</translation>
+    </message>
+    <message>
+        <location line="+51"/>
+        <source>Recording memo...</source>
+        <translation>메모 기록 중...</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+2"/>
+        <source>Loading Momo...</source>
+        <translation>Momo 불러오는 중...</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Choose Momo File</source>
+        <translation>Momo 파일 선택</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Momo files (*.momo)</source>
+        <translation>Momo 파일 (*.momo)</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoStickerController</name>
+    <message>
+        <location filename="../../../controllers/momostickercontroller.cpp" line="+153"/>
+        <location line="+215"/>
+        <source>The Momo notebook is closed. Reopen it or choose another file.</source>
+        <translation>Momo 노트북이 닫혀 있습니다. 다시 열거나 다른 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <location line="-182"/>
+        <source>The Momo file was deleted. Refresh to recreate it.</source>
+        <translation>Momo 파일이 삭제되었습니다. 새로 고쳐 다시 만드세요.</translation>
+    </message>
+    <message>
+        <location line="+129"/>
+        <source>Choose an absolute path to a .momo file.</source>
+        <translation>.momo 파일의 절대 경로를 선택하세요.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Linked Momo files or folders are unavailable. Choose a regular file.</source>
+        <translation>링크된 Momo 파일이나 폴더는 사용할 수 없습니다. 일반 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The Momo file is not a readable regular file: %1</source>
+        <translation>Momo 파일은 읽을 수 있는 일반 파일이 아닙니다: %1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The Momo file is missing or unreadable: %1</source>
+        <translation>Momo 파일이 없거나 읽을 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The Momo parent folder is missing or unavailable: %1</source>
+        <translation>Momo 상위 폴더가 없거나 사용할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The Momo file path cannot be resolved: %1</source>
+        <translation>Momo 파일 경로를 확인할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <location line="+52"/>
+        <source>The Momo notebook folder cannot be read.</source>
+        <translation>Momo 노트북 폴더를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>A notebook folder already occupies the Momo file path.</source>
+        <translation>노트북 폴더가 이미 Momo 파일 경로를 차지하고 있습니다.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The Momo location is read-only; the file cannot be indexed.</source>
+        <translation>Momo 위치가 읽기 전용이므로 파일을 색인할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <location line="+60"/>
+        <source>The notebook maintenance service is unavailable.</source>
+        <translation>노트북 유지 관리 서비스를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="-55"/>
+        <location line="+60"/>
+        <source>The notebook is busy syncing. Try again after sync finishes.</source>
+        <translation>노트북을 동기화하고 있습니다. 동기화가 끝난 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <location line="-53"/>
+        <source>The existing Momo file could not be indexed safely.</source>
+        <translation>기존 Momo 파일을 안전하게 색인할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>The Momo file is being initialized by another dashboard.</source>
+        <translation>다른 대시보드에서 Momo 파일을 초기화하고 있습니다.</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>The Momo location is read-only; the file cannot be created.</source>
+        <translation>Momo 위치가 읽기 전용이므로 파일을 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>The Momo file has competing open buffers. Close the extra views and retry.</source>
+        <translation>Momo 파일에 충돌하는 열린 버퍼가 있습니다. 추가 보기를 닫고 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The open Momo buffer cannot safely recreate this file. Save it from its editor.</source>
+        <translation>열려 있는 Momo 버퍼로는 이 파일을 안전하게 다시 만들 수 없습니다. 편집기에서 저장하세요.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The open Momo buffer is busy. Try again after the current operation finishes.</source>
+        <translation>열려 있는 Momo 버퍼가 사용 중입니다. 현재 작업이 끝난 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>The current Momo draft could not be captured. Save it from its editor.</source>
+        <translation>현재 Momo 초안을 가져올 수 없습니다. 편집기에서 저장하세요.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The open Momo buffer changed or became unavailable before it could be saved.</source>
+        <translation>저장하기 전에 열려 있는 Momo 버퍼가 변경되었거나 사용할 수 없게 되었습니다.</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Saving the Momo draft was denied or cancelled. Save it from its editor.</source>
+        <translation>Momo 초안 저장이 거부되었거나 취소되었습니다. 편집기에서 저장하세요.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>The Momo draft could not be saved to recreate its file (error %1). The draft remains open in its editor.</source>
+        <translation>파일을 다시 만들기 위해 Momo 초안을 저장할 수 없습니다(오류 %1). 초안은 편집기에 열려 있습니다.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The Momo file could not be created.</source>
+        <translation>Momo 파일을 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The Momo destination changed during creation. No alternate file was selected.</source>
+        <translation>만드는 동안 Momo 대상이 변경되었습니다. 대체 파일이 선택되지 않았습니다.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>The Momo file changed while it was being recreated. Refresh and try again.</source>
+        <translation>다시 만드는 동안 Momo 파일이 변경되었습니다. 새로 고친 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The default Momo file is being initialized by another dashboard.</source>
+        <translation>다른 대시보드에서 기본 Momo 파일을 초기화하고 있습니다.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>No notebook is available. Open a notebook or choose a Momo file in Settings.</source>
+        <translation>사용 가능한 노트북이 없습니다. 노트북을 열거나 설정에서 Momo 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>The default Momo location is missing or contains a linked path.</source>
+        <translation>기본 Momo 위치가 없거나 링크된 경로를 포함하고 있습니다.</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <location line="+104"/>
+        <location line="+79"/>
+        <source>The Momo services are unavailable.</source>
+        <translation>Momo 서비스를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="-127"/>
+        <location line="+146"/>
+        <source>The Momo file is temporarily unavailable. Try again after the current operation finishes.</source>
+        <translation>Momo 파일을 일시적으로 사용할 수 없습니다. 현재 작업이 끝난 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <location line="-122"/>
+        <source>Momo</source>
+        <translation>Momo</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Momo sticker is using %1</source>
+        <translation>Momo 스티커에서 %1을(를) 사용 중입니다</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Wait for the current Momo operation to finish.</source>
+        <translation>현재 Momo 작업이 끝날 때까지 기다려 주세요.</translation>
+    </message>
+    <message>
+        <location line="+49"/>
+        <source>The selected Momo file cannot be read right now.</source>
+        <translation>선택한 Momo 파일을 지금 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+64"/>
+        <source>The Momo file is read-only.</source>
+        <translation>Momo 파일이 읽기 전용입니다.</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>The Momo selection changed before the operation could finish.</source>
+        <translation>작업이 완료되기 전에 Momo 선택이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <location line="+45"/>
+        <source>The memo could not be saved.</source>
+        <translation>메모를 저장할 수 없습니다.</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>The memo could not be recorded. Refresh and try again.</source>
+        <translation>메모를 기록할 수 없습니다. 새로 고친 후 다시 시도하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoViewWindow</name>
+    <message>
+        <location filename="../../../widgets/momoviewwindow.cpp" line="+149"/>
+        <source>Capture a thought, idea, or moment</source>
+        <translation>생각, 아이디어 또는 순간을 기록하세요</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Record</source>
+        <translation>기록</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Record memo (Ctrl+Enter)</source>
+        <translation>메모 기록 (Ctrl+Enter)</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Capture</source>
+        <translation>기록</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Quickly capture a new memo</source>
+        <translation>새 메모 빠르게 기록</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Browse</source>
+        <translation>둘러보기</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Browse and search existing memos</source>
+        <translation>기존 메모 둘러보기 및 검색</translation>
+    </message>
+    <message>
+        <location line="+83"/>
+        <location line="+252"/>
+        <location line="+58"/>
+        <source>The document changed in another view. Please try again.</source>
+        <translation>다른 보기에서 문서가 변경되었습니다. 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <location line="-299"/>
+        <source>Failed to format memo</source>
+        <translation>메모 서식 지정에 실패했습니다</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Memo recorded</source>
+        <translation>메모가 기록되었습니다</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Memo added to buffer; save failed or cancelled</source>
+        <translation>메모가 버퍼에 추가되었으나 저장에 실패했거나 취소되었습니다</translation>
+    </message>
+    <message>
+        <location line="+48"/>
+        <source>Failed to read Momo document</source>
+        <translation>Momo 문서를 읽지 못했습니다</translation>
+    </message>
+    <message>
+        <location line="+154"/>
+        <source>Failed to parse Momo document</source>
+        <translation>Momo 문서를 구문 분석하지 못했습니다</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Memo cannot be empty</source>
+        <translation>메모는 비워 둘 수 없습니다</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <location line="+12"/>
+        <source>This memo changed externally; save was blocked to prevent overwriting</source>
+        <translation>이 메모가 외부에서 변경되어 덮어쓰기를 방지하기 위해 저장이 차단되었습니다</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Failed to update memo</source>
+        <translation>메모를 업데이트하지 못했습니다</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Memo updated</source>
+        <translation>메모가 업데이트되었습니다</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Memo updated in buffer; save failed or cancelled</source>
+        <translation>버퍼에서 메모가 업데이트되었으나 저장에 실패했거나 취소되었습니다</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>Failed to delete memo</source>
+        <translation>메모를 삭제하지 못했습니다</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Memo deleted</source>
+        <translation>메모가 삭제되었습니다</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Memo deleted in buffer; save failed or cancelled</source>
+        <translation>버퍼에서 메모가 삭제되었으나 저장에 실패했거나 취소되었습니다</translation>
+    </message>
+    <message>
+        <location line="+206"/>
+        <source>The linked file does not exist</source>
+        <translation>링크된 파일이 존재하지 않습니다</translation>
+    </message>
+    <message>
+        <location line="+119"/>
+        <source>Draft</source>
+        <translation>초안</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::MomoViewWindowController</name>
+    <message>
+        <location filename="../../../controllers/momoviewwindowcontroller.cpp" line="+30"/>
+        <location line="+53"/>
+        <location line="+30"/>
+        <location line="+29"/>
+        <location line="+36"/>
+        <location line="+30"/>
+        <source>Invalid destination pointer</source>
+        <translation>잘못된 대상 포인터입니다</translation>
+    </message>
+    <message>
+        <location line="-150"/>
+        <source>Unexpected JSON response from Momo draft reader</source>
+        <translation>Momo 초안 리더에서 예기치 않은 JSON 응답을 반환했습니다</translation>
+    </message>
+    <message>
+        <location line="+107"/>
+        <source>Unexpected JSON response from Momo parser</source>
+        <translation>Momo 파서에서 예기치 않은 JSON 응답을 반환했습니다</translation>
     </message>
 </context>
 <context>
@@ -12100,6 +12903,24 @@ The legacy notebook would be kept for data backup.</source>
     </message>
 </context>
 <context>
+    <name>vnotex::PromoteAttachmentHelper</name>
+    <message>
+        <location filename="../../../widgets/promoteattachmenthelper.cpp" line="+55"/>
+        <source>Promote as Attachment</source>
+        <translation>첨부 파일로 승격</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Attachment file name (stored unencrypted)</source>
+        <translation>첨부 파일 이름(암호화되지 않은 상태로 저장됨)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Attachment file name</source>
+        <translation>첨부 파일 이름</translation>
+    </message>
+</context>
+<context>
     <name>vnotex::QuickAccessPage</name>
     <message>
         <location filename="../../../widgets/dialogs/settings/quickaccesspage.cpp" line="+43"/>
@@ -12579,7 +13400,7 @@ The legacy notebook would be kept for data backup.</source>
 <context>
     <name>vnotex::RichTextViewWindow</name>
     <message>
-        <location filename="../../../widgets/richtextviewwindow.cpp" line="+328"/>
+        <location filename="../../../widgets/richtextviewwindow.cpp" line="+332"/>
         <location line="+425"/>
         <source>Fonts</source>
         <translation>글꼴</translation>
@@ -12761,7 +13582,7 @@ The legacy notebook would be kept for data backup.</source>
         <translation>일반 텍스트로 붙여넣기</translation>
     </message>
     <message>
-        <location line="+95"/>
+        <location line="+104"/>
         <source>Protected Note</source>
         <translation>보호된 노트</translation>
     </message>
@@ -12770,11 +13591,27 @@ The legacy notebook would be kept for data backup.</source>
         <source>Printing encrypted notes is not supported.</source>
         <translation>암호화된 노트의 인쇄는 지원하지 않습니다.</translation>
     </message>
+    <message>
+        <location line="+1038"/>
+        <source>Promote as Attachment</source>
+        <translation>첨부 파일로 승격</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Add as TODO</source>
+        <translation>TODO로 추가</translation>
+    </message>
+    <message>
+        <location line="+101"/>
+        <location line="+18"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>커밋되지 않은 첨부 파일을 정리할 수 없습니다: %1</translation>
+    </message>
 </context>
 <context>
     <name>vnotex::RichTextViewWindowController</name>
     <message>
-        <location filename="../../../controllers/richtextviewwindowcontroller.cpp" line="+387"/>
+        <location filename="../../../controllers/richtextviewwindowcontroller.cpp" line="+462"/>
         <location line="+46"/>
         <source>Cannot insert image into a read-only or unavailable note.</source>
         <translation>읽기 전용이거나 사용할 수 없는 노트에는 이미지를 삽입할 수 없습니다.</translation>
@@ -15024,7 +15861,7 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::TextViewWindow2</name>
     <message>
-        <location filename="../../../widgets/textviewwindow2.cpp" line="+124"/>
+        <location filename="../../../widgets/textviewwindow2.cpp" line="+133"/>
         <source>Presentation Mode</source>
         <translation>프레젠테이션 모드</translation>
     </message>
@@ -15037,6 +15874,22 @@ This removes the file and any sub-tasks it contains: %2</source>
         <location line="+1"/>
         <source>Printing encrypted notes is not supported.</source>
         <translation>암호화된 노트의 인쇄는 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>Promote as Attachment</source>
+        <translation>첨부 파일로 승격</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Add as TODO</source>
+        <translation>TODO로 추가</translation>
+    </message>
+    <message>
+        <location line="+403"/>
+        <location line="+19"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>커밋되지 않은 첨부 파일을 정리할 수 없습니다: %1</translation>
     </message>
 </context>
 <context>
@@ -15592,7 +16445,7 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::ThemePage</name>
     <message>
-        <location filename="../../../widgets/dialogs/settings/themepage.cpp" line="+62"/>
+        <location filename="../../../widgets/dialogs/settings/themepage.cpp" line="+64"/>
         <location line="+77"/>
         <source>Overwrite existing theme(s) from &quot;%1&quot;?</source>
         <translation>&quot;%1&quot;에서 가져온 기존 테마를 덮어쓰시겠습니까?</translation>
@@ -15600,43 +16453,43 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="-76"/>
         <location line="+77"/>
-        <location line="+223"/>
+        <location line="+239"/>
         <source>The following custom theme(s) already exist and will be replaced:
 %1</source>
         <translation>다음 사용자 지정 테마가 이미 있어 교체됩니다:
 %1</translation>
     </message>
     <message>
-        <location line="-291"/>
-        <location line="+325"/>
+        <location line="-307"/>
+        <location line="+341"/>
         <source>Update Themes</source>
         <translation>테마 업데이트</translation>
     </message>
     <message>
-        <location line="-325"/>
-        <location line="+325"/>
+        <location line="-341"/>
+        <location line="+341"/>
         <source>Updating remote themes...</source>
         <translation>원격 테마 업데이트 중...</translation>
     </message>
     <message>
-        <location line="-311"/>
+        <location line="-327"/>
         <source>Theme installed successfully.</source>
         <translation>테마를 설치했습니다.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+296"/>
+        <location line="+312"/>
         <source>Installed theme(s): %1</source>
         <translation>설치된 테마: %1</translation>
     </message>
     <message>
-        <location line="-290"/>
-        <location line="+293"/>
+        <location line="-306"/>
+        <location line="+309"/>
         <source>Failed to add theme.</source>
         <translation>테마를 추가하지 못했습니다.</translation>
     </message>
     <message>
-        <location line="-285"/>
+        <location line="-301"/>
         <source>No remote themes are configured.</source>
         <translation>설정된 원격 테마가 없습니다.</translation>
     </message>
@@ -15657,13 +16510,13 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+40"/>
-        <location line="+66"/>
+        <location line="+82"/>
         <location line="+25"/>
         <source>Theme</source>
         <translation>테마</translation>
     </message>
     <message>
-        <location line="-81"/>
+        <location line="-97"/>
         <source>Add</source>
         <translation>추가</translation>
     </message>
@@ -15698,7 +16551,7 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>온라인 테마 찾아보기</translation>
     </message>
     <message>
-        <location line="+133"/>
+        <location line="+132"/>
         <source>Cancel</source>
         <translation>취소</translation>
     </message>
@@ -15799,34 +16652,37 @@ This removes the file and any sub-tasks it contains: %2</source>
 <context>
     <name>vnotex::TodoEditor</name>
     <message>
-        <location filename="../../../widgets/editors/todoeditor.cpp" line="-654"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="+41"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-584"/>
         <source>Untitled group</source>
         <translation>제목 없는 그룹</translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+814"/>
+        <location line="+6"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+4"/>
+        <location line="+740"/>
         <source>Untitled list</source>
         <translation>제목 없는 목록</translation>
     </message>
     <message>
-        <location line="-808"/>
+        <location line="+6"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-734"/>
         <source>%1 / %2</source>
         <translation>%1 / %2</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+36"/>
         <source>No group</source>
         <translation>그룹 없음</translation>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+966"/>
+        <location line="+920"/>
         <source>Untitled task</source>
         <translation>제목 없는 작업</translation>
     </message>
     <message>
-        <location line="-340"/>
+        <location line="-364"/>
         <source>TODO planner</source>
         <translation>할 일 플래너</translation>
     </message>
@@ -15874,52 +16730,54 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+1598"/>
+        <location line="+1525"/>
         <location line="+199"/>
         <source>New List</source>
         <translation>새 목록</translation>
     </message>
     <message>
-        <location line="-1797"/>
-        <location line="+1597"/>
+        <location line="-1724"/>
+        <location line="+1524"/>
         <source>New list</source>
         <translation>새 목록</translation>
     </message>
     <message>
-        <location line="-1596"/>
+        <location line="-1523"/>
         <location line="+1"/>
-        <location line="+1657"/>
+        <location line="+1584"/>
         <source>New group</source>
         <translation>새 그룹</translation>
     </message>
     <message>
-        <location line="-1654"/>
-        <location line="+566"/>
-        <location line="+1122"/>
+        <location line="-1581"/>
+        <location line="+590"/>
+        <location line="+1025"/>
         <source>Archive Completed Tasks</source>
         <translation>완료된 작업 보관</translation>
     </message>
     <message>
-        <location line="-1651"/>
+        <location line="-1582"/>
         <source>Tasks or details</source>
         <translation>작업 또는 세부 정보</translation>
     </message>
     <message>
-        <location line="-761"/>
-        <location line="+762"/>
-        <location line="+539"/>
-        <location line="+232"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="+461"/>
+        <location line="+11"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-687"/>
+        <location line="+688"/>
+        <location line="+567"/>
+        <location line="+228"/>
         <source>Tasks</source>
         <translation>작업</translation>
     </message>
     <message>
-        <location line="-763"/>
-        <location line="+1816"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-787"/>
+        <location line="+1747"/>
         <source>Add list icon</source>
         <translation>목록 아이콘 추가</translation>
     </message>
     <message>
-        <location line="-1808"/>
+        <location line="-1739"/>
         <source>List title</source>
         <translation>목록 제목</translation>
     </message>
@@ -15931,44 +16789,74 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="+3"/>
         <location line="+1"/>
-        <location line="+2054"/>
+        <location line="+1985"/>
         <source>More</source>
         <translation>더 보기</translation>
     </message>
     <message>
-        <location line="-2048"/>
-        <location line="+1769"/>
+        <location line="-1979"/>
+        <location line="+1700"/>
         <source>List description</source>
         <translation>목록 설명</translation>
     </message>
     <message>
-        <location line="-1759"/>
+        <location line="-1690"/>
         <source>Tasks; Enter opens details, Space completes</source>
         <translation>작업; Enter로 세부 정보 열기, Space로 완료</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <location line="+4"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-212"/>
+        <location line="+7"/>
         <location line="+1"/>
         <source>Add a task</source>
         <translation>작업 추가</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <location line="+766"/>
+        <location line="+133"/>
+        <source>Paste Multiple Lines</source>
+        <translation>여러 줄 붙여넣기</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>The clipboard contains %n lines. Add them as separate tasks or paste as one task?</source>
+        <translation>
+            <numerusform>클립보드에 %n줄이 있습니다. 별도의 작업으로 추가할까요, 아니면 하나의 작업으로 붙여넣을까요?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../../../widgets/dialogs/addtodotasksdialog.cpp" line="-283"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-248"/>
+        <location line="+119"/>
         <source>Select List</source>
         <translation>목록 선택</translation>
     </message>
     <message>
-        <location line="-765"/>
-        <location line="+602"/>
-        <location line="+122"/>
-        <location line="+70"/>
+        <location line="+8"/>
+        <location line="+64"/>
+        <location line="+3"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+646"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-89"/>
+        <location line="+91"/>
+        <location line="+229"/>
         <source>Add Due Date</source>
         <translation>마감일 추가</translation>
     </message>
+    <message numerus="yes">
+        <location line="+167"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-95"/>
+        <source>Add %n Tasks</source>
+        <translation>
+            <numerusform>작업 %n개 추가</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="-653"/>
+        <location line="+3"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+3"/>
+        <source>One Task</source>
+        <translation>하나의 작업</translation>
+    </message>
+    <message>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-461"/>
         <location line="+4"/>
         <source>Task details</source>
         <translation>작업 세부 정보</translation>
@@ -15997,12 +16885,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     <message>
         <location line="+3"/>
         <location line="+426"/>
-        <location line="+1738"/>
+        <location line="+1643"/>
         <source>Add to My Day</source>
         <translation>나의 하루에 추가</translation>
     </message>
     <message>
-        <location line="-2159"/>
+        <location line="-2064"/>
         <source>Task important</source>
         <translation>중요 작업</translation>
     </message>
@@ -16023,25 +16911,25 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1201"/>
+        <location line="+1104"/>
         <location line="+47"/>
         <source>Task due date</source>
         <translation>작업 마감일</translation>
     </message>
     <message>
-        <location line="-1235"/>
+        <location line="-1138"/>
         <source>Task creation date</source>
         <translation>작업 생성일</translation>
     </message>
     <message>
         <location line="+6"/>
         <location line="+4"/>
-        <location line="+1633"/>
+        <location line="+1536"/>
         <source>Delete task</source>
         <translation>작업 삭제</translation>
     </message>
     <message>
-        <location line="-1530"/>
+        <location line="-1433"/>
         <location line="+1"/>
         <source>Task note in Markdown</source>
         <translation>Markdown 형식의 작업 메모</translation>
@@ -16083,12 +16971,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1738"/>
+        <location line="+1643"/>
         <source>Remove from My Day</source>
         <translation>나의 하루에서 제거</translation>
     </message>
     <message>
-        <location line="-1734"/>
+        <location line="-1639"/>
         <source>My Day: %1</source>
         <translation>나의 하루: %1</translation>
     </message>
@@ -16110,12 +16998,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="-17"/>
-        <location line="+725"/>
+        <location line="+628"/>
         <source>Step options</source>
         <translation>단계 옵션</translation>
     </message>
     <message>
-        <location line="-707"/>
+        <location line="-610"/>
         <source>Complete step: %1</source>
         <translation>단계 완료: %1</translation>
     </message>
@@ -16125,94 +17013,97 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>단계 옵션: %1</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="-6"/>
         <source>List no longer exists</source>
         <translation>목록이 더 이상 존재하지 않습니다</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location filename="../../../widgets/dialogs/addtodotasksdialog.cpp" line="-181"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-78"/>
         <source>Select List
 %1</source>
         <translation>목록 선택
 %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+12"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+171"/>
         <source>Add Due Date
 %1</source>
         <translation>마감일 추가
 %1</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="+44"/>
         <source>Choose a due date before adding to Planned</source>
         <translation>계획됨에 추가하기 전에 마감일을 선택하세요</translation>
     </message>
     <message>
-        <location line="+87"/>
-        <location line="+613"/>
+        <location line="+606"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-301"/>
         <source>Today</source>
         <translation>오늘</translation>
     </message>
     <message>
-        <location line="-612"/>
-        <location line="+613"/>
+        <location line="+1"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+2"/>
         <source>Tomorrow</source>
         <translation>내일</translation>
     </message>
     <message>
-        <location line="-612"/>
-        <location line="+613"/>
+        <location line="+1"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+2"/>
         <source>Next Week</source>
         <translation>다음 주</translation>
     </message>
     <message>
-        <location line="-611"/>
-        <location line="+22"/>
         <location line="+2"/>
-        <location line="+589"/>
         <location line="+20"/>
+        <location line="+2"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+3"/>
+        <location line="+21"/>
         <location line="+2"/>
         <source>Pick A Date</source>
         <translation>날짜 선택</translation>
     </message>
     <message>
-        <location line="-623"/>
-        <location line="+610"/>
+        <location line="-13"/>
+        <location line="+927"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="-14"/>
         <source>Remove Due Date</source>
         <translation>마감일 제거</translation>
     </message>
     <message>
-        <location line="-595"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+17"/>
         <source>New task due date</source>
         <translation>새 작업 마감일</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <location line="+610"/>
+        <location filename="../../../widgets/editors/todoeditor.cpp" line="-907"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+5"/>
         <source>Set due date</source>
         <translation>마감일 설정</translation>
     </message>
     <message>
-        <location line="-609"/>
-        <location line="+610"/>
+        <location line="+1"/>
+        <location filename="../../../widgets/editors/todotaskaddwidget.cpp" line="+2"/>
         <source>Cancel due date</source>
         <translation>마감일 취소</translation>
     </message>
     <message>
         <location line="-75"/>
-        <location line="+959"/>
+        <location line="+961"/>
         <source>Mark as Not Completed</source>
         <translation>미완료로 표시</translation>
     </message>
     <message>
-        <location line="-959"/>
-        <location line="+959"/>
+        <location line="-961"/>
+        <location line="+961"/>
         <source>Mark as Completed</source>
         <translation>완료로 표시</translation>
     </message>
     <message>
-        <location line="-954"/>
+        <location line="-956"/>
         <source>Promote to Task</source>
         <translation>작업으로 승격</translation>
     </message>
@@ -16388,12 +17279,12 @@ This removes the file and any sub-tasks it contains: %2</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+278"/>
+        <location line="+284"/>
         <source>Duplicate</source>
         <translation>복제</translation>
     </message>
     <message>
-        <location line="-259"/>
+        <location line="-265"/>
         <source>Copy as Markdown</source>
         <translation>Markdown으로 복사</translation>
     </message>
@@ -16452,13 +17343,13 @@ This removes the file and any sub-tasks it contains: %2</source>
         <translation>HTML 파일 (*.html *.htm);;모든 파일 (*)</translation>
     </message>
     <message>
-        <location line="-2046"/>
-        <location line="+2092"/>
+        <location line="-1949"/>
+        <location line="+1997"/>
         <source>Task actions</source>
         <translation>작업 메뉴</translation>
     </message>
     <message>
-        <location line="-712"/>
+        <location line="-714"/>
         <source>Archive all completed tasks in this file?
 
 They will be moved, with their group and list hierarchy, to a new .archived.todo file in the same folder. All groups and lists will remain in this file, even if empty.
@@ -16471,7 +17362,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 참조된 첨부 파일과 이미지도 작업과 함께 이동합니다. 공유 파일은 여기에도 남습니다. 실행을 취소할 수 있도록 마지막 보기를 닫을 때까지 원본을 보관합니다.</translation>
     </message>
     <message>
-        <location line="+743"/>
+        <location line="+745"/>
         <source>Remove Importance</source>
         <translation>중요 표시 제거</translation>
     </message>
@@ -16501,7 +17392,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>날짜 선택</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+10"/>
         <source>Go to List</source>
         <translation>목록으로 이동</translation>
     </message>
@@ -16511,12 +17402,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>작업 이동...</translation>
     </message>
     <message>
-        <location line="+18"/>
-        <source>Copy Task Title</source>
-        <translation>작업 제목 복사</translation>
-    </message>
-    <message>
-        <location line="+15"/>
+        <location line="+33"/>
         <source>Delete Task</source>
         <translation>작업 삭제</translation>
     </message>
@@ -16536,18 +17422,23 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>잘라내기</translation>
     </message>
     <message>
-        <location line="-328"/>
-        <location line="+344"/>
+        <location line="-334"/>
+        <location line="+350"/>
         <source>Copy</source>
         <translation>복사</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-82"/>
+        <source>Copy Title</source>
+        <translation>제목 복사</translation>
+    </message>
+    <message>
+        <location line="+91"/>
         <source>Paste</source>
         <translation>붙여넣기</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+21"/>
         <source>Select All</source>
         <translation>모두 선택</translation>
     </message>
@@ -16742,128 +17633,128 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::TodoStickerController</name>
     <message>
-        <location filename="../../../controllers/todostickercontroller.cpp" line="+162"/>
-        <location line="+210"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="-367"/>
+        <location filename="../../../controllers/todostickercontroller.cpp" line="+147"/>
         <source>The TODO notebook is closed. Reopen it or choose another file.</source>
         <translation>TODO 노트북이 닫혀 있습니다. 다시 열거나 다른 파일을 선택하세요.</translation>
     </message>
     <message>
-        <location line="-177"/>
+        <location filename="../../../controllers/todostickercontroller.cpp" line="+33"/>
         <source>The TODO file was deleted. Refresh to recreate it.</source>
         <translation>TODO 파일이 삭제되었습니다. 새로 고치면 다시 만듭니다.</translation>
     </message>
     <message>
-        <location line="+122"/>
+        <location filename="../../../controllers/todobackingfile.cpp" line="-70"/>
         <source>Choose an absolute path to a .todo file.</source>
         <translation>.todo 파일의 절대 경로를 선택하세요.</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+5"/>
         <source>Linked TODO files or folders are unavailable. Choose a regular file.</source>
         <translation>링크된 TODO 파일이나 폴더는 사용할 수 없습니다. 일반 파일을 선택하세요.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>The TODO file is not a readable regular file: %1</source>
         <translation>TODO 파일이 읽을 수 있는 일반 파일이 아닙니다: %1</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>The TODO file is missing or unreadable: %1</source>
         <translation>TODO 파일이 없거나 읽을 수 없습니다: %1</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+7"/>
         <source>The TODO parent folder is missing or unavailable: %1</source>
         <translation>TODO 상위 폴더가 없거나 사용할 수 없습니다: %1</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>The TODO file path cannot be resolved: %1</source>
         <translation>TODO 파일 경로를 확인할 수 없습니다: %1</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+91"/>
         <source>The TODO file is being initialized by another dashboard.</source>
         <translation>다른 대시보드에서 TODO 파일을 초기화하고 있습니다.</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+23"/>
         <source>The TODO notebook folder cannot be read.</source>
         <translation>TODO 노트북 폴더를 읽을 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>A notebook folder already occupies the TODO file path.</source>
         <translation>TODO 파일 경로에 이미 노트북 폴더가 있습니다.</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
         <source>The TODO location is read-only; the file cannot be created or indexed.</source>
         <translation>TODO 위치가 읽기 전용이므로 파일을 만들거나 등록할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+10"/>
         <source>The notebook maintenance service is unavailable.</source>
         <translation>노트북 유지 관리 서비스를 사용할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>The notebook is busy syncing. Try again after sync finishes.</source>
         <translation>노트북을 동기화하고 있습니다. 동기화가 끝난 후 다시 시도하세요.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>The existing TODO file could not be indexed safely.</source>
         <translation>기존 TODO 파일을 안전하게 등록할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+21"/>
         <source>The TODO file has competing open buffers. Close the extra views and retry.</source>
         <translation>TODO 파일의 열린 버퍼가 충돌합니다. 추가 뷰를 닫고 다시 시도하세요.</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>The open TODO buffer cannot safely recreate this file. Save it from its editor.</source>
         <translation>열린 TODO 버퍼에서 이 파일을 안전하게 다시 만들 수 없습니다. 편집기에서 저장하세요.</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>The open TODO buffer is busy. Try again after the current operation finishes.</source>
         <translation>열린 TODO 버퍼가 사용 중입니다. 현재 작업이 끝난 후 다시 시도하세요.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>The current TODO draft could not be captured. Save it from its editor.</source>
         <translation>현재 TODO 초안을 가져올 수 없습니다. 편집기에서 저장하세요.</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+14"/>
         <source>The open TODO buffer changed or became unavailable before it could be saved.</source>
         <translation>저장하기 전에 열린 TODO 버퍼가 변경되었거나 사용할 수 없게 되었습니다.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+18"/>
         <source>Saving the TODO draft was denied or cancelled. Save it from its editor.</source>
         <translation>TODO 초안 저장이 거부되거나 취소되었습니다. 편집기에서 저장하세요.</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>The TODO draft could not be saved to recreate its file (error %1). The draft remains open in its editor.</source>
         <translation>파일을 다시 만들기 위해 TODO 초안을 저장할 수 없습니다(오류 %1). 초안은 편집기에 열린 상태로 남아 있습니다.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <source>The bundled initial TODO document is unavailable.</source>
         <translation>번들로 제공된 초기 TODO 문서를 사용할 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>The bundled initial TODO document could not be read.</source>
         <translation>번들로 제공된 초기 TODO 문서를 읽을 수 없습니다.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>The TODO file could not be created.</source>
         <translation>TODO 파일을 만들 수 없습니다.</translation>
     </message>
@@ -16873,27 +17764,27 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>만드는 도중 TODO 대상이 변경되었습니다. 다른 파일을 선택하지 않았습니다.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>The TODO file changed while it was being recreated. Refresh and try again.</source>
         <translation>다시 만드는 동안 TODO 파일이 변경되었습니다. 새로 고친 후 다시 시도하세요.</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+17"/>
         <source>The default TODO file is being initialized by another dashboard.</source>
         <translation>다른 대시보드에서 기본 TODO 파일을 초기화하고 있습니다.</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>No notebook is available. Open a notebook or choose a TODO file in Settings.</source>
         <translation>사용 가능한 노트북이 없습니다. 노트북을 열거나 설정에서 TODO 파일을 선택하세요.</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+15"/>
         <source>The default TODO location is missing or contains a linked path.</source>
         <translation>기본 TODO 위치가 없거나 링크된 경로를 포함하고 있습니다.</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location filename="../../../controllers/todostickercontroller.cpp" line="+156"/>
         <location line="+150"/>
         <source>The TODO services are unavailable.</source>
         <translation>TODO 서비스를 사용할 수 없습니다.</translation>
@@ -17161,7 +18052,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>이 문서를 변경하려면 작업 필드를 편집하세요.</translation>
     </message>
     <message>
-        <location line="+493"/>
+        <location line="+497"/>
         <source>The linked file does not exist</source>
         <translation>링크된 파일이 존재하지 않습니다</translation>
     </message>
@@ -17169,45 +18060,49 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::TodoViewWindowController</name>
     <message>
-        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="+125"/>
+        <location filename="../../../controllers/todoviewwindowcontroller.cpp" line="-1381"/>
+        <location line="+1311"/>
         <source>Line %1: %2</source>
         <translation>%1행: %2</translation>
     </message>
     <message>
-        <location line="+1158"/>
+        <location line="-275"/>
         <location line="+12"/>
-        <location line="+758"/>
+        <location line="+523"/>
         <source>Untitled list</source>
         <translation>제목 없는 목록</translation>
     </message>
     <message>
-        <location line="-1805"/>
-        <location line="+2070"/>
+        <location line="-1565"/>
+        <location line="+1699"/>
         <source>Untitled task</source>
         <translation>제목 없는 작업</translation>
     </message>
     <message>
-        <location line="-2045"/>
+        <location line="-1674"/>
         <source>Untitled step</source>
         <translation>제목 없는 단계</translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+206"/>
         <location line="+12"/>
         <location line="+15"/>
-        <location line="+1667"/>
-        <location line="+106"/>
-        <location line="+19"/>
+        <location line="+1089"/>
         <source>The task no longer exists.</source>
         <translation>작업이 더 이상 존재하지 않습니다.</translation>
     </message>
     <message>
-        <location line="-1714"/>
+        <location line="-1012"/>
+        <source>Failed to build the completed task archive.</source>
+        <translation>완료된 작업 아카이브를 생성하지 못했습니다.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>There are no completed tasks to archive.</source>
         <translation>보관할 완료된 작업이 없습니다.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>The TODO document changed in another view. Try archiving again.</source>
         <translation>다른 보기에서 할 일 문서가 변경되었습니다. 보관을 다시 시도하세요.</translation>
     </message>
@@ -17234,7 +18129,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 %2</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+16"/>
         <source>The archive was written to %1, but the original document changed. Its tasks were not removed.</source>
         <translation>보관 파일이 %1에 기록되었지만 원본 문서가 변경되어 작업이 제거되지 않았습니다.</translation>
     </message>
@@ -17330,121 +18225,115 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>완료됨</translation>
     </message>
     <message>
-        <location line="+160"/>
-        <location line="+411"/>
-        <location line="+258"/>
+        <location line="+58"/>
         <source>Conflicting source edits were rejected.</source>
         <translation>충돌하는 소스 편집이 거부되었습니다.</translation>
     </message>
     <message>
-        <location line="-662"/>
+        <location line="+79"/>
+        <location line="+91"/>
+        <location line="+123"/>
         <source>The source snapshot is out of date.</source>
         <translation>소스 스냅샷이 오래되었습니다.</translation>
     </message>
     <message>
-        <location line="+102"/>
-        <location line="+59"/>
+        <location line="-290"/>
         <source>A new group needs a nonempty, single-line title.</source>
         <translation>새 그룹에는 비어 있지 않은 한 줄 제목이 필요합니다.</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="+3"/>
         <source>The group is missing or its title contains a line break.</source>
         <translation>그룹이 없거나 제목에 줄 바꿈이 포함되어 있습니다.</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+3"/>
         <source>Choose an existing custom group to ungroup.</source>
         <translation>그룹을 해제할 기존 사용자 지정 그룹을 선택하세요.</translation>
     </message>
     <message>
-        <location line="+68"/>
+        <location line="+3"/>
         <source>The source or destination group no longer exists.</source>
         <translation>원본 또는 대상 그룹이 더 이상 존재하지 않습니다.</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+3"/>
         <source>A new list needs a nonempty, single-line title.</source>
         <translation>새 목록에는 비어 있지 않은 한 줄 제목이 필요합니다.</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
         <source>Choose an existing destination group.</source>
         <translation>기존 대상 그룹을 선택하세요.</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+3"/>
         <source>The list is missing or its title contains a line break.</source>
         <translation>목록이 없거나 제목에 줄 바꿈이 포함되어 있습니다.</translation>
     </message>
     <message>
-        <location line="+21"/>
-        <location line="+56"/>
-        <location line="+18"/>
+        <location line="+3"/>
         <source>The list no longer exists.</source>
         <translation>목록이 더 이상 존재하지 않습니다.</translation>
     </message>
     <message>
-        <location line="-44"/>
+        <location line="+3"/>
         <source>The list is missing or its icon contains a line break.</source>
         <translation>목록이 없거나 아이콘에 줄 바꿈이 포함되어 있습니다.</translation>
     </message>
     <message>
-        <location line="+51"/>
-        <location line="+265"/>
+        <location line="+231"/>
+        <location line="+134"/>
         <source>%1 (copy)</source>
         <translation>%1 (복사본)</translation>
     </message>
     <message>
-        <location line="-217"/>
+        <location line="-362"/>
         <source>The source or destination list/group no longer exists.</source>
         <translation>원본 또는 대상 목록/그룹이 더 이상 존재하지 않습니다.</translation>
     </message>
     <message>
-        <location line="+44"/>
-        <location line="+12"/>
-        <location line="+314"/>
+        <location line="+3"/>
         <source>A new task needs a nonempty, single-line title.</source>
         <translation>새 작업에는 비어 있지 않은 한 줄 제목이 필요합니다.</translation>
     </message>
     <message>
-        <location line="-321"/>
+        <location line="+3"/>
         <source>Choose an existing destination list.</source>
         <translation>기존 대상 목록을 선택하세요.</translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+6"/>
         <source>The task is missing or its title contains a line break.</source>
         <translation>작업이 없거나 제목에 줄 바꿈이 포함되어 있습니다.</translation>
     </message>
     <message>
-        <location line="+153"/>
+        <location line="+3"/>
         <source>The task or its move destination no longer exists.</source>
         <translation>작업 또는 이동 대상이 더 이상 존재하지 않습니다.</translation>
     </message>
     <message>
-        <location line="+39"/>
-        <location line="+8"/>
+        <location line="+3"/>
         <source>A new step needs an existing task and a nonempty, single-line title.</source>
         <translation>새 단계에는 기존 작업과 비어 있지 않은 한 줄 제목이 필요합니다.</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+3"/>
         <source>The step no longer exists or its title contains a line break.</source>
         <translation>단계가 더 이상 존재하지 않거나 제목에 줄 바꿈이 포함되어 있습니다.</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+3"/>
         <source>The step no longer exists.</source>
         <translation>단계가 더 이상 존재하지 않습니다.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+3"/>
         <source>Only an existing, incomplete step can be promoted.</source>
         <translation>기존의 미완료 단계만 승격할 수 있습니다.</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+3"/>
         <source>The step move is out of range.</source>
         <translation>단계 이동이 범위를 벗어났습니다.</translation>
     </message>
@@ -17650,12 +18539,12 @@ Referenced attachments and images will move with the tasks. Shared files stay he
     </message>
     <message>
         <location line="+11"/>
-        <location line="+710"/>
+        <location line="+716"/>
         <source>Copy Link</source>
         <translation>링크 복사</translation>
     </message>
     <message>
-        <location line="-593"/>
+        <location line="-599"/>
         <source>The image source changed or cannot be resized safely</source>
         <translation>이미지 원본이 변경되었거나 안전하게 크기를 조정할 수 없습니다</translation>
     </message>
@@ -17685,7 +18574,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>다음 페이지</translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+64"/>
         <source>Theme Style in Preview</source>
         <translation>미리보기 테마 스타일</translation>
     </message>
@@ -17700,12 +18589,23 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>읽기(&amp;R)</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+21"/>
+        <location line="+65"/>
+        <source>Add as TODO</source>
+        <translation>TODO로 추가</translation>
+    </message>
+    <message>
+        <location line="-26"/>
         <source>Insert Snippet</source>
         <translation>스니펫 삽입</translation>
     </message>
     <message>
-        <location line="+231"/>
+        <location line="+14"/>
+        <source>Promote as Attachment</source>
+        <translation>첨부 파일로 승격</translation>
+    </message>
+    <message>
+        <location line="+262"/>
         <source>Unable to read the Typst source: %1</source>
         <translation>Typst 소스를 읽을 수 없습니다: %1</translation>
     </message>
@@ -17722,7 +18622,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>Typst 소스 위치를 열 수 없습니다</translation>
     </message>
     <message>
-        <location line="+246"/>
+        <location line="+255"/>
         <source>Presentation Mode</source>
         <translation>프레젠테이션 모드</translation>
     </message>
@@ -17730,6 +18630,11 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <location line="+139"/>
         <source>Typst source is unavailable</source>
         <translation>Typst 소스를 사용할 수 없습니다</translation>
+    </message>
+    <message>
+        <location line="+276"/>
+        <source>Unable to clean up uncommitted attachment: %1</source>
+        <translation>커밋되지 않은 첨부 파일을 정리할 수 없습니다: %1</translation>
     </message>
 </context>
 <context>
@@ -17936,7 +18841,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::UnitedEntry</name>
     <message>
-        <location filename="../../../unitedentry/unitedentry.cpp" line="+78"/>
+        <location filename="../../../unitedentry/unitedentry.cpp" line="+84"/>
         <location line="+76"/>
         <source>United Entry</source>
         <translation>통합 입력창</translation>
@@ -17957,7 +18862,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>알 수 없는 항목: %1</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+27"/>
         <source>Entry</source>
         <translation>항목</translation>
     </message>
@@ -18338,7 +19243,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
 <context>
     <name>vnotex::ViewAreaController</name>
     <message>
-        <location filename="../../../controllers/viewareacontroller.cpp" line="+323"/>
+        <location filename="../../../controllers/viewareacontroller.cpp" line="+327"/>
         <source>The note encryption services are unavailable.</source>
         <translation>노트 암호화 서비스를 사용할 수 없습니다.</translation>
     </message>
@@ -18933,7 +19838,7 @@ Referenced attachments and images will move with the tasks. Shared files stay he
         <translation>편집기 내용을 읽을 수 없습니다</translation>
     </message>
     <message>
-        <location filename="../../../widgets/typstviewwindow.cpp" line="-1218"/>
+        <location filename="../../../widgets/typstviewwindow.cpp" line="-1503"/>
         <location filename="../../../widgets/viewwindow2.cpp" line="-1416"/>
         <location line="+5"/>
         <location line="+912"/>
@@ -19108,12 +20013,12 @@ Continue?</source>
 <context>
     <name>vnotex::WebViewExporter</name>
     <message>
-        <location filename="../../../export/webviewexporter.cpp" line="+689"/>
+        <location filename="../../../export/webviewexporter.cpp" line="+728"/>
         <source>Failed or cancelled while exporting AsciiDoc for (%1).</source>
         <translation>AsciiDoc (%1) 내보내기가 실패했거나 취소되었습니다.</translation>
     </message>
     <message>
-        <location line="+213"/>
+        <location line="+254"/>
         <source>Native syntax rendering failed: %1</source>
         <translation>네이티브 구문 렌더링 실패: %1</translation>
     </message>
@@ -19128,12 +20033,12 @@ Continue?</source>
         <translation>내보낼 스타일시트(%1)를 쓰지 못했습니다: %2</translation>
     </message>
     <message>
-        <location line="-390"/>
+        <location line="-431"/>
         <source>Source export format is not supported by this renderer.</source>
         <translation>이 렌더러는 원본 형식 내보내기를 지원하지 않습니다.</translation>
     </message>
     <message>
-        <location line="-339"/>
+        <location line="-340"/>
         <source>Failed to collect AsciiDoc images.</source>
         <translation>AsciiDoc 이미지를 수집하지 못했습니다.</translation>
     </message>
@@ -19143,7 +20048,7 @@ Continue?</source>
         <translation>없거나 안전하지 않은 이미지를 건너뛰었습니다(%1).</translation>
     </message>
     <message>
-        <location line="+336"/>
+        <location line="+337"/>
         <location line="+264"/>
         <source>Failed to write file (%1): %2</source>
         <translation>파일(%1)을 쓰지 못했습니다: %2</translation>
@@ -19171,12 +20076,12 @@ Continue?</source>
         <translation>(%1)의 HTML을 준비하는 중 실패하거나 취소되었습니다.</translation>
     </message>
     <message>
-        <location line="+239"/>
+        <location line="+268"/>
         <source>Failed or cancelled while serializing HTML.</source>
         <translation>HTML을 직렬화하는 중 실패하거나 취소되었습니다.</translation>
     </message>
     <message>
-        <location line="+78"/>
+        <location line="+90"/>
         <source>Failed to write exported HTML file (%1): %2</source>
         <translation>내보낸 HTML 파일(%1)을 쓰지 못했습니다: %2</translation>
     </message>
@@ -19332,34 +20237,6 @@ Continue?</source>
         <location line="+4"/>
         <source>Characters (with spaces)</source>
         <translation>글자 수(공백 포함)</translation>
-    </message>
-</context>
-<context>
-    <name>vnotex::ZoomToolBar</name>
-    <message>
-        <location filename="../../../widgets/zoomtoolbar.cpp" line="+24"/>
-        <source>Zoom In</source>
-        <translation>확대</translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Zoom Out</source>
-        <translation>축소</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Zoom</source>
-        <translation>확대/축소</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Fit Width</source>
-        <translation>너비에 맞추기</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Fit Page</source>
-        <translation>페이지에 맞추기</translation>
     </message>
 </context>
 <context>
@@ -19940,6 +20817,34 @@ Continue?</source>
         <location line="+3"/>
         <source>Active dashboard stickers: **%1**</source>
         <translation>활성 대시보드 스티커: **%1**</translation>
+    </message>
+</context>
+<context>
+    <name>vnotex::ZoomToolBar</name>
+    <message>
+        <location filename="../../../widgets/zoomtoolbar.cpp" line="+24"/>
+        <source>Zoom In</source>
+        <translation>확대</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Zoom Out</source>
+        <translation>축소</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Zoom</source>
+        <translation>확대/축소</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Fit Width</source>
+        <translation>너비에 맞추기</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fit Page</source>
+        <translation>페이지에 맞추기</translation>
     </message>
 </context>
 </TS>

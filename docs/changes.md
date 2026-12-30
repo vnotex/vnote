@@ -1,19 +1,23 @@
-## v4.22.0
-This release introduces the Aurora themes as the new default, faster and leaner Markdown reading, unified image viewing with animated GIF support, and smoother navigation across editors on top of VNote 4.21.0:
+## v5.0.0
+This major release introduces Momo quick-capture memos, a new calligraphic app icon, the 2026 Year in Review report, and **Add as TODO** / **Promote as Attachment** editor workflows on top of VNote 4.22.0:
 
-* **Themes and appearance**
-    * Introduce **Aurora Light** and **Aurora Dark** themes with refined typography, indicator icons, pill-styled outlines and dock headers, and set **Aurora Light** as the new default theme (existing profiles using `pure` are migrated automatically)
-    * Improve WCAG contrast, focus rings and reader CSS for the `pure` and `moonlight` themes
-    * Refresh toolbar button sizes and layouts cleanly on live theme switches, and skip redundant remote theme downloads when the installed commit is already up to date
-* **Markdown reading and pasting**
-    * Keep Markdown content visible across Edit/Read mode switches, reuse settled readers, keep the two most recent hidden readers warm, release Qt Quick scene graphs when hidden, and eliminate the initial scrollbar flash
-    * Convert Microsoft Word OMML formulas to TeX, merge adjacent inline formatting runs, and show a status bar indicator during **Parse to Markdown and Paste**
-    * Enable native VB.NET and VBA syntax highlighting for fenced code blocks
-* **Image viewing and context menus**
-    * Unify Markdown and AsciiDoc image previews onto the native `ImageViewer` overlay, add animated GIF playback in image viewers, and fix the Markdown editor getting stuck blank when switching tabs during **View Image**
-    * Align link and image context menus and `Ctrl+Click` image viewing across Markdown, AsciiDoc, Rich Text and Typst editors, including image actions inside Markdown table cells
-* **Rich Text and navigation**
-    * Support `#` heading search in the **Insert Link** dialog for Rich Text notes, and strip section numbers from generated self-file heading link titles
-    * Normalize pasted HTML font sizes so pasted tables zoom properly, keep multiline pasted text inside code blocks, disallow custom text styling inside code blocks, and fix selection formatting state and text-color selection collapse
-    * Add per-window position history navigation (`Alt+Left` / `Alt+Right`), support `Ctrl+Up` / `Ctrl+Down` scrolling across all views, and add a **Collapse All** button to the Notebook Explorer title bar
+* **Momo quick capture**
+    * Add the native **Momo** (`.momo`) file type for Markdown-backed quick memos with a centered Capture composer and a Browse mode featuring virtualized memo cards, a tag tree, date and tag filters, search, sorting, inline editing and copy feedback
+    * Add the **Momo** quick-capture sticker to the Dashboard (`Ctrl+Enter` to record into an automatic default `My Momos.momo` file or a chosen `.momo` file)
+* **Visual identity, Year in Review and themes**
+    * Introduce VNote's new calligraphic app icon and README wordmark ([#2802](https://github.com/vnotex/vnote/pull/2802))
+    * Open a dynamic **2026 Year in Review** Markdown report automatically on upgrade when 2026 activity data exists (also available from the Help menu), summarizing activity, notebooks and workflow footprint with Mermaid charts while keeping protected notes private
+    * Add a **Browse Online Themes** button in Settings, restore `QTabBar` scroll arrow buttons across all themes, refine Aurora code-block line-number styling and font weights, and remove the built-in `latex-light` and `latex-dark` themes
+* **TODO and note workflow**
+    * Add **Add as TODO** to editor context menus across Markdown, AsciiDoc, Rich Text, Typst and Plain Text notes, creating tasks with a source back-link
+    * Add **Promote as Attachment** to editor context menus across Markdown, AsciiDoc, Rich Text, Typst and Plain Text notes, prefilling the current file suffix
+    * Prompt to create separate tasks when pasting multi-line text in the TODO editor, add **Remove Due Date** and rename **Copy Task Title** to **Copy Title** in the task context menu, and migrate TODO parsing and mutations to vxcore's semantic backend
+* **Editors, previews and Rich Text**
+    * Persist **Live Preview** and **In-Place Preview** toggles for Markdown and Typst notes, fix initial `EditPreview` splitter distribution, and align **Copy In-Place Preview** across Markdown, AsciiDoc and Typst
+    * Place the editor **Highlight** context action in its own menu group
+    * Add **Remove Link** to the Rich Text link context menu, animate GIFs in the Rich Text image preview overlay, and refine Rich Text editing (exiting link format after link text, retaining format when deleting to line start, preserving cursor position on format undo, normalizing code-block copy/paste, and clearing selection after Markdown table inline formatting)
+* **Export, sync, updater and fixes**
+    * Prevent argument injection in custom export commands and preserve code-block backgrounds in `wkhtmltopdf` exports ([#2819](https://github.com/vnotex/vnote/pull/2819))
+    * Resume interrupted on-disk Git sync rebases cleanly on conflict resolution after restart, and preserve `SystemDefault` TLS with retries for transient Windows updater download failures
+    * Reopen external files properly and parse shortcuts as `PortableText` ([#2820](https://github.com/vnotex/vnote/pull/2820)), hide the floating United Entry popup when minimizing or deactivating the window, and enlarge the prewarmed Markdown viewer surface
 * **Translations**: Updated the Simplified Chinese (zh_CN), Japanese (ja) and Korean (ko) catalogs for VNote and VTextEdit. The bundled m3 catalogs are unchanged

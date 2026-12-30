@@ -23,9 +23,6 @@ constexpr const char *kDialogObjectName = "promoteAttachmentDialog";
 constexpr const char *kLineEditObjectName = "fileNameLineEdit";
 constexpr const char *kButtonBoxObjectName = "buttonBox";
 
-QString trHelper(const char *p_text) {
-  return QCoreApplication::translate("vnotex::PromoteAttachmentHelper", p_text);
-}
 class SuffixPrefillLineEdit : public QLineEdit {
 public:
   explicit SuffixPrefillLineEdit(QWidget *p_parent = nullptr) : QLineEdit(p_parent) {}
@@ -54,15 +51,19 @@ QDialog *PromoteAttachmentHelper::createPromptDialog(QWidget *p_parent,
                                                      const QString &p_defaultSuffix) {
   auto *dialog = new QDialog(p_parent);
   dialog->setObjectName(QLatin1String(kDialogObjectName));
-  dialog->setWindowTitle(trHelper("Promote as Attachment"));
+  dialog->setWindowTitle(
+      QCoreApplication::translate("vnotex::PromoteAttachmentHelper", "Promote as Attachment"));
   dialog->setWindowModality(Qt::ApplicationModal);
   dialog->setMinimumWidth(360);
 
   auto *layout = new QVBoxLayout(dialog);
 
-  auto *label = new QLabel(p_encrypted ? trHelper("Attachment file name (stored unencrypted)")
-                                       : trHelper("Attachment file name"),
-                           dialog);
+  auto *label = new QLabel(
+      p_encrypted
+          ? QCoreApplication::translate("vnotex::PromoteAttachmentHelper",
+                                        "Attachment file name (stored unencrypted)")
+          : QCoreApplication::translate("vnotex::PromoteAttachmentHelper", "Attachment file name"),
+      dialog);
   layout->addWidget(label);
 
   QString suffix = p_defaultSuffix.trimmed();
