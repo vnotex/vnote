@@ -7149,7 +7149,9 @@ void TestTodoViewWindow::bottomControlBarsStayAligned() {
 
   // Direct font changes on the creation date label must grow and shrink all 3 bars together,
   // and narrowing/widening the details pane must grow/shrink wrapped footer height in sync.
+  const QString originalCreatedText = createdDate->text();
   const QFont originalFont = createdDate->font();
+  createdDate->setText(QStringLiteral("Created on Wednesday, September 30, 2026 at 12:34 PM"));
   QFont largeFont = originalFont;
   largeFont.setPointSize(qMax(15, QFontInfo(originalFont).pointSize() + 6));
   createdDate->setFont(largeFont);
@@ -7193,6 +7195,7 @@ void TestTodoViewWindow::bottomControlBarsStayAligned() {
   QTRY_VERIFY(creationArea->height() < wrappedHeight);
   QTRY_VERIFY(aligned());
 
+  createdDate->setText(originalCreatedText);
   createdDate->setFont(originalFont);
   QTRY_COMPARE(creationArea->height(), baseHeight);
   QTRY_VERIFY(aligned());
@@ -9844,7 +9847,7 @@ void TestTodoViewWindow::pasteMultipleLinesAddsMultipleTasks() {
   const auto doPaste = [&](const QString &p_clipboard) {
     if (!setClipboardText(p_clipboard))
       return false;
-    if (!activate(addTask))
+    if (!addTask->hasFocus() && !activate(addTask))
       return false;
     if (contextMenu) {
       return chooseMenu(addTask, addTask->rect().center(), QStringLiteral("Paste"));
@@ -9864,6 +9867,7 @@ void TestTodoViewWindow::pasteMultipleLinesAddsMultipleTasks() {
   QVERIFY(chooseButtonMenu(due, "todoAddDueTomorrowAction"));
   QVERIFY(destination->toolTip().contains(QStringLiteral("Personal")));
   QVERIFY(due->toolTip().contains(tomorrowShort));
+  QVERIFY(activate(addTask));
   addTask->setText(QStringLiteral("Draft text"));
   addTask->setSelection(6, 4);
   QCOMPARE(addTask->selectedText(), QStringLiteral("text"));
@@ -9914,14 +9918,19 @@ void TestTodoViewWindow::pasteMultipleLinesAddsMultipleTasks() {
   QCOMPARE(controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size(),
            initialPersonalCount);
 
-  // Choosing One Task replaces newlines with spaces in the input without creating tasks.
-  addTask->clear();
+  // Choosing One Task replaces newlines with spaces and replaces any active selection without
+  // creating tasks (also exercising backward selection restoration across the modal prompt).
+  QVERIFY(activate(addTask));
+  addTask->setText(QStringLiteral("Prefix old suffix"));
+  addTask->setSelection(10, -3);
+  QCOMPARE(addTask->selectedText(), QStringLiteral("old"));
+  QCOMPARE(addTask->cursorPosition(), 7);
   {
     DialogAnswers oneTask({QMessageBox::No});
     QVERIFY(doPaste(QStringLiteral("Part A\r\nPart B")));
     QVERIFY(oneTask.accepted());
   }
-  QCOMPARE(addTask->text(), QStringLiteral("Part A Part B"));
+  QCOMPARE(addTask->text(), QStringLiteral("Prefix Part A Part B suffix"));
   QCOMPARE(controller->getDocument().findList(QStringLiteral("id:personal"))->m_items.size(),
            initialPersonalCount);
 

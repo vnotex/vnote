@@ -2527,7 +2527,8 @@ void TestRichTextViewWindow::testToolBarThemeSwitchRecoversStaleButtonSizeHints(
   // itself clears a stale cached QToolButton::sizeHint().
   QPixmap probePixmap(24, 24);
   probePixmap.fill(Qt::black);
-  auto *probeAct = toolBar->addAction(QIcon(probePixmap), QStringLiteral("Probe"));
+  auto *probeAct = new QAction(QIcon(probePixmap), QStringLiteral("Probe"), toolBar);
+  toolBar->insertAction(toolBar->actions().value(0), probeAct);
   QCoreApplication::processEvents();
   auto *probeBtn = qobject_cast<QToolButton *>(toolBar->widgetForAction(probeAct));
   QVERIFY(probeBtn != nullptr);
@@ -2589,6 +2590,7 @@ void TestRichTextViewWindow::testToolBarThemeSwitchRecoversStaleButtonSizeHints(
                           .arg(unstyledSize.height())
                           .arg(probeBtn->sizeHint().width())
                           .arg(probeBtn->sizeHint().height())));
+  QVERIFY(probeBtn->isVisible());
   QTRY_COMPARE(probeBtn->size(), probeBtn->sizeHint());
 }
 

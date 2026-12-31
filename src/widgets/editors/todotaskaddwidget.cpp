@@ -395,6 +395,11 @@ void TodoTaskAddWidget::paste(QClipboard::Mode p_mode, std::optional<QPoint> p_c
   const QPointer<TodoTaskAddWidget> self(this);
   const auto stillValid = captureContextGuard();
   const QDate capturedDue = m_dueDate;
+  const QString capturedText = m_input->text();
+  const int capturedCursor = m_input->cursorPosition();
+  const bool capturedHasSelection = m_input->hasSelectedText();
+  const int capturedSelStart = m_input->selectionStart();
+  const int capturedSelEnd = m_input->selectionEnd();
   QPointer<QMessageBox> box = new QMessageBox(
       QMessageBox::Question,
       QCoreApplication::translate("vnotex::TodoEditor", "Paste Multiple Lines"),
@@ -420,13 +425,33 @@ void TodoTaskAddWidget::paste(QClipboard::Mode p_mode, std::optional<QPoint> p_c
       m_dueDate != capturedDue || !stillValid()) {
     return;
   }
+  auto restoreSelection = [&]() {
+    if (m_input->text() != capturedText) {
+      return;
+    }
+    if (capturedHasSelection) {
+      if (m_input->hasSelectedText() && m_input->selectionStart() == capturedSelStart &&
+          m_input->selectionEnd() == capturedSelEnd &&
+          m_input->cursorPosition() == capturedCursor) {
+        return;
+      }
+      const int anchor = (capturedCursor == capturedSelStart) ? capturedSelEnd : capturedSelStart;
+      m_input->setSelection(anchor, capturedCursor - anchor);
+    } else if (m_input->hasSelectedText() || m_input->cursorPosition() != capturedCursor) {
+      m_input->setCursorPosition(capturedCursor);
+    }
+  };
   if (answer == QMessageBox::Yes) {
     emit multipleTasksSubmitted(titles);
   } else if (answer == QMessageBox::No) {
     if (p_cursorPos) {
       m_input->setCursorPosition(m_input->cursorPositionAt(*p_cursorPos));
+    } else {
+      restoreSelection();
     }
     insertSanitizedSingleLine(m_input, raw);
+  } else {
+    restoreSelection();
   }
 }
 
