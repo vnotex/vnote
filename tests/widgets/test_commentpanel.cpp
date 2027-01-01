@@ -16,6 +16,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QFile>
 #include <QLabel>
 #include <QListWidget>
@@ -29,6 +30,7 @@
 
 #include <core/servicelocator.h>
 #include <core/services/commenttypes.h>
+#include <core/services/notificationservice.h>
 #include <gui/utils/commentcolorswatch.h>
 #include <widgets/commentpanel.h>
 #include <widgets/commentprovider.h>
@@ -711,7 +713,11 @@ void TestCommentPanel::contextMenuExportsAllCommentsAndFlushesPendingEdit() {
   QVERIFY(tempDir.isValid());
   const QString outPath = tempDir.filePath(QStringLiteral("exported.md"));
 
-  CommentPanel panel(m_services);
+  ServiceLocator services;
+  NotificationService notifications;
+  services.registerService<NotificationService>(&notifications);
+
+  CommentPanel panel(services);
   auto provider = makeProvider(2);
   // Wire synchronous intent -> provider publication, matching CommentController.
   auto *rawProvider = provider.data();
@@ -775,6 +781,13 @@ void TestCommentPanel::contextMenuExportsAllCommentsAndFlushesPendingEdit() {
   // Both comments are exported even though only row 0 is selected.
   QVERIFY(written.contains(QStringLiteral("## 2. Page 2 (Yellow)")));
   QVERIFY(written.contains(QStringLiteral("> quoted 1")));
+
+  QCOMPARE(notifications.messages().size(), 1);
+  const auto &msg = notifications.messages().first();
+  QCOMPARE(msg.m_severity, NotificationMessage::Severity::Success);
+  QCOMPARE(msg.m_attention, NotificationMessage::Attention::Interrupt);
+  QCOMPARE(msg.m_title, QStringLiteral("Comments exported"));
+  QVERIFY(msg.m_text.contains(QDir::toNativeSeparators(outPath)));
 }
 
 void TestCommentPanel::contextMenuExportsWhenReadOnly() {

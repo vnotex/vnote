@@ -3,6 +3,7 @@
 #include <QComboBox>
 // The free functions below call QCoreApplication::translate() directly.
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileDialog>
 #include <QLabel>
 #include <QListWidget>
@@ -15,6 +16,7 @@
 #include <QVBoxLayout>
 
 #include <core/servicelocator.h>
+#include <core/services/notificationservice.h>
 #include <gui/utils/widgetutils.h>
 
 #include "commentprovider.h"
@@ -647,5 +649,17 @@ void CommentPanel::exportCommentsAsMarkdown() {
       !file.commit()) {
     MessageBoxHelper::notify(MessageBoxHelper::Warning,
                              tr("Failed to export comments to %1.").arg(filePath), this);
+    return;
+  }
+
+  if (auto *notifications = m_services.get<NotificationService>()) {
+    NotificationMessage msg;
+    msg.m_category = QStringLiteral("comments");
+    msg.m_severity = NotificationMessage::Severity::Success;
+    msg.m_attention = NotificationMessage::Attention::Interrupt;
+    msg.m_duration = NotificationMessage::Duration::Medium;
+    msg.m_title = tr("Comments exported");
+    msg.m_text = tr("Exported comments to %1").arg(QDir::toNativeSeparators(filePath));
+    notifications->notify(std::move(msg));
   }
 }
