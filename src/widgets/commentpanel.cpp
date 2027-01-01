@@ -3,9 +3,13 @@
 #include <QComboBox>
 // The free functions below call QCoreApplication::translate() directly.
 #include <QCoreApplication>
+#include <QFileDialog>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
+#include <QPointer>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -14,6 +18,7 @@
 #include <gui/utils/widgetutils.h>
 
 #include "commentprovider.h"
+#include "messageboxhelper.h"
 #include "plaintextedit.h"
 #include "propertydefs.h"
 
@@ -102,6 +107,77 @@ QString rowLabel(const Comment &p_comment) {
   return page >= 0 ? QCoreApplication::translate("CommentPanel", "p.%1 ").arg(page + 1) + body
                    : body;
 }
+
+QString normalizeLineEndings(QString p_text) {
+  p_text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+  p_text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+  return p_text;
+}
+
+// Prevent plain-text comment lines from opening unclosed CommonMark blocks
+// (fenced code, raw HTML) or injecting headings into the exported document.
+QString escapeMarkdownBlockLine(const QString &p_line) {
+  int firstNonSpace = 0;
+  while (firstNonSpace < p_line.size() && p_line.at(firstNonSpace) == QLatin1Char(' ')) {
+    ++firstNonSpace;
+  }
+  if (firstNonSpace >= p_line.size() || firstNonSpace > 3) {
+    return p_line;
+  }
+
+  const QStringView rest = QStringView(p_line).mid(firstNonSpace);
+  const QChar ch = rest.at(0);
+  if (rest.startsWith(QLatin1String("```")) || rest.startsWith(QLatin1String("~~~")) ||
+      ch == QLatin1Char('#') || ch == QLatin1Char('[')) {
+    QString escaped = p_line;
+    escaped.insert(firstNonSpace, QLatin1Char('\\'));
+    return escaped;
+  }
+  if (ch == QLatin1Char('<')) {
+    QString escaped = p_line;
+    escaped.replace(firstNonSpace, 1, QStringLiteral("&lt;"));
+    return escaped;
+  }
+  if (ch == QLatin1Char('=') || ch == QLatin1Char('-')) {
+    bool onlyMarkerAndSpaces = true;
+    for (const QChar c : rest) {
+      if (c != ch && c != QLatin1Char(' ') && c != QLatin1Char('\t')) {
+        onlyMarkerAndSpaces = false;
+        break;
+      }
+    }
+    if (onlyMarkerAndSpaces) {
+      QString escaped = p_line;
+      escaped.insert(firstNonSpace, QLatin1Char('\\'));
+      return escaped;
+    }
+  }
+  return p_line;
+}
+
+QString formatBlockquote(const QString &p_text) {
+  const QStringList lines = normalizeLineEndings(p_text).split(QLatin1Char('\n'));
+  QStringList quoted;
+  quoted.reserve(lines.size());
+  for (const QString &line : lines) {
+    if (line.isEmpty()) {
+      quoted.append(QStringLiteral(">"));
+    } else {
+      quoted.append(QStringLiteral("> ") + escapeMarkdownBlockLine(line));
+    }
+  }
+  return quoted.join(QLatin1Char('\n'));
+}
+
+QString formatCommentBody(const QString &p_text) {
+  const QStringList lines = normalizeLineEndings(p_text).split(QLatin1Char('\n'));
+  QStringList escaped;
+  escaped.reserve(lines.size());
+  for (const QString &line : lines) {
+    escaped.append(escapeMarkdownBlockLine(line));
+  }
+  return escaped.join(QLatin1Char('\n'));
+}
 } // namespace
 
 CommentPanel::CommentPanel(ServiceLocator &p_services, QWidget *p_parent)
@@ -128,6 +204,7 @@ void CommentPanel::setupUI() {
   m_list = new QListWidget(this);
   m_list->setAlternatingRowColors(false);
   m_list->setSelectionMode(QAbstractItemView::SingleSelection);
+  m_list->setContextMenuPolicy(Qt::CustomContextMenu);
   layout->addWidget(m_list, 3);
 
   m_stack = new QStackedWidget(this);
@@ -197,6 +274,8 @@ void CommentPanel::setupUI() {
   m_textTimer->setInterval(c_textDebounceMs);
 
   connect(m_list, &QListWidget::itemSelectionChanged, this, &CommentPanel::onRowActivated);
+  connect(m_list, &QWidget::customContextMenuRequested, this,
+          &CommentPanel::onListContextMenuRequested);
   connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
     if (m_updating || !m_provider) {
       return;
@@ -255,6 +334,66 @@ void CommentPanel::setSwatchResolver(CommentColorSwatch::ColorResolver p_resolve
   for (int i = 0; i < m_colorBox->count(); ++i) {
     m_colorBox->setItemIcon(i, swatchIcon(m_colorBox->itemData(i).toString()));
   }
+}
+
+void CommentPanel::setExportFilePathProvider(ExportFilePathProvider p_provider) {
+  m_exportFilePathProvider = std::move(p_provider);
+}
+
+QString CommentPanel::formatCommentsAsMarkdown(const CommentSet &p_comments) {
+  if (p_comments.m_comments.isEmpty()) {
+    return QString();
+  }
+
+  QStringList sections;
+  sections.reserve(p_comments.m_comments.size() + 1);
+  sections.append(QStringLiteral("# ") + tr("Comments"));
+
+  for (int i = 0; i < p_comments.m_comments.size(); ++i) {
+    const Comment &comment = p_comments.m_comments[i];
+    const QString anchorType = comment.m_anchor.value(QStringLiteral("type")).toString();
+    const int page = anchorPage(comment.m_anchor);
+
+    QStringList metaParts;
+    if (page >= 0) {
+      metaParts.append(tr("Page %1").arg(page + 1));
+    } else if (isDetachedSourceRange(comment.m_anchor)) {
+      metaParts.append(tr("Detached"));
+    }
+    if (anchorType == PdfInkAnchor::type()) {
+      metaParts.append(tr("Drawing"));
+    } else if (!comment.hasKnownAnchorType()) {
+      metaParts.append(tr("Unsupported annotation"));
+    }
+
+    const QString colorName = CommentColor::displayName(comment.m_color);
+    QString meta = metaParts.join(QStringLiteral(" - "));
+    if (!colorName.isEmpty()) {
+      meta = meta.isEmpty() ? colorName : QStringLiteral("%1 (%2)").arg(meta, colorName);
+    }
+
+    QStringList blocks;
+    blocks.append(meta.isEmpty() ? QStringLiteral("## %1").arg(i + 1)
+                                 : QStringLiteral("## %1. %2").arg(i + 1).arg(meta));
+
+    const QString quote = quoteText(comment.m_anchor).trimmed();
+    if (!quote.isEmpty()) {
+      blocks.append(formatBlockquote(quote));
+    }
+
+    const QString body = comment.m_text.trimmed();
+    if (!body.isEmpty()) {
+      blocks.append(formatCommentBody(body));
+    }
+
+    if (quote.isEmpty() && body.isEmpty()) {
+      blocks.append(QStringLiteral("*%1*").arg(anchorPlaceholder(comment.m_anchor)));
+    }
+
+    sections.append(blocks.join(QStringLiteral("\n\n")));
+  }
+
+  return sections.join(QStringLiteral("\n\n")) + QLatin1Char('\n');
 }
 
 void CommentPanel::setCommentProvider(const QSharedPointer<CommentProvider> &p_provider) {
@@ -450,4 +589,63 @@ void CommentPanel::onDeleteClicked() {
     flushPendingTextEdit();
   }
   emit m_provider->deleteRequested(id);
+}
+
+void CommentPanel::onListContextMenuRequested(const QPoint &p_pos) {
+  QMenu menu(this);
+  auto *exportAction =
+      menu.addAction(tr("Export as Markdown"), this, &CommentPanel::exportCommentsAsMarkdown);
+  exportAction->setObjectName(QStringLiteral("CommentExportAsMarkdownAction"));
+  exportAction->setEnabled(m_provider && !m_provider->getComments().m_comments.isEmpty());
+  menu.exec(m_list->viewport()->mapToGlobal(p_pos));
+}
+
+void CommentPanel::exportCommentsAsMarkdown() {
+  const auto provider = m_provider;
+  if (!provider || provider->getComments().m_comments.isEmpty()) {
+    return;
+  }
+
+  const QPointer<CommentPanel> self(this);
+  flushPendingTextEdit();
+  if (!self || m_provider != provider) {
+    return;
+  }
+
+  bool flushOk = true;
+  emit provider->flushBeforeExportRequested(&flushOk);
+  if (!self || m_provider != provider) {
+    return;
+  }
+  if (!flushOk) {
+    MessageBoxHelper::notify(MessageBoxHelper::Warning,
+                             tr("Failed to flush pending comment edits before export."), this);
+    return;
+  }
+  if (provider->getComments().m_comments.isEmpty()) {
+    return;
+  }
+
+  const QString markdown = formatCommentsAsMarkdown(provider->getComments());
+  if (markdown.isEmpty()) {
+    return;
+  }
+
+  const QString title = tr("Export as Markdown");
+  const QString suggested = QStringLiteral("comments.md");
+  const QString filter = tr("Markdown Files (*.md);;All Files (*)");
+  const QString filePath = m_exportFilePathProvider
+                               ? m_exportFilePathProvider(title, suggested, filter)
+                               : QFileDialog::getSaveFileName(this, title, suggested, filter);
+  if (filePath.isEmpty()) {
+    return;
+  }
+
+  const QByteArray bytes = markdown.toUtf8();
+  QSaveFile file(filePath);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(bytes) != bytes.size() ||
+      !file.commit()) {
+    MessageBoxHelper::notify(MessageBoxHelper::Warning,
+                             tr("Failed to export comments to %1.").arg(filePath), this);
+  }
 }

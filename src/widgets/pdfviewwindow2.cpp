@@ -586,6 +586,12 @@ void PdfViewWindow2::setupComments() {
           &CommentController::setCommentColor);
   connect(m_commentProvider.data(), &CommentProvider::deleteRequested, m_commentController,
           &CommentController::deleteComment);
+  connect(m_commentProvider.data(), &CommentProvider::flushBeforeExportRequested, this,
+          [this](bool *p_ok) {
+            if (!flushPendingReaderComments() && p_ok) {
+              *p_ok = false;
+            }
+          });
 
   const auto &buffer = getBuffer();
   m_commentController->setActiveFile(buffer.isValid() ? buffer.nodeId() : NodeIdentifier());

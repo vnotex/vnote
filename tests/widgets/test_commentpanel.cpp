@@ -13,12 +13,19 @@
 
 #include <QtTest>
 
+#include <QAction>
+#include <QApplication>
 #include <QComboBox>
+#include <QFile>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTimer>
 
 #include <core/servicelocator.h>
 #include <core/services/commenttypes.h>
@@ -53,6 +60,11 @@ private slots:
   void aNonEditableProviderDisablesEditing();
   void aNullProviderIsInert();
   void hasCommentsTracksEmptyTransitions();
+  void formatCommentsAsMarkdownCoversAnchorTypesAndEscaping();
+  void contextMenuExportsAllCommentsAndFlushesPendingEdit();
+  void contextMenuExportsWhenReadOnly();
+  void contextMenuExportDisabledWhenEmptyAndCancelWritesNothing();
+  void contextMenuExportAbortsOnFlushFailureOrProviderChange();
 
 private:
   static Comment makeComment(const QString &p_id, int p_page, const QString &p_text);
@@ -598,6 +610,342 @@ void TestCommentPanel::hasCommentsTracksEmptyTransitions() {
   QVERIFY(!panel.hasComments());
   QCOMPARE(spy.count(), 6);
   QCOMPARE(spy.at(5).at(0).toBool(), false);
+}
+
+void TestCommentPanel::formatCommentsAsMarkdownCoversAnchorTypesAndEscaping() {
+  QCOMPARE(CommentPanel::formatCommentsAsMarkdown(CommentSet()), QString());
+
+  CommentSet set;
+
+  // 1. PDF highlight on page 3 (0-based 2) with quote and note containing
+  // unmatched fence, heading-like line, HTML comment, and Setext underline.
+  {
+    QVector<QVector<double>> quads{{0, 0, 10, 0, 10, 10, 0, 10}};
+    Comment c = Comment::create(
+        PdfQuadsAnchor::make(2, quads, QStringLiteral("[quote\nref]: https://example.com")),
+        QStringLiteral(
+            "```cpp\n## Fake heading\n<!-- open\n===\n[multi\nref]: https://example.com"),
+        QStringLiteral("yellow"));
+    c.m_id = QStringLiteral("pdf-1");
+    set.m_comments.append(c);
+  }
+
+  // 2. Markdown multi-line highlight (with blank line in quote) + note.
+  {
+    const QJsonObject anchor{
+        {QStringLiteral("type"), MarkdownRangeAnchor::type()},
+        {QStringLiteral("start"), 0},
+        {QStringLiteral("end"), 10},
+        {QStringLiteral("text"), QStringLiteral("Line 1\n\n# Heading in quote")},
+        {QStringLiteral("detached"), false}};
+    Comment c = Comment::create(anchor, QStringLiteral("Second note"), QStringLiteral("blue"));
+    c.m_id = QStringLiteral("md-1");
+    set.m_comments.append(c);
+  }
+
+  // 3. Detached AsciiDoc highlight (bare, no note).
+  {
+    const QJsonObject anchor{{QStringLiteral("type"), AsciiDocRangeAnchor::type()},
+                             {QStringLiteral("start"), 0},
+                             {QStringLiteral("end"), 5},
+                             {QStringLiteral("text"), QStringLiteral("Old text")},
+                             {QStringLiteral("detached"), true}};
+    Comment c = Comment::create(anchor, QString(), QStringLiteral("green"));
+    c.m_id = QStringLiteral("adoc-1");
+    set.m_comments.append(c);
+  }
+
+  // 4. Empty PDF ink drawing on page 1 (0-based 0).
+  {
+    Comment c = Comment::create(PdfInkAnchor::make(0, {{0, 0, 5, 5}}, 1.5), QString(),
+                                QStringLiteral("pink"));
+    c.m_id = QStringLiteral("ink-1");
+    set.m_comments.append(c);
+  }
+
+  // 5. PDF free-text box on page 2 (0-based 1) with note.
+  {
+    Comment c = Comment::create(PdfFreeTextAnchor::make(1, 10.0, 20.0, 12.0),
+                                QStringLiteral("Free text body"), QStringLiteral("purple"));
+    c.m_id = QStringLiteral("ft-1");
+    set.m_comments.append(c);
+  }
+
+  // 6. Unknown future anchor type with no body.
+  {
+    const QJsonObject anchor{{QStringLiteral("type"), QStringLiteral("future-anchor")}};
+    Comment c = Comment::create(anchor, QString(), QStringLiteral("yellow"));
+    c.m_id = QStringLiteral("unknown-1");
+    set.m_comments.append(c);
+  }
+
+  const QString expected = QStringLiteral("# Comments\n\n"
+                                          "## 1. Page 3 (Yellow)\n\n"
+                                          "> \\[quote\n"
+                                          "> ref]: https://example.com\n\n"
+                                          "\\```cpp\n"
+                                          "\\## Fake heading\n"
+                                          "&lt;!-- open\n"
+                                          "\\===\n"
+                                          "\\[multi\n"
+                                          "ref]: https://example.com\n\n"
+                                          "## 2. Blue\n\n"
+                                          "> Line 1\n"
+                                          ">\n"
+                                          "> \\# Heading in quote\n\n"
+                                          "Second note\n\n"
+                                          "## 3. Detached (Green)\n\n"
+                                          "> Old text\n\n"
+                                          "## 4. Page 1 - Drawing (Pink)\n\n"
+                                          "*(drawing)*\n\n"
+                                          "## 5. Page 2 (Purple)\n\n"
+                                          "Free text body\n\n"
+                                          "## 6. Unsupported annotation (Yellow)\n\n"
+                                          "*(unsupported annotation)*\n");
+
+  QCOMPARE(CommentPanel::formatCommentsAsMarkdown(set), expected);
+}
+
+void TestCommentPanel::contextMenuExportsAllCommentsAndFlushesPendingEdit() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  const QString outPath = tempDir.filePath(QStringLiteral("exported.md"));
+
+  CommentPanel panel(m_services);
+  auto provider = makeProvider(2);
+  // Wire synchronous intent -> provider publication, matching CommentController.
+  auto *rawProvider = provider.data();
+  connect(rawProvider, &CommentProvider::textEditRequested, rawProvider,
+          [rawProvider](const QString &p_id, const QString &p_text) {
+            CommentSet updated = rawProvider->getComments();
+            const int idx = updated.indexOfId(p_id);
+            if (idx >= 0) {
+              updated.m_comments[idx].m_text = p_text;
+              rawProvider->setComments(updated);
+            }
+          });
+
+  QSignalSpy beforeExportSpy(provider.data(), &CommentProvider::flushBeforeExportRequested);
+
+  panel.setCommentProvider(provider);
+  provider->setSelectedId(QStringLiteral("id-0"));
+
+  // Type into comment 0 without waiting for the 300ms debounce timer.
+  editorOf(&panel)->setPlainText(QStringLiteral("Fresh unsaved note"));
+
+  panel.setExportFilePathProvider(
+      [outPath](const QString &p_title, const QString &p_suggested, const QString &p_filter) {
+        Q_UNUSED(p_title);
+        Q_UNUSED(p_suggested);
+        Q_UNUSED(p_filter);
+        return outPath;
+      });
+
+  auto *list = listOf(&panel);
+  QVERIFY(list);
+  QCOMPARE(list->contextMenuPolicy(), Qt::CustomContextMenu);
+
+  bool triggered = false;
+  QString actionText;
+  QTimer::singleShot(0, [&triggered, &actionText]() {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu) {
+      return;
+    }
+    auto *action = menu->findChild<QAction *>(QStringLiteral("CommentExportAsMarkdownAction"));
+    if (action && action->isEnabled()) {
+      actionText = action->text();
+      triggered = true;
+      action->trigger();
+    }
+    menu->close();
+  });
+
+  emit list->customContextMenuRequested(QPoint(5, 5));
+
+  QVERIFY(triggered);
+  QCOMPARE(actionText, QStringLiteral("Export as Markdown"));
+  QCOMPARE(beforeExportSpy.count(), 1);
+
+  QFile file(outPath);
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  const QString written = QString::fromUtf8(file.readAll());
+  QVERIFY(written.contains(QStringLiteral("## 1. Page 1 (Yellow)")));
+  QVERIFY(written.contains(QStringLiteral("Fresh unsaved note")));
+  // Both comments are exported even though only row 0 is selected.
+  QVERIFY(written.contains(QStringLiteral("## 2. Page 2 (Yellow)")));
+  QVERIFY(written.contains(QStringLiteral("> quoted 1")));
+}
+
+void TestCommentPanel::contextMenuExportsWhenReadOnly() {
+  QTemporaryDir tempDir;
+  QVERIFY(tempDir.isValid());
+  const QString outPath = tempDir.filePath(QStringLiteral("readonly.md"));
+
+  CommentPanel panel(m_services);
+  auto provider = makeProvider(1);
+  provider->setEditable(false);
+  panel.setCommentProvider(provider);
+  panel.setExportFilePathProvider(
+      [outPath](const QString &, const QString &, const QString &) { return outPath; });
+
+  auto *list = listOf(&panel);
+  QVERIFY(list);
+
+  bool enabled = false;
+  QTimer::singleShot(0, [&enabled]() {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu) {
+      return;
+    }
+    auto *action = menu->findChild<QAction *>(QStringLiteral("CommentExportAsMarkdownAction"));
+    if (action) {
+      enabled = action->isEnabled();
+      action->trigger();
+    }
+    menu->close();
+  });
+
+  emit list->customContextMenuRequested(QPoint(5, 5));
+
+  QVERIFY(enabled);
+  QVERIFY(QFile::exists(outPath));
+}
+
+void TestCommentPanel::contextMenuExportDisabledWhenEmptyAndCancelWritesNothing() {
+  CommentPanel panel(m_services);
+  auto emptyProvider = makeProvider(0);
+  panel.setCommentProvider(emptyProvider);
+
+  auto *list = listOf(&panel);
+  QVERIFY(list);
+
+  bool foundAction = false;
+  bool enabledWhenEmpty = true;
+  QTimer::singleShot(0, [&foundAction, &enabledWhenEmpty]() {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu) {
+      return;
+    }
+    auto *action = menu->findChild<QAction *>(QStringLiteral("CommentExportAsMarkdownAction"));
+    if (action) {
+      foundAction = true;
+      enabledWhenEmpty = action->isEnabled();
+    }
+    menu->close();
+  });
+
+  emit list->customContextMenuRequested(QPoint(5, 5));
+  QVERIFY(foundAction);
+  QVERIFY(!enabledWhenEmpty);
+
+  // Cancelling the file dialog with non-empty comments is a no-op.
+  auto populated = makeProvider(1);
+  panel.setCommentProvider(populated);
+  int dialogCalls = 0;
+  panel.setExportFilePathProvider(
+      [&dialogCalls](const QString &, const QString &, const QString &) {
+        ++dialogCalls;
+        return QString();
+      });
+
+  QTimer::singleShot(0, []() {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu) {
+      return;
+    }
+    auto *action = menu->findChild<QAction *>(QStringLiteral("CommentExportAsMarkdownAction"));
+    if (action) {
+      action->trigger();
+    }
+    menu->close();
+  });
+
+  emit list->customContextMenuRequested(QPoint(5, 5));
+  QCOMPARE(dialogCalls, 1);
+}
+
+void TestCommentPanel::contextMenuExportAbortsOnFlushFailureOrProviderChange() {
+  // 1. A failed view-side flush aborts export and warns the user.
+  {
+    CommentPanel panel(m_services);
+    auto provider = makeProvider(1);
+    connect(provider.data(), &CommentProvider::flushBeforeExportRequested, provider.data(),
+            [](bool *p_ok) {
+              if (p_ok) {
+                *p_ok = false;
+              }
+            });
+    panel.setCommentProvider(provider);
+
+    int dialogCalls = 0;
+    panel.setExportFilePathProvider(
+        [&dialogCalls](const QString &, const QString &, const QString &) {
+          ++dialogCalls;
+          return QStringLiteral("should-not-be-used.md");
+        });
+
+    auto *list = listOf(&panel);
+    QVERIFY(list);
+
+    bool warningShown = false;
+    QTimer::singleShot(0, [&warningShown]() {
+      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+      if (!menu) {
+        return;
+      }
+      auto *action = menu->findChild<QAction *>(QStringLiteral("CommentExportAsMarkdownAction"));
+      QTimer::singleShot(0, [&warningShown]() {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+          warningShown = true;
+          box->accept();
+        }
+      });
+      if (action) {
+        action->trigger();
+      }
+      menu->close();
+    });
+
+    emit list->customContextMenuRequested(QPoint(5, 5));
+    QCOMPARE(dialogCalls, 0);
+    QVERIFY(warningShown);
+  }
+
+  // 2. Rebinding the panel to another provider during flush aborts export.
+  {
+    CommentPanel panel(m_services);
+    auto providerA = makeProvider(1);
+    auto providerB = makeProvider(2);
+    connect(providerA.data(), &CommentProvider::flushBeforeExportRequested, &panel,
+            [&panel, providerB](bool *) { panel.setCommentProvider(providerB); });
+    panel.setCommentProvider(providerA);
+
+    int dialogCalls = 0;
+    panel.setExportFilePathProvider(
+        [&dialogCalls](const QString &, const QString &, const QString &) {
+          ++dialogCalls;
+          return QStringLiteral("should-not-be-used.md");
+        });
+
+    auto *list = listOf(&panel);
+    QVERIFY(list);
+
+    QTimer::singleShot(0, []() {
+      auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+      if (!menu) {
+        return;
+      }
+      auto *action = menu->findChild<QAction *>(QStringLiteral("CommentExportAsMarkdownAction"));
+      if (action) {
+        action->trigger();
+      }
+      menu->close();
+    });
+
+    emit list->customContextMenuRequested(QPoint(5, 5));
+    QCOMPARE(dialogCalls, 0);
+  }
 }
 
 } // namespace tests

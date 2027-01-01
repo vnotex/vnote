@@ -49,6 +49,12 @@ signals:
   // controller is still connected, before a flush, close or tab reuse.
   void flushPendingTextEditRequested();
 
+  // Ask the owning window (e.g. a PDF inline free-text editor) to commit any
+  // view-side draft synchronously before exporting the full comment set.
+  // Slots that fail must set *p_ok to false so export aborts instead of
+  // writing stale data.
+  void flushBeforeExportRequested(bool *p_ok);
+
   // === Intents, emitted BY the view, consumed by CommentController ===
 
   void activateRequested(const QString &p_id);

@@ -1,6 +1,8 @@
 #ifndef COMMENTPANEL_H
 #define COMMENTPANEL_H
 
+#include <functional>
+
 #include <QSharedPointer>
 #include <QWidget>
 
@@ -16,6 +18,7 @@ class QTimer;
 
 namespace vnotex {
 
+struct CommentSet;
 class CommentProvider;
 class ServiceLocator;
 
@@ -23,7 +26,8 @@ class ServiceLocator;
 //
 // Pure VIEW, exactly like the Outline dock: it renders whatever the current
 // window's CommentProvider holds and emits INTENTS back into it. It never
-// touches CommentService, never writes a file, and holds no CommentSet of its
+// touches CommentService, never mutates the comment store (user-requested
+// export writes only to the chosen output file), and holds no CommentSet of its
 // own beyond what it needs to paint.
 //
 // It is re-pointed at a different provider on every currentViewWindowChanged, so
@@ -49,6 +53,13 @@ public:
   // are used.
   void setSwatchResolver(CommentColorSwatch::ColorResolver p_resolve, QString p_borderCss);
 
+  using ExportFilePathProvider = std::function<QString(
+      const QString &p_title, const QString &p_suggestedPath, const QString &p_filter)>;
+
+  void setExportFilePathProvider(ExportFilePathProvider p_provider);
+
+  static QString formatCommentsAsMarkdown(const CommentSet &p_comments);
+
 signals:
   void hasCommentsChanged(bool p_hasComments);
 
@@ -67,6 +78,10 @@ private slots:
   void onColorPicked(int p_index);
 
   void onDeleteClicked();
+
+  void onListContextMenuRequested(const QPoint &p_pos);
+
+  void exportCommentsAsMarkdown();
 
 private:
   void setupUI();
@@ -88,6 +103,8 @@ private:
   CommentColorSwatch::ColorResolver m_resolve;
 
   QString m_borderCss;
+
+  ExportFilePathProvider m_exportFilePathProvider;
 
   QSharedPointer<CommentProvider> m_provider;
 
