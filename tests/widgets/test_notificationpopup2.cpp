@@ -7,6 +7,8 @@
 
 #include <QtTest>
 
+#include <QApplication>
+#include <QClipboard>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLabel>
@@ -65,6 +67,7 @@ private slots:
   void test_dismissedMessagesAreNotRendered();
   void test_twoMultilineCardsFitBeforeScrolling();
   void test_detailsAreRenderedCollapsed();
+  void test_messageTextIsSelectableAndCopyable();
   void test_visiblePopupShrinksAfterContentUpdate();
   void test_badgeTracksActiveCountAcrossEviction();
   void testToolTips_optOutOutlivesProducer();
@@ -355,6 +358,60 @@ void TestNotificationPopup2::test_detailsAreRenderedCollapsed() {
   QVERIFY(!renderedTexts().contains(msg.m_details));
   QTRY_COMPARE(m_popup->size(), collapsedSize);
   QTRY_COMPARE(area->verticalScrollBar()->maximum(), 0);
+}
+
+void TestNotificationPopup2::test_messageTextIsSelectableAndCopyable() {
+  NotificationMessage msg;
+  msg.m_title = QStringLiteral("Sync Failed");
+  msg.m_text = QStringLiteral("Could not reach remote host");
+  msg.m_details = QStringLiteral("HTTP 502 Bad Gateway");
+  m_notifications->notify(msg);
+
+  openPopup();
+  const auto hidePopup = qScopeGuard([&] { m_popup->hide(); });
+  QTRY_VERIFY(m_popup->isVisible());
+  QVERIFY(QTest::qWaitForWindowExposed(m_popup));
+
+  auto *titleLabel = findLabel(m_popup, msg.m_title);
+  auto *textLabel = findLabel(m_popup, msg.m_text);
+  auto *detailsLabel = findLabel(m_popup, msg.m_details);
+  QVERIFY(titleLabel);
+  QVERIFY(textLabel);
+  QVERIFY(detailsLabel);
+
+  QVERIFY(titleLabel->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+  QVERIFY(textLabel->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+  QVERIFY(detailsLabel->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+
+  auto *clipboard = QApplication::clipboard();
+  QVERIFY(clipboard);
+  const QString previousClipboard = clipboard->text();
+  const auto restoreClipboard = qScopeGuard([&] { clipboard->setText(previousClipboard); });
+
+  auto verifyCopy = [&](QLabel *p_label, const QString &p_expected) {
+    clipboard->clear();
+    QTest::mouseClick(p_label, Qt::LeftButton);
+    p_label->setSelection(0, p_expected.size());
+    QCOMPARE(p_label->selectedText(), p_expected);
+    QTest::keySequence(p_label, QKeySequence::Copy);
+    QCOMPARE(clipboard->text(), p_expected);
+    QVERIFY(m_popup->isVisible());
+  };
+
+  verifyCopy(titleLabel, msg.m_title);
+  verifyCopy(textLabel, msg.m_text);
+
+  QPushButton *toggle = nullptr;
+  for (auto *btn : m_popup->findChildren<QPushButton *>()) {
+    if (btn->text() == QObject::tr("Details")) {
+      toggle = btn;
+      break;
+    }
+  }
+  QVERIFY(toggle);
+  QTest::mouseClick(toggle, Qt::LeftButton);
+  QTRY_VERIFY(detailsLabel->isVisible());
+  verifyCopy(detailsLabel, msg.m_details);
 }
 
 void TestNotificationPopup2::test_visiblePopupShrinksAfterContentUpdate() {

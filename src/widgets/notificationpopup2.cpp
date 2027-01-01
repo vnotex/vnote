@@ -330,6 +330,7 @@ void NotificationPopup2::rebuild() {
       QFont font = titleLabel->font();
       font.setBold(true);
       titleLabel->setFont(font);
+      titleLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
       headerLayout->addWidget(titleLabel);
     }
     headerLayout->addStretch();
@@ -338,6 +339,7 @@ void NotificationPopup2::rebuild() {
     if (!msg.m_text.isEmpty()) {
       auto *textLabel = new QLabel(msg.m_text, row);
       textLabel->setWordWrap(true);
+      textLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
       rowLayout->addWidget(textLabel);
     }
 
