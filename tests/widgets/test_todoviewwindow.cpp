@@ -7163,10 +7163,37 @@ void TestTodoViewWindow::bottomControlBarsStayAligned() {
   const int totalWidth = initialSizes[0] + initialSizes[1] + initialSizes[2];
   const int wideDetails = 480;
   splitter->setSizes({initialSizes[0], totalWidth - initialSizes[0] - wideDetails, wideDetails});
-  QTRY_VERIFY(aligned());
+  QApplication::processEvents();
+  QTRY_VERIFY(creationArea->height() == creationArea->minimumHeight() && aligned());
   const int wideLargeHeight = creationArea->height();
 
-  const int narrowDetails = 220;
+  // Pick the widest narrower details pane that wraps the creation date label taller than
+  // wideLargeHeight, avoiding excessive multi-line wrapping that overflows todoDetailsScroll on
+  // shorter screens (e.g. macOS CI runners).
+  const int actualWideDetails = splitter->sizes().value(2, wideDetails);
+  const int labelWidthOverhead = qMax(0, actualWideDetails - createdDate->width());
+  const auto footerMargins =
+      detailsFooter->layout() ? detailsFooter->layout()->contentsMargins() : QMargins();
+  const int footerVerticalMargins = footerMargins.top() + footerMargins.bottom();
+  int narrowDetails = 220;
+  if (createdDate->hasHeightForWidth()) {
+    for (int width = actualWideDetails - 20; width >= 220; width -= 10) {
+      const int labelWidth = width - labelWidthOverhead;
+      if (labelWidth <= 0) {
+        break;
+      }
+      const int wrappedH = createdDate->heightForWidth(labelWidth) + footerVerticalMargins;
+      if (wrappedH > wideLargeHeight) {
+        narrowDetails = width;
+        if (width - 10 >= 220 && width - 10 - labelWidthOverhead > 0 &&
+            createdDate->heightForWidth(width - 10 - labelWidthOverhead) + footerVerticalMargins ==
+                wrappedH) {
+          narrowDetails = width - 10;
+        }
+        break;
+      }
+    }
+  }
   splitter->setSizes(
       {initialSizes[0], totalWidth - initialSizes[0] - narrowDetails, narrowDetails});
   QTRY_VERIFY2(detailsFooter->height() > wideLargeHeight,
